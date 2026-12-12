@@ -26,7 +26,8 @@ public sealed class ChangeListMixedKindsTests
 
     private static readonly AiToolRegistry Registry = new([
         new FakeTool("bulk_delete_habits"), new FakeTool("bulk_update_habits"), new FakeTool("update_habit"),
-        new FakeTool("bulk_log_habits"), new FakeTool("bulk_skip_habits"), new FakeTool("bulk_reschedule_habits")]);
+        new FakeTool("bulk_log_habits"), new FakeTool("bulk_skip_habits"), new FakeTool("bulk_reschedule_habits"),
+        new FakeTool("update_goal_progress")]);
 
     private static ChangeResult Prepared(string changeId, string kind, string field, params Guid[] records) =>
         PreparedTitled(changeId, kind, field, "Water", records);
@@ -61,6 +62,17 @@ public sealed class ChangeListMixedKindsTests
         var error = outcome.Errors.Should().ContainSingle().Subject;
         error.Code.Should().Be(ChangeListCompiler.ActionMissing);
         error.Message.Should().StartWith($"request_actions names {missing},");
+    }
+
+    [Theory]
+    [InlineData(new[] { "edit" }, new[] { "update_goal_progress" })]
+    [InlineData(new[] { "log", "edit" }, new[] { "bulk_log_habits", "update_goal_progress" })]
+    public async Task AGoalProgressChangeDeclaredAsAnEditIsNotMissing(string[] actions, string[] kinds)
+    {
+        var outcome = await CompileResponseAsync([], actions, kinds);
+
+        outcome.Errors.Should().BeEmpty();
+        outcome.Previews.Should().NotBeEmpty();
     }
 
     [Fact]

@@ -94,7 +94,8 @@ public static class ChangeDeclarations
     public static bool HoldsAction(string kind, string action) => ChangeKinds.KindOf(kind) switch
     {
         var name when name.StartsWith("manage_", StringComparison.Ordinal) => true,
-        "bulk_log_habits" or "update_goal_progress" => action == "log",
+        "bulk_log_habits" => action == "log",
+        "update_goal_progress" => action is "log" or "edit",
         "bulk_skip_habits" => action == "skip",
         "bulk_create_habits" or "duplicate_habit" => action == "create",
         "bulk_delete_habits" => action == "delete",
