@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using FluentValidation;
+using Hangfire;
 using MediatR;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -11,6 +12,10 @@ using Orbit.Application.Calendar.Commands;
 using Orbit.Application.Calendar.Queries;
 using Orbit.Application.Calendar.Services;
 using Orbit.Application.Common;
+using Orbit.Application.Gamification.Services;
+using Orbit.Application.Habits.Services;
+using Orbit.Application.Subscriptions.Services;
+using Orbit.Application.Connections;
 using Orbit.Application.Profile.Queries;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
@@ -36,12 +41,29 @@ internal sealed class ChatToolPipeline : IDisposable
     public List<Referral> Referrals { get; } = [];
     public IPushNotificationService Push { get; } = Substitute.For<IPushNotificationService>();
     public ICalendarEventFetcher Calendar { get; } = Substitute.For<ICalendarEventFetcher>();
+    public List<UserAchievement> UserAchievements { get; } = [];
+    public IEmailChallengeStore ChallengeStore { get; } = Substitute.For<IEmailChallengeStore>();
+    public IBackgroundJobClient BackgroundJobs { get; } = Substitute.For<IBackgroundJobClient>();
+    public IAuthSessionService Sessions { get; } = Substitute.For<IAuthSessionService>();
+    public IAccountResetRepository AccountReset { get; } = Substitute.For<IAccountResetRepository>();
+    public IBillingService Billing { get; } = Substitute.For<IBillingService>();
+    public IFeatureFlagService FeatureFlags { get; } = Substitute.For<IFeatureFlagService>();
+    public IUserStreakService Streaks { get; } = Substitute.For<IUserStreakService>();
+    public StripeSettings Stripe { get; } = new()
+    {
+        MonthlyPriceIdUsd = "price_monthly_usd",
+        YearlyPriceIdUsd = "price_yearly_usd",
+        SuccessUrl = "https://useorbit.org/billing?subscription=success",
+        CancelUrl = "https://useorbit.org/billing"
+    };
     public IMediator Mediator => provider.GetRequiredService<IMediator>();
 
     public ChatToolPipeline()
     {
         UnitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<Result>>>(), Arg.Any<CancellationToken>())
             .Returns(call => call.Arg<Func<CancellationToken, Task<Result>>>()(call.Arg<CancellationToken>()));
+        UnitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<Result<DateTime>>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<Func<CancellationToken, Task<Result<DateTime>>>>()(call.Arg<CancellationToken>()));
         UnitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task>>(), Arg.Any<CancellationToken>())
             .Returns(call => call.Arg<Func<CancellationToken, Task>>()(call.Arg<CancellationToken>()));
         Users = Repository([User]);
@@ -89,16 +111,35 @@ internal sealed class ChatToolPipeline : IDisposable
             .AddSingleton(Repository(ApiKeys))
             .AddSingleton(Repository(Referrals))
             .AddSingleton(Options.Create(new FrontendSettings { BaseUrl = "https://useorbit.org" }))
-            .AddSingleton(Substitute.For<IEmailChallengeStore>())
+            .AddSingleton(ChallengeStore)
+            .AddSingleton(BackgroundJobs)
+            .AddSingleton(Sessions)
+            .AddSingleton(AccountReset)
+            .AddSingleton(Billing)
+            .AddSingleton(Substitute.For<IGeoLocationService>())
+            .AddSingleton(Substitute.For<INotionConnectionService>())
+            .AddSingleton(Substitute.For<IProductAnalytics>())
+            .AddSingleton(Substitute.For<IFoundingAchievementReader>())
+            .AddSingleton(Options.Create(Stripe))
+            .AddSingleton<IPriceResolver, PriceResolver>()
+            .AddSingleton(Repository(UserAchievements))
+            .AddSingleton(Repository(new List<HabitLog>()))
+            .AddSingleton(Repository(new List<Goal>()))
+            .AddSingleton(Repository(new List<XpAwardLog>()))
+            .AddSingleton<GamificationRepositories>()
+            .AddSingleton<IXpAwarder, XpAwarder>()
+            .AddSingleton<HabitScheduleSnapshotStore>()
+            .AddSingleton<IGamificationService, GamificationService>()
+            .AddSingleton<IAchievementProgressService, AchievementProgressService>()
             .AddSingleton<EmailChallengeService>()
             .AddSingleton<ApiKeyManagementAuthorization>()
             .AddSingleton(Repository(new List<StreakFreeze>()))
             .AddSingleton(UnitOfWork)
             .AddSingleton(UserDates)
-            .AddSingleton(Substitute.For<IFeatureFlagService>())
+            .AddSingleton(FeatureFlags)
             .AddSingleton(appConfig)
             .AddSingleton(Substitute.For<IHabitLogReader>())
-            .AddSingleton(Substitute.For<IUserStreakService>())
+            .AddSingleton(Streaks)
             .AddSingleton(Substitute.For<IIdempotencyContext>())
             .AddSingleton(Substitute.For<IIdempotencyStore>())
             .AddSingleton<IPayGateService, PayGateService>()

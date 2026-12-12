@@ -4,6 +4,7 @@ using FluentAssertions;
 using FluentValidation;
 using MediatR;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using Orbit.Application.ApiKeys.Commands;
 using Orbit.Application.ApiKeys.Queries;
 using Orbit.Application.Auth.Commands;
@@ -22,6 +23,7 @@ using Orbit.Application.Subscriptions.Commands;
 using Orbit.Application.Subscriptions.Queries;
 using Orbit.Application.Support.Commands;
 using Orbit.Domain.Entities;
+using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Common;
 
@@ -226,8 +228,8 @@ public sealed class ChecklistPlatformToolTests : IDisposable
     [Fact]
     public async Task GetGamificationOverviewTool_SkipsQueriesWhenAllFlagsAreFalse()
     {
-        var mediator = Substitute.For<IMediator>();
-        var tool = new GetGamificationOverviewTool(mediator);
+        app.User.GrantLifetimePro();
+        var tool = new GetGamificationOverviewTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(
             Parse("""{"include_profile":false,"include_achievements":false,"include_streak":false}"""),
@@ -235,34 +237,29 @@ public sealed class ChecklistPlatformToolTests : IDisposable
             CancellationToken.None);
 
         result.Success.Should().BeTrue();
-        await mediator.DidNotReceiveWithAnyArgs().Send(default!, default);
+        var payload = result.Payload.Should().BeOfType<GamificationOverviewPayload>().Subject;
+        payload.Profile.Should().BeNull();
+        payload.Achievements.Should().BeNull();
+        payload.Streak.Should().BeNull();
+        await app.Users.DidNotReceiveWithAnyArgs().GetByIdAsync(default, default);
     }
 
     [Fact]
     public async Task GetGamificationOverviewTool_KeepsFullyEarnedProPayloadWithinLimit()
     {
-        var earnedAt = new DateTime(2026, 4, 14, 12, 30, 0, DateTimeKind.Utc);
+        app.User.GrantLifetimePro();
+        app.User.AddXp(10000);
+        app.User.SetStreakState(1000, 1000, new DateOnly(2026, 4, 14));
+        foreach (var def in AchievementDefinitions.Active)
+            app.UserAchievements.Add(UserAchievement.Create(UserId, def.Id));
         var achievements = AchievementDefinitions.Active.Select(def =>
         {
             var (current, target) = AchievementProgressCalculator.Compute(def, AchievementProgressMetrics.Empty, true);
+            var earnedAt = app.UserAchievements.Single(row => row.AchievementId == def.Id).EarnedAtUtc;
             return new AchievementDto(def.Id, def.Name, def.Description, def.Category.ToString(),
                 def.Rarity.ToString(), def.XpReward, def.IconKey, true, earnedAt, current, target);
         }).ToList();
-        var profile = new GamificationProfileResponse(10000, 10, "Legend", "legend", 9000, 12000, 2000,
-            achievements.Count, achievements.Count, achievements,
-            achievements.Select(a => new UserAchievementDto(a.Id, earnedAt)).ToList(),
-            1000, 1000, new DateOnly(2026, 4, 14), true, false,
-            new NextRewardCarrot(11, "Legend", 2000, null));
-        var streak = new StreakInfoResponse(1000, 1000, new DateOnly(2026, 4, 14), 1, 3, 3, true,
-            [new DateOnly(2026, 4, 14)], 3, 3, 0, 2, false, false, null, 3);
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<GetGamificationProfileQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(profile));
-        mediator.Send(Arg.Any<GetAchievementsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new AchievementsResponse(achievements)));
-        mediator.Send(Arg.Any<GetStreakInfoQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(streak));
-        var tool = new GetGamificationOverviewTool(mediator);
+        var tool = new GetGamificationOverviewTool(app.Mediator);
         var options = new JsonSerializerOptions
         {
             PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -293,20 +290,24 @@ public sealed class ChecklistPlatformToolTests : IDisposable
             var includesStreak = !args.TryGetProperty("include_streak", out var s) || s.GetBoolean();
             (payload.Profile is not null).Should().Be(includesProfile);
             (payload.Achievements is not null).Should().Be(includesAchievements);
-            payload.Streak.Should().Be(includesStreak ? streak : null);
+            (payload.Streak is not null).Should().Be(includesStreak);
+            payload.Streak?.CurrentStreak.Should().Be(1000);
             var catalogue = (payload.Profile?.Achievements ?? []).Concat(payload.Achievements?.Achievements ?? []);
-            catalogue.Should().Equal(includesProfile || includesAchievements ? achievements : []);
+            catalogue.Should().BeEquivalentTo(includesProfile || includesAchievements ? achievements : [],
+                config => config.WithStrictOrdering());
             if (payload.Profile is not null)
-                payload.Profile.Should().BeEquivalentTo(profile, config => config.Excluding(value => value.Achievements));
+            {
+                payload.Profile.TotalXp.Should().Be(10000);
+                payload.Profile.AchievementsEarned.Should().Be(achievements.Count);
+                payload.Profile.CurrentStreak.Should().Be(1000);
+            }
         }
-
-        profile.Achievements.Should().Equal(achievements);
     }
 
     [Fact]
     public void GetGamificationOverviewTool_DescribesFlagsAndStreakOnlyArguments()
     {
-        var tool = new GetGamificationOverviewTool(Substitute.For<IMediator>());
+        var tool = new GetGamificationOverviewTool(app.Mediator);
         using var schema = JsonDocument.Parse(JsonSerializer.Serialize(tool.GetParameterSchema()));
         var properties = schema.RootElement.GetProperty("properties");
 
@@ -323,52 +324,28 @@ public sealed class ChecklistPlatformToolTests : IDisposable
     [Fact]
     public async Task GetGamificationOverviewTool_ReturnsFailureWhenProfileFails()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<GetGamificationProfileQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<GamificationProfileResponse>("profile_failed"));
-        var tool = new GetGamificationOverviewTool(mediator);
+        var tool = new GetGamificationOverviewTool(app.Mediator);
 
-        var result = await tool.ExecuteAsync(Parse("{}"), UserId, CancellationToken.None);
+        var result = await tool.ExecuteAsync(Parse("{}"), Guid.NewGuid(), CancellationToken.None);
 
         result.Success.Should().BeFalse();
-        result.Error.Should().Be("profile_failed");
+        result.Error.Should().Be(ErrorMessages.UserNotFound.Message);
     }
 
     [Theory]
     [MemberData(nameof(OptionalParameterCases.Fields), typeof(GetGamificationOverviewTool), "", MemberType = typeof(OptionalParameterCases))]
     public async Task GetGamificationOverviewTool_ReturnsSuccessForAllSections(string field)
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<GetGamificationProfileQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new GamificationProfileResponse(
-                100,
-                2,
-                "Climber",
-                "climber",
-                50,
-                100,
-                25,
-                1,
-                10,
-                [],
-                [],
-                7,
-                10,
-                new DateOnly(2026, 4, 14),
-                true,
-                false,
-                new NextRewardCarrot(3, "Climber", 25, null))));
-        mediator.Send(Arg.Any<GetAchievementsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new AchievementsResponse([])));
-        mediator.Send(Arg.Any<GetStreakInfoQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new StreakInfoResponse(
-                7, 10, new DateOnly(2026, 4, 14), 0, 3, 3, false, [], 3, 3, 0, 3, false,
-                false, null, 3)));
-        var tool = new GetGamificationOverviewTool(mediator);
+        app.User.GrantLifetimePro();
+        var tool = new GetGamificationOverviewTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(Parse("{}"), UserId, CancellationToken.None);
 
         result.Success.Should().BeTrue();
+        var payload = result.Payload.Should().BeOfType<GamificationOverviewPayload>().Subject;
+        payload.Profile.Should().NotBeNull();
+        payload.Achievements.Should().NotBeNull();
+        payload.Streak.Should().NotBeNull();
         var explicitNull = await tool.ExecuteAsync(JsonSerializer.SerializeToElement(
             new Dictionary<string, object?> { [field] = null }), UserId, default);
         explicitNull.Should().BeEquivalentTo(result);
@@ -377,35 +354,27 @@ public sealed class ChecklistPlatformToolTests : IDisposable
     [Fact]
     public async Task GetGamificationOverviewTool_ReturnsFailureWhenAchievementsFail()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<GetGamificationProfileQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new GamificationProfileResponse(0, 1, "Starter", "starter", 0, 10, 10, 0, 1, [], [], 0, 0, null, true, false, new NextRewardCarrot(2, "Explorer", 10, null))));
-        mediator.Send(Arg.Any<GetAchievementsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<AchievementsResponse>("achievements_failed"));
-        var tool = new GetGamificationOverviewTool(mediator);
+        app.User.StartTrial(DateTime.UtcNow.AddDays(-1));
+        var tool = new GetGamificationOverviewTool(app.Mediator);
 
-        var result = await tool.ExecuteAsync(Parse("{}"), UserId, CancellationToken.None);
+        var result = await tool.ExecuteAsync(
+            Parse("""{"include_profile":false,"include_streak":false}"""), UserId, CancellationToken.None);
 
         result.Success.Should().BeFalse();
-        result.Error.Should().Be("achievements_failed");
+        result.Error.Should().Be("Gamification is a Pro feature. Upgrade to unlock!");
     }
 
     [Fact]
     public async Task GetGamificationOverviewTool_ReturnsFailureWhenStreakFails()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<GetGamificationProfileQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new GamificationProfileResponse(0, 1, "Starter", "starter", 0, 10, 10, 0, 1, [], [], 0, 0, null, true, false, new NextRewardCarrot(2, "Explorer", 10, null))));
-        mediator.Send(Arg.Any<GetAchievementsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new AchievementsResponse([])));
-        mediator.Send(Arg.Any<GetStreakInfoQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<StreakInfoResponse>("streak_failed"));
-        var tool = new GetGamificationOverviewTool(mediator);
+        app.User.StartTrial(DateTime.UtcNow.AddDays(-1));
+        var tool = new GetGamificationOverviewTool(app.Mediator);
 
-        var result = await tool.ExecuteAsync(Parse("{}"), UserId, CancellationToken.None);
+        var result = await tool.ExecuteAsync(
+            Parse("""{"include_profile":false,"include_achievements":false}"""), UserId, CancellationToken.None);
 
         result.Success.Should().BeFalse();
-        result.Error.Should().Be("streak_failed");
+        result.Error.Should().Be("Streak insights are a Pro feature. Upgrade to unlock!");
     }
 
     [Fact]
@@ -436,11 +405,25 @@ public sealed class ChecklistPlatformToolTests : IDisposable
         dashboard.Stats.SuccessfulReferrals.Should().Be(0);
     }
 
+    private static readonly DateTime PeriodEnd = new(2099, 5, 1, 0, 0, 0, DateTimeKind.Utc);
+
+    private void SeedStripeSubscription()
+    {
+        app.User.SetStripeCustomerId("cus_1");
+        app.User.SetStripeSubscription("sub_1", PeriodEnd, SubscriptionInterval.Monthly);
+        app.Billing.GetSubscriptionDetailsAsync("sub_1", Arg.Any<CancellationToken>())
+            .Returns(new BillingSubscriptionDetails("active", PeriodEnd, false, SubscriptionInterval.Monthly, 999, "usd", null));
+        app.Billing.ListInvoicesAsync("cus_1", 12, Arg.Any<CancellationToken>()).Returns(new List<BillingInvoice>());
+        app.Billing.TryGetRecurringAmountPerPeriodAsync("sub_1", "usd", Arg.Any<CancellationToken>()).Returns((long?)999);
+        app.Billing.GetPriceUnitAmountAsync("price_monthly_usd", Arg.Any<CancellationToken>()).Returns(999L);
+        app.Billing.GetPriceUnitAmountAsync("price_yearly_usd", Arg.Any<CancellationToken>()).Returns(9999L);
+    }
+
     [Fact]
     public async Task GetSubscriptionOverviewTool_SkipsQueriesWhenAllFlagsAreFalse()
     {
-        var mediator = Substitute.For<IMediator>();
-        var tool = new GetSubscriptionOverviewTool(mediator);
+        SeedStripeSubscription();
+        var tool = new GetSubscriptionOverviewTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(
             Parse("""{"include_status":false,"include_billing":false,"include_plans":false}"""),
@@ -448,38 +431,32 @@ public sealed class ChecklistPlatformToolTests : IDisposable
             CancellationToken.None);
 
         result.Success.Should().BeTrue();
-        await mediator.DidNotReceiveWithAnyArgs().Send(default!, default);
+        var payload = result.Payload.Should().BeOfType<SubscriptionOverviewPayload>().Subject;
+        payload.Status.Should().BeNull();
+        payload.Billing.Should().BeNull();
+        payload.Plans.Should().BeNull();
+        await app.Users.DidNotReceiveWithAnyArgs().GetByIdAsync(default, default);
+        app.Billing.ReceivedCalls().Should().BeEmpty();
     }
 
     [Theory]
     [MemberData(nameof(OptionalParameterCases.Fields), typeof(GetSubscriptionOverviewTool), "", MemberType = typeof(OptionalParameterCases))]
     public async Task GetSubscriptionOverviewTool_ReturnsFullSuccessPayload(string field)
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<GetSubscriptionStatusQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new SubscriptionStatusResponse("Pro", true, false, null, null, 3, 50, false, "monthly", "stripe")));
-        mediator.Send(Arg.Any<GetBillingDetailsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new BillingDetailsResponse(
-                "active",
-                new DateTime(2026, 5, 1, 0, 0, 0, DateTimeKind.Utc),
-                false,
-                "monthly",
-                999,
-                "usd",
-                null,
-                [])));
-        mediator.Send(Arg.Any<GetPlansQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new PlansResponse(
-                new PlanPriceDto(999, "usd"),
-                new PlanPriceDto(9999, "usd"),
-                16,
-                null,
-                "usd")));
-        var tool = new GetSubscriptionOverviewTool(mediator);
+        SeedStripeSubscription();
+        var tool = new GetSubscriptionOverviewTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(Parse("{}"), UserId, CancellationToken.None);
 
         result.Success.Should().BeTrue();
+        var payload = result.Payload.Should().BeOfType<SubscriptionOverviewPayload>().Subject;
+        payload.Status!.Plan.Should().Be("pro");
+        var billing = payload.Billing.Should().BeOfType<BillingDetailsResponse>().Subject;
+        billing.Status.Should().Be("active");
+        billing.CurrentPeriodEnd.Should().Be(PeriodEnd);
+        var plans = payload.Plans.Should().BeOfType<PlansResponse>().Subject;
+        plans.Monthly.Should().Be(new PlanPriceDto(999, "usd"));
+        plans.Yearly.Should().Be(new PlanPriceDto(9999, "usd"));
         var explicitNull = await tool.ExecuteAsync(JsonSerializer.SerializeToElement(
             new Dictionary<string, object?> { [field] = null }), UserId, default);
         explicitNull.Should().BeEquivalentTo(result);
@@ -488,137 +465,142 @@ public sealed class ChecklistPlatformToolTests : IDisposable
     [Fact]
     public async Task GetSubscriptionOverviewTool_ReturnsFailureWhenStatusFails()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<GetSubscriptionStatusQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<SubscriptionStatusResponse>("status_failed"));
-        var tool = new GetSubscriptionOverviewTool(mediator);
+        var tool = new GetSubscriptionOverviewTool(app.Mediator);
 
-        var result = await tool.ExecuteAsync(Parse("{}"), UserId, CancellationToken.None);
+        var result = await tool.ExecuteAsync(Parse("{}"), Guid.NewGuid(), CancellationToken.None);
 
         result.Success.Should().BeFalse();
-        result.Error.Should().Be("status_failed");
+        result.Error.Should().Be(ErrorMessages.UserNotFound.Message);
     }
 
     [Fact]
     public async Task GetSubscriptionOverviewTool_ReturnsFailureWhenBillingFails()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<GetSubscriptionStatusQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success<SubscriptionStatusResponse>(null!));
-        mediator.Send(Arg.Any<GetBillingDetailsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<BillingDetailsResponse>("billing_failed"));
-        var tool = new GetSubscriptionOverviewTool(mediator);
+        SeedStripeSubscription();
+        app.Billing.GetSubscriptionDetailsAsync("sub_1", Arg.Any<CancellationToken>())
+            .ThrowsAsync(new BillingProviderException("stripe down"));
+        var tool = new GetSubscriptionOverviewTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(Parse("{}"), UserId, CancellationToken.None);
 
         result.Success.Should().BeFalse();
-        result.Error.Should().Be("billing_failed");
+        result.Error.Should().Be(ErrorMessages.BillingDetailsUnavailable.Message);
+    }
+
+    [Fact]
+    public async Task GetSubscriptionOverviewTool_ReturnsNoBillingForAFreeUser()
+    {
+        app.User.StartTrial(DateTime.UtcNow.AddDays(-1));
+        app.Billing.GetPriceUnitAmountAsync("price_monthly_usd", Arg.Any<CancellationToken>()).Returns(999L);
+        app.Billing.GetPriceUnitAmountAsync("price_yearly_usd", Arg.Any<CancellationToken>()).Returns(9999L);
+        var tool = new GetSubscriptionOverviewTool(app.Mediator);
+
+        var result = await tool.ExecuteAsync(Parse("{}"), UserId, CancellationToken.None);
+
+        result.Success.Should().BeTrue();
+        var payload = result.Payload.Should().BeOfType<SubscriptionOverviewPayload>().Subject;
+        payload.Status!.Plan.Should().Be("free");
+        payload.Billing.Should().BeNull();
+        payload.Plans.Should().BeOfType<PlansResponse>();
     }
 
     [Fact]
     public async Task GetSubscriptionOverviewTool_ReturnsFailureWhenPlansFail()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<GetSubscriptionStatusQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new SubscriptionStatusResponse("Free", false, false, null, null, 0, 10, false, null, null)));
-        mediator.Send(Arg.Any<GetBillingDetailsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new BillingDetailsResponse(
-                "active",
-                new DateTime(2026, 5, 1, 0, 0, 0, DateTimeKind.Utc),
-                false,
-                "monthly",
-                999,
-                "usd",
-                null,
-                [])));
-        mediator.Send(Arg.Any<GetPlansQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<PlansResponse>("plans_failed"));
-        var tool = new GetSubscriptionOverviewTool(mediator);
+        SeedStripeSubscription();
+        app.Billing.GetPriceUnitAmountAsync("price_monthly_usd", Arg.Any<CancellationToken>())
+            .ThrowsAsync(new BillingProviderException("stripe down"));
+        var tool = new GetSubscriptionOverviewTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(Parse("{}"), UserId, CancellationToken.None);
 
         result.Success.Should().BeFalse();
-        result.Error.Should().Be("plans_failed");
+        result.Error.Should().Be(ErrorMessages.PaymentServiceUnavailable.Message);
     }
 
     [Fact]
     public async Task ManageSubscriptionTool_RequiresAction()
     {
-        var tool = new ManageSubscriptionTool(Substitute.For<IMediator>());
+        var tool = new ManageSubscriptionTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(Parse("{}"), UserId, CancellationToken.None);
 
         result.Success.Should().BeFalse();
         result.Error.Should().Be("action is required.");
+        app.Billing.ReceivedCalls().Should().BeEmpty();
     }
 
     [Fact]
     public async Task ManageSubscriptionTool_RequiresIntervalForCheckout()
     {
-        var tool = new ManageSubscriptionTool(Substitute.For<IMediator>());
+        var tool = new ManageSubscriptionTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"create_checkout"}"""), UserId, CancellationToken.None);
 
         result.Success.Should().BeFalse();
         result.Error.Should().Be("interval is required.");
+        app.Billing.ReceivedCalls().Should().BeEmpty();
     }
 
     [Fact]
     public async Task ManageSubscriptionTool_CreatesCheckout()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<CreateCheckoutCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new CheckoutResponse("https://checkout")));
-        var tool = new ManageSubscriptionTool(mediator);
+        app.Billing.CreateCustomerAsync("alex@example.com", "Alex", UserId, Arg.Any<CancellationToken>(), Arg.Any<int>())
+            .Returns("cus_new");
+        app.Billing.CreateCheckoutSessionAsync("cus_new", "price_monthly_usd", app.Stripe.SuccessUrl, app.Stripe.CancelUrl,
+            UserId, Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns("https://checkout");
+        var tool = new ManageSubscriptionTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"create_checkout","interval":"monthly"}"""), UserId, CancellationToken.None);
 
         result.Success.Should().BeTrue();
         result.EntityName.Should().Be("Created checkout session");
-        await mediator.Received(1).Send(Arg.Is<CreateCheckoutCommand>(c => c.UserId == UserId && c.Interval == "monthly"), Arg.Any<CancellationToken>());
+        result.Payload.Should().Be(new CheckoutResponse("https://checkout"));
+        app.User.StripeCustomerId.Should().Be("cus_new");
+        await app.UnitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task ManageSubscriptionTool_HandlesCheckoutFailure()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<CreateCheckoutCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<CheckoutResponse>("checkout_failed"));
-        var tool = new ManageSubscriptionTool(mediator);
+        app.User.SetStripeCustomerId("cus_1");
+        app.Billing.CreateCheckoutSessionAsync(default!, default!, default!, default!, default, default, default)
+            .ThrowsAsyncForAnyArgs(new BillingProviderException("stripe down"));
+        var tool = new ManageSubscriptionTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"create_checkout","interval":"monthly"}"""), UserId, CancellationToken.None);
 
         result.Success.Should().BeFalse();
-        result.Error.Should().Be("checkout_failed");
+        result.Error.Should().Be(ErrorMessages.PaymentServiceUnavailable.Message);
     }
 
     [Fact]
     public async Task ManageSubscriptionTool_HandlesPortalFailure()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<CreatePortalSessionCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<PortalResponse>("portal_failed"));
-        var tool = new ManageSubscriptionTool(mediator);
+        app.User.SetStripeCustomerId("cus_1");
+        app.Billing.CreatePortalSessionAsync(default!, default!, default)
+            .ThrowsAsyncForAnyArgs(new BillingProviderException("stripe down"));
+        var tool = new ManageSubscriptionTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"create_portal"}"""), UserId, CancellationToken.None);
 
         result.Success.Should().BeFalse();
-        result.Error.Should().Be("portal_failed");
+        result.Error.Should().Be(ErrorMessages.PaymentServiceUnavailable.Message);
     }
 
     [Fact]
     public async Task ManageSubscriptionTool_CreatesPortal()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<CreatePortalSessionCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new PortalResponse("https://portal")));
-        var tool = new ManageSubscriptionTool(mediator);
+        app.User.SetStripeCustomerId("cus_1");
+        app.Billing.CreatePortalSessionAsync("cus_1", "https://useorbit.org/billing", Arg.Any<CancellationToken>())
+            .Returns("https://portal");
+        var tool = new ManageSubscriptionTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"create_portal"}"""), UserId, CancellationToken.None);
 
         result.Success.Should().BeTrue();
         result.EntityName.Should().Be("Created billing portal session");
-        await mediator.Received(1).Send(Arg.Is<CreatePortalSessionCommand>(c => c.UserId == UserId), Arg.Any<CancellationToken>());
+        result.Payload.Should().Be(new PortalResponse("https://portal"));
     }
 
     [Theory]
@@ -626,12 +608,13 @@ public sealed class ChecklistPlatformToolTests : IDisposable
     [InlineData("claim_ad_reward")]
     public async Task ManageSubscriptionTool_RejectsUnsupportedAction(string action)
     {
-        var tool = new ManageSubscriptionTool(Substitute.For<IMediator>());
+        var tool = new ManageSubscriptionTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(Parse($$"""{"action":"{{action}}"}"""), UserId, CancellationToken.None);
 
         result.Success.Should().BeFalse();
         result.Error.Should().Be($"Unsupported action '{action}'.");
+        app.Billing.ReceivedCalls().Should().BeEmpty();
     }
 
     [Fact]
