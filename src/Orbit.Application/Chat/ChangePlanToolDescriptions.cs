@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Orbit.Application.Chat.Tools;
 
 namespace Orbit.Application.Chat;
@@ -19,6 +21,9 @@ internal static class ChangePlanToolDescriptions
         + "For a named habit's completion rate or completion total, resolve its ID here with orbit_read_complete=false, then call get_habit_metrics.";
 
     public const string ForSelection = "Optional label: true when this read gathers records that the person may choose from. The server reads and returns the records in the same way for both values.";
+
+    public const string ReadComplete = "True only when the request asks for information alone and the reads of this round answer it. "
+        + "False when the request asks to log, skip, create, change or delete anything, even when this is the last read it needs: true ends the turn at the read, with no preview and no question.";
 
     public const string Ask = "Ask the person one question when the act-or-ask rule of the system prompt calls for it. Never call ask for a request that only reads records: call the read tool and answer. Put the form and its fields inside input, and set missing_input to the kind of input you ask for. "
         + "Call it once, before any change, when two or more records share the title that the person named and nothing in the message, the conversation or the account tells them apart; send no change on those records beside it. "
@@ -50,6 +55,17 @@ internal static class ChangePlanToolDescriptions
         ["create_goal"] = "For a goal with habit links, pass habit_ids in this call.",
         ["get_daily_summary"] = "Use it for requested completion totals, a narrative recap or today's next pending step; it does not replace a habit listing. For what to do next today, call it with relative_period today, generate_narrative true and orbit_read_complete true."
     };
+
+    /// <summary>The schema of a read tool with the argument descriptions of this path.</summary>
+    public static JsonNode ReadSchema(object schema)
+    {
+        var node = JsonSerializer.SerializeToNode(schema)!;
+        if (node["properties"]?[TerminalReadDirective.CompleteArgument] is JsonObject complete)
+            complete["description"] = ReadComplete;
+        if (node["properties"]?["for_selection"] is JsonObject selection)
+            selection["description"] = ForSelection;
+        return node;
+    }
 
     /// <summary>The chat description of <paramref name="tool"/> on the flag path.</summary>
     public static string For(IAiTool tool, string chatDescription) => tool.Name switch

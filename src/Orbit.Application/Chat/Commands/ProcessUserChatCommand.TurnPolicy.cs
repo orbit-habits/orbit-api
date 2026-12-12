@@ -385,12 +385,7 @@ public partial class ProcessUserChatCommandHandler
             if (tool is AskTool ask)
                 return DecorateChatToolSchema(ask, ask.GetChangePlanParameterSchema(), client, composition);
             var schema = ChatToolSchema(tool, client, composition);
-            if (tool.Name != "query_habits")
-                return schema;
-            var node = System.Text.Json.Nodes.JsonNode.Parse(System.Text.Json.JsonSerializer.Serialize(schema))!;
-            if (node["properties"]?["for_selection"] is System.Text.Json.Nodes.JsonObject selection)
-                selection["description"] = ChangePlanToolDescriptions.ForSelection;
-            return node;
+            return tool.Name == "revise_pending_changes" ? schema : ChangePlanToolDescriptions.ReadSchema(schema);
         }
 
         public override string? Instruction(string text) => null;
