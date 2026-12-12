@@ -304,6 +304,20 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Fact]
+    public async Task ChangePlanAskRecords_AnAskAboutTheRecordsAfterARefusedYesOrNoAskIsIssuedWithItsChange()
+    {
+        Habit[] walks = [CreateHabit("Walk"), CreateHabit("Walk")];
+        var yesNo = new AiToolCall("ask", "ask", ParseArguments(
+            """{"form":"question","missing_input":"preference","questions":[{"id":"ok","type":"yesNo","prompt":"Log both Walk habits?"}]}"""));
+        var run = await ReplayTurnAsync("Mark the walk as done", "en", walks, [[yesNo], [AboutAsk(walks), LogCall(walks)]]);
+
+        run.ToolResults.Should().ContainSingle().Which.Should().ContainSingle()
+            .Which.Error.Should().Be("preview_asks_approval");
+        run.Issued.Should().ContainSingle();
+        run.Held.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task ChangePlanAskRecords_ATypedAnswerToACardOverLongTitlesNeedsNoQuestionAgain()
     {
         var title = "Read twenty pages daily";

@@ -63,7 +63,7 @@ public partial class ProcessUserChatCommandHandler
     private static IReadOnlyList<ChangeError> UnaskedDuplicates(ProcessUserChatCommand request,
         IReadOnlyList<ProposedChange> changes, ToolExecutionAccumulator results)
     {
-        if ((results.AskCalled && !results.AskRefusedAsApproval) || request.BlockAnswer is not null)
+        if (results.AskCalled || request.BlockAnswer is not null)
             return [];
         var question = LastAssistantQuestion(request.History);
         var cardIds = LastAssistantOptionIds(request.History);
@@ -248,7 +248,7 @@ public partial class ProcessUserChatCommandHandler
             refusal = ("repeated_decision",
                 "The person answered your last question and named the records by their order. Prepare the change from that answer. Send this question again only when the answer does not settle the records.");
         results.SettledAskRefused = refusal is not null;
-        results.AskRefusedAsApproval = refusal?.Item1 == "preview_asks_approval";
+        results.AskCalled &= refusal?.Item1 != "preview_asks_approval";
         return refusal;
     }
 
