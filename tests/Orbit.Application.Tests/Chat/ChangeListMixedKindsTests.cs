@@ -85,6 +85,15 @@ public sealed class ChangeListMixedKindsTests
     public void EachChangeKindHoldsItsAction(string kind, string action, bool holds) =>
         ChangeDeclarations.HoldsAction(kind, action).Should().Be(holds);
 
+    [Fact]
+    public void TheSchemaOfAKindHoldsTheDeclaredActionsBeforeTheCompletionFlag()
+    {
+        var schema = (System.Text.Json.Nodes.JsonObject)ChangeDeclarations.WithListArguments("bulk_delete_habits",
+            new { type = "object", properties = new { orbit_write_complete = new { type = "boolean" } } });
+
+        schema["properties"]!.AsObject().Select(property => property.Key).First().Should().Be(ChangeDeclarations.ActionsArgument);
+    }
+
     private static Task<ChangeListOutcome> CompileAsync(params (string Kind, string Field, Guid[] Records)[] changes) =>
         CompileAfterAsync([], changes);
 
