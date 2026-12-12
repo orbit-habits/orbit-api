@@ -61,35 +61,44 @@ public static partial class ProactiveProposal
     private static readonly string[] ScheduleFields = ["frequency_unit", "frequency_quantity"];
 
     /// <summary>
-    /// A message that asks for a repetition, such as daily or every week, requests the schedule. The
-    /// schedule fields of a create call then stay requested, even when the model lists them as suggested.
+    /// The server, not the model, decides that a stated schedule is requested. A habit write keeps the schedule fields
+    /// whose values the message states, and each message that asks for a repetition, such as daily, keeps the frequency.
     /// </summary>
     internal static AiToolCall KeepRequestedSchedule(AiToolCall call, string message)
     {
-        if (call.Name is not ("create_habit" or "bulk_create_habits") || call.Args.ValueKind != JsonValueKind.Object
-            || !Validators.HabitProposalValidator.RequestsRepetition(message)
-            && !Validators.HabitProposalValidator.RequestsRepetition(HabitNameMatcher.Normalize(message)))
+        if (call.Name is not ("create_habit" or "create_sub_habit" or "bulk_create_habits" or "update_habit" or "bulk_update_habits")
+            || call.Args.ValueKind != JsonValueKind.Object)
             return call;
+        var repeated = Validators.HabitProposalValidator.RequestsRepetition(message)
+            || Validators.HabitProposalValidator.RequestsRepetition(HabitNameMatcher.Normalize(message));
         var root = JsonNode.Parse(call.Args.GetRawText())!.AsObject();
-        if (call.Name == "bulk_create_habits" && root["habits"] is JsonArray habits)
-            foreach (var item in habits.OfType<JsonObject>()) KeepScheduleNode(item);
-        else KeepScheduleNode(root);
-        return call with { Args = JsonSerializer.SerializeToElement(root) };
+        var creates = call.Name is not ("update_habit" or "bulk_update_habits");
+        return KeepScheduleNode(root, message, creates, repeated)
+            ? call with { Args = JsonSerializer.SerializeToElement(root) } : call;
     }
 
-    private static void KeepScheduleNode(JsonObject node)
+    private static bool KeepScheduleNode(JsonNode? node, string message, bool creates, bool repeated)
     {
-        if (node["sub_habits"] is JsonArray children)
-            foreach (var child in children.OfType<JsonObject>()) KeepScheduleNode(child);
-        if (node[Argument] is JsonArray names)
-            foreach (var name in names.Where(name => ScheduleFields.Contains(name?.ToString())).ToArray())
-                names.Remove(name);
-        else if (node[Argument] is JsonObject values)
-            foreach (var field in ScheduleFields.Where(values.ContainsKey).ToArray())
+        var changed = false;
+        if (node is JsonArray array)
+            foreach (var item in array) changed |= KeepScheduleNode(item, message, creates, repeated);
+        if (node is not JsonObject source) return changed;
+        foreach (var property in source.ToArray())
+            if (property.Key != Argument) changed |= KeepScheduleNode(property.Value, message, creates, repeated);
+        var proposed = source[Argument];
+        if (proposed is not (JsonArray or JsonObject)) return changed;
+        var stated = StatedSchedule.Fields(message, creates, field => source[field] ?? (proposed as JsonObject)?[field]);
+        if (repeated) stated.UnionWith(ScheduleFields);
+        if (proposed is JsonArray names)
+            foreach (var name in names.Where(name => stated.Contains(name?.ToString() ?? string.Empty)).ToArray())
+                changed |= names.Remove(name);
+        else if (proposed is JsonObject values)
+            foreach (var field in stated.Where(values.ContainsKey).ToArray())
             {
                 var value = values[field]?.DeepClone();
-                values.Remove(field);
-                if (node[field] is null) node[field] = value;
+                changed |= values.Remove(field);
+                if (source[field] is null) source[field] = value;
             }
+        return changed;
     }
 }
