@@ -26,6 +26,7 @@ internal sealed class ChatToolPipeline : IDisposable
     public IUnitOfWork UnitOfWork { get; } = Substitute.For<IUnitOfWork>();
     public IUserDateService UserDates { get; } = Substitute.For<IUserDateService>();
     public IGenericRepository<User> Users { get; }
+    public IGenericRepository<ChecklistTemplate> ChecklistTemplateRepository { get; }
     public List<Notification> Notifications { get; } = [];
     public List<PushSubscription> PushSubscriptions { get; } = [];
     public List<GoogleCalendarSyncSuggestion> Suggestions { get; } = [];
@@ -44,6 +45,7 @@ internal sealed class ChatToolPipeline : IDisposable
         UnitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task>>(), Arg.Any<CancellationToken>())
             .Returns(call => call.Arg<Func<CancellationToken, Task>>()(call.Arg<CancellationToken>()));
         Users = Repository([User]);
+        ChecklistTemplateRepository = Repository(ChecklistTemplates);
         Calendar.FetchAsync(default!, default, default, default, default).ReturnsForAnyArgs(new List<CalendarEventItem>());
         Calendar.ListCalendarsAsync(default!, default).ReturnsForAnyArgs([new CalendarListItem("primary", "Alex", "owner", true, null, true)]);
         var tokens = Substitute.For<IGoogleTokenService>();
@@ -73,7 +75,7 @@ internal sealed class ChatToolPipeline : IDisposable
             .AddSingleton(Repository(Notifications))
             .AddSingleton(Repository(PushSubscriptions))
             .AddSingleton(Repository(Suggestions))
-            .AddSingleton(Repository(ChecklistTemplates))
+            .AddSingleton(ChecklistTemplateRepository)
             .AddSingleton(Email)
             .AddSingleton(Push)
             .AddSingleton(Calendar)

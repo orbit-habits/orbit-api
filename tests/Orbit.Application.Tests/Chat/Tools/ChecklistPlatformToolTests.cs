@@ -129,6 +129,7 @@ public sealed class ChecklistPlatformToolTests : IDisposable
         result.Success.Should().BeFalse();
         result.Error.Should().Be("template_id must be a valid non-empty GUID.");
         result.Payload.Should().BeNull();
+        await app.ChecklistTemplateRepository.DidNotReceiveWithAnyArgs().FindAsync(default!, default);
     }
 
     [Fact]
