@@ -1,7 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Orbit.Application.Chat.Tools;
+using Orbit.Application.Habits.Services;
 using Orbit.Domain.Common;
+using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
 
@@ -218,16 +220,26 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     }
 
     /// <summary>
-    /// One error for each change whose preview holds same-title records at other places than the change declares. A group
-    /// under two parents is not checked, because the habit index numbers each parent apart.
+    /// The n of each (n of N) label of the habit index, by the rule of <see cref="SiblingTitleDisambiguator"/>: the
+    /// habits of each parent are numbered apart, by exact title, in the app list order.
+    /// </summary>
+    private static Dictionary<Guid, int> IndexPlaces(IEnumerable<Habit> indexed) => indexed
+        .GroupBy(habit => (habit.ParentHabitId, habit.Title))
+        .Where(group => group.Count() > 1)
+        .SelectMany(group => HabitAppListOrder.Level(group).Select((habit, index) => (habit.Id, Place: index + 1)))
+        .ToDictionary(entry => entry.Id, entry => entry.Place);
+
+    /// <summary>
+    /// One error for each change whose preview holds same-title records at other places than the change declares. A place
+    /// is the n of the (n of N) label of the habit index.
     /// </summary>
     private static IEnumerable<ChangeError> PlaceErrors(IReadOnlyList<ProposedChange> changes,
-        IReadOnlyList<ChangeResult> results, SameTitlePlaces places)
+        IReadOnlyList<ChangeResult> results, IReadOnlyDictionary<Guid, int> places)
     {
         foreach (var result in results.Where(result => result.Preview is not null))
         {
             if (changes.FirstOrDefault(change => change.Id == result.ChangeId)?.Places is not { Count: > 0 } declared) continue;
-            var held = (result.Preview!.Items ?? []).Select(item => item.EntityId is { } id ? places.SiblingPlace(id) : null)
+            var held = (result.Preview!.Items ?? []).Select(item => item.EntityId is { } id && places.TryGetValue(id, out var place) ? place : (int?)null)
                 .OfType<int>().Distinct().Order().ToArray();
             if (held.Length > 0 && !held.SequenceEqual(declared.Distinct().Order()))
                 yield return new(result.ChangeId, ChangeDeclarations.PlacesArgument, RecordsNotAtPlaces,
@@ -247,7 +259,7 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
         Func<IReadOnlyList<AiToolCall>, CancellationToken, Task<IReadOnlyList<ChangeResult>>> dispatch,
         IPendingAgentOperationStore store, CancellationToken ct,
         Action<IReadOnlyList<PendingAgentOperation>>? withdraw = null, IReadOnlyList<ChangeError>? refused = null,
-        Func<IReadOnlyList<HeldPreview>>? earlier = null, SameTitlePlaces? places = null)
+        Func<IReadOnlyList<HeldPreview>>? earlier = null, IEnumerable<Habit>? indexed = null)
     {
         var check = Check(changes, askRecords, refused);
         var results = await dispatch(check.Runnable, ct);
@@ -256,7 +268,7 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
             .. check.Errors,
             .. await SettleAsync(userId, check.Runnable, results, earlier, store, ct),
             .. MissingActionErrors(changes, earlier?.Invoke() ?? []),
-            .. PlaceErrors(changes, results, places ?? SameTitlePlaces.None)
+            .. PlaceErrors(changes, results, IndexPlaces(indexed ?? []))
         ];
         if (errors.Length == 0)
             return new(results, [], check.Waiting);

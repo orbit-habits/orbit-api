@@ -254,6 +254,24 @@ public partial class ProcessUserChatCommandHandlerTests
         run.Result.Value.AiMessage.Should().Be(NotPreparedFor(language));
     }
 
+    [Fact]
+    public async Task ChangeList_ACaseVariantOfASameTitleKeepsThePlaceOfItsIndexLabel()
+    {
+        AiResponse DeleteLast(Habit[] children) => ChangeList(null, true, ("delete", "bulk_delete_habits",
+            new { request_actions = new[] { "delete" }, same_title_places = new[] { 2 }, habit_ids = new[] { children[5].Id } }));
+
+        var run = await RunChangeListAsync("en", DeleteLast, children => [DeleteLast(children), Text("en")],
+            arrange: (_, children) =>
+            {
+                foreach (var child in children[4..])
+                    child.Update(new HabitUpdateParams(child.Schedule, "water - 710ml", null, child.FrequencyUnit,
+                        child.FrequencyQuantity, null, false, null)).IsSuccess.Should().BeTrue();
+            });
+
+        run.Result.Value.PendingOperations.Should().ContainSingle().Subject.Items!.Select(item => item.EntityId)
+            .Should().Equal(run.Children[5].Id);
+    }
+
     private static AiResponse SplitList(Habit[] children, int[]? deletePlaces, bool rename = true, int deleteFrom = 4)
     {
         string[] actions = ["delete", "edit"];

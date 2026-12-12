@@ -40,7 +40,6 @@ public sealed class SameTitlePlaces
 
     private readonly Dictionary<Guid, SameTitlePlace> _places = [];
     private readonly Dictionary<Guid, int> _listIndex = [];
-    private readonly HashSet<Guid> _underTwoParents = [];
 
     public SameTitlePlaces(IEnumerable<Habit> habits)
     {
@@ -51,8 +50,6 @@ public sealed class SameTitlePlaces
         foreach (var group in ordered.GroupBy(habit => HabitNameMatcher.TitleKey(habit.Title)).Select(group => group.ToArray()))
         {
             if (group.Length < 2) continue;
-            if (group.Any(habit => habit.ParentHabitId != group[0].ParentHabitId))
-                _underTwoParents.UnionWith(group.Select(habit => habit.Id));
             for (var index = 0; index < group.Length; index++)
                 _places[group[index].Id] = new(index + 1, group.Length,
                     group[index].ParentHabitId is { } parent ? titles.GetValueOrDefault(parent) : null);
@@ -61,12 +58,6 @@ public sealed class SameTitlePlaces
 
     /// <summary>The place of the habit, or null when no other habit of the account shares its title.</summary>
     public SameTitlePlace? Find(Guid habitId) => _places.GetValueOrDefault(habitId);
-
-    /// <summary>
-    /// The place of the habit in a group under one parent, where it is also the (n of N) label of the habit index, or
-    /// null in each other case.
-    /// </summary>
-    public int? SiblingPlace(Guid habitId) => _underTwoParents.Contains(habitId) ? null : Find(habitId)?.Place;
 
     /// <summary>The index of the habit in the app list. A habit that the account does not hold comes last.</summary>
     public int ListIndex(Guid habitId) => _listIndex.GetValueOrDefault(habitId, int.MaxValue);
