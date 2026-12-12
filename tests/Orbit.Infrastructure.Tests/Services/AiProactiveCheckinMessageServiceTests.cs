@@ -724,12 +724,12 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
         text.Should().NotContain(facts.HabitTitles[^1]);
     }
 
-    private static AiProactiveCheckinMessageService.ProactiveLine Line(string? text, ProactiveFacts facts) => new(text,
+    internal static AiProactiveCheckinMessageService.ProactiveLine Line(string? text, ProactiveFacts facts) => new(text,
         facts.HabitTitles.Where((_, index) => text is not null && System.Text.RegularExpressions.Regex.IsMatch(text,
             @"\{\{habit:" + index.ToString(CultureInfo.InvariantCulture) + @"[|}]")).ToArray(),
         facts.GoalTitle is not null && text?.Contains("{{goal}}", StringComparison.Ordinal) == true ? [facts.GoalTitle] : []);
 
-    private static AiProactiveCheckinMessageService Service(string? text,
+    internal static AiProactiveCheckinMessageService Service(string? text,
         AiProactiveCheckinMessageService.ProactiveLine? line = null, Action<string>? captureRequest = null, bool fail = false)
     {
         var client = new ResponsesClient(new ApiKeyCredential("test-key"), new ResponsesClientOptions
