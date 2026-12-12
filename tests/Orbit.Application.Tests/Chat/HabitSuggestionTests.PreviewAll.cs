@@ -8,6 +8,7 @@ using Orbit.Application.Chat;
 using Orbit.Application.Chat.Commands;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
+using Orbit.Application.Tests.Chat.Tools;
 using Orbit.Application.Chat.Validators;
 using Orbit.Application.Tests.Common;
 using Orbit.Domain.Common;
@@ -74,6 +75,7 @@ public partial class HabitSuggestionTests
     [Fact]
     public async Task PreviewAll_AFailedChangeSetBindClosesEveryMemberThatTheCallCreated()
     {
+        using var pipeline = new ChatToolPipeline();
         var binding = new ConcurrentChangeSetBind();
         using var database = binding.CreateContext();
         var store = new PendingAgentOperationStore(database, Options.Create(new AgentPlatformSettings()));
@@ -98,7 +100,7 @@ public partial class HabitSuggestionTests
         var catalog = Substitute.For<IAgentCatalogService>();
         catalog.GetCapability(AccountChangeSet.CapabilityId).Returns(Capability(AccountChangeSet.CapabilityId));
         var changes = new AccountChangeSetService(store, previewer, catalog,
-            new AiToolRegistry([new BulkCreateHabitsTool(Substitute.For<IMediator>())]));
+            new AiToolRegistry([new BulkCreateHabitsTool(pipeline.Mediator)]));
         var drafts = new[] { Draft(), Draft("Stretch") with { DueTime = new(21, 0), DueEndTime = new(21, 15) } };
 
         var preview = () => new PreviewAllHabitSuggestionsCommandHandler(Service(), executor, changes, store, SameTitleDetailWriters.NoHabits())

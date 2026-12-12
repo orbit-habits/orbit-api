@@ -1,11 +1,13 @@
 using System.Text.Json;
 using FluentAssertions;
 using MediatR;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Orbit.Application.Chat.Queries;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Common;
 using Orbit.Domain.Common;
+using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
 
 namespace Orbit.Application.Tests.Chat;
@@ -22,16 +24,16 @@ public partial class HabitSuggestionTests
     [InlineData("{\"count\":2147483648}")]
     public async Task SuggestTool_RejectsMissingOrInvalidCountBeforeDispatch(string json)
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<SuggestHabitDraftsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new HabitSuggestionsCard("en", [Draft()])));
+        Generate(Draft());
+        using var services = SuggestPipeline();
 
-        var result = await new SuggestHabitsTool(mediator).ExecuteAsync(JsonSerializer.Deserialize<JsonElement>(json), _userId, default);
+        var result = await new SuggestHabitsTool(services.GetRequiredService<IMediator>())
+            .ExecuteAsync(JsonSerializer.Deserialize<JsonElement>(json), _userId, default);
 
         result.Success.Should().BeFalse();
         result.ErrorCode.Should().Be("HABIT_SUGGESTION_INVALID");
         result.Error.Should().Be(ErrorCopy.Resolve("HABIT_SUGGESTION_INVALID", false));
-        await mediator.DidNotReceive().Send(Arg.Any<SuggestHabitDraftsQuery>(), Arg.Any<CancellationToken>());
+        await _generator.DidNotReceive().GenerateAsync(Arg.Any<HabitSuggestionRequest>(), Arg.Any<CancellationToken>());
     }
 
     [Theory]
@@ -39,13 +41,22 @@ public partial class HabitSuggestionTests
     [InlineData(HabitSuggestionsCard.MaxDrafts)]
     public async Task SuggestTool_DispatchesTheExplicitCount(int count)
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<SuggestHabitDraftsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new HabitSuggestionsCard("en", [Draft()])));
+        Generate(Enumerable.Range(0, count).Select(index => Draft($"Habit {index}") with
+        { DueTime = new(18 + index, 0), DueEndTime = new(18 + index, 15) }).ToArray());
+        using var services = SuggestPipeline();
 
-        var result = await new SuggestHabitsTool(mediator).ExecuteAsync(JsonSerializer.SerializeToElement(new { count }), _userId, default);
+        var result = await new SuggestHabitsTool(services.GetRequiredService<IMediator>())
+            .ExecuteAsync(JsonSerializer.SerializeToElement(new { instruction = "ideas", count }), _userId, default);
 
-        result.Success.Should().BeTrue();
-        await mediator.Received(1).Send(Arg.Is<SuggestHabitDraftsQuery>(query => query.Count == count), Arg.Any<CancellationToken>());
+        result.Success.Should().BeTrue(result.Error);
+        result.Payload.Should().BeOfType<HabitSuggestionsCard>().Which.Drafts.Should().HaveCount(count);
+        await _generator.Received(1).GenerateAsync(Arg.Is<HabitSuggestionRequest>(request => request.Count == count), Arg.Any<CancellationToken>());
+    }
+
+    private ServiceProvider SuggestPipeline()
+    {
+        var services = new ServiceCollection().AddRealPipeline();
+        services.AddSingleton(Service()).AddSingleton(Substitute.For<IUnitOfWork>());
+        return services.BuildServiceProvider();
     }
 }

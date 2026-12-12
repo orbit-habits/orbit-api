@@ -3,6 +3,7 @@ using FluentAssertions;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Validators;
 using Orbit.Application.Chat.Tools.Implementations;
+using Orbit.Application.Tests.Chat.Tools;
 using MediatR;
 using NSubstitute;
 
@@ -237,7 +238,8 @@ public class HabitProposalValidatorTests
     [Fact]
     public void ToolSchemas_KeepScheduleContractWithoutRepeatingPromptGuidance()
     {
-        var tool = new BulkCreateHabitsTool(Substitute.For<IMediator>());
+        using var pipeline = new ChatToolPipeline();
+        var tool = new BulkCreateHabitsTool(pipeline.Mediator);
         tool.Description.Should().NotContain(HabitModelInstructions.Schedule).And.NotContain(HabitModelInstructions.Polarity)
             .And.NotContain(HabitModelInstructions.Correction);
         var frequency = JsonSerializer.SerializeToElement(tool.GetParameterSchema()).GetProperty("properties")

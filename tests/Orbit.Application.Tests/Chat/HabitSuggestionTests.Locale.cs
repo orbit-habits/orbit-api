@@ -6,6 +6,7 @@ using Orbit.Application.Chat;
 using Orbit.Application.Chat.Commands;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
+using Orbit.Application.Tests.Chat.Tools;
 using Orbit.Domain.Common;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
@@ -21,6 +22,7 @@ public partial class HabitSuggestionTests
     [InlineData("pt-BR", 2)]
     public async Task SuggestionPreviews_BindWithAContextThatHoldsOnlyTheLocaleOfTheirLanguage(string language, int count)
     {
+        using var pipeline = new ChatToolPipeline();
         var expected = new AgentClientContext(Locale: language);
         var requests = new List<AgentExecuteOperationRequest>();
         var store = Substitute.For<IPendingAgentOperationStore>();
@@ -41,7 +43,7 @@ public partial class HabitSuggestionTests
                 Arg.Any<AgentClientContext?>())
             .Returns(Result.Success<PendingOperationChangePreview?>(null));
         var changes = new AccountChangeSetService(store, previewer, Substitute.For<IAgentCatalogService>(),
-            new AiToolRegistry([new BulkCreateHabitsTool(Substitute.For<IMediator>())]));
+            new AiToolRegistry([new BulkCreateHabitsTool(pipeline.Mediator)]));
         var drafts = Enumerable.Range(0, count).Select(index => Draft($"Habit {index}") with
         { DueTime = new(18 + index, 0), DueEndTime = new(18 + index, 15) }).ToArray();
 

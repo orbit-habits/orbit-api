@@ -1,6 +1,7 @@
 using System.Text.Json;
 using FluentAssertions;
 using NSubstitute;
+using Orbit.Application.Tests.Chat.Tools;
 using Orbit.Domain.Models;
 
 namespace Orbit.Application.Tests.Chat;
@@ -10,8 +11,8 @@ public sealed partial class PendingOperationChangePreviewerTests
     [Fact]
     public async Task PreparedOneTimeDefault_KeepsItsDateAndProvenanceAcrossMidnight()
     {
-        var tool = new Orbit.Application.Chat.Tools.Implementations.CreateHabitTool(_userDateService,
-            NSubstitute.Substitute.For<MediatR.IMediator>());
+        using var pipeline = new ChatToolPipeline();
+        var tool = new Orbit.Application.Chat.Tools.Implementations.CreateHabitTool(_userDateService, pipeline.Mediator);
         var prepared = await tool.PrepareIntentAsync(JsonSerializer.Deserialize<JsonElement>(
             """{"title":"Reservation","frequency_unit":"OneTime"}"""), UserId, default);
         prepared.Should().NotBeNull();
@@ -36,10 +37,11 @@ public sealed partial class PendingOperationChangePreviewerTests
         var source = requested
             ? """{"title":"Terraço Itália","frequency_unit":"OneTime","due_date":"2026-12-31","due_time":"20:30"}"""
             : """{"title":"Reservation","frequency_unit":"OneTime"}""";
+        using var pipeline = new ChatToolPipeline();
         var previewer = new Orbit.Application.Chat.PendingOperationChangePreviewer(_habits, _goals, _tags, _userDateService,
             new Orbit.Application.Chat.Tools.AiToolRegistry([
-                new Orbit.Application.Chat.Tools.Implementations.CreateHabitTool(_userDateService, NSubstitute.Substitute.For<MediatR.IMediator>()),
-                new Orbit.Application.Chat.Tools.Implementations.BulkCreateHabitsTool(NSubstitute.Substitute.For<MediatR.IMediator>())]));
+                new Orbit.Application.Chat.Tools.Implementations.CreateHabitTool(_userDateService, pipeline.Mediator),
+                new Orbit.Application.Chat.Tools.Implementations.BulkCreateHabitsTool(pipeline.Mediator)]));
         var result = await previewer.PreviewAsync(UserId, bulk ? "bulk_create_habits" : "create_habit",
             JsonSerializer.Deserialize<JsonElement>(bulk ? "{\"habits\":[" + source + "]}" : source));
         var preview = result.Value;
