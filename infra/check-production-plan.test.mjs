@@ -272,18 +272,11 @@ test('CLI accepts clean plans, rejects guarded changes and fails closed on malfo
     assert.ok(!(result.stdout + result.stderr).includes('contact@useorbit.org'), 'Diagnostics must not disclose plan values')
   }
 })
-const digest = `sha256:${'b'.repeat(64)}`
+const recorded = JSON.parse(readFileSync(new URL('./fixtures/web-digest-readback.json', import.meta.url), 'utf8')).resource_changes
 const digestReadBack = (address, mutate = () => {}) => {
   const plan = clean()
   const resource = plan.resource_changes.find(item => item.address === address)
-  const base = { ...resource.change.after, plan: 'starter', max_shutdown_delay_seconds: 300 }
-  const source = image => ({ docker: null, image: { digest, registry_credential_id: null, ...image }, native_runtime: null })
-  resource.change = {
-    actions: ['update'],
-    before: { ...structuredClone(base), runtime_source: source({ image_url: 'ghcr.io/orbit-habits/orbit-api@sha256', tag: 'b'.repeat(64) }) },
-    after: { ...structuredClone(base), runtime_source: source({ image_url: 'ghcr.io/orbit-habits/orbit-api' }) },
-    after_unknown: { runtime_source: { image: { tag: true } } },
-  }
+  resource.change = structuredClone(recorded.find(item => item.address === address).change)
   mutate(resource.change)
   return plan
 }

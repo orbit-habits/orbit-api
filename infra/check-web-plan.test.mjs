@@ -72,7 +72,7 @@ for (const address of ["render_web_service.production_web", "render_web_service.
 
 test("allows the @sha256 read-back when the plan holds a null tag", () => {
   const plan = readBack()
-  plan.resource_changes[0].change.after_unknown = {}
+  delete plan.resource_changes[0].change.after_unknown.runtime_source.image.tag
   image(plan).tag = null
   assert.deepEqual(checkPlan(plan), [])
 })
@@ -108,7 +108,7 @@ test("rejects another attribute change next to the @sha256 read-back", () => {
 
 test("rejects a configured tag that differs from the live tag", () => {
   const plan = readBack()
-  plan.resource_changes[0].change.after_unknown = {}
+  delete plan.resource_changes[0].change.after_unknown.runtime_source.image.tag
   image(plan).tag = "latest"
   assert.equal(checkPlan(plan).length, 1)
 })

@@ -35,3 +35,12 @@ test("keeps the update when the registry path or the digest changes", () => {
   digest.before.runtime_source.image.digest = "sha256:" + "d".repeat(64)
   assert.equal(settleDigestImage(digest), digest)
 })
+
+test("keeps a known change of an attribute that the framework can mark unknown", () => {
+  const scaled = readBack()
+  delete scaled.after_unknown.num_instances
+  scaled.after.num_instances = 2
+  const settled = settleDigestImage(scaled)
+  assert.deepEqual(settled.actions, ["update"])
+  assert.deepEqual(changedAttributes(settled), ["num_instances"])
+})

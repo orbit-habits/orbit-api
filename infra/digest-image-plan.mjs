@@ -37,17 +37,31 @@ function isDigestReadBack(before, after, unknown) {
 }
 
 /**
- * Returns the change of a resource with the digest read-back removed. An update that has no other difference
- * becomes a `no-op`, so a guard that blocks each update passes it.
+ * Top-level attributes of `render_web_service` in the pinned provider that are Computed with no default and no plan
+ * modifier. On each update, the plugin framework marks such an attribute unknown when its configuration is null
+ * (https://developer.hashicorp.com/terraform/plugin/framework/resources/plan-modification). The set equals the
+ * markers of the provider plan in `fixtures/web-digest-readback.json`.
+ */
+const frameworkUnknowns = new Set([
+  "active_custom_domains", "log_stream_override", "max_shutdown_delay_seconds", "notification_override",
+  "num_instances", "previews", "pull_request_previews_enabled", "root_directory", "slug",
+])
+
+/**
+ * Returns the change of a resource with the digest read-back and its framework unknowns removed. An update that has
+ * no other difference becomes a `no-op`, so a guard that blocks each update passes it.
  */
 export function settleDigestImage(change) {
   if (!isObject(change) || JSON.stringify(change.actions) !== '["update"]' || !isObject(change.before) || !isObject(change.after)) return change
   if (!isDigestReadBack(change.before, change.after, change.after_unknown)) return change
+  const markers = new Set(Object.keys(change.after_unknown ?? {}).filter(name =>
+    frameworkUnknowns.has(name) && change.after_unknown[name] === true && !Object.hasOwn(change.after, name)))
+  const drop = object => Object.fromEntries(Object.entries(object ?? {}).filter(([name]) => !markers.has(name)))
   const strip = ({ tag, ...image }) => image
-  const before = { ...change.before, runtime_source: { ...change.before.runtime_source, image: { ...strip(change.before.runtime_source.image), image_url: change.after.runtime_source.image.image_url } } }
+  const before = { ...drop(change.before), runtime_source: { ...change.before.runtime_source, image: { ...strip(change.before.runtime_source.image), image_url: change.after.runtime_source.image.image_url } } }
   const after = { ...change.after, runtime_source: { ...change.after.runtime_source, image: strip(change.after.runtime_source.image) } }
   const { tag, ...unknownImage } = change.after_unknown?.runtime_source?.image ?? {}
-  const unknown = { ...change.after_unknown, runtime_source: { ...change.after_unknown?.runtime_source, image: unknownImage } }
+  const unknown = { ...drop(change.after_unknown), runtime_source: { ...change.after_unknown?.runtime_source, image: unknownImage } }
   const settled = { ...change, before, after, after_unknown: unknown }
   return changedAttributes(settled).length === 0 ? { ...settled, actions: ["no-op"] } : settled
 }
