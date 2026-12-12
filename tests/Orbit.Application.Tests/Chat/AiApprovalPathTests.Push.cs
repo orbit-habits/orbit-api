@@ -23,7 +23,7 @@ public sealed partial class AiApprovalPathTests
         const string auth = "device-auth";
         var subscribing = action == "subscribe_push";
         if (!subscribing)
-            pipeline.PushSubscriptions.Add(PushSubscription.Create(releaseOtherAccount ? Guid.NewGuid() : _userId, endpoint, p256dh, auth).Value);
+            pipeline.PushSubscriptions.Add(PushSubscription.Create(Guid.NewGuid(), endpoint, p256dh, auth).Value);
         var arguments = JsonSerializer.SerializeToElement(new
         {
             action,
@@ -56,6 +56,6 @@ public sealed partial class AiApprovalPathTests
             pipeline.PushSubscriptions.Should().ContainSingle().Which.Should().Match<PushSubscription>(saved =>
                 saved.UserId == _userId && saved.Endpoint == endpoint && saved.P256dh == p256dh && saved.Auth == auth);
         else
-            pipeline.PushSubscriptions.Should().BeEmpty();
+            pipeline.PushSubscriptions.Should().HaveCount(releaseOtherAccount ? 0 : 1);
     }
 }
