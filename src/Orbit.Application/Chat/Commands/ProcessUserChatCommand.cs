@@ -563,6 +563,7 @@ public partial class ProcessUserChatCommandHandler(
         async Task<Result<ChatResponse>> AnswerWithToolsAsync()
         {
             SeedAnsweredChoice(recording.ChoiceSelection, context.UserHabits, request.UserId, executionResults);
+            SeedSelectedOffer(request, context.UserHabits, executionResults);
             context.Policy.SeedProposedNames(this, request, executionResults);
             var actionsStopwatch = System.Diagnostics.Stopwatch.StartNew();
             var toolLoopResult = await RunToolCallLoopAsync(

@@ -41,6 +41,7 @@ internal sealed class ChatToolPipeline : IDisposable
     public List<ChecklistTemplate> ChecklistTemplates { get; } = [];
     public IEmailService Email { get; } = Substitute.For<IEmailService>();
     public List<ApiKey> ApiKeys { get; } = [];
+    public List<Habit> Habits { get; } = [];
     public List<Referral> Referrals { get; } = [];
     public IPushNotificationService Push { get; } = Substitute.For<IPushNotificationService>();
     public ICalendarEventFetcher Calendar { get; } = Substitute.For<ICalendarEventFetcher>();
@@ -113,7 +114,7 @@ internal sealed class ChatToolPipeline : IDisposable
             .AddSingleton(TimeProvider.System)
             .AddSingleton<GetCalendarEventsRepositories>()
             .AddSingleton<CalendarAutoSyncDependencies>()
-            .AddSingleton(Repository(new List<Habit>()))
+            .AddSingleton(Repository(Habits))
             .AddSingleton(Repository(ApiKeys))
             .AddSingleton(Repository(Referrals))
             .AddSingleton(Options.Create(new FrontendSettings { BaseUrl = "https://useorbit.org" }))
