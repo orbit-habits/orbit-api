@@ -24,7 +24,7 @@ public sealed class ChatTurnStream(
 {
     public async Task<IActionResult> RunAsync(ProcessUserChatCommand command, HttpContext http, string key, CancellationToken transportToken)
     {
-        ChatErrorLocalization.SetLocale(http, command.ClientContext?.Locale);
+        ChatErrorLocalization.SetLocale(http, command.ClientContext);
         await new ChatTurnKeyValidator().ValidateAndThrowAsync(key, transportToken);
         if (await ChatInputValidation.ValidateAsync(command, transportToken) is { } inputError)
             return inputError;

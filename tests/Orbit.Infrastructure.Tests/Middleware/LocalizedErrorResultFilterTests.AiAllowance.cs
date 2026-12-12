@@ -8,6 +8,7 @@ using Orbit.Application.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
+using Orbit.Domain.Models;
 
 namespace Orbit.Infrastructure.Tests.Middleware;
 
@@ -49,7 +50,7 @@ public partial class LocalizedErrorResultFilterTests
         var body = result.Value.Should().BeOfType<ErrorResponse>().Subject;
         body.ErrorCode.Should().Be(ErrorCodes.PayGate);
         body.Error.Should().Be(expected);
-        ChatErrorLocalization.SetLocale(context.HttpContext, locale);
+        ChatErrorLocalization.SetLocale(context.HttpContext, new AgentClientContext(Locale: locale));
         (await ChatErrorLocalization.MessageAsync(context.HttpContext, failure.ErrorCode, failure.Error, failure.ErrorArgs))
             .Should().Be(expected);
         user.AiMessagesUsedToday.Should().Be(limit);

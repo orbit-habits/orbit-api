@@ -5,6 +5,7 @@ dotnet_diagnostic.CA1502.severity = error
 
 [src/**.cs]
 dotnet_diagnostic.CA1305.severity = error
+dotnet_diagnostic.RS0030.severity = error
 
 [tests/Orbit.Application.Tests/Commands/Referrals/CheckReferralCompletionCommandHandlerTests.cs]
 dotnet_diagnostic.ORBIT0006.severity = none
