@@ -20,11 +20,12 @@ public partial class ProcessUserChatCommandHandlerTests
         .Returns([FeatureFlagKeys.AiChangePlan, .. others]);
 
     /// <summary>Two habits share a title, so the old path appends the habit target instruction.</summary>
-    private async Task<AiToolRequest> CaptureTurnRequestAsync(bool changePlan = false, string message = "Show my habits")
+    private async Task<AiToolRequest> CaptureTurnRequestAsync(bool changePlan = false, string message = "Show my habits",
+        params string[] flags)
     {
         SetupResolutionAccount();
         if (changePlan)
-            EnableChangePlan();
+            EnableChangePlan(flags);
         Habit[] twins = [CreateHabit("Water"), CreateHabit("Water")];
         _habitRepo.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<CancellationToken>()).Returns(twins);
         _habitRepo.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>()).Returns(twins);
