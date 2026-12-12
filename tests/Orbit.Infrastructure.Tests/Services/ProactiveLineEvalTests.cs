@@ -38,7 +38,7 @@ public sealed class ProactiveLineEvalTests
         accepted.Should().ContainAll(factsNamed);
         foreach (var text in new[] { template, accepted })
         {
-            text.Length.Should().BeLessThanOrEqualTo(ProactiveRules.MaxTextLength);
+            text.Length.Should().BeLessThanOrEqualTo(140, "the ticket grades each line at most 140 characters");
             Regex.Matches(text, @"[.!?](?:\s|$)").Should().HaveCount(1);
         }
     }
