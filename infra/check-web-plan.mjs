@@ -1,24 +1,12 @@
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { changedAttributes, settleDigestImage } from "./digest-image-plan.mjs"
 
 const guardedAddresses = new Set([
   "render_web_service.production_web",
   "render_web_service.staging_web",
 ])
-
-const hasUnknown = value => value === true ||
-  (value !== null && typeof value === "object" && Object.values(value).some(hasUnknown))
-
-const changedAttributes = change => {
-  const before = change.before ?? {}
-  const after = change.after ?? {}
-  const unknown = change.after_unknown ?? {}
-  const names = new Set([...Object.keys(before), ...Object.keys(after), ...Object.keys(unknown)])
-  return [...names].filter(name =>
-    JSON.stringify(before[name]) !== JSON.stringify(after[name]) || hasUnknown(unknown[name]))
-    .sort((left, right) => left.localeCompare(right))
-}
 
 export function checkPlan(plan) {
   if (!Array.isArray(plan?.resource_changes)) {
@@ -27,7 +15,8 @@ export function checkPlan(plan) {
 
   return plan.resource_changes.flatMap(resource => {
     if (!guardedAddresses.has(resource.address)) return []
-    const actions = resource.change?.actions
+    const change = settleDigestImage(resource.change)
+    const actions = change?.actions
     if (!Array.isArray(actions) || actions.length === 0) {
       throw new TypeError(`Terraform plan JSON has no actions for ${resource.address}`)
     }
@@ -36,7 +25,7 @@ export function checkPlan(plan) {
     const operation = actions.includes("delete") && actions.includes("create")
       ? "replacement"
       : actions.includes("delete") ? "deletion" : actions.includes("update") ? "in-place update" : actions.join(" then ")
-    const attributes = changedAttributes(resource.change)
+    const attributes = changedAttributes(change)
     return [`Blocked ${operation} of ${resource.address}: ${attributes.join(", ") || "attributes unavailable"}`]
   })
 }

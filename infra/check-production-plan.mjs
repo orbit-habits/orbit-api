@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkPlan as checkWebPlan } from './check-web-plan.mjs'
+import { settleDigestImage } from './digest-image-plan.mjs'
 
 const guarded = new Set([
   'render_web_service.production_api', 'render_web_service.production_web', 'render_env_group.production_api',
@@ -62,7 +63,8 @@ function checkValues(address, change) {
     .filter(side => change?.[side]?.env_vars?.Ses__FromEmail?.value !== 'Orbit <contact@useorbit.org>')
     .map(side => `Production Ses__FromEmail differs from the reviewed sender (${side})`)
 }
-function checkResource({ address, change }) {
+function checkResource({ address, change: planned }) {
+  const change = settleDigestImage(planned)
   const issues = JSON.stringify(change?.actions) === '["no-op"]' ? [] : [`Unexpected production change to ${address}: ${formatChange(change)}`]
   return [...issues, ...checkValues(address, change)]
 }
