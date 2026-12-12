@@ -227,8 +227,8 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
         foreach (var result in results.Where(result => result.Preview is not null))
         {
             if (changes.FirstOrDefault(change => change.Id == result.ChangeId)?.Places is not { Count: > 0 } declared) continue;
-            var held = (result.Preview!.Items ?? []).Select(item => item.EntityId is { } id ? places.Find(id) : null)
-                .Where(place => place is { OneList: true }).Select(place => place!.Place).Distinct().Order().ToArray();
+            var held = (result.Preview!.Items ?? []).Select(item => item.EntityId is { } id ? places.SiblingPlace(id) : null)
+                .OfType<int>().Distinct().Order().ToArray();
             if (held.Length > 0 && !held.SequenceEqual(declared.Distinct().Order()))
                 yield return new(result.ChangeId, ChangeDeclarations.PlacesArgument, RecordsNotAtPlaces,
                     $"{ChangeDeclarations.PlacesArgument} names the places {string.Join(", ", declared)}, and the records of this change are at the places {string.Join(", ", held)}. "
