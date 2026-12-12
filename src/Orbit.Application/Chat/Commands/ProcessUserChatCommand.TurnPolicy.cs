@@ -99,7 +99,7 @@ public partial class ProcessUserChatCommandHandler
         public abstract Task<ToolCallOutcome> ExecuteAskAsync(ProcessUserChatCommandHandler handler, AiToolCall call,
             ProcessUserChatCommand request, ToolExecutionAccumulator results, CancellationToken ct);
 
-        public abstract string HabitTargetContext(string accountContext, ChatContext context);
+        public abstract string HabitTargetContext(string accountContext, ProcessUserChatCommand request, ChatContext context);
 
         public abstract string AskContext(string dynamicContext, ProcessUserChatCommand request);
 
@@ -199,7 +199,7 @@ public partial class ProcessUserChatCommandHandler
 
         public override AgentOperationResult ReadSelectionOf(
             AiToolCall call, AgentOperationResult operation, ProcessUserChatCommand request) =>
-            ResolveNamedSelection(call, operation, request.Message);
+            ResolveOfferedSelection(ResolveNamedSelection(call, operation, request.Message), request);
 
         public override void RecordReadSelection(ToolCallOutcome outcome, ToolExecutionAccumulator results)
         {
@@ -256,9 +256,10 @@ public partial class ProcessUserChatCommandHandler
             ProcessUserChatCommand request, ToolExecutionAccumulator results, CancellationToken ct) =>
             handler.ExecuteLegacyAskAsync(call, request, results, ct);
 
-        public override string HabitTargetContext(string accountContext, ChatContext context)
+        public override string HabitTargetContext(string accountContext, ProcessUserChatCommand request, ChatContext context)
         {
-            var habitTargets = Chat.HabitTargetContext.Build(context.PromptHabits, context.UserHabits);
+            var habitTargets = Chat.HabitTargetContext.Build(
+                [.. context.PromptHabits.Where(habit => habit.Id != request.SelectedOffer?.Action.EntityId)], context.UserHabits);
             return habitTargets.HasSharedTargets
                 ? string.Join(Environment.NewLine, accountContext, Chat.HabitTargetContext.Instruction, habitTargets.Context)
                 : accountContext;
@@ -372,7 +373,7 @@ public partial class ProcessUserChatCommandHandler
             ProcessUserChatCommand request, ToolExecutionAccumulator results, CancellationToken ct) =>
             handler.ExecuteChangePlanAskAsync(call, request, results, ct);
 
-        public override string HabitTargetContext(string accountContext, ChatContext context) => accountContext;
+        public override string HabitTargetContext(string accountContext, ProcessUserChatCommand request, ChatContext context) => accountContext;
 
         public override string AskContext(string dynamicContext, ProcessUserChatCommand request) =>
             string.Join(Environment.NewLine, dynamicContext, "Supported ask forms: " + SupportedAskForms(request));

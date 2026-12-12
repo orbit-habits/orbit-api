@@ -37,7 +37,7 @@ public partial class ProcessUserChatCommandHandler
         if (cards.Any(card => card is null)) return false;
         var candidates = cards.SelectMany(card => card!.Items)
             .Where(item => !item.IsBadHabit && item.IsSkippedOnDate != true).DistinctBy(item => item.Id).ToArray();
-        if (candidates.Length is 0 or > MaxServerPickListItems) return false;
+        if (candidates.Length is 0 or > MaxServerPickListItems || HoldsOfferedHabit(request, candidates)) return false;
         var dates = cards.Select(card => card!.Date ?? context.UserToday).Distinct().ToArray();
         if (dates.Length != 1) return false;
         var date = dates[0].ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
