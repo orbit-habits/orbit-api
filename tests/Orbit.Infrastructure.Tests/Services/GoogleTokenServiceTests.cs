@@ -146,14 +146,15 @@ public class GoogleTokenServiceTests
     }
 
     [Theory]
-    [InlineData(HttpStatusCode.OK, "{}")]
-    [InlineData(HttpStatusCode.BadRequest, "bad gateway")]
-    public async Task TryRefresh_MissingTokenOrNonJsonError_IsTransient(HttpStatusCode status, string body)
+    [InlineData(HttpStatusCode.OK, "{}", "missing_access_token")]
+    [InlineData(HttpStatusCode.BadRequest, "bad gateway", "http_error")]
+    public async Task TryRefresh_MissingTokenOrNonJsonError_IsTransient(HttpStatusCode status, string body, string errorCode)
     {
         _handler.Response = JsonResponse(status, body);
         var outcome = await _sut.TryRefreshAsync(UserWithRefreshToken());
         outcome.Result.Should().Be(GoogleTokenRefreshResult.TransientFailure);
         outcome.AccessToken.Should().BeNull();
+        outcome.ErrorCode.Should().Be(errorCode);
     }
 
     private static User UserWithRefreshToken()
