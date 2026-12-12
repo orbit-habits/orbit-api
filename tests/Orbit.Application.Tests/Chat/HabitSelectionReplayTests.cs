@@ -9,6 +9,7 @@ using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Common;
 using Orbit.Application.Habits.Commands;
+using Orbit.Application.Habits.Services;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Models;
@@ -756,7 +757,7 @@ public partial class ProcessUserChatCommandHandlerTests
     public async Task SelectionReplay_RefusedUnreadDuplicateWriteCoversNoPartOfASplit(string message, string language)
     {
         var habits = Enumerable.Range(0, 6).Select(_ => CreateHabit("Water")).ToArray();
-        var ordered = habits.OrderBy(habit => habit.Position).ThenBy(habit => habit.Id).ToArray();
+        var ordered = HabitAppListOrder.Order(habits).ToArray();
         var read = new AiToolCall("query_habits", "lookup", JsonSerializer.SerializeToElement(new
         {
             for_selection = true,
