@@ -64,7 +64,7 @@ public partial class ProcessUserChatCommandHandler
             execution.PendingOperationStore, ct,
             withdraw: prepared => results.Previews.WithdrawList(request.UserId, execution.PendingOperationStore, mark,
                 [.. prepared.Select(preview => preview.Id)]),
-            refused: AskEnabled(request, context) ? UnaskedDuplicates(request, changes, results) : [],
+            refused: [.. AskEnabled(request, context) ? UnaskedDuplicates(request, changes, results) : [], .. MissingKinds(changeCalls, changes, results)],
             earlier: () => EarlierPreviewsOfTurn(results));
         var errors = compiled.Errors;
         if (!compiled.IsSuccess)
@@ -128,6 +128,22 @@ public partial class ProcessUserChatCommandHandler
     private static IReadOnlyList<HeldPreview> EarlierPreviewsOfTurn(ToolExecutionAccumulator results) =>
         [.. results.Previews.Prepared.Where(preview => results.PendingWriteCalls.ContainsKey(preview.Id))
             .Select(preview => new HeldPreview(results.PendingWriteCalls[preview.Id].ToolName, preview))];
+
+    /// <summary>
+    /// The refusal, once for each turn, of a change list that holds fewer kinds of change than the model says the request needs.
+    /// The model counts the kinds before it writes the first one, so a list with a delete and no rename is sent back with the
+    /// count. The second list runs as it is, so a wrong count cannot hold the turn.
+    /// </summary>
+    private static IReadOnlyList<ChangeError> MissingKinds(IReadOnlyList<AiToolCall> changeCalls,
+        IReadOnlyList<ProposedChange> changes, ToolExecutionAccumulator results)
+    {
+        if (results.KindsRefused)
+            return [];
+        var error = ChangeListCompiler.MissingKinds(ChangeDeclarations.RequestKinds(changeCalls), changes,
+            EarlierPreviewsOfTurn(results).Select(preview => preview.Kind));
+        results.KindsRefused = error is not null;
+        return error is null ? [] : [error];
+    }
 
     private string ChangeListInstruction() => ChangeDeclarations.Instruction();
 

@@ -18,6 +18,7 @@ public static class ChatToolControlOrder
 
     private static int Priority(string name) => name switch
     {
+        ChangeDeclarations.RequestKindsArgument => 0,
         TerminalReadDirective.CompleteArgument => 0,
         TerminalWriteDirective.CompleteArgument => 1,
         ProactiveOfferDismissal.Argument => 2,
