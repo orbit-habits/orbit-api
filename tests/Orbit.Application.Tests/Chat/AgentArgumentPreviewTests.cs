@@ -31,9 +31,10 @@ public sealed class AgentArgumentPreviewTests
         var payGate = Substitute.For<IPayGateService>();
         payGate.CanCreateHabits(Arg.Any<Guid>(), Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
         var unitOfWork = Substitute.For<IUnitOfWork>();
+        var habitMediator = Orbit.Tests.Shared.HabitToolCommandMediator.Create(_habits, _tags, _goals, _dateService, payGate, unitOfWork);
         _tools = new AiToolRegistry([
-            new CreateHabitTool(_dateService, Orbit.Tests.Shared.HabitToolCommandMediator.Create(_habits, _tags, _goals, _dateService, payGate, unitOfWork)),
-            new UpdateHabitTool(_habits, _dateService, Substitute.For<MediatR.IMediator>()),
+            new CreateHabitTool(_dateService, habitMediator),
+            new UpdateHabitTool(_habits, _dateService, habitMediator),
             new UpdateGoalTool(_goals, Orbit.Tests.Shared.GoalToolCommandMediator.Create(_goals, unitOfWork))
         ]);
         _dateService.GetUserTodayAsync(_userId, Arg.Any<CancellationToken>())

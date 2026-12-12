@@ -5,6 +5,7 @@ using FluentAssertions;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -13,7 +14,10 @@ using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Chat.Validators;
 using Orbit.Application.Common;
-using Orbit.Application.Habits.Commands;
+using Orbit.Application.Gamification.Services;
+using Orbit.Application.Goals.Services;
+using Orbit.Application.Habits.Services;
+using Orbit.Application.Tests.Chat.Tools;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
@@ -88,17 +92,8 @@ public sealed partial class AiApprovalPathTests : IDisposable
     {
         var parent = AddHabit("Academia");
         var unrelated = AddHabit("Beber água");
-        var habits = new GenericRepository<Habit>(_db);
-        var tags = new GenericRepository<Tag>(_db);
-        var unit = new UnitOfWork(_db, new DatabaseConnectionSettings());
-        var payGate = Substitute.For<IPayGateService>();
-        var config = Substitute.For<IAppConfigService>();
-        config.GetAsync(AppConfigKeys.MaxHabitDepth, AppConstants.MaxHabitDepth, Arg.Any<CancellationToken>()).Returns(AppConstants.MaxHabitDepth);
-        var handler = new CreateSubHabitCommandHandler(habits, tags, _dates, unit, config, payGate, _cache);
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<CreateSubHabitCommand>(), Arg.Any<CancellationToken>())
-            .Returns(call => handler.Handle(call.Arg<CreateSubHabitCommand>(), call.Arg<CancellationToken>()));
-        var tool = new BulkCreateHabitsTool(mediator);
+        using var services = DatabasePipeline();
+        var tool = new BulkCreateHabitsTool(services.GetRequiredService<IMediator>());
         var (executor, store, revisions) = Build(tool);
         var args = JsonSerializer.SerializeToElement(new
         {
@@ -203,8 +198,8 @@ public sealed partial class AiApprovalPathTests : IDisposable
     [InlineData(true)]
     public async Task G10_ApiKeys_RealPolicyReturnsVerificationBeforeReadingKeys(bool changes)
     {
-        var mediator = Substitute.For<IMediator>();
-        var tool = new GetApiKeysTool(mediator);
+        using var pipeline = new ChatToolPipeline();
+        var tool = new GetApiKeysTool(pipeline.Mediator);
         var config = Substitute.For<IAppConfigService>();
         config.GetAsync(AppConfigKeys.RequireApiKeyCreationStepUp, false, Arg.Any<CancellationToken>()).Returns(true);
         var authorization = new Orbit.Application.ApiKeys.Services.ApiKeyManagementAuthorization(config,
@@ -220,7 +215,7 @@ public sealed partial class AiApprovalPathTests : IDisposable
         result.PendingOperation!.ActionKey.Should().Be(PendingOperationActionKeys.GetRequired(tool.Name, "{}"));
         store.IsAwaitingConfirmation(_userId, result.PendingOperation.Id).Should().BeTrue();
         (await authorization.HasGrantAsync(_userId)).Should().BeFalse();
-        await mediator.DidNotReceive().Send(Arg.Any<Orbit.Application.ApiKeys.Queries.GetApiKeysQuery>(), Arg.Any<CancellationToken>());
+        pipeline.Users.ReceivedCalls().Should().BeEmpty("the API key query reads the account before it reads the keys");
     }
 
     private (AgentOperationExecutor, PendingAgentOperationStore, PendingOperationRevisionService) Build(IAiTool tool,
@@ -249,6 +244,27 @@ public sealed partial class AiApprovalPathTests : IDisposable
             NullLogger<AgentOperationExecutor>.Instance, plans: plans);
         return (executor, store, new PendingOperationRevisionService(store, previewer,
             new RevisePendingOperationRequestValidator(), registry));
+    }
+
+    private ServiceProvider DatabasePipeline()
+    {
+        var config = Substitute.For<IAppConfigService>();
+        config.GetAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(call => call.ArgAt<int>(1));
+        var services = new ServiceCollection().AddRealPipeline();
+        services.AddSingleton<IMemoryCache>(_cache).AddSingleton(_db).AddSingleton(_dates).AddSingleton(config)
+            .AddSingleton<IUnitOfWork>(new UnitOfWork(_db, new DatabaseConnectionSettings()))
+            .AddTransient(typeof(IGenericRepository<>), typeof(GenericRepository<>))
+            .AddSingleton(Substitute.For<IFeatureFlagService>())
+            .AddSingleton(Substitute.For<IFoundingAchievementReader>())
+            .AddSingleton(Substitute.For<Hangfire.IBackgroundJobClient>())
+            .AddSingleton<IPayGateService, PayGateService>()
+            .AddSingleton<GamificationRepositories>()
+            .AddSingleton<IXpAwarder, XpAwarder>()
+            .AddSingleton<HabitScheduleSnapshotStore>()
+            .AddSingleton<IGamificationService, GamificationService>()
+            .AddSingleton<IAchievementProgressService, AchievementProgressService>()
+            .AddSingleton<IGoalCompletionService, GoalCompletionService>();
+        return services.BuildServiceProvider();
     }
 
     public void Dispose()
