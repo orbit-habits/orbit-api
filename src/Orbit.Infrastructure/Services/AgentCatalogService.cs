@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Orbit.Application.FeatureFlags;
 using System.Globalization;
 using System.Text;
@@ -135,6 +136,7 @@ public partial class AgentCatalogService : IAgentCatalogService
         AppendClientHints(sb, snapshot.ClientContext);
     }
 
+    [SuppressMessage("ApiDesign", "RS0030:Do not use banned APIs", Justification = "The model prompt gets the raw client hint, and no copy for the person comes from it.")]
     private static void AppendClientHints(StringBuilder sb, AgentClientContext? client)
     {
         if (client is not null)

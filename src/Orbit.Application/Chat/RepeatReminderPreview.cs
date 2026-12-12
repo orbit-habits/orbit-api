@@ -2,19 +2,18 @@ using System.Globalization;
 using System.Text.Json;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Common;
-using Orbit.Domain.Models;
 
 namespace Orbit.Application.Chat;
 
 internal static class RepeatReminderPreview
 {
-    public static string? Format(string? value, AgentClientContext? client, TimeZoneInfo zone)
+    public static string? Format(string? value, string? language, TimeZoneInfo zone)
     {
         if (string.IsNullOrEmpty(value) || value == "null")
             return null;
         using var document = JsonDocument.Parse("{\"repeat_reminder\":" + value + "}");
         var repeat = RepeatReminderToolArguments.Parse(document.RootElement)!;
-        var pt = LocaleHelper.IsPortuguese(client?.Locale);
+        var pt = LocaleHelper.IsPortuguese(language);
         var hours = repeat.IntervalMinutes / 60;
         var interval = repeat.IntervalMinutes < 60
             ? pt ? $"A cada {repeat.IntervalMinutes} minutos" : $"Every {repeat.IntervalMinutes} minutes"

@@ -2,12 +2,16 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using FluentAssertions;
 using FluentValidation;
+using Hangfire.Common;
+using Hangfire.States;
 using MediatR;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
 using Orbit.Application.ApiKeys.Commands;
 using Orbit.Application.ApiKeys.Queries;
 using Orbit.Application.Auth.Commands;
+using Orbit.Application.Auth.Jobs;
+using Orbit.Application.Auth.Services;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.ChecklistTemplates.Commands;
@@ -820,94 +824,108 @@ public sealed class ChecklistPlatformToolTests : IDisposable
     [Fact]
     public async Task ManageAccountTool_RequiresAction()
     {
-        var tool = new ManageAccountTool(Substitute.For<IMediator>());
+        var tool = new ManageAccountTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(Parse("{}"), UserId, CancellationToken.None);
 
         result.Success.Should().BeFalse();
         result.Error.Should().Be("action is required.");
+        await app.AccountReset.DidNotReceiveWithAnyArgs().DeleteAllUserDataAsync(default, default);
+        await app.ChallengeStore.DidNotReceiveWithAnyArgs().IssueAsync(default, default!);
     }
 
     [Fact]
     public async Task ManageAccountTool_ResetsAccount()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<ResetAccountCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
-        var tool = new ManageAccountTool(mediator);
+        app.User.CompleteOnboarding();
+        var tool = new ManageAccountTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"reset_account"}"""), UserId, CancellationToken.None);
 
         result.Success.Should().BeTrue();
         result.EntityName.Should().Be("Account reset completed");
-        await mediator.Received(1).Send(Arg.Is<ResetAccountCommand>(c => c.UserId == UserId), Arg.Any<CancellationToken>());
+        app.User.HasCompletedOnboarding.Should().BeFalse();
+        await app.AccountReset.Received(1).DeleteAllUserDataAsync(UserId, Arg.Any<CancellationToken>());
+        await app.UnitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task ManageAccountTool_RequestsDeletion()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<RequestAccountDeletionCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
-        var tool = new ManageAccountTool(mediator);
+        app.ChallengeStore.IssueAsync(EmailChallengeOperation.AccountDeletion, app.User.Email, cancellationToken: Arg.Any<CancellationToken>())
+            .Returns(Result.Success("123456"));
+        var tool = new ManageAccountTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"request_deletion"}"""), UserId, CancellationToken.None);
 
         result.Success.Should().BeTrue();
         result.EntityName.Should().Be("Deletion code requested");
-        await mediator.Received(1).Send(Arg.Is<RequestAccountDeletionCommand>(c => c.UserId == UserId), Arg.Any<CancellationToken>());
+        app.BackgroundJobs.Received(1).Create(
+            Arg.Is<Job>(job => job.Type == typeof(SendAccountDeletionCodeEmailJob)
+                && job.Args.SequenceEqual(new object[] { app.User.Email, "123456", "en" })),
+            Arg.Any<IState>());
     }
 
     [Fact]
     public async Task ManageAccountTool_PropagatesRequestDeletionFailure()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<RequestAccountDeletionCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure("request_failed"));
-        var tool = new ManageAccountTool(mediator);
+        app.ChallengeStore.IssueAsync(EmailChallengeOperation.AccountDeletion, app.User.Email, cancellationToken: Arg.Any<CancellationToken>())
+            .Returns(Result.Failure<string>("request_failed"));
+        var tool = new ManageAccountTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"request_deletion"}"""), UserId, CancellationToken.None);
 
         result.Success.Should().BeFalse();
         result.Error.Should().Be("request_failed");
+        app.BackgroundJobs.DidNotReceiveWithAnyArgs().Create(default!, default!);
     }
 
     [Fact]
     public async Task ManageAccountTool_RequiresCodeForDeletionConfirmation()
     {
-        var tool = new ManageAccountTool(Substitute.For<IMediator>());
+        var tool = new ManageAccountTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"confirm_deletion"}"""), UserId, CancellationToken.None);
 
         result.Success.Should().BeFalse();
         result.Error.Should().Be("code is required.");
+        await app.ChallengeStore.DidNotReceiveWithAnyArgs().ConfirmAsync(default, default!, default!);
+        app.User.IsDeactivated.Should().BeFalse();
     }
 
     [Fact]
     public async Task ManageAccountTool_ConfirmsDeletion()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<ConfirmAccountDeletionCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new DateTime(2026, 4, 20, 12, 0, 0, DateTimeKind.Utc)));
-        var tool = new ManageAccountTool(mediator);
+        var key = ApiKey.Create(UserId, "Automation").Value.Entity;
+        app.ApiKeys.Add(key);
+        app.ChallengeStore.ConfirmAsync(EmailChallengeOperation.AccountDeletion, app.User.Email, "123456", cancellationToken: Arg.Any<CancellationToken>())
+            .Returns(Result.Success(new EmailChallengeConfirmation(TimeSpan.FromMinutes(5))));
+        app.Sessions.RevokeAllSessionsAsync(UserId, Arg.Any<CancellationToken>()).Returns(Result.Success());
+        var tool = new ManageAccountTool(app.Mediator);
+        var earliestScheduledDeletionAtUtc = DateTime.UtcNow.AddDays(7);
 
         var result = await tool.ExecuteAsync(
             Parse("""{"action":"confirm_deletion","code":"123456"}"""),
             UserId,
             CancellationToken.None);
 
+        var latestScheduledDeletionAtUtc = DateTime.UtcNow.AddDays(7);
         result.Success.Should().BeTrue();
         result.EntityName.Should().Be("Account deletion confirmed");
-        await mediator.Received(1).Send(Arg.Is<ConfirmAccountDeletionCommand>(c => c.UserId == UserId && c.Code == "123456"), Arg.Any<CancellationToken>());
+        app.User.IsDeactivated.Should().BeTrue();
+        app.User.ScheduledDeletionAt.Should().BeOnOrAfter(earliestScheduledDeletionAtUtc)
+            .And.BeOnOrBefore(latestScheduledDeletionAtUtc);
+        JsonSerializer.SerializeToElement(result.Payload).GetProperty("scheduledDeletionAt").GetDateTime()
+            .Should().Be(app.User.ScheduledDeletionAt!.Value);
+        key.IsRevoked.Should().BeTrue();
     }
 
     [Fact]
     public async Task ManageAccountTool_PropagatesConfirmDeletionFailure()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<ConfirmAccountDeletionCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<DateTime>("confirm_failed"));
-        var tool = new ManageAccountTool(mediator);
+        app.ChallengeStore.ConfirmAsync(EmailChallengeOperation.AccountDeletion, app.User.Email, "123456", cancellationToken: Arg.Any<CancellationToken>())
+            .Returns(Result.Failure<EmailChallengeConfirmation>("confirm_failed"));
+        var tool = new ManageAccountTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(
             Parse("""{"action":"confirm_deletion","code":"123456"}"""),
@@ -916,12 +934,14 @@ public sealed class ChecklistPlatformToolTests : IDisposable
 
         result.Success.Should().BeFalse();
         result.Error.Should().Be("confirm_failed");
+        app.User.IsDeactivated.Should().BeFalse();
+        await app.Sessions.DidNotReceiveWithAnyArgs().RevokeAllSessionsAsync(default, default);
     }
 
     [Fact]
     public async Task ManageAccountTool_RejectsUnsupportedAction()
     {
-        var tool = new ManageAccountTool(Substitute.For<IMediator>());
+        var tool = new ManageAccountTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(Parse("""{"action":"unknown"}"""), UserId, CancellationToken.None);
 

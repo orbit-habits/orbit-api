@@ -300,7 +300,7 @@ public partial class ChatController(IMediator mediator, IImageValidationService 
         if (clientContextError is not null)
             return ChatInputParseResult.Failed(clientContextError);
 
-        ChatErrorLocalization.SetLocale(HttpContext, parsedClientContext?.Locale);
+        ChatErrorLocalization.SetLocale(HttpContext, parsedClientContext);
 
         var (imageData, imageMimeType, imageError) = await ProcessImageAsync(image, cancellationToken);
         if (imageError is not null)

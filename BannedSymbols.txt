@@ -1,0 +1,1 @@
+P:Orbit.Domain.Models.AgentClientContext.Locale;Call ChatLocale.Resolve or ChatLocale.ResolveAsync.

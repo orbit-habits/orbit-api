@@ -74,6 +74,7 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     public const string InvalidArguments = "invalid_arguments";
     public const string AskNeeded = "ask_needed";
     public const string RecordInTwoChanges = "record_in_two_changes";
+    public const string KindMissing = "kind_missing";
 
     private static readonly HashSet<string> EditKinds = new(StringComparer.Ordinal)
     {
@@ -180,6 +181,20 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
                     ? "A preview of an earlier change list of this request already holds these records. Leave them out of this change, or keep each record in one change only."
                     : $"The change {pair.Key.Earlier} already holds these records. Keep each record in one of the two changes only.",
                 Candidates: [.. pair.Select(clash => clash.Record.ToString()).Distinct()]));
+    }
+
+    /// <summary>
+    /// The error of a list that holds fewer kinds of change than <paramref name="asked"/>, the count that the model gave
+    /// before it wrote the first change, or <c>null</c>. The kinds of the earlier previews of the turn count as held.
+    /// </summary>
+    public static ChangeError? MissingKinds(int asked, IReadOnlyList<ProposedChange> changes, IEnumerable<string> earlierKinds)
+    {
+        if (changes.Count == 0)
+            return null;
+        var held = changes.Select(change => ChangeKinds.KindOf(change.Kind)).Concat(earlierKinds.Select(ChangeKinds.KindOf))
+            .Distinct(StringComparer.Ordinal).Count();
+        return asked <= held ? null : new(changes[0].Id, "request_kinds", KindMissing,
+            $"request_kinds says the request needs {asked} kinds of change, and the list holds {held}. Add the change of each missing kind and send the whole list again. If the request needs only the kinds that the list holds, send the whole list again with request_kinds set to {held}.");
     }
 
     private const string EarlierSource = "";

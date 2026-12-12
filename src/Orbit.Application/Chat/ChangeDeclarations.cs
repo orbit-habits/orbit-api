@@ -12,6 +12,10 @@ public static class ChangeDeclarations
 {
     public const string PlanTitleArgument = "plan_title";
 
+    public const string RequestKindsArgument = "request_kinds";
+
+    private const string RequestKindsDescription = "The number of different kinds of change that the whole request asks, each of delete, update, create, log, skip and the others counted once. A request to delete some records and rename the others asks 2. Send one call of each kind in this response.";
+
     private const string PlanTitleDescription = "A title of at most 40 characters for the plan of this request, in the person's language, when the request holds two or more changes. Null for one change.";
 
     private const string SharedInstruction = "The server prepares every change of one response as one unit and saves nothing before the person's approval. "
@@ -27,6 +31,7 @@ public static class ChangeDeclarations
     public static string Instruction() => "Send every account change of the request in one response: one call of its kind for each change. "
         + "A request with two kinds of change, such as to delete some records and rename the others, needs the call of each kind in that same response. Never send one kind and leave the other for after the approval. "
         + "Put each record in one change only: a record that you delete is in no update. Name the records that stay by their IDs, never by a filter that also matches a deleted record. "
+        + $"Set {RequestKindsArgument} on every change to the number of kinds of change that the whole request needs. "
         + $"When the response holds two or more changes, set {PlanTitleArgument} on one of them. Set {TerminalWriteDirective.CompleteArgument} to true on every change of a response that covers the entire request with every kind of change that it needs, and false when a read or a dependent change is still needed. "
         + SharedInstruction;
 
@@ -43,6 +48,7 @@ public static class ChangeDeclarations
         var root = JsonSerializer.SerializeToNode(schema)!.AsObject();
         root["properties"] ??= new JsonObject();
         root["properties"]!.AsObject()[PlanTitleArgument] = PlanTitleSchema();
+        root["properties"]!.AsObject()[RequestKindsArgument] = new JsonObject { ["type"] = "integer", ["description"] = RequestKindsDescription };
         ChatToolControlOrder.Apply(root);
         return root;
     }
@@ -53,7 +59,13 @@ public static class ChangeDeclarations
 
     /// <summary>The change of one change call: a kind call is one change with the id of the call.</summary>
     public static IReadOnlyList<ProposedChange> Read(AiToolCall call) =>
-        [new ProposedChange(call.Id, call.Name, Without(call.Args, PlanTitleArgument))];
+        [new ProposedChange(call.Id, call.Name, Without(Without(call.Args, PlanTitleArgument), RequestKindsArgument))];
+
+    /// <summary>The largest number of kinds of change that a change call of the response says the request needs; 0 when none says it.</summary>
+    public static int RequestKinds(IEnumerable<AiToolCall> calls) => calls
+        .Select(call => call.Args.ValueKind == JsonValueKind.Object && call.Args.TryGetProperty(RequestKindsArgument, out var kinds)
+            && kinds.ValueKind == JsonValueKind.Number && kinds.TryGetInt32(out var count) ? count : 0)
+        .DefaultIfEmpty(0).Max();
 
     /// <summary>The first plan title of the change calls of one response.</summary>
     public static string? PlanTitle(IEnumerable<AiToolCall> calls) => calls
