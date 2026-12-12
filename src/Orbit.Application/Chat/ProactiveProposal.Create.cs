@@ -72,21 +72,22 @@ public static partial class ProactiveProposal
         var repeated = Validators.HabitProposalValidator.RequestsRepetition(message)
             || Validators.HabitProposalValidator.RequestsRepetition(HabitNameMatcher.Normalize(message));
         var root = JsonNode.Parse(call.Args.GetRawText())!.AsObject();
-        return KeepScheduleNode(root, message, repeated)
+        var creates = call.Name is not ("update_habit" or "bulk_update_habits");
+        return KeepScheduleNode(root, message, creates, repeated)
             ? call with { Args = JsonSerializer.SerializeToElement(root) } : call;
     }
 
-    private static bool KeepScheduleNode(JsonNode? node, string message, bool repeated)
+    private static bool KeepScheduleNode(JsonNode? node, string message, bool creates, bool repeated)
     {
         var changed = false;
         if (node is JsonArray array)
-            foreach (var item in array) changed |= KeepScheduleNode(item, message, repeated);
+            foreach (var item in array) changed |= KeepScheduleNode(item, message, creates, repeated);
         if (node is not JsonObject source) return changed;
         foreach (var property in source.ToArray())
-            if (property.Key != Argument) changed |= KeepScheduleNode(property.Value, message, repeated);
+            if (property.Key != Argument) changed |= KeepScheduleNode(property.Value, message, creates, repeated);
         var proposed = source[Argument];
         if (proposed is not (JsonArray or JsonObject)) return changed;
-        var stated = StatedSchedule.Fields(message, field => source[field] ?? (proposed as JsonObject)?[field]);
+        var stated = StatedSchedule.Fields(message, creates, field => source[field] ?? (proposed as JsonObject)?[field]);
         if (repeated) stated.UnionWith(ScheduleFields);
         if (proposed is JsonArray names)
             foreach (var name in names.Where(name => stated.Contains(name?.ToString() ?? string.Empty)).ToArray())

@@ -78,6 +78,39 @@ public sealed class ProactiveStatedScheduleTests
     }
 
     [Theory]
+    [InlineData("Read 3 times a week", ",\"is_flexible\":false")]
+    [InlineData("Read 3 times a week", "")]
+    [InlineData("Read every 3 weeks", ",\"is_flexible\":true")]
+    public void AStatedNumberOfTheOtherScheduleKindStaysSuggested(string message, string flexible)
+    {
+        var call = ProactiveProposal.KeepRequestedSchedule(Call("create_habit",
+            $$"""{"title":"Read","frequency_unit":"Week","frequency_quantity":3{{flexible}},"suggested_fields":["frequency_unit","frequency_quantity","is_flexible"]}"""),
+            message);
+
+        Suggested(call.Args).Should().Equal("frequency_unit", "frequency_quantity", "is_flexible");
+    }
+
+    [Fact]
+    public void OnceAWeekStaysRequestedOnAWeeklyCreate()
+    {
+        var call = ProactiveProposal.KeepRequestedSchedule(Call("create_habit",
+            """{"title":"Read","frequency_unit":"Week","frequency_quantity":1,"suggested_fields":["frequency_unit","frequency_quantity"]}"""),
+            "Read once a week");
+
+        Suggested(call.Args).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AStatedFrequencyStaysRequestedOnASubHabitCreate()
+    {
+        var call = ProactiveProposal.KeepRequestedSchedule(Call("create_sub_habit",
+            """{"parent_habit_id":"0f8fad5b-d9cb-469f-a165-70867728950e","title":"Stretch","frequency_unit":"Week","frequency_quantity":3,"is_flexible":true,"suggested_fields":["frequency_unit","frequency_quantity","is_flexible"]}"""),
+            "Add Stretch 3 times a week under Workout");
+
+        Suggested(call.Args).Should().BeEmpty();
+    }
+
+    [Theory]
     [InlineData("Gym on Mondays and Fridays", true)]
     [InlineData("Gym mon/fri", true)]
     [InlineData("Academia às segundas e sextas-feiras", true)]

@@ -21,17 +21,18 @@ internal static partial class StatedSchedule
         ["Sunday"] = ["sunday", "sundays", "sun", "domingo", "domingos", "weekend", "weekends"]
     };
 
-    internal static HashSet<string> Fields(string message, Func<string, JsonNode?> value)
+    internal static HashSet<string> Fields(string message, bool creates, Func<string, JsonNode?> value)
     {
         var text = HabitNameMatcher.Normalize(message)
             .Replace("fim de semana", "weekend", StringComparison.Ordinal)
             .Replace("fins de semana", "weekend", StringComparison.Ordinal);
         var unit = value("frequency_unit")?.ToString();
         var quantity = Number(value("frequency_quantity")) ?? 1;
+        bool? flexible = bool.TryParse(value("is_flexible")?.ToString(), out var flag) ? flag : creates ? false : null;
         var fields = new HashSet<string>(StringComparer.Ordinal);
-        if (States(CountForEachPeriod(), text, unit, quantity))
+        if ((flexible != false || quantity == 1) && States(CountForEachPeriod(), text, unit, quantity))
             fields.UnionWith(["frequency_unit", "frequency_quantity", "is_flexible"]);
-        if (States(Interval(), text, unit, quantity))
+        if (flexible != true && States(Interval(), text, unit, quantity))
             fields.UnionWith(["frequency_unit", "frequency_quantity"]);
         if (NamesEach(text, value("days")))
             fields.UnionWith(["days", "frequency_unit", "frequency_quantity"]);
