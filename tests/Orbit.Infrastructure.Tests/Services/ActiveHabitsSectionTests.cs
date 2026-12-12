@@ -177,7 +177,7 @@ public class ActiveHabitsSectionTests
 
         lines.Should().Contain(line => line.Contains(placed.Id.ToString()) && line.Contains("(1 of 2)"));
         lines.Should().Contain(line => line.Contains(unplaced.Id.ToString()) && line.Contains("(2 of 2)"));
-        lines.Should().Contain(line => line.Contains("the last two are N-1 of N and N of N"));
+        lines.Should().Contain(line => line.Contains("n counts from the top of the app list."));
     }
 
     [Fact]
