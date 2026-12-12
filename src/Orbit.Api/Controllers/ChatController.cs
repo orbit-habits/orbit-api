@@ -269,7 +269,7 @@ public partial class ChatController(IMediator mediator, IImageValidationService 
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            // Client disconnected mid-stream; there is nothing left to write back. https://github.com/thomasluizon/orbit-ui-mobile/issues/243
+            LogChatStreamClientDisconnected(logger);
         }
         catch (ValidationException)
         {
@@ -408,5 +408,8 @@ public partial class ChatController(IMediator mediator, IImageValidationService 
 
     [LoggerMessage(EventId = 4, Level = LogLevel.Error, Message = "Chat stream processing failed")]
     private static partial void LogChatStreamFailed(ILogger logger, Exception ex);
+
+    [LoggerMessage(EventId = 5, Level = LogLevel.Debug, Message = "Chat stream stopped because the client disconnected")]
+    private static partial void LogChatStreamClientDisconnected(ILogger logger);
 
 }

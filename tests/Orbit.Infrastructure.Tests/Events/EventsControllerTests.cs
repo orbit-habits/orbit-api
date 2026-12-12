@@ -4,6 +4,7 @@ using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
 using Orbit.Api.Controllers;
@@ -123,7 +124,7 @@ public class EventsControllerTests
             new Claim("orbit_session_id", sessionId.ToString()),
             new Claim("exp", DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds().ToString())
         ], "test"));
-        var controller = new EventsController(bus, new EventTicketService(Options.Create(settings)), host)
+        var controller = new EventsController(bus, new EventTicketService(Options.Create(settings)), host, NullLogger<EventsController>.Instance)
         {
             ControllerContext = new ControllerContext { HttpContext = context }
         };
@@ -166,7 +167,7 @@ public class EventsControllerTests
             new Claim("orbit_session_id", sessionId.ToString()),
             new Claim("exp", DateTimeOffset.UtcNow.AddSeconds(boundary == "expiry" ? 2 : 60).ToUnixTimeSeconds().ToString())
         ], "test"));
-        var controller = new EventsController(bus, new EventTicketService(Options.Create(settings)), host)
+        var controller = new EventsController(bus, new EventTicketService(Options.Create(settings)), host, NullLogger<EventsController>.Instance)
         {
             ControllerContext = new ControllerContext { HttpContext = context }
         };
@@ -213,7 +214,7 @@ public class EventsControllerTests
         };
         var context = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity(claims, "test")) };
         context.Response.Body = new MemoryStream();
-        return new EventsController(bus, new EventTicketService(Options.Create(settings)), host)
+        return new EventsController(bus, new EventTicketService(Options.Create(settings)), host, NullLogger<EventsController>.Instance)
         {
             ControllerContext = new ControllerContext { HttpContext = context }
         };

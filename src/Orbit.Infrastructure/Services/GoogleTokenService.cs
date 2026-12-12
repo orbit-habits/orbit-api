@@ -116,17 +116,7 @@ public partial class GoogleTokenService(
 
     private GoogleTokenRefreshOutcome ParseErrorResponse(Guid userId, string body, System.Net.HttpStatusCode statusCode)
     {
-        string? errorCode = null;
-        try
-        {
-            var errorJson = JsonDocument.Parse(body).RootElement;
-            if (errorJson.TryGetProperty("error", out var errProp))
-                errorCode = errProp.GetString();
-        }
-        catch (JsonException)
-        {
-            // Non-JSON error body: leave errorCode null and fall through to the generic classification. https://github.com/thomasluizon/orbit-ui-mobile/issues/243
-        }
+        var errorCode = ReadErrorCode(body);
 
         if (errorCode is "invalid_grant" or "unauthorized_client")
         {
@@ -138,6 +128,19 @@ public partial class GoogleTokenService(
         if (logger.IsEnabled(LogLevel.Warning))
             LogGoogleTokenRefreshHttpError(logger, userId, (int)statusCode, errorCode ?? "unknown");
         return new GoogleTokenRefreshOutcome(null, GoogleTokenRefreshResult.TransientFailure, errorCode ?? "http_error");
+    }
+
+    private static string? ReadErrorCode(string body)
+    {
+        try
+        {
+            var errorJson = JsonDocument.Parse(body).RootElement;
+            return errorJson.TryGetProperty("error", out var errProp) ? errProp.GetString() : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     [LoggerMessage(EventId = 1, Level = LogLevel.Warning, Message = "Failed to refresh Google token for user {UserId}")]
