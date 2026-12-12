@@ -33,6 +33,9 @@ internal sealed class ChatToolPipeline : IDisposable
     public IGenericRepository<User> Users { get; }
     public IGenericRepository<ChecklistTemplate> ChecklistTemplateRepository { get; }
     public List<Notification> Notifications { get; } = [];
+    public IGenericRepository<Notification> NotificationRepository { get; }
+    public List<Tag> Tags { get; } = [];
+    public IGenericRepository<Tag> TagRepository { get; }
     public List<PushSubscription> PushSubscriptions { get; } = [];
     public List<GoogleCalendarSyncSuggestion> Suggestions { get; } = [];
     public List<ChecklistTemplate> ChecklistTemplates { get; } = [];
@@ -68,6 +71,8 @@ internal sealed class ChatToolPipeline : IDisposable
             .Returns(call => call.Arg<Func<CancellationToken, Task>>()(call.Arg<CancellationToken>()));
         Users = Repository([User]);
         ChecklistTemplateRepository = Repository(ChecklistTemplates);
+        NotificationRepository = Repository(Notifications);
+        TagRepository = Repository(Tags);
         Calendar.FetchAsync(default!, default, default, default, default).ReturnsForAnyArgs(new List<CalendarEventItem>());
         Calendar.ListCalendarsAsync(default!, default).ReturnsForAnyArgs([new CalendarListItem("primary", "Alex", "owner", true, null, true)]);
         var tokens = Substitute.For<IGoogleTokenService>();
@@ -94,7 +99,8 @@ internal sealed class ChatToolPipeline : IDisposable
         });
         services.AddValidatorsFromAssemblyContaining<GetProfileQuery>();
         services.AddSingleton(Users)
-            .AddSingleton(Repository(Notifications))
+            .AddSingleton(NotificationRepository)
+            .AddSingleton(TagRepository)
             .AddSingleton(Repository(PushSubscriptions))
             .AddSingleton(Repository(Suggestions))
             .AddSingleton(ChecklistTemplateRepository)
