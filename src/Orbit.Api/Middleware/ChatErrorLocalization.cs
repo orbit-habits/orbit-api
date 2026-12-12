@@ -1,5 +1,7 @@
+using System.Diagnostics.CodeAnalysis;
 using Orbit.Application.Chat.Models;
 using Orbit.Application.Common;
+using Orbit.Domain.Models;
 
 namespace Orbit.Api.Middleware;
 
@@ -7,9 +9,10 @@ internal static class ChatErrorLocalization
 {
     private static readonly object LocaleKey = new();
 
-    public static void SetLocale(HttpContext context, string? locale)
+    [SuppressMessage("ApiDesign", "RS0030:Do not use banned APIs", Justification = "A blank locale is correct here, because RequestLanguageResolver then reads the stored profile language.")]
+    public static void SetLocale(HttpContext context, AgentClientContext? client)
     {
-        if (!string.IsNullOrWhiteSpace(locale)) context.Items[LocaleKey] = locale;
+        if (!string.IsNullOrWhiteSpace(client?.Locale)) context.Items[LocaleKey] = client.Locale;
     }
 
     public static string? PreferredLocale(HttpContext context) => context.Items[LocaleKey] as string;

@@ -71,8 +71,8 @@ public sealed class SameTitleDetailWriter(IGenericRepository<Habit> habits, IGen
     {
         var open = page.Turns.Select(OpenPreviews).ToArray();
         if (open.All(previews => previews.Count == 0)) return page;
-        var language = string.IsNullOrWhiteSpace(client?.Locale)
-            ? (await users.GetByIdAsync(userId, cancellationToken))?.Language : null;
+        var language = await ChatLocale.ResolveAsync(client,
+            async () => (await users.GetByIdAsync(userId, cancellationToken))?.Language);
         var view = new ClientView(new SameTitlePlaces(await LoadAsync(userId, cancellationToken)), client, language);
         return page with
         {

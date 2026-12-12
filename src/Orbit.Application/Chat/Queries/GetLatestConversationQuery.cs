@@ -21,9 +21,10 @@ public sealed class GetLatestConversationQueryHandler(IConversationTurnRecorder 
         var conversation = await store.GetLatestAsync(request.UserId, request.ConversationId, request.BeforeOrder, request.PageSize, cancellationToken);
         if (conversation is null)
             return Result.Failure<ConversationPage>(ConversationErrors.NotFound);
-        var locale = request.ClientContext?.Locale;
-        if (string.IsNullOrWhiteSpace(locale) && conversation.Turns.Any(AiQuestionAnswerText.IsStoredAnswer))
-            locale = (await users.GetByIdAsync(request.UserId, cancellationToken))?.Language;
+        var locale = conversation.Turns.Any(AiQuestionAnswerText.IsStoredAnswer)
+            ? await ChatLocale.ResolveAsync(request.ClientContext,
+                async () => (await users.GetByIdAsync(request.UserId, cancellationToken))?.Language)
+            : null;
         var readable = conversation with
         {
             Turns = [.. conversation.Turns.Select(turn => AiQuestionAnswerText.IsStoredAnswer(turn)

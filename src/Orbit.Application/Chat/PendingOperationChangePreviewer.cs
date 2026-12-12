@@ -1,4 +1,5 @@
 using static Orbit.Application.Chat.Tools.ToolArgumentNames;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -17,6 +18,7 @@ using Orbit.Domain.ValueObjects;
 
 namespace Orbit.Application.Chat;
 
+[method: SuppressMessage("Major Code Smell", "S107:Methods should not have too many parameters", Justification = "Each parameter is one port of the preview, and the optional ports keep the existing construction sites.")]
 public sealed partial class PendingOperationChangePreviewer(
     IGenericRepository<Habit> habitRepository,
     IGenericRepository<Goal> goalRepository,
@@ -24,7 +26,8 @@ public sealed partial class PendingOperationChangePreviewer(
     IUserDateService userDateService,
     AiToolRegistry toolRegistry,
     IDestructiveOperationPreviewer? destructivePreviewer = null,
-    IGenericRepository<ChecklistTemplate>? templateRepository = null) : IPendingOperationChangePreviewer
+    IGenericRepository<ChecklistTemplate>? templateRepository = null,
+    IGenericRepository<User>? userRepository = null) : IPendingOperationChangePreviewer
 {
     private const string IsGeneralField = "is_general";
     private const string ChecklistItemsField = "checklist_items";
@@ -81,15 +84,22 @@ public sealed partial class PendingOperationChangePreviewer(
             || field.Field.EndsWith("/" + RepeatReminderToolArguments.Field, StringComparison.Ordinal);
         var hasRepeat = preview.Changes.Any(IsRepeat) || preview.Items?.Any(item => item.Fields.Any(IsRepeat)) == true;
         var zone = (hasRepeat ? await userDateService.GetUserTimeZoneAsync(userId, ct) : null) ?? TimeZoneInfo.Utc;
-        var skip = Orbit.Application.Common.LocaleHelper.IsPortuguese(client?.Locale) ? "Pular" : "Skip";
+        static bool IsSkip(PendingOperationChange field) => field is { Field: "action", NewValue: "skip" };
+        var needsLanguage = hasRepeat || preview.Changes.Any(IsSkip)
+            || preview.Items?.Any(item => item.Fields.Any(IsSkip)) == true;
+        var language = needsLanguage
+            ? await ChatLocale.ResolveAsync(client, async () => userRepository is null
+                ? null : (await userRepository.GetByIdAsync(userId, ct))?.Language)
+            : null;
+        var skip = Orbit.Application.Common.LocaleHelper.IsPortuguese(language) ? "Pular" : "Skip";
         PendingOperationChange Localize(PendingOperationChange field) => field.Field == RepeatReminderToolArguments.Field
             ? field with
             {
-                OldValue = RepeatReminderPreview.Format(field.OldValue, client, zone),
-                NewValue = RepeatReminderPreview.Format(field.NewValue, client, zone)
+                OldValue = RepeatReminderPreview.Format(field.OldValue, language, zone),
+                NewValue = RepeatReminderPreview.Format(field.NewValue, language, zone)
             }
-            : IsRepeat(field) ? field with { NewValue = RepeatReminderPreview.Format(field.NewValue, client, zone) }
-            : field is { Field: "action", NewValue: "skip" } ? field with { NewValue = skip } : field;
+            : IsRepeat(field) ? field with { NewValue = RepeatReminderPreview.Format(field.NewValue, language, zone) }
+            : IsSkip(field) ? field with { NewValue = skip } : field;
         return preview with
         {
             Changes = preview.Changes.Select(Localize).ToArray(),
