@@ -58,7 +58,7 @@ public class ChangePlanPromptTests(ITestOutputHelper output)
             "needs one change for each action in the same list",
             "The records of one action never appear in the change of the other action.",
             "Records that share one title fit equally.",
-            "Never write a change for every record that shares the title.",
+            "write the change of each group in one list, and never leave a group out because together the groups cover every record that shares the title.",
             "A clear request needs no yes or no question: the preview is the confirmation.",
             "keep its field out of suggested_fields");
     }
