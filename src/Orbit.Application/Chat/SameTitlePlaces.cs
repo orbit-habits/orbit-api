@@ -8,8 +8,9 @@ namespace Orbit.Application.Chat;
 /// <summary>
 /// The place of a habit among the habits of the account that share its title, in the app list order, and the title
 /// of its parent. The selection card and the preview read this one source, so they give a record one place.
+/// <see cref="OneList"/> is true when the whole group has one parent.
 /// </summary>
-public sealed record SameTitlePlace(int Place, int Total, string? ParentTitle)
+public sealed record SameTitlePlace(int Place, int Total, string? ParentTitle, bool OneList = true)
 {
     /// <summary>The place in the group: "5 of 6", or "5º de 6" in Portuguese.</summary>
     public string PlaceText(bool portuguese) => string.Format(CultureInfo.InvariantCulture,
@@ -50,9 +51,10 @@ public sealed class SameTitlePlaces
         foreach (var group in ordered.GroupBy(habit => HabitNameMatcher.TitleKey(habit.Title)).Select(group => group.ToArray()))
         {
             if (group.Length < 2) continue;
+            var oneList = group.All(habit => habit.ParentHabitId == group[0].ParentHabitId);
             for (var index = 0; index < group.Length; index++)
                 _places[group[index].Id] = new(index + 1, group.Length,
-                    group[index].ParentHabitId is { } parent ? titles.GetValueOrDefault(parent) : null);
+                    group[index].ParentHabitId is { } parent ? titles.GetValueOrDefault(parent) : null, oneList);
         }
     }
 

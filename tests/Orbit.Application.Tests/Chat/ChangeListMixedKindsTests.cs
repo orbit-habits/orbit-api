@@ -9,7 +9,8 @@ using Orbit.Domain.Models;
 namespace Orbit.Application.Tests.Chat;
 
 /// <summary>
-/// A change list with more than one kind holds each record in one change only (thomasluizon/orbit-tickets#2667).
+/// A change list with more than one kind holds each record in one change only (thomasluizon/orbit-tickets#2667), and
+/// a list that lacks a declared action holds nothing (thomasluizon/orbit-tickets#2708).
 /// </summary>
 public sealed class ChangeListMixedKindsTests
 {
@@ -36,6 +37,53 @@ public sealed class ChangeListMixedKindsTests
             Items: [.. records.Select(record => new PendingOperationItem(record.ToString(), record, title,
                 [new PendingOperationChange(record, title, field, null, null, "text")], "state"))]),
         null);
+
+    private static Task<ChangeListOutcome> CompileResponseAsync(IReadOnlyList<HeldPreview> earlier, string[] actions,
+        params string[] kinds)
+    {
+        var arguments = JsonSerializer.SerializeToElement(new { request_actions = actions });
+        ProposedChange[] changes = [.. kinds.SelectMany((kind, index) =>
+            ChangeDeclarations.Read(new AiToolCall(kind, "c" + index, arguments)))];
+        IReadOnlyList<ChangeResult> prepared = [.. kinds.Select((kind, index) => Prepared("c" + index, kind,
+            kind == "bulk_delete_habits" ? "delete" : "title", Guid.NewGuid()))];
+        return new ChangeListCompiler(Registry).CompileAsync(UserId, changes, new HashSet<Guid>(),
+            (_, _) => Task.FromResult(prepared), Substitute.For<IPendingAgentOperationStore>(), default, earlier: () => earlier);
+    }
+
+    [Theory]
+    [InlineData("bulk_delete_habits", "edit")]
+    [InlineData("bulk_update_habits", "delete")]
+    public async Task AResponseThatNamesTwoActionsAndHoldsOneNeverBecomesAPreview(string onlyKind, string missing)
+    {
+        var outcome = await CompileResponseAsync([], ["delete", "edit"], onlyKind);
+
+        outcome.Previews.Should().BeEmpty();
+        var error = outcome.Errors.Should().ContainSingle().Subject;
+        error.Code.Should().Be(ChangeListCompiler.ActionMissing);
+        error.Message.Should().StartWith($"request_actions names {missing},");
+    }
+
+    [Fact]
+    public async Task AnActionThatAnEarlierPreviewHoldsAndTheOtherActionAreNotMissing()
+    {
+        var earlier = new HeldPreview("delete_habit", Prepared("e0", "bulk_delete_habits", "delete", Guid.NewGuid()).Preview!);
+
+        var outcome = await CompileResponseAsync([earlier], ["delete", "edit", "other"], "bulk_update_habits");
+
+        outcome.Errors.Should().BeEmpty();
+        outcome.Previews.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData("bulk_reschedule_habits", "edit", true)]
+    [InlineData("update_goal_progress", "log", true)]
+    [InlineData("manage_account", "delete", true)]
+    [InlineData("delete_tag", "delete", true)]
+    [InlineData("create_sub_habit", "create", true)]
+    [InlineData("bulk_skip_habits", "log", false)]
+    [InlineData("bulk_update_habits", "delete", false)]
+    public void EachChangeKindHoldsItsAction(string kind, string action, bool holds) =>
+        ChangeDeclarations.HoldsAction(kind, action).Should().Be(holds);
 
     private static Task<ChangeListOutcome> CompileAsync(params (string Kind, string Field, Guid[] Records)[] changes) =>
         CompileAfterAsync([], changes);

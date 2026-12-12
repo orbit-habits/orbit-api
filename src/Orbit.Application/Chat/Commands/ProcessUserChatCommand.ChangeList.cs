@@ -40,8 +40,8 @@ public partial class ProcessUserChatCommandHandler
         var calls = response.ToolCalls!;
         LogToolCallingIteration(logger, iteration, calls.Count);
         var changeCalls = calls.Where(IsChangeListCall).ToArray();
-        var changes = changeCalls.SelectMany(ChangeDeclarations.Read).ToArray();
         var ask = calls.FirstOrDefault(call => call.Name == "ask");
+        var changes = ChangesOf(changeCalls, ask);
         results.AskCalled |= ask is not null;
         var askRecords = ask is null ? new HashSet<Guid>()
             : WithHierarchy(ChangeListCompiler.RecordIds(AskTool.ExecutionArguments(ask.Args)).ToHashSet(), results.AllHabits);
@@ -65,7 +65,8 @@ public partial class ProcessUserChatCommandHandler
             withdraw: prepared => results.Previews.WithdrawList(request.UserId, execution.PendingOperationStore, mark,
                 [.. prepared.Select(preview => preview.Id)]),
             refused: AskEnabled(request, context) ? UnaskedDuplicates(request, changes, results) : [],
-            earlier: () => EarlierPreviewsOfTurn(results));
+            earlier: () => EarlierPreviewsOfTurn(results),
+            places: new SameTitlePlaces(results.AllHabits.Where(habit => !habit.IsCompleted)));
         var errors = compiled.Errors;
         if (!compiled.IsSuccess)
             HoldNothing(writes, outcomes, errors, results);
@@ -122,6 +123,13 @@ public partial class ProcessUserChatCommandHandler
     }
 
     /// <summary>
+    /// The changes of one response. Beside an <c>ask</c>, an action can wait for the answer, so the changes declare none.
+    /// </summary>
+    private static ProposedChange[] ChangesOf(IReadOnlyList<AiToolCall> changeCalls, AiToolCall? ask) =>
+        [.. changeCalls.SelectMany(ChangeDeclarations.Read)
+            .Select(change => ask is null ? change : change with { Actions = null })];
+
+    /// <summary>
     /// The previews that the earlier change lists of this turn hold, each with the kind of its write, so one request
     /// holds each record in one change only across its rounds.
     /// </summary>
@@ -149,7 +157,7 @@ public partial class ProcessUserChatCommandHandler
         {
             name = tool.Name,
             description = context.Policy.ToolDescription(tool),
-            parameters = DecorateChatToolSchema(tool, ChangeDeclarations.WithPlanTitle(tool.GetParameterSchema()), client, composition)
+            parameters = DecorateChatToolSchema(tool, ChangeDeclarations.WithListArguments(tool.Name, tool.GetParameterSchema()), client, composition)
         }));
         return declarations;
     }

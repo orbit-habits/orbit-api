@@ -24,6 +24,8 @@ public static class ChatToolControlOrder
         ProactiveProposal.Argument => 3,
         ProactiveProposal.Metadata => 4,
         ProactiveReadOffer.Argument => 5,
-        _ => 6
+        ChangeDeclarations.ActionsArgument => 6,
+        ChangeDeclarations.PlacesArgument => 7,
+        _ => 8
     };
 }
