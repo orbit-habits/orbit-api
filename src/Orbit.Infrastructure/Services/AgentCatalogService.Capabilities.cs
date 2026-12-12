@@ -89,7 +89,8 @@ public partial class AgentCatalogService
                     "AiController.ExecutePendingOperation",
                     "AiController.ResolveClarification",
                     "EvalAccountController.GetPendingOperations",
-                    "EvalAccountController.ClearPendingOperations"
+                    "EvalAccountController.ClearPendingOperations",
+                    "EvalProvisionController.Provision"
                 ])
         ];
     }
