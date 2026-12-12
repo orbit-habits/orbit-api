@@ -50,7 +50,7 @@ The same exporter on the current source writes the compact schemas to the tempor
 `change-list-baseline.json.gz` pins a hash of each typed change list declaration, for each client. Any change to a chat tool schema changes it, a description included. Update it in the same commit as `inlined.json.gz`:
 
 ```sh
-ORBIT_ACCEPT_CHANGE_LIST_BASELINE=1 dotnet test tests/Orbit.Infrastructure.Tests --filter 'FullyQualifiedName~ChangeListCatalogTests.EachShapeAndCatalog_MatchesThePinnedSchemaBaseline'
+ORBIT_ACCEPT_CHANGE_LIST_BASELINE=1 dotnet test tests/Orbit.Infrastructure.Tests --filter 'FullyQualifiedName~ChangeListCatalogTests.EachCatalog_MatchesThePinnedSchemaBaseline'
 ```
 
 Then check that only the changed tools differ.

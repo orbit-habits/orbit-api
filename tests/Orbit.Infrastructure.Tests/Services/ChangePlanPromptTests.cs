@@ -64,6 +64,16 @@ public class ChangePlanPromptTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void ShortPrompt_DoesNotLetAReadEndAChangeRequest()
+    {
+        var prompt = ShortPrompt(new SystemPromptBuilder(), new PromptBuildRequest([]));
+
+        prompt.Should().ContainAll(
+            "A request to log, skip, create, change or delete records is not complete after a read",
+            "when the habit index holds one habit for each name in the message, write the change at once, with no read first.");
+    }
+
+    [Fact]
     public void ShortPrompt_KeepsTheLanguageGroundingSafetyAndProposalRules()
     {
         var prompt = ShortPrompt(new SystemPromptBuilder(), new PromptBuildRequest([]));
