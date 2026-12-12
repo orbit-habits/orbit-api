@@ -50,6 +50,9 @@ public partial class ProcessUserChatCommandHandler
         /// <summary>This turn refused one question that it already answers. The next question is issued.</summary>
         public bool SettledAskRefused { get; set; }
 
+        /// <summary>The last ask of the turn was refused as an approval question. It asked the person nothing about the records.</summary>
+        public bool AskRefusedAsApproval { get; set; }
+
         /// <summary>The last change list of the turn failed, so the turn holds no preview of it.</summary>
         public bool ChangesNotPrepared { get; set; }
 

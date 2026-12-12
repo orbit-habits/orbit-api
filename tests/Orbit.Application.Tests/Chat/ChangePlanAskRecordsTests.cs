@@ -284,6 +284,54 @@ public partial class ProcessUserChatCommandHandlerTests
         run.Held.Select(request => request.OperationId).Should().Equal("bulk_log_habits");
     }
 
+    [Theory]
+    [InlineData("yesNo")]
+    [InlineData("choice")]
+    public async Task ChangePlanAskRecords_ARefusedYesOrNoAskDoesNotCountAsTheQuestionOfTheTurn(string form)
+    {
+        Habit[] walks = [CreateHabit("Walk"), CreateHabit("Walk")];
+        var question = form == "yesNo"
+            ? """{"id":"ok","type":"yesNo","prompt":"Log both Walk habits?"}"""
+            : """{"id":"ok","type":"singleChoice","prompt":"Log both Walk habits?","options":[{"id":"y","label":"Yes"},{"id":"n","label":"No"}]}""";
+        var ask = new AiToolCall("ask", "ask", ParseArguments(
+            $$"""{"form":"question","missing_input":"preference","questions":[{{question}}]}"""));
+        var run = await ReplayTurnAsync("Mark the walk as done", "en", walks, [[ask], [LogCall(walks)]]);
+
+        run.ToolResults[0].Should().ContainSingle().Which.Error.Should().Be("preview_asks_approval");
+        run.ToolResults[1].Where(result => !result.Success).SelectMany(ErrorsOf).Should().ContainSingle()
+            .Which.Code.Should().Be(ChangeListCompiler.AskNeeded);
+        run.Held.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ChangePlanAskRecords_ATypedAnswerToACardOverLongTitlesNeedsNoQuestionAgain()
+    {
+        var title = "Read twenty pages daily";
+        Habit[] books = [CreateHabit(title), CreateHabit(title)];
+        var context = JsonSerializer.Serialize(new
+        {
+            assistant_text = "",
+            assistant_parts = new
+            {
+                parts = new[]
+                {
+                    new
+                    {
+                        block = new
+                        {
+                            title = "Which one?",
+                            options = books.Select(book => new { id = book.Id.ToString(), label = "Read twenty pages d…" }).ToArray()
+                        }
+                    }
+                }
+            }
+        });
+        var run = await ReplayTurnAsync("The second one in the list", "en", books, [[LogCall(books[1..])]],
+            [new("user", "Log it."), new("assistant", context) { ServerOwned = true }]);
+
+        run.Held.Select(request => request.OperationId).Should().Equal("bulk_log_habits");
+    }
+
     private sealed record ReplayedTurn(List<AgentExecuteOperationRequest> Held, List<IssuedAiBlock> Issued,
         List<IReadOnlyList<AiToolCallResult>> ToolResults);
 

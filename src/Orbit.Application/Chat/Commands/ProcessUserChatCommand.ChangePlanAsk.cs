@@ -63,9 +63,10 @@ public partial class ProcessUserChatCommandHandler
     private static IReadOnlyList<ChangeError> UnaskedDuplicates(ProcessUserChatCommand request,
         IReadOnlyList<ProposedChange> changes, ToolExecutionAccumulator results)
     {
-        if (results.AskCalled || request.BlockAnswer is not null)
+        if ((results.AskCalled && !results.AskRefusedAsApproval) || request.BlockAnswer is not null)
             return [];
         var question = LastAssistantQuestion(request.History);
+        var cardIds = LastAssistantOptionIds(request.History);
         var owned = results.AllHabits.Where(habit => habit.UserId == request.UserId).ToDictionary(habit => habit.Id);
         var refused = new List<ChangeError>();
         foreach (var change in changes)
@@ -73,7 +74,8 @@ public partial class ProcessUserChatCommandHandler
             var named = ChangeListCompiler.RecordIds(change.Arguments).Where(owned.ContainsKey).ToHashSet();
             var shared = named.Select(id => HabitAppListOrder.SameTitleGroup(owned[id], owned.Values, HabitNameMatcher.TitleKey))
                 .Where(group => group.Count > 1 && LeavesTheRecordsOpen(group, named, request.Message)
-                    && !(question is not null && HabitNameMatcher.MentionsTitle(question, group[0].Title)))
+                    && !(question is not null && HabitNameMatcher.MentionsTitle(question, group[0].Title))
+                    && !group.Any(habit => cardIds.Contains(habit.Id.ToString())))
                 .SelectMany(group => group.Select(habit => habit.Id)).Distinct().ToArray();
             if (shared.Length == 0 || shared.All(results.AskNeededRefused.Contains))
                 continue;
@@ -111,6 +113,39 @@ public partial class ProcessUserChatCommandHandler
         var (text, blocks) = RecordedQuestions(last.Content);
         var questions = string.Join('\n', text.Contains('?') ? blocks.Prepend(text) : blocks);
         return questions.Length == 0 ? null : questions;
+    }
+
+    /// <summary>
+    /// The option ids of the ask blocks of the last assistant message. A record card sets each id to its habit, and its labels
+    /// are shortened titles, so the ids tell which records the card asked about.
+    /// </summary>
+    private static HashSet<string> LastAssistantOptionIds(IReadOnlyList<ChatHistoryMessage>? history)
+    {
+        if (history?.LastOrDefault() is not { Role: "assistant", ServerOwned: true } last)
+            return [];
+        try
+        {
+            using var document = JsonDocument.Parse(last.Content);
+            var root = Unwrapped(document.RootElement);
+            var parts = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("assistant_parts", out var response)
+                ? Unwrapped(response) : default;
+            return [.. BlockOptionIds(parts)];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    private static IEnumerable<string> BlockOptionIds(JsonElement response)
+    {
+        if (response.ValueKind != JsonValueKind.Object || !response.TryGetProperty("parts", out var parts) || parts.ValueKind != JsonValueKind.Array)
+            return [];
+        var blocks = parts.EnumerateArray().Where(part => part.ValueKind == JsonValueKind.Object && part.TryGetProperty("block", out _))
+            .Select(part => part.GetProperty("block")).ToArray();
+        var options = blocks.SelectMany(block => Items(block, "options"))
+            .Concat(blocks.SelectMany(block => Items(block, "questions")).SelectMany(item => Items(item, "options")));
+        return options.Select(option => StringProperty(option, "id")).OfType<string>();
     }
 
     private static (string Text, IReadOnlyList<string> Blocks) RecordedQuestions(string content)
@@ -213,6 +248,7 @@ public partial class ProcessUserChatCommandHandler
             refusal = ("repeated_decision",
                 "The person answered your last question and named the records by their order. Prepare the change from that answer. Send this question again only when the answer does not settle the records.");
         results.SettledAskRefused = refusal is not null;
+        results.AskRefusedAsApproval = refusal?.Item1 == "preview_asks_approval";
         return refusal;
     }
 
