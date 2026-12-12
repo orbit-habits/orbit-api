@@ -74,6 +74,7 @@ public partial class ProcessUserChatCommandHandler
             var named = ChangeListCompiler.RecordIds(change.Arguments).Where(owned.ContainsKey).ToHashSet();
             var shared = named.Select(id => HabitAppListOrder.SameTitleGroup(owned[id], owned.Values, HabitNameMatcher.TitleKey))
                 .Where(group => group.Count > 1 && LeavesTheRecordsOpen(group, named, request.Message)
+                    && !group.Where(habit => named.Contains(habit.Id)).All(habit => results.AnsweredTargetIds.Contains(habit.Id))
                     && !(question is not null && HabitNameMatcher.MentionsTitle(question, group[0].Title))
                     && !group.Any(habit => cardIds.Contains(habit.Id.ToString())))
                 .SelectMany(group => group.Select(habit => habit.Id)).Distinct().ToArray();

@@ -29,6 +29,37 @@ public partial class ProcessUserChatCommandHandler
     }
 
     /// <summary>
+    /// A tapped offer names one record, so the tap is the person's answer to a same-title selection for that habit
+    /// only. A write to another record of the group still waits for the answer.
+    /// </summary>
+    private static void SeedSelectedOffer(ProcessUserChatCommand request, IReadOnlyList<Habit> habits,
+        ToolExecutionAccumulator results)
+    {
+        if (request.SelectedOffer?.Action.EntityId is { } offered
+            && habits.Any(habit => habit.Id == offered && habit.UserId == request.UserId))
+            results.AnsweredTargetIds.Add(offered);
+    }
+
+    private static bool HoldsOfferedHabit(ProcessUserChatCommand request, IEnumerable<HabitListCardItem> items) =>
+        request.SelectedOffer?.Action.EntityId is { } offered
+        && items.Any(item => Guid.TryParse(item.Id, out var id) && id == offered);
+
+    /// <summary>
+    /// A read that returns the offered habit asks the model for no choice. The empty reference keeps the candidates
+    /// as a tracked selection, so the guard still checks a write to another of them.
+    /// </summary>
+    private static AgentOperationResult ResolveOfferedSelection(AgentOperationResult operation, ProcessUserChatCommand request) =>
+        operation.Payload is HabitListCard { Selection: { } selection } card && HoldsOfferedHabit(request, selection.Candidates)
+            ? operation with
+            {
+                Payload = card with
+                {
+                    Selection = selection with { RequiresAnswer = false, Reference = selection.Reference ?? string.Empty }
+                }
+            }
+            : operation;
+
+    /// <summary>
     /// The ids of the records that a choice option names are records that the turn read. An id that no read
     /// returned is a guess, so the block is refused.
     /// </summary>
