@@ -326,7 +326,8 @@ public sealed class ChecklistPlatformToolTests : IDisposable
     {
         var tool = new GetGamificationOverviewTool(app.Mediator);
 
-        var result = await tool.ExecuteAsync(Parse("{}"), Guid.NewGuid(), CancellationToken.None);
+        var result = await tool.ExecuteAsync(
+            Parse("""{"include_achievements":false,"include_streak":false}"""), Guid.NewGuid(), CancellationToken.None);
 
         result.Success.Should().BeFalse();
         result.Error.Should().Be(ErrorMessages.UserNotFound.Message);
@@ -467,7 +468,8 @@ public sealed class ChecklistPlatformToolTests : IDisposable
     {
         var tool = new GetSubscriptionOverviewTool(app.Mediator);
 
-        var result = await tool.ExecuteAsync(Parse("{}"), Guid.NewGuid(), CancellationToken.None);
+        var result = await tool.ExecuteAsync(
+            Parse("""{"include_billing":false,"include_plans":false}"""), Guid.NewGuid(), CancellationToken.None);
 
         result.Success.Should().BeFalse();
         result.Error.Should().Be(ErrorMessages.UserNotFound.Message);
