@@ -902,16 +902,19 @@ public sealed class ChecklistPlatformToolTests : IDisposable
             .Returns(Result.Success(new EmailChallengeConfirmation(TimeSpan.FromMinutes(5))));
         app.Sessions.RevokeAllSessionsAsync(UserId, Arg.Any<CancellationToken>()).Returns(Result.Success());
         var tool = new ManageAccountTool(app.Mediator);
+        var earliestScheduledDeletionAtUtc = DateTime.UtcNow.AddDays(7);
 
         var result = await tool.ExecuteAsync(
             Parse("""{"action":"confirm_deletion","code":"123456"}"""),
             UserId,
             CancellationToken.None);
 
+        var latestScheduledDeletionAtUtc = DateTime.UtcNow.AddDays(7);
         result.Success.Should().BeTrue();
         result.EntityName.Should().Be("Account deletion confirmed");
         app.User.IsDeactivated.Should().BeTrue();
-        app.User.ScheduledDeletionAt.Should().BeCloseTo(DateTime.UtcNow.AddDays(7), TimeSpan.FromMinutes(1));
+        app.User.ScheduledDeletionAt.Should().BeOnOrAfter(earliestScheduledDeletionAtUtc)
+            .And.BeOnOrBefore(latestScheduledDeletionAtUtc);
         JsonSerializer.SerializeToElement(result.Payload).GetProperty("scheduledDeletionAt").GetDateTime()
             .Should().Be(app.User.ScheduledDeletionAt!.Value);
         key.IsRevoked.Should().BeTrue();
