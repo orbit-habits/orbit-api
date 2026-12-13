@@ -1,0 +1,9 @@
+{
+  "stryker-config": {
+    "project": "Orbit.Analyzers.csproj",
+    "mutation-level": "Standard",
+    "reporters": ["ClearText"],
+    "since": { "enabled": false, "target": "origin/main", "ignore-changes-in": ["**/tests/**"] },
+    "thresholds": { "high": 100, "low": 100, "break": 100 }
+  }
+}
