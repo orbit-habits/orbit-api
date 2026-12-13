@@ -2,8 +2,7 @@ using Orbit.Domain.Enums;
 using System.Linq.Expressions;
 using System.Text.Json;
 using FluentAssertions;
-using MediatR;
-using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -99,6 +98,7 @@ public sealed class ReadBlockScopeTests
     public async Task RetrospectiveUsesProfileLanguageAndDoesNotReuseEnglishCache(string arguments)
     {
         var user = User.Create("Test", "test@example.com").Value;
+        user.GrantLifetimePro();
         user.SetLanguage("en");
         _users.GetByIdAsync(_userId, Arg.Any<CancellationToken>()).Returns(user);
         var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, _userId, "Read", Orbit.Domain.Enums.FrequencyUnit.Day, 1, _day)).Value;
@@ -106,24 +106,12 @@ public sealed class ReadBlockScopeTests
         var habits = Substitute.For<IGenericRepository<Habit>>();
         habits.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
             Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>()).Returns(new[] { habit });
-        var payGate = Substitute.For<IPayGateService>();
-        payGate.CanUseRetrospective(_userId, Arg.Any<CancellationToken>()).Returns(Result.Success());
         var narratives = Substitute.For<IRetrospectiveService>();
         narratives.GenerateRetrospectiveAsync(Arg.Any<List<Habit>>(), Arg.Any<DateOnly>(), Arg.Any<DateOnly>(),
             "week", Arg.Any<string>(), Arg.Any<CancellationToken>(), 1).Returns(call => Result.Success(
                 new RetrospectiveNarrative(call.ArgAt<string>(4) == "pt-BR" ? "Você leu." : "You read.", "", "", "")));
-        using var cache = new MemoryCache(new MemoryCacheOptions());
-        var handler = new GetRetrospectiveQueryHandler(habits, payGate, narratives,
-            Substitute.For<IUserStreakService>(), _dates, cache);
-        var responses = new List<RetrospectiveResponse>();
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<GetRetrospectiveQuery>(), Arg.Any<CancellationToken>()).Returns(async call =>
-        {
-            var result = await handler.Handle(call.Arg<GetRetrospectiveQuery>(), call.Arg<CancellationToken>());
-            responses.Add(result.Value);
-            return result;
-        });
-        var tool = new GetRetrospectiveTool(mediator, _dates);
+        using var pipeline = Pipeline(services => services.AddSingleton(habits).AddSingleton(narratives), user);
+        var tool = new GetRetrospectiveTool(pipeline.Mediator, _dates);
         var executor = Executor(tool);
         var english = await executor.ExecuteAsync(new(_userId, tool.Name, Json(arguments),
             AgentExecutionSurface.Chat, AgentAuthMethod.Jwt), default);
@@ -137,10 +125,11 @@ public sealed class ReadBlockScopeTests
         portuguese.Operation.ReadBlock!.Block.Should().BeOfType<PeriodInsightCard>()
             .Which.Narrative.Highlights.Should().Be("Você leu.");
         portuguese.Operation.ReadBlock.Read.Scope.GetProperty("language").GetString().Should().Be("pt-BR");
-        responses.Select(response => response.FromCache).Should().Equal(false, false);
-        await executor.ExecuteAsync(new(_userId, tool.Name, Json(arguments),
+        english.Operation.Payload.Should().BeOfType<RetrospectiveResponse>().Which.FromCache.Should().BeFalse();
+        portuguese.Operation.Payload.Should().BeOfType<RetrospectiveResponse>().Which.FromCache.Should().BeFalse();
+        var cached = await executor.ExecuteAsync(new(_userId, tool.Name, Json(arguments),
             AgentExecutionSurface.Chat, AgentAuthMethod.Jwt), default);
-        responses.Select(response => response.FromCache).Should().Equal(false, false, true);
+        cached.Operation.Payload.Should().BeOfType<RetrospectiveResponse>().Which.FromCache.Should().BeTrue();
         await narratives.Received(1).GenerateRetrospectiveAsync(Arg.Any<List<Habit>>(), Arg.Any<DateOnly>(),
             Arg.Any<DateOnly>(), "week", "pt-BR", Arg.Any<CancellationToken>(), 1);
     }
@@ -246,11 +235,8 @@ public sealed class ReadBlockScopeTests
         var reader = Substitute.For<IHabitLogReader>();
         reader.ReadRangeLogsAsync(habit.Id, Arg.Any<DateOnly>(), Arg.Any<DateOnly>(), Arg.Any<CancellationToken>())
             .Returns(_ => rows.Where(l => !l.IsDeleted).ToList());
-        var handler = new GetHabitLogsQueryHandler(repo, reader, _dates);
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<GetHabitLogsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(c => handler.Handle(c.Arg<GetHabitLogsQuery>(), c.Arg<CancellationToken>()));
-        var tool = new GetHabitHistoryTool(mediator);
+        using var pipeline = Pipeline(services => services.AddSingleton(repo).AddSingleton(reader));
+        var tool = new GetHabitHistoryTool(pipeline.Mediator);
         var executor = Executor(tool);
         var args = JsonSerializer.SerializeToElement(new { habit_id = habit.Id, date_from = "2026-04-01", date_to = "2026-04-03", limit = 2 });
         var initial = await executor.ExecuteAsync(new(_userId, tool.Name, args, AgentExecutionSurface.Chat, AgentAuthMethod.Jwt, null), default);
@@ -316,22 +302,20 @@ public sealed class ReadBlockScopeTests
     [Fact]
     public async Task NarrativeRefreshNeverCallsNarrativeGeneratorAndKeepsOriginalDates()
     {
-        var mediator = Substitute.For<IMediator>();
-        var summary = new DailySummaryResponse("", "", false,
-            new(_day, 1, 0, 0, 0, 0), "source");
-        mediator.Send(Arg.Any<GetDailySummaryQuery>(), Arg.Any<CancellationToken>()).Returns(Result.Success(summary));
-        var tool = new GetDailySummaryTool(mediator, _dates);
+        var summaries = Substitute.For<ISummaryService>();
+        using var pipeline = Pipeline(services => services.AddSingleton(summaries));
+        pipeline.Habits.Add(Habit.Create(new HabitCreateParams(HabitSchedule.OneTime, _userId, "Read", null, null, _day)).Value);
+        var tool = new GetDailySummaryTool(pipeline.Mediator, _dates);
         var executor = Executor(tool);
         var initial = await executor.ExecuteAsync(new(_userId, tool.Name, Json("{}"), AgentExecutionSurface.Chat, AgentAuthMethod.Jwt, null), default);
-        await mediator.Received(1).Send(Arg.Is<GetDailySummaryQuery>(q => !q.GenerateNarrative
-            && q.DateFrom == _day && q.DateTo == _day), Arg.Any<CancellationToken>());
-        mediator.ClearReceivedCalls();
+        initial.Operation.ReadBlock!.Block.Should().BeOfType<DaySummaryCard>().Which.Due.Should().Be(1);
         _dates.GetUserTodayAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(_day.AddDays(100));
         var refresh = new RefreshReadBlockQueryHandler(_tokens, executor, _blocks, _flags);
         var result = await refresh.Handle(new(_userId, initial.Operation.ReadBlock!.Read.RefreshToken,
             new(SupportsDaySummaryCard: true)), default);
         result.IsSuccess.Should().BeTrue();
-        await mediator.Received(1).Send(Arg.Is<GetDailySummaryQuery>(q => !q.GenerateNarrative && q.DateFrom == _day && q.DateTo == _day), Arg.Any<CancellationToken>());
+        result.Value.Block.Should().BeOfType<DaySummaryCard>().Which.Should().Match<DaySummaryCard>(c => c.Date == _day && c.Due == 1);
+        await summaries.DidNotReceiveWithAnyArgs().GenerateSummaryAsync(default!, default!, default);
     }
 
 
@@ -375,11 +359,8 @@ public sealed class ReadBlockScopeTests
         var user = User.Create("Test", "test@example.com").Value;
         var users = Substitute.For<IGenericRepository<User>>();
         users.GetByIdAsync(_userId, Arg.Any<CancellationToken>()).Returns(user);
-        var query = new GetHabitMetricsQueryHandler(habits, users, _dates);
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<GetHabitMetricsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(c => query.Handle(c.Arg<GetHabitMetricsQuery>(), c.Arg<CancellationToken>()));
-        var tool = new GetHabitMetricsTool(mediator);
+        using var pipeline = Pipeline(services => services.AddSingleton(habits).AddSingleton(users));
+        var tool = new GetHabitMetricsTool(pipeline.Mediator);
         var executor = Executor(tool);
         var first = await executor.ExecuteAsync(new(_userId, tool.Name,
             JsonSerializer.SerializeToElement(new { habit_id = habit.Id }), AgentExecutionSurface.Chat, AgentAuthMethod.Jwt), default);
@@ -401,17 +382,10 @@ public sealed class ReadBlockScopeTests
     [Fact]
     public async Task CalendarDisconnectedCarriesSyncStateAndRecovery()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(NSubstitute.Arg.Any<Orbit.Application.Calendar.Queries.GetCalendarEventsQuery>(), NSubstitute.Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<List<Orbit.Application.Calendar.Queries.CalendarEventItem>>(Orbit.Application.Common.ErrorMessages.CalendarNotConnected));
-        mediator.Send(NSubstitute.Arg.Any<Orbit.Application.Calendar.Queries.GetCalendarAutoSyncStateQuery>(), NSubstitute.Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new Orbit.Application.Calendar.Queries.CalendarAutoSyncStateResponse(false,
-                Orbit.Domain.Enums.GoogleCalendarAutoSyncStatus.Idle, null, false)));
-        mediator.Send(NSubstitute.Arg.Any<Orbit.Application.Calendar.Queries.GetCalendarSyncSuggestionsQuery>(), NSubstitute.Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new List<Orbit.Application.Calendar.Queries.CalendarSyncSuggestionItem>()));
-        mediator.Send(NSubstitute.Arg.Any<Orbit.Application.Calendar.Queries.GetUserCalendarsQuery>(), NSubstitute.Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<List<Orbit.Application.Calendar.Queries.UserCalendarItem>>(Orbit.Application.Common.ErrorMessages.CalendarNotConnected));
-        var tool = new GetCalendarOverviewTool(mediator);
+        var googleTokens = Substitute.For<IGoogleTokenService>();
+        googleTokens.GetValidAccessTokenAsync(Arg.Any<User>(), Arg.Any<CancellationToken>()).Returns((string?)null);
+        using var pipeline = Pipeline(services => services.AddSingleton(googleTokens));
+        var tool = new GetCalendarOverviewTool(pipeline.Mediator);
         var result = await Executor(tool).ExecuteAsync(new(_userId, tool.Name, Json("{}"),
             AgentExecutionSurface.Chat, AgentAuthMethod.Jwt), default);
         var read = result.Operation.ReadBlock!;
@@ -442,18 +416,16 @@ public sealed class ReadBlockScopeTests
     [Fact]
     public async Task KeyRefreshPreservesTheStepUpBoundary()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<Orbit.Application.ApiKeys.Queries.GetApiKeysQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success<IReadOnlyList<Orbit.Application.ApiKeys.Queries.ApiKeyResponse>>([]));
-        var tool = new GetApiKeysTool(mediator);
+        using var pipeline = Pipeline();
+        var tool = new GetApiKeysTool(pipeline.Mediator);
         var executor = Executor(tool);
         var initial = await executor.ExecuteAsync(new(_userId, tool.Name, Json("{}"), AgentExecutionSurface.Chat, AgentAuthMethod.Jwt), default);
-        mediator.Send(Arg.Any<Orbit.Application.ApiKeys.Queries.GetApiKeysQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<IReadOnlyList<Orbit.Application.ApiKeys.Queries.ApiKeyResponse>>(Orbit.Application.Common.ErrorMessages.ApiKeyCreationChallengeRequired));
+        pipeline.ApiKeys.Add(ApiKey.Create(_userId, "CLI").Value.Entity);
         var refresh = new RefreshReadBlockQueryHandler(_tokens, executor, _blocks, _flags);
+        (await refresh.Handle(new(_userId, initial.Operation.ReadBlock!.Read.RefreshToken, new(SupportsRecordListCard: true, SupportsHabitHistoryCard: true)), default)).Value.Read.TotalCount.Should().Be(1);
+        pipeline.AppConfig.GetAsync(AppConfigKeys.RequireApiKeyCreationStepUp, Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(true);
         var result = await refresh.Handle(new(_userId, initial.Operation.ReadBlock!.Read.RefreshToken, new(SupportsRecordListCard: true, SupportsHabitHistoryCard: true)), default);
         result.ErrorCode.Should().Be(Orbit.Application.Common.ErrorMessages.ApiKeyCreationChallengeRequired.Code);
-        await mediator.Received(2).Send(Arg.Is<Orbit.Application.ApiKeys.Queries.GetApiKeysQuery>(q => q.BypassCache && q.UserId == _userId), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -482,32 +454,36 @@ public sealed class ReadBlockScopeTests
     [Fact]
     public async Task CalendarRefreshCarriesQueriedCollectionsAndRetainsSuggestionScope()
     {
-        var mediator = Substitute.For<IMediator>();
+        var user = ProUser();
+        user.SetGoogleTokens("access", "refresh", DateTime.UtcNow.AddHours(1));
         var item = new Orbit.Application.Calendar.Queries.CalendarEventItem("event", "Appointment", null,
-            "2026-04-01", null, null, false, null, []);
-        var suggestion = new Orbit.Application.Calendar.Queries.CalendarSyncSuggestionItem(Guid.NewGuid(), item.Id, item, DateTime.UnixEpoch);
+            "2026-04-01", null, null, false, null, [], CalendarId: "calendar");
+        var suggestionId = Guid.NewGuid();
         var calendar = new Orbit.Application.Calendar.Queries.UserCalendarItem("calendar", "Main", "owner", true, null, true);
-        mediator.Send(Arg.Any<Orbit.Application.Calendar.Queries.GetCalendarEventsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new List<Orbit.Application.Calendar.Queries.CalendarEventItem> { item }));
-        mediator.Send(Arg.Any<Orbit.Application.Calendar.Queries.GetCalendarAutoSyncStateQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new Orbit.Application.Calendar.Queries.CalendarAutoSyncStateResponse(true, Orbit.Domain.Enums.GoogleCalendarAutoSyncStatus.Idle, null, true)));
-        mediator.Send(Arg.Any<Orbit.Application.Calendar.Queries.GetCalendarSyncSuggestionsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new List<Orbit.Application.Calendar.Queries.CalendarSyncSuggestionItem> { suggestion }));
-        mediator.Send(Arg.Any<Orbit.Application.Calendar.Queries.GetUserCalendarsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new List<Orbit.Application.Calendar.Queries.UserCalendarItem> { calendar }));
-        var tool = new GetCalendarOverviewTool(mediator);
+        var suggestions = Substitute.For<IGenericRepository<GoogleCalendarSyncSuggestion>>();
+        suggestions.ProjectAsync(Arg.Any<Expression<Func<GoogleCalendarSyncSuggestion, bool>>>(),
+            Arg.Any<Func<IQueryable<GoogleCalendarSyncSuggestion>, IQueryable<Orbit.Application.Calendar.Queries.CalendarSuggestionRead>>>(),
+            Arg.Any<CancellationToken>()).Returns([
+                new(suggestionId, item.Id, Orbit.Application.Calendar.StoredCalendarEventJson.Serialize(item), DateTime.UnixEpoch, DateTime.UnixEpoch),
+                new(Guid.NewGuid(), "later", Orbit.Application.Calendar.StoredCalendarEventJson.Serialize(item with { Id = "later", StartDate = "2026-04-05" }), DateTime.UnixEpoch, DateTime.UnixEpoch),
+                new(Guid.NewGuid(), "other", Orbit.Application.Calendar.StoredCalendarEventJson.Serialize(item with { Id = "other", CalendarId = "other" }), DateTime.UnixEpoch, DateTime.UnixEpoch)]);
+        using var pipeline = Pipeline(services => services.AddSingleton(suggestions), user);
+        pipeline.Calendar.FetchAsync(default!, default, default, default, default).ReturnsForAnyArgs([item]);
+        pipeline.Calendar.ListCalendarsAsync(default!, default)
+            .ReturnsForAnyArgs([new Orbit.Application.Calendar.Services.CalendarListItem("calendar", "Main", "owner", true, null, true)]);
+        var tool = new GetCalendarOverviewTool(pipeline.Mediator);
         var executor = Executor(tool);
         var args = Json("{\"date_from\":\"2026-04-01\",\"date_to\":\"2026-04-02\",\"calendar_ids\":[\"calendar\"]}");
         var initial = await executor.ExecuteAsync(new(_userId, tool.Name, args, AgentExecutionSurface.Chat, AgentAuthMethod.Jwt), default);
         var read = initial.Operation.ReadBlock!;
         var card = read.Block.Should().BeOfType<CalendarCard>().Subject;
-        card.Suggestions.Should().ContainSingle().Which.Should().Be(suggestion);
+        card.Suggestions.Should().ContainSingle().Which.Id.Should().Be(suggestionId);
         card.Calendars.Should().ContainSingle().Which.Should().Be(calendar);
         _dates.GetUserTodayAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(_day.AddDays(10));
         var refresh = new RefreshReadBlockQueryHandler(_tokens, executor, _blocks, _flags);
-        (await refresh.Handle(new(_userId, read.Read.RefreshToken, new(SupportsCalendarCard: true)), default)).IsSuccess.Should().BeTrue();
-        await mediator.Received(2).Send(Arg.Is<Orbit.Application.Calendar.Queries.GetCalendarSyncSuggestionsQuery>(q =>
-            q.AsOf == _day && q.DateTo == _day.AddDays(1) && !q.UseCurrentSelection && q.CalendarIds!.Single() == "calendar"), Arg.Any<CancellationToken>());
+        var refreshed = await refresh.Handle(new(_userId, read.Read.RefreshToken, new(SupportsCalendarCard: true)), default);
+        refreshed.IsSuccess.Should().BeTrue();
+        refreshed.Value.Block.Should().BeOfType<CalendarCard>().Which.Suggestions.Should().ContainSingle().Which.Id.Should().Be(suggestionId);
     }
 
     [Theory]
@@ -517,13 +493,10 @@ public sealed class ReadBlockScopeTests
     [InlineData("pt-BR", true)]
     public async Task HabitMonth_RefreshRetainsAbsolutePeriodAcrossLocalMonthBoundary(string language, bool legacy = false)
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<GetCalendarMonthQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new CalendarMonthResponse([], [])));
-        var handler = new GetHabitMonthQueryHandler(mediator, _dates);
-        mediator.Send(Arg.Any<GetHabitMonthQuery>(), Arg.Any<CancellationToken>())
-            .Returns(call => handler.Handle(call.Arg<GetHabitMonthQuery>(), call.Arg<CancellationToken>()));
-        var tool = new GetHabitMonthTool(mediator);
+        using var pipeline = Pipeline();
+        pipeline.Habits.Add(Habit.Create(new HabitCreateParams(HabitSchedule.OneTime, _userId, "April", null, null, new DateOnly(2026, 4, 15))).Value);
+        pipeline.Habits.Add(Habit.Create(new HabitCreateParams(HabitSchedule.OneTime, _userId, "May", null, null, new DateOnly(2026, 5, 15))).Value);
+        var tool = new GetHabitMonthTool(pipeline.Mediator);
         var executor = Executor(tool);
         var initial = await executor.ExecuteAsync(new(_userId, tool.Name,
             JsonSerializer.SerializeToElement(new { window = "month", language }), AgentExecutionSurface.Chat, AgentAuthMethod.Jwt), default);
@@ -550,13 +523,12 @@ public sealed class ReadBlockScopeTests
         refreshed.Value.Read.QueryId.Should().Be(read.Read.QueryId);
         refreshed.Value.Read.Scope.GetProperty("date_from").GetString().Should().Be("2026-04-01");
         refreshed.Value.Read.Scope.GetProperty("date_to").GetString().Should().Be("2026-04-30");
-        await mediator.Received(2).Send(Arg.Is<GetCalendarMonthQuery>(q => q.UserId == _userId
-            && q.DateFrom == new DateOnly(2026, 4, 1) && q.DateTo == new DateOnly(2026, 4, 30)), Arg.Any<CancellationToken>());
-        mediator.ClearReceivedCalls();
+        refreshed.Value.Block.Should().BeOfType<HabitMonthCard>().Which.Calendar.Habits.Should().ContainSingle(item => item.Title == "April");
+        _dates.ClearReceivedCalls();
         var denied = await refresh.Handle(new(_userId, read.Read.RefreshToken,
             new(SupportsParts: true, PartKinds: ["calendar"], SupportsCalendarCard: true), HabitMonthOnly: true), default);
         denied.ErrorCode.Should().Be(Orbit.Application.Common.ErrorMessages.NoPermission.Code);
-        mediator.ReceivedCalls().Should().BeEmpty();
+        _dates.ReceivedCalls().Should().BeEmpty();
     }
 
     [Theory]
@@ -564,24 +536,19 @@ public sealed class ReadBlockScopeTests
     [InlineData(true)]
     public async Task HabitMonthRefresh_RejectsOtherContractsBeforeReadingSources(bool gamification)
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<GetCalendarMonthQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new CalendarMonthResponse([], [])));
-        var handler = new GetHabitMonthQueryHandler(mediator, _dates);
-        mediator.Send(Arg.Any<GetHabitMonthQuery>(), Arg.Any<CancellationToken>())
-            .Returns(call => handler.Handle(call.Arg<GetHabitMonthQuery>(), call.Arg<CancellationToken>()));
-        var tool = new GetHabitMonthTool(mediator);
+        using var pipeline = Pipeline();
+        var tool = new GetHabitMonthTool(pipeline.Mediator);
         var executor = Executor(tool);
         var initial = await executor.ExecuteAsync(new(_userId, tool.Name, Json("{\"window\":\"month\"}"),
             AgentExecutionSurface.Chat, AgentAuthMethod.Jwt), default);
-        mediator.ClearReceivedCalls();
+        _dates.ClearReceivedCalls();
         var refresh = new RefreshReadBlockQueryHandler(_tokens, executor, _blocks, _flags);
 
         var result = await refresh.Handle(new(_userId, initial.Operation.ReadBlock!.Read.RefreshToken,
             new(SupportsParts: true, PartKinds: ["habitMonth", "gamification"]), GamificationOnly: gamification), default);
 
         result.ErrorCode.Should().Be(Orbit.Application.Common.ErrorMessages.NoPermission.Code);
-        mediator.ReceivedCalls().Should().BeEmpty();
+        _dates.ReceivedCalls().Should().BeEmpty();
     }
 
     private AgentOperationExecutor Executor(IAiTool tool) => CreateExecutor(tool, _blocks);
@@ -591,14 +558,13 @@ public sealed class ReadBlockScopeTests
     [InlineData(true)]
     public async Task HabitMonthRefresh_RejectsGamificationAndStreakTokens(bool gamification)
     {
-        var mediator = Substitute.For<IMediator>();
-        GamificationReadTestData.Configure(mediator, _day);
-        var tool = new GetGamificationOverviewTool(mediator);
+        using var pipeline = Pipeline();
+        var tool = new GetGamificationOverviewTool(pipeline.Mediator);
         var executor = Executor(tool);
         var initial = await executor.ExecuteAsync(new(_userId, tool.Name, JsonSerializer.SerializeToElement(new
         { include_profile = true, include_achievements = false, include_streak = !gamification }),
             AgentExecutionSurface.Chat, AgentAuthMethod.Jwt), default);
-        mediator.ClearReceivedCalls();
+        _users.ClearReceivedCalls();
         var refresh = new RefreshReadBlockQueryHandler(_tokens, executor, _blocks, _flags);
 
         var result = await refresh.Handle(new(_userId, initial.Operation.ReadBlock!.Read.RefreshToken,
@@ -606,7 +572,7 @@ public sealed class ReadBlockScopeTests
             HabitMonthOnly: true), default);
 
         result.ErrorCode.Should().Be(Orbit.Application.Common.ErrorMessages.NoPermission.Code);
-        mediator.ReceivedCalls().Should().BeEmpty();
+        _users.ReceivedCalls().Should().BeEmpty();
     }
 
     [Theory]
@@ -638,9 +604,8 @@ public sealed class ReadBlockScopeTests
     public async Task GamificationIncludes_ProjectOnlyFetchedSourcesAndRefreshTheOriginalQuery(
         bool profile, bool achievements, bool streak, string? kind)
     {
-        var mediator = Substitute.For<IMediator>();
-        var source = GamificationReadTestData.Configure(mediator, _day);
-        var tool = new GetGamificationOverviewTool(mediator);
+        using var pipeline = Pipeline();
+        var tool = new GetGamificationOverviewTool(pipeline.Mediator);
         var executor = Executor(tool);
         var args = JsonSerializer.SerializeToElement(new
         {
@@ -653,22 +618,26 @@ public sealed class ReadBlockScopeTests
         if (kind is null)
         {
             initial.Operation.ReadBlock.Should().BeNull("no source was requested");
-            mediator.ReceivedCalls().Should().BeEmpty();
+            _users.ReceivedCalls().Should().BeEmpty();
             return;
         }
 
         var read = initial.Operation.ReadBlock;
         read.Should().NotBeNull("each nonempty successful gamification read needs an accurate projection");
         read!.Kind.Should().Be(kind);
-        var expected = new GamificationOverviewPayload(
-            profile ? achievements ? source.Profile! with { Achievements = [] } : source.Profile : null,
-            achievements ? source.Achievements : null, streak ? source.Streak : null);
         var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
         var wire = kind == "gamification"
             ? JsonSerializer.SerializeToElement(GamificationReadBlockRefreshResponse.From(read), options)
             : JsonSerializer.SerializeToElement(ReadBlockRefreshResponse.From(read), options);
-        wire.GetProperty("block").GetProperty("state").GetRawText()
-            .Should().Be(JsonSerializer.Serialize(expected, options));
+        var state = wire.GetProperty("block").GetProperty("state");
+        (state.GetProperty("profile").ValueKind != JsonValueKind.Null).Should().Be(profile);
+        if (profile)
+        {
+            state.GetProperty("profile").GetProperty("level").GetInt32().Should().Be(3);
+            (state.GetProperty("profile").GetProperty("achievements").GetArrayLength() == 0).Should().Be(achievements);
+        }
+        (state.GetProperty("achievements").ValueKind != JsonValueKind.Null).Should().Be(achievements);
+        (state.GetProperty("streak").ValueKind != JsonValueKind.Null).Should().Be(streak);
         wire.GetProperty("block").TryGetProperty("$type", out _).Should().BeFalse();
         read.Read.Scope.GetProperty("as_of").GetString().Should().Be(_day.ToString("yyyy-MM-dd"));
         read.Read.Scope.GetProperty("include_profile").GetBoolean().Should().Be(profile);
@@ -690,14 +659,10 @@ public sealed class ReadBlockScopeTests
         var refreshed = kind == "gamification"
             ? JsonSerializer.SerializeToElement(GamificationReadBlockRefreshResponse.From(result.Value), options)
             : JsonSerializer.SerializeToElement(ReadBlockRefreshResponse.From(result.Value), options);
-        refreshed.GetProperty("block").GetProperty("state").GetRawText()
-            .Should().Be(JsonSerializer.Serialize(expected, options));
-        await mediator.Received(profile ? 2 : 0).Send(
-            Arg.Is<Orbit.Application.Gamification.Queries.GetGamificationProfileQuery>(q => q.UserId == _userId && !q.ReconcileAchievements), Arg.Any<CancellationToken>());
-        await mediator.Received(achievements ? 2 : 0).Send(
-            Arg.Is<Orbit.Application.Gamification.Queries.GetAchievementsQuery>(q => q.UserId == _userId && !q.ReconcileAchievements), Arg.Any<CancellationToken>());
-        await mediator.Received(streak ? 2 : 0).Send(
-            Arg.Is<Orbit.Application.Gamification.Queries.GetStreakInfoQuery>(q => q.UserId == _userId && q.AsOf == _day), Arg.Any<CancellationToken>());
+        refreshed.GetProperty("block").GetProperty("state").GetRawText().Should().Be(state.GetRawText());
+        await _users.Received((profile ? 2 : 0) + (achievements ? 2 : 0) + (streak ? 2 : 0))
+            .GetByIdAsync(_userId, Arg.Any<CancellationToken>());
+        await pipeline.Streaks.Received(streak ? 2 : 0).CalculateAtAsync(_userId, _day, Arg.Any<CancellationToken>());
     }
 
     [Theory]
@@ -707,14 +672,13 @@ public sealed class ReadBlockScopeTests
     [InlineData(true, true, true)]
     public async Task GamificationRefresh_RequiresPartsKindAndEnabledStatusBlocks(bool parts, bool advertisesKind, bool disabled)
     {
-        var mediator = Substitute.For<IMediator>();
-        GamificationReadTestData.Configure(mediator, _day);
-        var tool = new GetGamificationOverviewTool(mediator);
+        using var pipeline = Pipeline();
+        var tool = new GetGamificationOverviewTool(pipeline.Mediator);
         var executor = Executor(tool);
         var initial = await executor.ExecuteAsync(new(_userId, tool.Name,
             Json("""{"include_profile":false,"include_achievements":true,"include_streak":false}"""), AgentExecutionSurface.Chat, AgentAuthMethod.Jwt), default);
         initial.Operation.ReadBlock.Should().NotBeNull();
-        mediator.ClearReceivedCalls();
+        _users.ClearReceivedCalls();
         _flags.GetEnabledKeysForUserAsync(_userId, Arg.Any<CancellationToken>()).Returns(disabled
             ? [Orbit.Application.Common.FeatureFlagKeys.AiStatusBlocksDisabled] : Array.Empty<string>());
         var refresh = new RefreshReadBlockQueryHandler(_tokens, executor, _blocks, _flags);
@@ -724,7 +688,7 @@ public sealed class ReadBlockScopeTests
             GamificationOnly: true), default);
 
         result.ErrorCode.Should().Be(Orbit.Application.Common.ErrorMessages.NoPermission.Code);
-        mediator.ReceivedCalls().Should().BeEmpty("unsupported refreshes must be denied before reading sources");
+        _users.ReceivedCalls().Should().BeEmpty("unsupported refreshes must be denied before reading sources");
     }
 
     [Theory]
@@ -735,21 +699,20 @@ public sealed class ReadBlockScopeTests
     [InlineData(false, true, true)]
     public async Task GamificationRefresh_GenericContractRejectsTokenBeforeExecutingSources(bool profile, bool achievements, bool streak)
     {
-        var mediator = Substitute.For<IMediator>();
-        GamificationReadTestData.Configure(mediator, _day);
-        var tool = new GetGamificationOverviewTool(mediator);
+        using var pipeline = Pipeline();
+        var tool = new GetGamificationOverviewTool(pipeline.Mediator);
         var executor = Executor(tool);
         var initial = await executor.ExecuteAsync(new(_userId, tool.Name, JsonSerializer.SerializeToElement(new
         { include_profile = profile, include_achievements = achievements, include_streak = streak }),
             AgentExecutionSurface.Chat, AgentAuthMethod.Jwt), default);
-        mediator.ClearReceivedCalls();
+        _users.ClearReceivedCalls();
         var refresh = new RefreshReadBlockQueryHandler(_tokens, executor, _blocks, _flags);
 
         var result = await refresh.Handle(new(_userId, initial.Operation.ReadBlock!.Read.RefreshToken,
             new(SupportsParts: true, PartKinds: ["gamification"])), default);
 
         result.ErrorCode.Should().Be(Orbit.Application.Common.ErrorMessages.NoPermission.Code);
-        mediator.ReceivedCalls().Should().BeEmpty();
+        _users.ReceivedCalls().Should().BeEmpty();
     }
 
     [Theory]
@@ -757,14 +720,13 @@ public sealed class ReadBlockScopeTests
     [InlineData(true)]
     public async Task GamificationRefresh_DedicatedContractRejectsStreakTokensAndPaging(bool page)
     {
-        var mediator = Substitute.For<IMediator>();
-        GamificationReadTestData.Configure(mediator, _day);
-        var tool = new GetGamificationOverviewTool(mediator);
+        using var pipeline = Pipeline();
+        var tool = new GetGamificationOverviewTool(pipeline.Mediator);
         var executor = Executor(tool);
         var initial = await executor.ExecuteAsync(new(_userId, tool.Name,
             JsonSerializer.SerializeToElement(new { include_profile = true, include_achievements = false, include_streak = !page }),
             AgentExecutionSurface.Chat, AgentAuthMethod.Jwt), default);
-        mediator.ClearReceivedCalls();
+        _users.ClearReceivedCalls();
         var refresh = new RefreshReadBlockQueryHandler(_tokens, executor, _blocks, _flags);
 
         var result = await refresh.Handle(new(_userId, initial.Operation.ReadBlock!.Read.RefreshToken,
@@ -772,7 +734,7 @@ public sealed class ReadBlockScopeTests
             Page: page, GamificationOnly: true), default);
 
         result.ErrorCode.Should().Be(page ? "READ_QUERY_PAGE_INVALID" : Orbit.Application.Common.ErrorMessages.NoPermission.Code);
-        mediator.ReceivedCalls().Should().BeEmpty();
+        _users.ReceivedCalls().Should().BeEmpty();
     }
 
     [Theory]
@@ -790,9 +752,8 @@ public sealed class ReadBlockScopeTests
     [Fact]
     public async Task GamificationDefaults_KeepTheExistingCombinedStreakContract()
     {
-        var mediator = Substitute.For<IMediator>();
-        GamificationReadTestData.Configure(mediator, _day);
-        var tool = new GetGamificationOverviewTool(mediator);
+        using var pipeline = Pipeline();
+        var tool = new GetGamificationOverviewTool(pipeline.Mediator);
         var response = await Executor(tool).ExecuteAsync(new(_userId, tool.Name, Json("{}"), AgentExecutionSurface.Chat, AgentAuthMethod.Jwt), default);
 
         response.Operation.ReadBlock!.Kind.Should().Be("streak");
@@ -803,6 +764,16 @@ public sealed class ReadBlockScopeTests
         card.State.Achievements.Should().NotBeNull();
         card.State.Streak.Should().NotBeNull();
     }
+
+    private Tools.ChatToolPipeline Pipeline(Action<IServiceCollection>? configure = null, User? account = null)
+    {
+        account ??= ProUser();
+        _users.GetByIdAsync(_userId, Arg.Any<CancellationToken>()).Returns(account);
+        _users.FindAsync(Arg.Any<Expression<Func<User, bool>>>(), Arg.Any<CancellationToken>()).Returns([account]);
+        return new(services => { services.AddSingleton(_users).AddSingleton(_dates).AddSingleton(_flags); configure?.Invoke(services); });
+    }
+
+    private User ProUser() { var u = User.Create("Reader", "reader@example.test").Value; u.GrantLifetimePro(); u.AddXp(320); u.SetStreakState(5, 9, _day); return u; }
 
     internal static AgentOperationExecutor CreateExecutor(IAiTool tool, ReadBlockFactory blocks,
         IAgentTargetOwnershipService? ownership = null)

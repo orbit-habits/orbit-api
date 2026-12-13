@@ -1,22 +1,25 @@
 using System.Text.Json;
 using FluentAssertions;
-using MediatR;
 using NSubstitute;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
+using Orbit.Application.Common;
 using Orbit.Application.Habits.Commands;
-using Orbit.Domain.Common;
+using Orbit.Domain.Entities;
+using Orbit.Domain.Enums;
 
 namespace Orbit.Application.Tests.Chat.Tools;
 
-public class BulkCreateHabitsToolTests
+public sealed class BulkCreateHabitsToolTests : IDisposable
 {
-    private readonly IMediator _mediator = Substitute.For<IMediator>();
+    private readonly ChatToolPipeline _pipeline = new();
     private readonly BulkCreateHabitsTool _tool;
 
-    private static readonly Guid UserId = Guid.NewGuid();
+    private Guid UserId => _pipeline.User.Id;
 
-    public BulkCreateHabitsToolTests() => _tool = new BulkCreateHabitsTool(_mediator);
+    public BulkCreateHabitsToolTests() => _tool = new BulkCreateHabitsTool(_pipeline.Mediator);
+
+    public void Dispose() => _pipeline.Dispose();
 
     [Theory]
     [InlineData("not-a-guid")]
@@ -34,19 +37,19 @@ public class BulkCreateHabitsToolTests
         var result = await _tool.ExecuteAsync(args, UserId, default);
         result.Success.Should().BeFalse();
         result.Error.Should().Be("parent_habit_id must contain a valid GUID.");
-        await _mediator.DidNotReceiveWithAnyArgs().Send(default!, default);
+        _pipeline.Habits.Should().BeEmpty();
+        await _pipeline.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task ExplicitOneTime_IsAcceptedByTheBatchArgumentCheck()
     {
-        _mediator.Send(Arg.Any<Orbit.Application.Chat.Tools.CheckChatCommandQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
         var args = JsonSerializer.SerializeToElement(new
         {
             habits = new[] { new { title = "Exam", frequency_unit = "OneTime", due_date = "2026-10-30", due_time = "13:30" } }
         });
         (await _tool.CheckArgumentsAsync(args, UserId, default)).IsSuccess.Should().BeTrue();
+        _pipeline.Habits.Should().BeEmpty();
     }
 
     [Theory]
@@ -54,26 +57,25 @@ public class BulkCreateHabitsToolTests
     [InlineData("OneTime", false)]
     public async Task ExistingParent_KeepsChildBoundsAndExplicitOneTime(string frequency, bool inherits)
     {
-        CreateSubHabitCommand? command = null;
-        _mediator.Send(Arg.Do<CreateSubHabitCommand>(value => command = value), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(Guid.NewGuid()));
+        var parent = CreateParent("Exam week");
+        _pipeline.Habits.Add(parent);
         var args = JsonSerializer.SerializeToElement(new
         {
-            parent_habit_id = Guid.NewGuid(),
+            parent_habit_id = parent.Id,
             habits = new[] { new { title = "Prepare", frequency_unit = frequency, due_date = "2026-10-27", end_date = frequency == "Day" ? "2026-10-30" : null } }
         });
         (await _tool.ExecuteAsync(args, UserId, default)).Success.Should().BeTrue();
-        command!.InheritParentFrequency.Should().Be(inherits);
-        command.Options!.EndDate.Should().Be(frequency == "Day" ? new DateOnly(2026, 10, 30) : null);
+        var child = _pipeline.Habits.Single(habit => habit.ParentHabitId == parent.Id);
+        (child.FrequencyUnit is not null).Should().Be(inherits);
+        child.EndDate.Should().Be(frequency == "Day" ? new DateOnly(2026, 10, 30) : null);
     }
 
     [Fact]
     public async Task PerItemParents_DispatchChildrenWithIndependentSchedules()
     {
-        var commands = new List<CreateSubHabitCommand>();
-        _mediator.Send(Arg.Do<CreateSubHabitCommand>(commands.Add), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(Guid.NewGuid()));
-        var parents = new[] { Guid.NewGuid(), Guid.NewGuid() };
+        var roots = new[] { CreateParent("Morning"), CreateParent("Night") };
+        _pipeline.Habits.AddRange(roots);
+        var parents = new[] { roots[0].Id, roots[1].Id };
         var args = JsonSerializer.SerializeToElement(new
         {
             habits = new[]
@@ -85,23 +87,21 @@ public class BulkCreateHabitsToolTests
 
         (await _tool.ExecuteAsync(args, UserId, default)).Success.Should().BeTrue();
 
-        commands.Select(command => command.ParentHabitId).Should().Equal(parents);
-        commands.Select(command => command.FrequencyUnit).Should().Equal(
+        var children = _pipeline.Habits.Where(habit => habit.ParentHabitId is not null).ToList();
+        children.Select(habit => habit.ParentHabitId!.Value).Should().Equal(parents);
+        children.Select(habit => habit.FrequencyUnit).Should().Equal(
             Orbit.Domain.Enums.FrequencyUnit.Week, Orbit.Domain.Enums.FrequencyUnit.Day);
-        await _mediator.DidNotReceive().Send(Arg.Any<BulkCreateHabitsCommand>(), Arg.Any<CancellationToken>());
+        _pipeline.Habits.Where(habit => habit.ParentHabitId is null).Should().Equal(roots);
     }
 
     [Fact]
     public async Task NullParent_CreatesTheSameRootsAsAbsentParent()
     {
-        var commands = new List<BulkCreateHabitsCommand>();
-        _mediator.Send(Arg.Do<BulkCreateHabitsCommand>(commands.Add), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new BulkCreateResult([])));
         (await Execute("""{"habits":[{"title":"Read"}]}""")).Success.Should().BeTrue();
         (await Execute("""{"parent_habit_id":null,"habits":[{"title":"Read"}]}""")).Success.Should().BeTrue();
-        commands.Should().HaveCount(2);
-        commands[1].Should().BeEquivalentTo(commands[0]);
-        commands[1].Habits.Should().ContainSingle(item => item.Title == "Read");
+        _pipeline.Habits.Should().HaveCount(2);
+        _pipeline.Habits.Select(habit => (habit.Title, habit.ParentHabitId, habit.Schedule, habit.NextDueDate))
+            .Distinct().Should().ContainSingle().Which.Title.Should().Be("Read");
     }
 
     [Theory]
@@ -147,7 +147,7 @@ public class BulkCreateHabitsToolTests
 
         result.Success.Should().BeFalse();
         result.Error.Should().Contain("non-empty title");
-        await _mediator.DidNotReceive().Send(Arg.Any<BulkCreateHabitsCommand>(), Arg.Any<CancellationToken>());
+        _pipeline.Habits.Should().BeEmpty();
     }
 
     [Fact]
@@ -162,23 +162,11 @@ public class BulkCreateHabitsToolTests
     [Fact]
     public async Task ValidHabitsWithSubHabits_ReportsSuccessCount()
     {
-        BulkCreateHabitsCommand? captured = null;
-        _mediator.Send(Arg.Any<BulkCreateHabitsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(callInfo =>
-            {
-                captured = callInfo.Arg<BulkCreateHabitsCommand>();
-                return Result.Success(new BulkCreateResult(new[]
-                {
-                    new BulkCreateItemResult(0, BulkItemStatus.Success, Guid.NewGuid(), "Morning routine"),
-                    new BulkCreateItemResult(1, BulkItemStatus.Failed, null, "Gym", "duplicate"),
-                }));
-            });
-
         var result = await Execute("""
             {"habits": [
               {"title": "Morning routine", "frequency_unit": "day", "frequency_quantity": 1, "interval_weeks": 2,
                "sub_habits": [{"title": "Make bed"}]},
-              {"title": "Gym", "is_bad_habit": false}
+              {"title": "Gym", "is_bad_habit": false, "end_date": "2026-05-10"}
             ]}
             """);
 
@@ -190,9 +178,10 @@ public class BulkCreateHabitsToolTests
         payload.GetProperty("total_matched").GetInt32().Should().Be(2);
         payload.GetProperty("skipped_count").GetInt32().Should().Be(1);
         payload.GetProperty("partial").GetBoolean().Should().BeTrue();
-        captured!.Habits.Should().HaveCount(2);
-        captured.Habits[0].IntervalWeeks.Should().Be(2);
-        captured.Habits[0].SubHabits.Should().ContainSingle().Which.Title.Should().Be("Make bed");
+        _pipeline.Habits.Should().HaveCount(2);
+        var root = _pipeline.Habits.Single(habit => habit.ParentHabitId is null && habit.Title == "Morning routine");
+        root.IntervalWeeks.Should().Be(2);
+        _pipeline.Habits.Single(habit => habit.ParentHabitId == root.Id).Title.Should().Be("Make bed");
     }
 
     [Fact]
@@ -201,19 +190,19 @@ public class BulkCreateHabitsToolTests
         var result = await Execute("""{"habits":[{"title":"Morning routine","sub_habits":[{"description":"missing title"}]}]}""");
         result.Success.Should().BeFalse();
         result.Error.Should().Contain("title");
-        await _mediator.DidNotReceive().Send(Arg.Any<BulkCreateHabitsCommand>(), Arg.Any<CancellationToken>());
+        _pipeline.Habits.Should().BeEmpty();
     }
 
     [Fact]
     public async Task CommandFails_PropagatesError()
     {
-        _mediator.Send(Arg.Any<BulkCreateHabitsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<BulkCreateResult>("Habit limit reached."));
+        _pipeline.AppConfig.GetAsync(AppConfigKeys.FreeMaxHabits, Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(0);
 
         var result = await Execute("""{"habits": [{"title": "Read"}]}""");
 
         result.Success.Should().BeFalse();
-        result.Error.Should().Be("Habit limit reached.");
+        result.Error.Should().Be(ErrorMessages.HabitLimitReached.Format(0).Message);
+        _pipeline.Habits.Should().BeEmpty();
     }
 
     [Theory]
@@ -224,35 +213,25 @@ public class BulkCreateHabitsToolTests
     [InlineData("""{"title":"Read"}""", null)]
     public async Task FrequencyQuantity_DefaultsOnlyForRecurringItems(string itemJson, int? expected)
     {
-        BulkCreateHabitsCommand? captured = null;
-        _mediator.Send(Arg.Any<BulkCreateHabitsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(call =>
-            {
-                captured = call.Arg<BulkCreateHabitsCommand>();
-                return Result.Success(new BulkCreateResult([]));
-            });
+        if (expected == 0)
+        {
+            await FluentActions.Invoking(() => Execute($"{{\"habits\":[{itemJson}]}}"))
+                .Should().ThrowAsync<FluentValidation.ValidationException>();
+            _pipeline.Habits.Should().BeEmpty();
+            return;
+        }
 
-        await Execute($"{{\"habits\":[{itemJson}]}}");
-
-        captured.Should().NotBeNull();
-        captured!.Habits.Should().ContainSingle().Which.FrequencyQuantity.Should().Be(expected);
+        (await Execute($"{{\"habits\":[{itemJson}]}}")).Success.Should().BeTrue();
+        _pipeline.Habits.Should().ContainSingle().Which.FrequencyQuantity.Should().Be(expected);
     }
 
     [Fact]
     public async Task RecurringSubHabitWithoutQuantity_DefaultsToOne()
     {
-        BulkCreateHabitsCommand? captured = null;
-        _mediator.Send(Arg.Any<BulkCreateHabitsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(call =>
-            {
-                captured = call.Arg<BulkCreateHabitsCommand>();
-                return Result.Success(new BulkCreateResult([]));
-            });
+        (await Execute("""{"habits":[{"title":"Routine","frequency_unit":"day","sub_habits":[{"title":"Read","frequency_unit":"week"}]}]}"""))
+            .Success.Should().BeTrue();
 
-        await Execute("""{"habits":[{"title":"Routine","frequency_unit":"day","sub_habits":[{"title":"Read","frequency_unit":"week"}]}]}""");
-
-        captured.Should().NotBeNull();
-        captured!.Habits[0].SubHabits.Should().ContainSingle().Which.FrequencyQuantity.Should().Be(1);
+        _pipeline.Habits.Single(habit => habit.ParentHabitId is not null).FrequencyQuantity.Should().Be(1);
     }
 
     [Fact]
@@ -272,19 +251,18 @@ public class BulkCreateHabitsToolTests
     [Fact]
     public async Task MonthDays_ReachTheBulkCreateCommand()
     {
-        BulkCreateHabitsCommand? command = null;
-        _mediator.Send(Arg.Do<BulkCreateHabitsCommand>(value => command = value), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new BulkCreateResult([])));
-
         var result = await Execute("""
             {"habits": [{"title": "Pay bills", "frequency_unit": "Month", "frequency_quantity": 1, "month_days": [8, 15]}]}
             """);
 
         result.Success.Should().BeTrue();
-        var item = command!.Habits.Should().ContainSingle().Subject;
+        var item = _pipeline.Habits.Should().ContainSingle().Subject;
         item.MonthDays.Should().Equal(8, 15);
         item.FrequencyUnit.Should().Be(Orbit.Domain.Enums.FrequencyUnit.Month);
     }
+
+    private Habit CreateParent(string title) =>
+        Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, title, FrequencyUnit.Week, 1, new DateOnly(2026, 10, 26))).Value;
 
     private async Task<ToolResult> Execute(string json) =>
         await _tool.ExecuteAsync(JsonDocument.Parse(json).RootElement, UserId, CancellationToken.None);

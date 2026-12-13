@@ -13,6 +13,7 @@ using Orbit.Application.Calendar.Queries;
 using Orbit.Application.Calendar.Services;
 using Orbit.Application.Common;
 using Orbit.Application.Gamification.Services;
+using Orbit.Application.Habits.Commands;
 using Orbit.Application.Habits.Services;
 using Orbit.Application.Subscriptions.Services;
 using Orbit.Application.Connections;
@@ -47,6 +48,7 @@ internal sealed class ChatToolPipeline : IDisposable
     public IPushNotificationService Push { get; } = Substitute.For<IPushNotificationService>();
     public ICalendarEventFetcher Calendar { get; } = Substitute.For<ICalendarEventFetcher>();
     public List<UserAchievement> UserAchievements { get; } = [];
+    public IAppConfigService AppConfig { get; } = Substitute.For<IAppConfigService>();
     public IEmailChallengeStore ChallengeStore { get; } = Substitute.For<IEmailChallengeStore>();
     public IBackgroundJobClient BackgroundJobs { get; } = Substitute.For<IBackgroundJobClient>();
     public IAuthSessionService Sessions { get; } = Substitute.For<IAuthSessionService>();
@@ -71,6 +73,8 @@ internal sealed class ChatToolPipeline : IDisposable
             .Returns(call => call.Arg<Func<CancellationToken, Task<Result>>>()(call.Arg<CancellationToken>()));
         UnitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<Result<DateTime>>>>(), Arg.Any<CancellationToken>())
             .Returns(call => call.Arg<Func<CancellationToken, Task<Result<DateTime>>>>()(call.Arg<CancellationToken>()));
+        UnitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<Result<BulkCreateResult>>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<Func<CancellationToken, Task<Result<BulkCreateResult>>>>()(call.Arg<CancellationToken>()));
         UnitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task>>(), Arg.Any<CancellationToken>())
             .Returns(call => call.Arg<Func<CancellationToken, Task>>()(call.Arg<CancellationToken>()));
         Users = Repository([User]);
@@ -88,8 +92,7 @@ internal sealed class ChatToolPipeline : IDisposable
             .Returns(_ => new NotificationInboxAggregate(Notifications.Count(row => !row.IsRead), Notifications.Count, "r1"));
         UserDates.GetUserTodayAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(new DateOnly(2026, 5, 1));
 
-        var appConfig = Substitute.For<IAppConfigService>();
-        appConfig.GetAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(call => call.ArgAt<int>(1));
+        AppConfig.GetAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(call => call.ArgAt<int>(1));
 
         var flagManagement = Substitute.For<IFeatureFlagManagementService>();
         flagManagement.ManageAsync(default!, default)
@@ -121,6 +124,7 @@ internal sealed class ChatToolPipeline : IDisposable
             .AddSingleton(TimeProvider.System)
             .AddSingleton<GetCalendarEventsRepositories>()
             .AddSingleton<CalendarAutoSyncDependencies>()
+            .AddSingleton<BulkCreateHabitsRepositories>()
             .AddSingleton(Repository(Habits))
             .AddSingleton(Repository(ApiKeys))
             .AddSingleton(Repository(Referrals))
@@ -152,8 +156,14 @@ internal sealed class ChatToolPipeline : IDisposable
             .AddSingleton(UserDates)
             .AddSingleton(FeatureFlags)
             .AddSingleton(flagManagement)
-            .AddSingleton(appConfig)
+            .AddSingleton(AppConfig)
             .AddSingleton(Substitute.For<IHabitLogReader>())
+            .AddSingleton(Substitute.For<IHabitSummaryLogReader>())
+            .AddSingleton(Substitute.For<ISummaryService>())
+            .AddSingleton(Substitute.For<IHabitScheduleLogReader>())
+            .AddSingleton(Substitute.For<IHabitSchedulePageLoader>())
+            .AddSingleton(Substitute.For<IRepeatReminderReader>())
+            .AddSingleton(Substitute.For<IRetrospectiveService>())
             .AddSingleton(Streaks)
             .AddSingleton(Substitute.For<IIdempotencyContext>())
             .AddSingleton(Substitute.For<IIdempotencyStore>())
