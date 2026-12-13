@@ -287,6 +287,53 @@ jobs:
           echo "::error::A schema contraction has no deployment barrier. The step with this name in Unit Tests shows the failure."
           exit 1
 
+  # A mutant that survives in a changed src/ line is a branch that no test guards.
+  # https://stryker-mutator.io/docs/stryker-net/configuration/
+  mutation-tests:
+    name: Mutation Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    if: github.event_name == 'pull_request'
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: orbit_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U orbit_test -d postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Restore the NuGet package cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props', 'Directory.Build.props', 'global.json', '.config/dotnet-tools.json') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - name: Restore local tools
+        run: dotnet tool restore
+
+      - name: Mutate the changed src lines
+        env:
+          ORBIT_POSTGRES_TEST_CONNECTION: Host=localhost;Port=5432;Database=postgres;Username=orbit_test
+        run: python3 .github/scripts/mutation_diff.py origin/main
+
   openapi-breaking:
     name: OpenAPI Breaking-Change Gate
     runs-on: ubuntu-latest
