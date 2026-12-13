@@ -8,13 +8,15 @@ public class ContentBlockTests
     [Fact]
     public void Create_ValidInput_SetsAllProperties()
     {
+        var before = DateTime.UtcNow;
         var block = ContentBlock.Create("welcome_message", "en", "Welcome to Orbit!", "onboarding");
+        var after = DateTime.UtcNow;
 
         block.Key.Should().Be("welcome_message");
         block.Locale.Should().Be("en");
         block.Content.Should().Be("Welcome to Orbit!");
         block.Category.Should().Be("onboarding");
-        block.UpdatedAtUtc.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromSeconds(5));
+        block.UpdatedAtUtc.Should().BeOnOrAfter(before).And.BeOnOrBefore(after);
     }
 
     [Fact]

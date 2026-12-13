@@ -20,12 +20,14 @@ public class UserMarketingConsentTests
     public void SetMarketingConsent_OptIn_SetsValueAndTimestamp()
     {
         var user = CreateUser();
+        var before = DateTime.UtcNow;
 
         user.SetMarketingConsent(true);
 
+        var after = DateTime.UtcNow;
         user.MarketingEmailConsent.Should().BeTrue();
         user.MarketingConsentUpdatedAtUtc.Should().NotBeNull();
-        user.MarketingConsentUpdatedAtUtc!.Value.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromSeconds(5));
+        user.MarketingConsentUpdatedAtUtc!.Value.Should().BeOnOrAfter(before).And.BeOnOrBefore(after);
     }
 
     [Fact]
