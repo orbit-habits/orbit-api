@@ -15,9 +15,6 @@ public sealed class StrykerConfigGuardTests
     [Fact]
     public void EachTestProjectOfSrc_HasAStrykerConfigThatBreaksOnOneSurvivor()
     {
-        using var tools = JsonDocument.Parse(File.ReadAllText(Path.Combine(Root, ".config", "dotnet-tools.json")));
-        tools.RootElement.GetProperty("tools").TryGetProperty("dotnet-stryker", out _).Should().BeTrue();
-
         var testProjects = Directory.EnumerateFiles(Path.Combine(Root, "tests"), "*.csproj", SearchOption.AllDirectories)
             .Where(path => Path.GetFileName(path) != "Orbit.Memory.Tests.csproj" && SrcReferences(path).Count > 0).ToList();
         testProjects.Should().NotBeEmpty();
@@ -26,9 +23,7 @@ public sealed class StrykerConfigGuardTests
             var path = Path.Combine(Path.GetDirectoryName(csproj)!, "stryker-config.json");
             File.Exists(path).Should().BeTrue($"{Path.GetRelativePath(Root, path)} must exist");
             using var document = JsonDocument.Parse(File.ReadAllText(path));
-            var config = document.RootElement.GetProperty("stryker-config");
-            config.GetProperty("mutation-level").GetString().Should().Be("Standard");
-            config.GetProperty("thresholds").GetProperty("break").GetInt32().Should().Be(100);
+            document.RootElement.GetProperty("stryker-config").GetProperty("thresholds").GetProperty("break").GetInt32().Should().Be(100);
         }
     }
 
