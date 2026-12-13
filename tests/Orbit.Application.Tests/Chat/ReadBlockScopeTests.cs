@@ -663,6 +663,8 @@ public sealed class ReadBlockScopeTests
         await _users.Received((profile ? 2 : 0) + (achievements ? 2 : 0) + (streak ? 2 : 0))
             .GetByIdAsync(_userId, Arg.Any<CancellationToken>());
         await pipeline.Streaks.Received(streak ? 2 : 0).CalculateAtAsync(_userId, _day, Arg.Any<CancellationToken>());
+        await pipeline.UnitOfWork.DidNotReceive().ExecuteInTransactionAsync(
+            Arg.Any<Func<CancellationToken, Task<IReadOnlyList<string>>>>(), Arg.Any<CancellationToken>());
     }
 
     [Theory]
