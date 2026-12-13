@@ -1,0 +1,3 @@
+{
+  "stryker-config": { "mutation-level": "Standard", "reporters": ["ClearText"], "thresholds": { "high": 100, "low": 100, "break": 100 } }
+}
