@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using FluentAssertions;
 using NSubstitute;
@@ -6,10 +7,9 @@ using Orbit.Application.Chat.Tools;
 using Orbit.Application.Auth.Services;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Common;
-using Orbit.Application.Habits.Commands;
-using Orbit.Application.ApiKeys.Commands;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
+using Orbit.Domain.Interfaces;
 using Orbit.Domain.ValueObjects;
 
 namespace Orbit.Application.Tests.Chat;
@@ -72,48 +72,49 @@ public sealed class HeldWriteRevisionTests
 
     public static TheoryData<string, string, string, string, string> EditableTools => new()
     {
-        { "create_habit", """{"title":"Read"}""", "title", "\"Write\"", "Title" },
-        { "update_habit", """{"habit_id":"$habit","title":"Read"}""", "title", "\"Write\"", "Changes.Title" },
-        { "assign_tags", """{"habit_id":"$habit","tag_names":["Study"]}""", "tag_names", """["Work"]""", "Tags.0.Name" },
-        { "bulk_create_habits", """{"habits":[{"title":"Read"}]}""", "title", "\"Write\"", "Habits.0.Title" },
-        { "bulk_update_habits", """{"filter":{"all":true},"updates":{"title":"Read"}}""", "title", "\"Write\"", "Changes.Title" },
-        { "bulk_reschedule_habits", """{"filter":{"all":true},"due_date":"2026-10-01"}""", "due_date", "\"2026-10-02\"", "Changes.DueDate" },
-        { "bulk_log_habits", """{"filter":{"all":true},"date":"2026-09-29"}""", "date", "\"2026-09-30\"", "Items.0.Date" },
-        { "bulk_skip_habits", """{"filter":{"all":true},"date":"2026-09-29"}""", "date", "\"2026-09-30\"", "Items.0.Date" },
-        { "bulk_update_habit_emojis", """{"filter":{"all":true},"emoji":"📚"}""", "emoji", "\"✍️\"", "Emoji" },
-        { "create_goal", """{"title":"Read","goal_type":"Standard"}""", "title", "\"Write\"", "Title" },
-        { "create_sub_habit", """{"parent_habit_id":"$habit","title":"Read"}""", "title", "\"Write\"", "Title" },
-        { "log_habit", """{"habit_id":"$habit","date":"2026-09-29"}""", "date", "\"2026-09-30\"", "Date" },
-        { "skip_habit", """{"habit_id":"$habit","date":"2026-09-29"}""", "date", "\"2026-09-30\"", "Date" },
-        { "update_profile_preferences", """{"action":"set_timezone","timezone":"UTC"}""", "timezone", "\"America/Sao_Paulo\"", "TimeZone" },
-        { "update_profile_preferences", """{"action":"set_language","language":"en"}""", "language", "\"pt-BR\"", "Language" },
-        { "update_profile_preferences", """{"action":"set_week_start_day","week_start_day":0}""", "week_start_day", "1", "WeekStartDay" },
-        { "update_profile_preferences", """{"action":"set_clock_format","uses_24_hour_clock":false}""", "uses_24_hour_clock", "true", "Uses24HourClock" },
-        { "update_profile_preferences", """{"action":"set_theme_preference","theme_preference":"light"}""", "theme_preference", "\"dark\"", "Preference" },
-        { "set_ai_summary", """{"enabled":true}""", "enabled", "false", "Enabled" },
-        { "manage_calendar_sync", """{"action":"set_auto_sync","enabled":true}""", "enabled", "false", "Enabled" },
-        { "create_checklist_template", """{"name":"Prepare","items":["Read"]}""", "items", """["Write"]""", "Items.0" },
-        { "manage_subscription", """{"action":"create_checkout","interval":"monthly"}""", "interval", "\"yearly\"", "Interval" },
-        { "manage_api_keys", """{"action":"create","name":"Read","scopes":["read_habits"]}""", "name", "\"Write\"", "Name" },
-        { "manage_account", """{"action":"confirm_deletion","code":"000000"}""", "code", "\"$code\"", "Code" },
-        { "send_support_request", """{"subject":"Help","message":"Read"}""", "message", "\"Write\"", "Message" },
-        { "update_checklist", """{"habit_id":"$habit","checklist_items":[{"text":"Read"}]}""", "checklist_items", """[{"text":"Write"}]""", "ChecklistItems.0.Text" },
-        { "reorder_habits", """{"positions":[{"habit_id":"$habit","position":0}]}""", "positions", """[{"habit_id":"$habit","position":2}]""", "Positions.0.Position" },
-        { "reorder_goals", """{"positions":[{"goal_id":"$goal","position":0}]}""", "positions", """[{"goal_id":"$goal","position":2}]""", "Positions.0.Position" },
-        { "create_tag", """{"name":"Read","color":"#7c3aed"}""", "name", "\"Write\"", "Name" },
-        { "update_tag", """{"tag_id":"$tag","name":"Read","color":"#7c3aed"}""", "name", "\"Write\"", "Name" },
-        { "update_goal", """{"goal_id":"$goal","title":"Read"}""", "title", "\"Write\"", "Title" },
-        { "update_goal_progress", """{"goal_id":"$goal","current_value":1}""", "current_value", "2", "CurrentValue" },
-        { "update_goal_status", """{"goal_id":"$goal","status":"Completed"}""", "status", "\"Abandoned\"", "Status" },
-        { "suggest_breakdown", """{"title":"Read","suggested_sub_habits":[{"title":"Read"}]}""", "title", "\"Write\"", "EntityName" }
+        { "create_habit", """{"title":"Read"}""", "title", "\"Write\"", "Write" },
+        { "update_habit", """{"habit_id":"$habit","title":"Read"}""", "title", "\"Write\"", "Write" },
+        { "assign_tags", """{"habit_id":"$habit","tag_names":["Study"]}""", "tag_names", """["Work"]""", "Work" },
+        { "bulk_create_habits", """{"habits":[{"title":"Read"}]}""", "title", "\"Write\"", "Write" },
+        { "bulk_update_habits", """{"filter":{"all":true},"updates":{"title":"Read"}}""", "title", "\"Write\"", "Write" },
+        { "bulk_reschedule_habits", """{"filter":{"all":true},"due_date":"2026-10-01"}""", "due_date", "\"2026-10-02\"", "2026-10-02" },
+        { "bulk_log_habits", """{"filter":{"all":true},"date":"2026-09-29"}""", "date", "\"2026-09-30\"", "2026-09-30" },
+        { "bulk_skip_habits", """{"filter":{"all":true},"date":"2026-09-29"}""", "date", "\"2026-09-30\"", "2026-10-01" },
+        { "bulk_update_habit_emojis", """{"filter":{"all":true},"emoji":"📚"}""", "emoji", "\"✍️\"", "✍️" },
+        { "create_goal", """{"title":"Read","goal_type":"Standard"}""", "title", "\"Write\"", "Write" },
+        { "create_sub_habit", """{"parent_habit_id":"$habit","title":"Read"}""", "title", "\"Write\"", "Write" },
+        { "log_habit", """{"habit_id":"$habit","date":"2026-09-29"}""", "date", "\"2026-09-30\"", "2026-09-30" },
+        { "skip_habit", """{"habit_id":"$habit","date":"2026-09-29"}""", "date", "\"2026-09-30\"", "2026-10-01" },
+        { "update_profile_preferences", """{"action":"set_timezone","timezone":"UTC"}""", "timezone", "\"America/Sao_Paulo\"", "America/Sao_Paulo" },
+        { "update_profile_preferences", """{"action":"set_language","language":"en"}""", "language", "\"pt-BR\"", "pt-BR" },
+        { "update_profile_preferences", """{"action":"set_week_start_day","week_start_day":0}""", "week_start_day", "1", "1" },
+        { "update_profile_preferences", """{"action":"set_clock_format","uses_24_hour_clock":false}""", "uses_24_hour_clock", "true", "True" },
+        { "update_profile_preferences", """{"action":"set_theme_preference","theme_preference":"light"}""", "theme_preference", "\"dark\"", "dark" },
+        { "set_ai_summary", """{"enabled":true}""", "enabled", "false", "False" },
+        { "manage_calendar_sync", """{"action":"set_auto_sync","enabled":true}""", "enabled", "false", "False" },
+        { "create_checklist_template", """{"name":"Prepare","items":["Read"]}""", "items", """["Write"]""", "Write" },
+        { "manage_subscription", """{"action":"create_checkout","interval":"monthly"}""", "interval", "\"yearly\"", "price_yearly_usd" },
+        { "manage_api_keys", """{"action":"create","name":"Read","scopes":["read_habits"]}""", "name", "\"Write\"", "Write" },
+        { "manage_account", """{"action":"confirm_deletion","code":"000000"}""", "code", "\"$code\"", "True" },
+        { "send_support_request", """{"subject":"Help","message":"Read"}""", "message", "\"Write\"", "Write" },
+        { "update_checklist", """{"habit_id":"$habit","checklist_items":[{"text":"Read"}]}""", "checklist_items", """[{"text":"Write"}]""", "Write" },
+        { "reorder_habits", """{"positions":[{"habit_id":"$habit","position":0},{"habit_id":"$second","position":1}]}""", "positions", """[{"habit_id":"$habit","position":2},{"habit_id":"$second","position":1}]""", "1" },
+        { "reorder_goals", """{"positions":[{"goal_id":"$goal","position":0},{"goal_id":"$second","position":1}]}""", "positions", """[{"goal_id":"$goal","position":2},{"goal_id":"$second","position":1}]""", "1" },
+        { "create_tag", """{"name":"Read","color":"#7c3aed"}""", "name", "\"Write\"", "Write" },
+        { "update_tag", """{"tag_id":"$tag","name":"Read","color":"#7c3aed"}""", "name", "\"Write\"", "Write" },
+        { "update_goal", """{"goal_id":"$goal","title":"Read"}""", "title", "\"Write\"", "Write" },
+        { "update_goal_progress", """{"goal_id":"$goal","current_value":1}""", "current_value", "2", "2" },
+        { "update_goal_status", """{"goal_id":"$goal","status":"Completed"}""", "status", "\"Abandoned\"", "Abandoned" },
+        { "suggest_breakdown", """{"title":"Read","suggested_sub_habits":[{"title":"Read"}]}""", "title", "\"Write\"", "Write" }
     };
 
     [Theory]
     [MemberData(nameof(EditableTools))]
     public async Task ValidEdit_ExecutesStoredRevisedValue(string name, string arguments, string field,
-        string value, string executionPath)
+        string value, string changedState)
     {
         using var context = new HeldWriteTestContext();
+        SeedStateTheEditMustChange(context, name, field);
         var tool = context.Tool(name);
         var (revision, revised) = await context.ReviseAsync(tool, arguments, $"{{\"{field}\":{value}}}");
         revision.IsSuccess.Should().BeTrue(revision.Error);
@@ -123,36 +124,79 @@ public sealed class HeldWriteRevisionTests
         context.Goal.CurrentValue.Should().Be(0);
         context.Goal.Status.Should().Be(GoalStatus.Active);
         await context.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+        ReadState(context, name, field, execution: null).Should().NotBe(changedState);
 
         var execution = await tool.ExecuteAsync(revised, context.UserId, CancellationToken.None);
 
         execution.Success.Should().BeTrue(execution.Error);
-        object written = name switch
-        {
-            "assign_tags" or "bulk_update_habit_emojis" => context.Habit,
-            "create_habit" => context.Added.OfType<Habit>().Single(),
-            "create_goal" => context.Added.OfType<Goal>().Single(),
-            "update_goal" or "update_goal_progress" or "update_goal_status" => context.Goal,
-            "suggest_breakdown" => execution,
-            _ => context.Commands.Single()
-        };
+        ReadState(context, name, field, execution).Should().Be(changedState,
+            $"{name} must execute the approved edited value of {field}");
+        if (name is not ("send_support_request" or "suggest_breakdown"))
+            await context.UnitOfWork.Received().SaveChangesAsync(Arg.Any<CancellationToken>());
         if (name == "update_habit")
         {
-            var command = written.Should().BeOfType<UpdateHabitFieldsCommand>().Subject;
-            command.Changes.HasTitle.Should().BeTrue();
-            command.Changes.HasDueTime.Should().BeFalse();
-            command.Changes.HasDueEndTime.Should().BeFalse();
+            context.Habit.DueTime.Should().Be(new TimeOnly(9, 0));
+            context.Habit.DueEndTime.Should().Be(new TimeOnly(10, 0));
         }
-        var actual = AtPath(JsonSerializer.SerializeToElement(written), executionPath);
-        var expected = name switch
+    }
+
+    private static void SeedStateTheEditMustChange(HeldWriteTestContext context, string name, string field)
+    {
+        var user = context.Records.OfType<User>().Single();
+        if (field == "week_start_day")
+            user.SetWeekStartDay(0).IsSuccess.Should().BeTrue();
+        if (name == "manage_calendar_sync")
         {
-            "create_checklist_template" or "update_checklist" => JsonSerializer.SerializeToElement("Write"),
-            "assign_tags" => JsonSerializer.SerializeToElement("Work"),
-            "reorder_habits" or "reorder_goals" => JsonSerializer.SerializeToElement(2),
-            "update_goal_status" => JsonSerializer.SerializeToElement((int)GoalStatus.Abandoned),
-            _ => JsonSerializer.Deserialize<JsonElement>(context.Expand(value))
+            user.SetGoogleTokens("access-token", "refresh-token");
+            user.EnableCalendarAutoSync().IsSuccess.Should().BeTrue();
+        }
+        if (name == "update_habit")
+            context.Habit.Update(new HabitUpdateParams(context.Habit.Schedule, context.Habit.Title, null,
+                FrequencyUnit.Day, 1, null, false, null, new TimeOnly(9, 0), new TimeOnly(10, 0)))
+                .IsSuccess.Should().BeTrue();
+    }
+
+    private static string? ReadState(HeldWriteTestContext context, string name, string field, ToolResult? execution)
+    {
+        var user = context.Records.OfType<User>().Single();
+        object? state = name switch
+        {
+            "create_habit" or "create_sub_habit" or "bulk_create_habits" => context.Added.OfType<Habit>().SingleOrDefault()?.Title,
+            "update_habit" or "bulk_update_habits" => context.Habit.Title,
+            "assign_tags" => context.Habit.Tags.SingleOrDefault()?.Name,
+            "bulk_reschedule_habits" => context.Habit.NextDueDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            "bulk_log_habits" or "log_habit" => context.Added.OfType<HabitLog>().SingleOrDefault()?.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            "bulk_skip_habits" or "skip_habit" => context.Habit.NextDueDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            "bulk_update_habit_emojis" => context.Habit.Emoji,
+            "create_goal" => context.Added.OfType<Goal>().SingleOrDefault()?.Title,
+            "update_profile_preferences" => field switch
+            {
+                "timezone" => user.TimeZone,
+                "language" => user.Language,
+                "week_start_day" => user.WeekStartDay,
+                "uses_24_hour_clock" => user.Uses24HourClockPreference,
+                _ => user.ThemePreference
+            },
+            "set_ai_summary" => user.AiSummaryEnabled,
+            "manage_calendar_sync" => user.GoogleCalendarAutoSyncEnabled,
+            "create_checklist_template" => context.Added.OfType<ChecklistTemplate>().SingleOrDefault()?.Items[0],
+            "manage_subscription" => context.Billing.ReceivedCalls()
+                .SingleOrDefault(call => call.GetMethodInfo().Name == nameof(IBillingService.CreateCheckoutSessionAsync))?.GetArguments()[1],
+            "manage_api_keys" => context.Added.OfType<ApiKey>().SingleOrDefault()?.Name,
+            "manage_account" => user.IsDeactivated,
+            "send_support_request" => ((string?)context.Email.ReceivedCalls().SingleOrDefault()?.GetArguments()[3])?.Split("\n\n")[^1],
+            "update_checklist" => context.Habit.ChecklistItems.SingleOrDefault()?.Text,
+            "reorder_habits" => context.Habit.Position,
+            "reorder_goals" => context.Goal.Position,
+            "create_tag" => context.Added.OfType<Tag>().SingleOrDefault()?.Name,
+            "update_tag" => context.Tag.Name,
+            "update_goal" => context.Goal.Title,
+            "update_goal_progress" => context.Goal.CurrentValue,
+            "update_goal_status" => context.Goal.Status,
+            "suggest_breakdown" => execution?.EntityName,
+            _ => throw new ArgumentOutOfRangeException(nameof(name), name, "No state reader for this tool.")
         };
-        JsonElement.DeepEquals(actual, expected).Should().BeTrue($"{name} must execute the approved edited value at {executionPath}, got {actual}");
+        return Convert.ToString(state, CultureInfo.InvariantCulture);
     }
 
     public static IEnumerable<object[]> EditableFields => EditableTools.Select(row => row.Take(3).ToArray());
@@ -386,16 +430,14 @@ public sealed class HeldWriteRevisionTests
         var execution = await tool.ExecuteAsync(revised, context.UserId, CancellationToken.None);
 
         execution.Success.Should().BeTrue(execution.Error);
-        var command = context.Commands.Should().ContainSingle().Subject.Should().BeOfType<BulkUpdateHabitsCommand>().Subject;
+        await context.UnitOfWork.Received().SaveChangesAsync(Arg.Any<CancellationToken>());
         if (field == "checklist_items")
         {
-            command.Changes.HasChecklistItems.Should().BeTrue();
-            command.Changes.ChecklistItems.Should().Equal(new ChecklistItem("After", after.Contains("true", StringComparison.Ordinal)));
+            context.Habit.ChecklistItems.Should().Equal(new ChecklistItem("After", after.Contains("true", StringComparison.Ordinal)));
         }
         else
         {
-            command.Changes.HasScheduledReminders.Should().BeTrue();
-            command.Changes.ScheduledReminders.Should().Equal(new ScheduledReminderTime(
+            context.Habit.ScheduledReminders.Should().Equal(new ScheduledReminderTime(
                 after.Contains("day_before", StringComparison.Ordinal) ? ScheduledReminderWhen.DayBefore : ScheduledReminderWhen.SameDay,
                 new TimeOnly(9, 0)));
         }
@@ -424,12 +466,5 @@ public sealed class HeldWriteRevisionTests
         JsonElement.DeepEquals(stored, JsonSerializer.Deserialize<JsonElement>(arguments)).Should().BeTrue();
         context.Commands.Should().BeEmpty();
         await context.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
-    }
-
-    private static JsonElement AtPath(JsonElement value, string path)
-    {
-        foreach (var part in path.Split('.'))
-            value = int.TryParse(part, out var index) ? value[index] : value.GetProperty(part);
-        return value;
     }
 }

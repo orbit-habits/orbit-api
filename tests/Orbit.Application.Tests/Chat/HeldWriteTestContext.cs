@@ -30,6 +30,8 @@ internal sealed class HeldWriteTestContext : IDisposable
     public IMediator Mediator => _pipeline.Mediator;
     public IUnitOfWork UnitOfWork { get; } = Substitute.For<IUnitOfWork>();
     public IUserDateService Dates { get; } = Substitute.For<IUserDateService>();
+    public IBillingService Billing => _pipeline.Billing;
+    public IEmailService Email => _pipeline.Email;
     public List<Entity> Records { get; } = [];
     public List<Entity> Added { get; } = [];
     public List<object> Commands { get; } = [];
@@ -39,6 +41,8 @@ internal sealed class HeldWriteTestContext : IDisposable
     public Tag Tag { get; }
     public Habit ForeignHabit { get; }
     public Goal ForeignGoal { get; }
+    private Habit SecondHabit { get; }
+    private Goal SecondGoal { get; }
     public string DeletionCode { get; }
     public EmailChallengeService Challenges => _pipeline.Services.GetRequiredService<EmailChallengeService>();
 
@@ -53,6 +57,8 @@ internal sealed class HeldWriteTestContext : IDisposable
         var foreignUser = Guid.NewGuid();
         ForeignHabit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, foreignUser, "Foreign", FrequencyUnit.Day, 1, Today)).Value;
         ForeignGoal = Goal.Create(foreignUser, "Foreign", 20m, "books").Value;
+        SecondHabit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, "Walk", FrequencyUnit.Day, 1, Today)).Value;
+        SecondGoal = Goal.Create(UserId, "Walks", 20m, "walks").Value;
         Records.AddRange([Habit, Goal, Tag, user, ForeignHabit, ForeignGoal]);
         Dates.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(Today);
         Dates.GetUserWeekStartDayAsync(UserId, Arg.Any<CancellationToken>()).Returns(0);
@@ -169,10 +175,21 @@ internal sealed class HeldWriteTestContext : IDisposable
         return (IAiTool)ActivatorUtilities.CreateInstance(_pipeline.Services, type);
     }
 
-    public string Expand(string json) => json.Replace("$habit", Habit.Id.ToString())
-        .Replace("$goal", Goal.Id.ToString()).Replace("$tag", Tag.Id.ToString())
-        .Replace("$code", DeletionCode).Replace("$foreign", json.Contains("goal_id", StringComparison.Ordinal)
-            ? ForeignGoal.Id.ToString() : ForeignHabit.Id.ToString());
+    public string Expand(string json)
+    {
+        var namesGoals = json.Contains("goal_id", StringComparison.Ordinal);
+        if (json.Contains("$second", StringComparison.Ordinal))
+        {
+            Entity second = namesGoals ? SecondGoal : SecondHabit;
+            if (!Records.Contains(second)) Records.Add(second);
+            json = json.Replace("$second", second.Id.ToString());
+        }
+
+        return json.Replace("$habit", Habit.Id.ToString())
+            .Replace("$goal", Goal.Id.ToString()).Replace("$tag", Tag.Id.ToString())
+            .Replace("$code", DeletionCode)
+            .Replace("$foreign", namesGoals ? ForeignGoal.Id.ToString() : ForeignHabit.Id.ToString());
+    }
 
     public async Task<(PendingOperationRevisionResult Result, JsonElement Arguments)> ReviseAsync(
         IAiTool tool, string argumentsJson, string editsJson)
