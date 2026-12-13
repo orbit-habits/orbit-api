@@ -62,7 +62,9 @@ internal sealed class ChatToolPipeline : IDisposable
     };
     public IMediator Mediator => provider.GetRequiredService<IMediator>();
 
-    public ChatToolPipeline()
+    public IServiceProvider Services => provider;
+
+    public ChatToolPipeline(Action<IServiceCollection>? configure = null)
     {
         UnitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<Result>>>(), Arg.Any<CancellationToken>())
             .Returns(call => call.Arg<Func<CancellationToken, Task<Result>>>()(call.Arg<CancellationToken>()));
@@ -151,6 +153,7 @@ internal sealed class ChatToolPipeline : IDisposable
             .AddSingleton(Substitute.For<IIdempotencyStore>())
             .AddSingleton<IPayGateService, PayGateService>()
             .AddSingleton<ProfileStreakServices>();
+        configure?.Invoke(services);
         provider = services.BuildServiceProvider();
     }
 

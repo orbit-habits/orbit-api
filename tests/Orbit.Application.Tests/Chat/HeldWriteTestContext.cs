@@ -1,30 +1,18 @@
 using System.Linq.Expressions;
 using System.Text.Json;
-using FluentValidation;
 using MediatR;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using NSubstitute;
-using Orbit.Application.ApiKeys.Commands;
-using Orbit.Application.Auth.Commands;
 using Orbit.Application.Auth.Services;
-using Orbit.Application.Calendar.Commands;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Chat.Validators;
-using Orbit.Application.ChecklistTemplates.Commands;
 using Orbit.Application.Common;
 using Orbit.Application.Goals.Commands;
 using Orbit.Application.Goals.Services;
 using Orbit.Application.Habits.Commands;
-using Orbit.Application.Habits.Validators;
-using Orbit.Application.Notifications.Commands;
-using Orbit.Application.Profile.Commands;
-using Orbit.Application.Subscriptions.Commands;
-using Orbit.Application.Subscriptions;
-using Orbit.Application.Tags.Commands;
-using Orbit.Application.Support.Commands;
+using Orbit.Application.Tests.Chat.Tools;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
@@ -35,22 +23,24 @@ namespace Orbit.Application.Tests.Chat;
 
 internal sealed class HeldWriteTestContext : IDisposable
 {
-    private readonly ServiceProvider _services;
+    private readonly ChatToolPipeline _pipeline;
+    private readonly AsyncLocal<bool> _insideDispatch = new();
     public Guid UserId { get; } = Guid.NewGuid();
     public DateOnly Today { get; } = new(2026, 9, 30);
-    public IMediator Mediator { get; } = Substitute.For<IMediator>();
+    public IMediator Mediator => _pipeline.Mediator;
     public IUnitOfWork UnitOfWork { get; } = Substitute.For<IUnitOfWork>();
     public IUserDateService Dates { get; } = Substitute.For<IUserDateService>();
     public List<Entity> Records { get; } = [];
     public List<Entity> Added { get; } = [];
     public List<object> Commands { get; } = [];
+    public List<CheckChatCommandQuery> Checks { get; } = [];
     public Habit Habit { get; }
     public Goal Goal { get; }
     public Tag Tag { get; }
     public Habit ForeignHabit { get; }
     public Goal ForeignGoal { get; }
     public string DeletionCode { get; }
-    public EmailChallengeService Challenges => _services.GetRequiredService<EmailChallengeService>();
+    public EmailChallengeService Challenges => _pipeline.Services.GetRequiredService<EmailChallengeService>();
 
     public HeldWriteTestContext()
     {
@@ -66,81 +56,77 @@ internal sealed class HeldWriteTestContext : IDisposable
         Records.AddRange([Habit, Goal, Tag, user, ForeignHabit, ForeignGoal]);
         Dates.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(Today);
         Dates.GetUserWeekStartDayAsync(UserId, Arg.Any<CancellationToken>()).Returns(0);
-        var config = Substitute.For<IAppConfigService>();
-        config.GetAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
-            .Returns(call => call.ArgAt<int>(1));
-        UnitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<int>>>(), Arg.Any<CancellationToken>())
-            .Returns(call => call.ArgAt<Func<CancellationToken, Task<int>>>(0)(call.ArgAt<CancellationToken>(1)));
-        UnitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<ToolResult>>>(), Arg.Any<CancellationToken>())
-            .Returns(call => call.ArgAt<Func<CancellationToken, Task<ToolResult>>>(0)(call.ArgAt<CancellationToken>(1)));
-        UnitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<Result<ToolResult>>>>(), Arg.Any<CancellationToken>())
-            .Returns(call => call.ArgAt<Func<CancellationToken, Task<Result<ToolResult>>>>(0)(call.ArgAt<CancellationToken>(1)));
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddMemoryCache();
-        services.AddSingleton(Mediator);
-        services.AddSingleton(UnitOfWork);
-        services.AddSingleton(Dates);
-        services.AddSingleton(config);
-        var payGate = Substitute.For<IPayGateService>();
-        payGate.CanCreateHabits(UserId, Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
-        services.AddSingleton(payGate);
-        services.AddSingleton(Substitute.For<IGoalCompletionService>());
-        services.AddSingleton(Substitute.For<IHabitEmojiInferenceService>());
-        services.AddSingleton(new BulkHabitReplayPlanner(Substitute.For<IIdempotencyContext>(),
-            Substitute.For<IIdempotencyStore>(), UnitOfWork));
-        services.AddSingleton(TimeProvider.System);
+        RunTransactions<int>();
+        RunTransactions<bool>();
+        RunTransactions<Result<int>>();
+        RunTransactions<(BulkLogResult, Exception?, int)>();
+        RunTransactions<ToolResult>();
+        RunTransactions<Result>();
+        RunTransactions<Result<ToolResult>>();
+        RunTransactions<Result<Guid>>();
+        RunTransactions<Result<string>>();
+        RunTransactions<Result<SkipHabitResponse>>();
+        RunTransactions<Result<LogHabitCommandHandler.PersistedLog>>();
+        RunTransactions<Result<Goal>>();
+        RunTransactions<Result<BulkCreateResult>>();
+        RunTransactions<Result<BulkLogResult>>();
+        RunTransactions<Result<BulkSkipResult>>();
+        RunTransactions<Result<BulkHabitMutationResult>>();
+        RunTransactions<Result<DateTime>>();
+        RunTransactions<IReadOnlyList<GoalCompletionUpdate>>();
+        RunTransactions<GoalCompletionUpdate?>();
+        RunTransactions<AgentExecuteOperationResponse>();
+        UnitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.ArgAt<Func<CancellationToken, Task>>(0)(call.ArgAt<CancellationToken>(1)));
         var challengeDatabase = new ChallengeTestDatabase();
-        services.AddSingleton<IEmailChallengeStore>(challengeDatabase.Store());
-        services.AddSingleton<EmailChallengeService>();
-        RegisterRepository<Habit>(services);
-        RegisterRepository<HabitLog>(services);
-        RegisterRepository<Goal>(services);
-        RegisterRepository<GoalProgressLog>(services);
-        RegisterRepository<Tag>(services);
-        RegisterRepository<User>(services);
-        RegisterRepository<ChecklistTemplate>(services);
-        RegisterRepository<Notification>(services);
-        RegisterRepository<PushSubscription>(services);
-        RegisterRepository<ApiKey>(services);
-        RegisterRepository<GoogleCalendarSyncSuggestion>(services);
-        services.AddValidatorsFromAssemblyContaining<CreateHabitCommandValidator>();
-        _services = services.BuildServiceProvider();
-        var handler = new CheckChatCommandQueryHandler(_services);
-        Mediator.Send(Arg.Any<CheckChatCommandQuery>(), Arg.Any<CancellationToken>())
-            .Returns(call => handler.Handle(call.ArgAt<CheckChatCommandQuery>(0), call.ArgAt<CancellationToken>(1)));
         DeletionCode = "123456";
         challengeDatabase.Seed($"delete:{user.Email}", DeletionCode);
-        SetupWrite<CreateTagCommand, Guid>(Guid.NewGuid());
-        SetupWrite<CreateChecklistTemplateCommand, Guid>(Guid.NewGuid());
-        SetupWrite<CreateSubHabitCommand, Guid>(Guid.NewGuid());
-        SetupWrite<BulkCreateHabitsCommand, BulkCreateResult>(new BulkCreateResult([new(0, BulkItemStatus.Success)]));
-        SetupWrite<BulkUpdateHabitsCommand, BulkHabitMutationResult>(new(1, 1, 0, false));
-        SetupWrite<BulkLogHabitsCommand, BulkLogResult>(new([new(0, BulkItemStatus.Success, Habit.Id)]));
-        SetupWrite<BulkSkipHabitsCommand, BulkSkipResult>(new([new(0, BulkItemStatus.Success, Habit.Id)]));
-        SetupWrite<SkipHabitCommand, SkipHabitResponse>(new(Guid.NewGuid()));
-        SetupWrite<LogHabitCommand, LogHabitResponse>(new(Guid.NewGuid(), true, 1));
-        SetupWrite<CreateCheckoutCommand, CheckoutResponse>(new("https://example.com/checkout"));
-        SetupWrite<CreateApiKeyCommand, CreateApiKeyResponse>(new(Guid.NewGuid(), "Key", "secret", "prefix", [], false, null, DateTime.MinValue));
-        SetupWrite<ConfirmAccountDeletionCommand, DateTime>(DateTime.MinValue);
-        SetupWrite<UpdateHabitFieldsCommand, string>("Write");
-        SetupWrite<UpdateTagCommand>();
-        SetupWrite<UpdateChecklistCommand>();
-        SetupWrite<ReorderHabitsCommand>();
-        SetupWrite<ReorderGoalsCommand>();
-        SetupWrite<SetTimezoneCommand>();
-        SetupWrite<SetLanguageCommand>();
-        SetupWrite<SetWeekStartDayCommand>();
-        SetupWrite<SetClockFormatCommand>();
-        SetupWrite<SetThemePreferenceCommand>();
-        SetupWrite<SetAiSummaryCommand>();
-        SetupWrite<SetCalendarAutoSyncCommand>();
-        SetupWrite<SubscribePushCommand>();
-        SetupWrite<UnsubscribePushCommand>();
-        SetupWrite<SendSupportCommand>();
+        _pipeline = new ChatToolPipeline(services =>
+        {
+            services.Insert(0, ServiceDescriptor.Transient(typeof(IPipelineBehavior<,>), typeof(DispatchLog<,>)));
+            services.AddSingleton(this);
+            services.AddSingleton(UnitOfWork);
+            services.AddSingleton(Dates);
+            services.AddSingleton(new BulkHabitReplayPlanner(Substitute.For<IIdempotencyContext>(),
+                Substitute.For<IIdempotencyStore>(), UnitOfWork));
+            services.AddSingleton<IEmailChallengeStore>(challengeDatabase.Store());
+            RegisterRepository<Habit>(services);
+            RegisterRepository<HabitLog>(services);
+            RegisterRepository<Goal>(services);
+            RegisterRepository<GoalProgressLog>(services);
+            RegisterRepository<Tag>(services);
+            RegisterRepository<User>(services);
+            RegisterRepository<ChecklistTemplate>(services);
+            RegisterRepository<Notification>(services);
+            RegisterRepository<PushSubscription>(services);
+            RegisterRepository<ApiKey>(services);
+            RegisterRepository<GoogleCalendarSyncSuggestion>(services);
+            RegisterRepository<SentReminder>(services);
+            RegisterRepository<HabitSkipUndo>(services);
+            services.AddSingleton(Substitute.For<IHabitEmojiInferenceService>())
+                .AddSingleton<IGoalCompletionService, GoalCompletionService>()
+                .AddTransient<CreateHabitRepositories>()
+                .AddTransient<BulkCreateHabitsRepositories>()
+                .AddTransient<LogHabitRepositories>()
+                .AddTransient<LogHabitServices>()
+                .AddTransient<BulkLogServices>()
+                .AddTransient<SkipHabitRepositories>()
+                .AddTransient<GoalRepositories>();
+        });
+        _pipeline.Sessions.RevokeAllSessionsAsync(UserId, Arg.Any<CancellationToken>()).Returns(Result.Success());
     }
 
-    public IGenericRepository<T> Repository<T>() where T : Entity => _services.GetRequiredService<IGenericRepository<T>>();
+    public IGenericRepository<T> Repository<T>() where T : Entity => _pipeline.Services.GetRequiredService<IGenericRepository<T>>();
+
+    private void RunTransactions<T>()
+    {
+        UnitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<T>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.ArgAt<Func<CancellationToken, Task<T>>>(0)(call.ArgAt<CancellationToken>(1)));
+        UnitOfWork.ExecuteReplayableInTransactionAsync(Arg.Any<Func<CancellationToken, Task<T>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.ArgAt<Func<CancellationToken, Task<T>>>(0)(call.ArgAt<CancellationToken>(1)));
+        UnitOfWork.ExecuteInSavepointAsync(Arg.Any<Func<CancellationToken, Task<T>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.ArgAt<Func<CancellationToken, Task<T>>>(0)(call.ArgAt<CancellationToken>(1)));
+    }
 
     private void RegisterRepository<T>(IServiceCollection services) where T : Entity
     {
@@ -166,39 +152,21 @@ internal sealed class HeldWriteTestContext : IDisposable
         repository.AddAsync(Arg.Any<T>(), Arg.Any<CancellationToken>()).Returns(call =>
         {
             Added.Add(call.ArgAt<T>(0));
+            Records.Add(call.ArgAt<T>(0));
             return Task.CompletedTask;
         });
+        repository.CountAsync(Arg.Any<Expression<Func<T, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => Select(call.ArgAt<Expression<Func<T, bool>>>(0)).Count);
+        repository.TryRefreshAsync(Arg.Any<T>(), Arg.Any<CancellationToken>()).Returns(true);
+        repository.TryRefreshRangeAsync(Arg.Any<IReadOnlyCollection<T>>(), Arg.Any<CancellationToken>()).Returns(true);
         services.AddSingleton(repository);
     }
 
-    private void SetupWrite<TCommand, TValue>(TValue value) where TCommand : class, IRequest<Result<TValue>> =>
-        Mediator.Send(Arg.Any<TCommand>(), Arg.Any<CancellationToken>()).Returns(call =>
-        {
-            Commands.Add(call.ArgAt<TCommand>(0));
-            return Result.Success(value);
-        });
-
-    private void SetupWrite<TCommand>() where TCommand : class, IRequest<Result> =>
-        Mediator.Send(Arg.Any<TCommand>(), Arg.Any<CancellationToken>()).Returns(call =>
-        {
-            Commands.Add(call.ArgAt<TCommand>(0));
-            return Result.Success();
-        });
-
     public IAiTool Tool(string name)
     {
-        if (name == "create_habit")
-            return new CreateHabitTool(Dates, Orbit.Tests.Shared.HabitToolCommandMediator.Create(Repository<Habit>(), Repository<Tag>(), Repository<Goal>(), Dates,
-                _services.GetRequiredService<IPayGateService>(), UnitOfWork));
-        var goalMediator = name is "create_goal" or "update_goal" or "update_goal_progress" or "update_goal_status"
-            ? Orbit.Tests.Shared.GoalToolCommandMediator.Create(Repository<Goal>(), UnitOfWork, habits: Repository<Habit>(), logs: Repository<GoalProgressLog>()) : null;
-        if (name == "create_goal") return new CreateGoalTool(goalMediator!);
-        if (name == "update_goal") return new UpdateGoalTool(Repository<Goal>(), goalMediator!);
-        if (name == "update_goal_progress") return new UpdateGoalProgressTool(Repository<Goal>(), goalMediator!);
-        if (name == "update_goal_status") return new UpdateGoalStatusTool(Repository<Goal>(), goalMediator!);
         var typeName = string.Concat(name.Split('_').Select(part => char.ToUpperInvariant(part[0]) + part[1..])) + "Tool";
         var type = typeof(IAiTool).Assembly.GetTypes().Single(type => type.Name == typeName);
-        return (IAiTool)ActivatorUtilities.CreateInstance(_services, type);
+        return (IAiTool)ActivatorUtilities.CreateInstance(_pipeline.Services, type);
     }
 
     public string Expand(string json) => json.Replace("$habit", Habit.Id.ToString())
@@ -235,5 +203,17 @@ internal sealed class HeldWriteTestContext : IDisposable
         return (result, current);
     }
 
-    public void Dispose() => _services.Dispose();
+    public void Dispose() => _pipeline.Dispose();
+
+    private sealed class DispatchLog<TRequest, TResponse>(HeldWriteTestContext context)
+        : IPipelineBehavior<TRequest, TResponse> where TRequest : notnull
+    {
+        public async Task<TResponse> Handle(TRequest request, RequestHandlerDelegate<TResponse> next, CancellationToken cancellationToken)
+        {
+            if (request is CheckChatCommandQuery check) context.Checks.Add(check);
+            else if (!context._insideDispatch.Value) context.Commands.Add(request);
+            context._insideDispatch.Value = true;
+            return await next(cancellationToken);
+        }
+    }
 }
