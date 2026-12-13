@@ -158,9 +158,9 @@ public partial class ProcessUserChatCommandHandler
         };
 
     /// <summary>
-    /// The questions of the last assistant message, or <c>null</c> when it asks none. A recorded conversation keeps the model
-    /// context as JSON, wrapped under <c>data</c> when the recorder shortened it, so only its <c>assistant_text</c> and the
-    /// questions and option labels of its <c>ask</c> blocks count, never a tool payload.
+    /// The questions of the last assistant message, or <c>null</c> when it asks none. A recorded conversation keeps the plain
+    /// reply in <see cref="ChatHistoryMessage.Content"/> and the typed ask texts in <see cref="ChatHistoryMessage.Ask"/>, so
+    /// a tool payload never counts as a question.
     /// </summary>
     private static string? LastAssistantQuestion(IReadOnlyList<ChatHistoryMessage>? history)
     {
@@ -168,8 +168,8 @@ public partial class ProcessUserChatCommandHandler
             return null;
         if (!last.ServerOwned)
             return last.Content.Contains('?') ? last.Content : null;
-        var (text, blocks) = RecordedQuestions(last.Content);
-        var questions = string.Join('\n', text.Contains('?') ? blocks.Prepend(text) : blocks);
+        var blocks = last.Ask?.Texts ?? [];
+        var questions = string.Join('\n', last.Content.Contains('?') ? blocks.Prepend(last.Content) : blocks);
         return questions.Length == 0 ? null : questions;
     }
 
@@ -177,80 +177,10 @@ public partial class ProcessUserChatCommandHandler
     /// The option ids of the ask blocks of the last assistant message. A record card sets each id to its habit, and its labels
     /// are shortened titles, so the ids tell which records the card asked about.
     /// </summary>
-    private static HashSet<string> LastAssistantOptionIds(IReadOnlyList<ChatHistoryMessage>? history)
-    {
-        if (history?.LastOrDefault() is not { Role: "assistant", ServerOwned: true } last)
-            return [];
-        try
-        {
-            using var document = JsonDocument.Parse(last.Content);
-            var root = Unwrapped(document.RootElement);
-            var parts = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("assistant_parts", out var response)
-                ? Unwrapped(response) : default;
-            return [.. BlockOptionIds(parts)];
-        }
-        catch (JsonException)
-        {
-            return [];
-        }
-    }
-
-    private static IEnumerable<string> BlockOptionIds(JsonElement response)
-    {
-        if (response.ValueKind != JsonValueKind.Object || !response.TryGetProperty("parts", out var parts) || parts.ValueKind != JsonValueKind.Array)
-            return [];
-        var blocks = parts.EnumerateArray().Where(part => part.ValueKind == JsonValueKind.Object && part.TryGetProperty("block", out _))
-            .Select(part => part.GetProperty("block")).ToArray();
-        var options = blocks.SelectMany(block => Items(block, "options"))
-            .Concat(blocks.SelectMany(block => Items(block, "questions")).SelectMany(item => Items(item, "options")));
-        return options.Select(option => StringProperty(option, "id")).OfType<string>();
-    }
-
-    private static (string Text, IReadOnlyList<string> Blocks) RecordedQuestions(string content)
-    {
-        try
-        {
-            using var document = JsonDocument.Parse(content);
-            var root = Unwrapped(document.RootElement);
-            var parts = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("assistant_parts", out var response)
-                ? Unwrapped(response) : default;
-            return (StringProperty(root, "assistant_text") ?? string.Empty, [.. BlockQuestions(parts)]);
-        }
-        catch (JsonException)
-        {
-            return (content, []);
-        }
-    }
-
-    private static JsonElement Unwrapped(JsonElement element) =>
-        element.ValueKind == JsonValueKind.Object && element.TryGetProperty("truncated", out var truncated)
-        && truncated.ValueKind == JsonValueKind.True && element.TryGetProperty("data", out var data) ? data : element;
-
-    private static IEnumerable<string> BlockQuestions(JsonElement response)
-    {
-        if (response.ValueKind != JsonValueKind.Object || !response.TryGetProperty("parts", out var parts) || parts.ValueKind != JsonValueKind.Array)
-            yield break;
-        foreach (var part in parts.EnumerateArray())
-        {
-            if (part.ValueKind != JsonValueKind.Object || !part.TryGetProperty("block", out var block))
-                continue;
-            if (StringProperty(block, "question") is { Length: > 0 } question)
-                yield return question;
-            foreach (var label in Items(block, "options").Select(option => StringProperty(option, "label")).OfType<string>())
-                yield return label;
-            foreach (var item in Items(block, "questions"))
-            {
-                if (StringProperty(item, "prompt") is { } prompt)
-                    yield return prompt;
-                foreach (var label in Items(item, "options").Select(option => StringProperty(option, "label")).OfType<string>())
-                    yield return label;
-            }
-        }
-    }
-
-    private static IEnumerable<JsonElement> Items(JsonElement element, string name) =>
-        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Array
-            ? value.EnumerateArray() : Enumerable.Empty<JsonElement>();
+    private static HashSet<string> LastAssistantOptionIds(IReadOnlyList<ChatHistoryMessage>? history) =>
+        history?.LastOrDefault() is { Role: "assistant", ServerOwned: true, Ask.OptionIds: { } ids }
+            ? [.. ids]
+            : [];
 
     private static string? StringProperty(JsonElement element, string name) =>
         element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String

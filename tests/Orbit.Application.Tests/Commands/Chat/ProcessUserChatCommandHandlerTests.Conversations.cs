@@ -102,6 +102,29 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Fact]
+    public async Task ConversationRecorder_BlockAnswerModeration_IncludesRecordedToolResult()
+    {
+        SetupUserAndPayGate();
+        EnableRecording();
+        _unitOfWork.PassThroughTransactions<Result<PreparedAiBlockAnswer>>();
+        var conversationId = Guid.NewGuid();
+        var context = Orbit.Infrastructure.Services.ConversationTurnRecorder.BuildModelContext("Reply", null, "[{\"marker\":\"recorded-tool-output\"}]", "[]");
+        _conversationRecorder.LoadHistoryAsync(UserId, conversationId, Arg.Any<CancellationToken>())
+            .Returns(Result.Success(new StoredConversationHistory(true, [new("user", "Hi") { ServerOwned = true },
+                Orbit.Infrastructure.Services.ConversationTurnRecorder.AssistantHistory("Reply", null, context)])));
+        var block = IssuedAiBlock.Create(UserId, new("choice", "When?", [new("a", "Morning"), new("b", "Evening")], []));
+        _blockStore.GetAsync(block.Id, UserId, Arg.Any<CancellationToken>()).Returns(block);
+        string? moderated = null;
+        _moderation.CheckTextAsync(Arg.Do<string>(text => moderated = text), Arg.Any<CancellationToken>())
+            .Returns(new ModerationResult(true, false, ["harassment"]));
+
+        await CreateHandler().Handle(new(UserId, "Morning", BlockAnswer: new(block.Id, ["a"]),
+            ClientContext: new(ConversationId: conversationId)), default);
+
+        moderated.Should().Contain("recorded-tool-output");
+    }
+
+    [Fact]
     public async Task ConversationRecorder_TwoSuccessfulTools_PreservesOrderAndArguments()
     {
         SetupUserAndPayGate();

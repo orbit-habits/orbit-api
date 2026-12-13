@@ -43,7 +43,7 @@ public sealed partial class FirstTryPreviewTests
         var stored = await _factory.Context.ConversationTurns.AsNoTracking().SingleAsync(row => row.Role == "assistant");
         DisplayedValues(stored.ToolResultsJson).Should().Equal(skip, reminder);
         var history = await recorder.LoadHistoryAsync(_userId, _conversationId);
-        DisplayedValues(history.Value.Messages.Single(message => message.Role == "assistant").Content)
+        DisplayedValues(history.Value.Messages.Single(message => message.Role == "assistant").ModelContext!.Json)
             .Should().Equal(skip, reminder);
         var outcomes = JsonSerializer.Deserialize<ConversationPreviewOutcome[]>(stored.PreviewOutcomesJson)!;
         outcomes.Should().HaveCount(2);

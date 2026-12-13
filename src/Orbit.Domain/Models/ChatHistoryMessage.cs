@@ -8,6 +8,10 @@ public record ChatHistoryMessage(string Role, string Content)
     public byte[]? ImageData { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public string? ImageMimeType { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public RecordedModelContext? ModelContext { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public RecordedAsk? Ask { get; init; }
 
     public const string UserRole = "user";
     public const string AssistantRole = "assistant";

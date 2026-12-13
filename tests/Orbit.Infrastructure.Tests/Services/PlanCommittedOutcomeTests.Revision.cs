@@ -79,7 +79,7 @@ public sealed partial class PlanCommittedOutcomeTests
         outcome.GetProperty("Revision").ValueKind.Should().Be(JsonValueKind.Number);
         outcome.GetProperty("RevisedPreview").ValueKind.Should().Be(JsonValueKind.Object);
         var history = (await fixture.HistoryAsync()).Messages.Single(message => message.Role == "assistant");
-        using var context = JsonDocument.Parse(history.Content);
+        using var context = JsonDocument.Parse(history.ModelContext!.Json);
         context.RootElement.GetProperty("preview_outcomes").EnumerateArray().Single().EnumerateObject()
             .Select(property => property.Name)
             .Should().Equal("PendingOperationId", "Outcome", "Arguments", "Revision");

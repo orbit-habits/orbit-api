@@ -211,6 +211,7 @@ public class OrbitDbContext : DbContext
             entity.HasKey(turn => turn.Id);
             entity.Property(turn => turn.Role).HasMaxLength(20).IsRequired();
             entity.Property(turn => turn.Model).HasMaxLength(200);
+            entity.Property(turn => turn.ModelContextJson);
             entity.Property(turn => turn.ToolCallsJson).IsRequired();
             entity.HasIndex(turn => new { turn.UserId, turn.CreatedAtUtc });
             entity.HasIndex(turn => turn.CreatedAtUtc);
