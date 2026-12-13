@@ -1,13 +1,11 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using FluentAssertions;
 
 namespace Orbit.Infrastructure.Tests.Guards;
 
-/// <summary>
-/// Keeps the Stryker.NET diff check whole: each test project that covers src/ has a config that breaks on one
-/// surviving mutant, and the pull request job mutates the changed lines of each src/ project.
-/// </summary>
+/// <summary>Keeps each src/ project mapped to every referencing test project with break 100 in Stryker.NET.</summary>
 public sealed class StrykerConfigGuardTests
 {
     private static readonly string Root = FindRoot();
@@ -15,8 +13,7 @@ public sealed class StrykerConfigGuardTests
     [Fact]
     public void EachTestProjectOfSrc_HasAStrykerConfigThatBreaksOnOneSurvivor()
     {
-        var testProjects = Directory.EnumerateFiles(Path.Combine(Root, "tests"), "*.csproj", SearchOption.AllDirectories)
-            .Where(path => Path.GetFileName(path) != "Orbit.Memory.Tests.csproj" && SrcReferences(path).Count > 0).ToList();
+        var testProjects = TestProjects();
         testProjects.Should().NotBeEmpty();
         foreach (var csproj in testProjects)
         {
@@ -33,24 +30,34 @@ public sealed class StrykerConfigGuardTests
         File.ReadAllText(Path.Combine(Root, ".github", "workflows", "test.yml"))
             .Should().Contain("name: Mutation Tests").And.Contain("python3 -B tests/mutation_diff.py origin/main");
         var script = File.ReadAllText(Path.Combine(Root, "tests", "mutation_diff.py"));
+        script.Should().Contain("f\"src/{project}\"").And.Contain("\"--config-file\"").And.Contain("\"--test-project\"");
+        var testProjects = TestProjects();
         var srcProjects = Directory.EnumerateFiles(Path.Combine(Root, "src"), "*.csproj", SearchOption.AllDirectories)
-            .Select(Path.GetFileNameWithoutExtension).ToList();
+            .Select(Path.GetFileNameWithoutExtension).OfType<string>().ToList();
         srcProjects.Should().NotBeEmpty();
         foreach (var project in srcProjects)
-            script.Should().Contain($"\"{project}\": \"tests/", $"{project} needs a test project in mutation_diff.py");
+        {
+            var referencing = testProjects.Where(csproj => SrcReferences(csproj).Contains(project))
+                .Select(csproj => Path.GetRelativePath(Root, Path.GetDirectoryName(csproj)!).Replace('\\', '/')).ToList();
+            referencing.Should().NotBeEmpty($"{project} needs a referencing test project");
+            var match = Regex.Match(script, $"\"{Regex.Escape(project)}\"\\s*:\\s*\\(([^)]*)\\)");
+            match.Success.Should().BeTrue($"{project} needs a test-project tuple in mutation_diff.py");
+            Regex.Matches(match.Groups[1].Value, "\"([^\"]+)\"").Select(m => m.Groups[1].Value)
+                .Should().BeEquivalentTo(referencing, $"{project} must list every referencing test project in mutation_diff.py");
+        }
     }
 
-    private static HashSet<string> SrcReferences(string csproj) =>
-        XDocument.Load(csproj).Descendants("ProjectReference")
-            .Select(element => element.Attribute("Include")?.Value.Replace('\\', '/') ?? "")
-            .Where(include => include.Contains("/src/", StringComparison.Ordinal))
-            .ToHashSet(StringComparer.Ordinal);
+    private static List<string> TestProjects() => Directory.EnumerateFiles(Path.Combine(Root, "tests"), "*.csproj", SearchOption.AllDirectories)
+        .Where(path => Path.GetFileName(path) != "Orbit.Memory.Tests.csproj" && SrcReferences(path).Count > 0).ToList();
+
+    private static HashSet<string> SrcReferences(string csproj) => XDocument.Load(csproj).Descendants("ProjectReference")
+        .Select(e => e.Attribute("Include")?.Value.Replace('\\', '/') ?? "").Where(i => i.Contains("/src/", StringComparison.Ordinal))
+        .Select(Path.GetFileNameWithoutExtension).OfType<string>().ToHashSet(StringComparer.Ordinal);
 
     private static string FindRoot()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Orbit.slnx")))
-            directory = directory.Parent;
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Orbit.slnx"))) directory = directory.Parent;
         return directory!.FullName;
     }
 }

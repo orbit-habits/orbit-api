@@ -251,18 +251,54 @@ public sealed class ProactiveEngineServiceTests
             .IsSuccess.Should().BeTrue();
 
     [Fact]
-    public async Task WeeklyReview_CountsNoSkippedDayOfAWeeklyTargetAsDone()
+    public async Task WeeklyReview_CountsNoSkippedDayAsDone()
     {
         using var h = new Harness(8);
         h.User.SetWeekStartDay(1);
         var gym = Flexible(h, "Gym", FrequencyUnit.Week, 3);
+        var read = Flexible(h, "Read", FrequencyUnit.Day, 1);
         gym.Log(Today.AddDays(-1), advanceDueDate: false).IsSuccess.Should().BeTrue();
         foreach (var day in new[] { 2, 3 }) gym.SkipFlexible(Today.AddDays(-day)).IsSuccess.Should().BeTrue();
+        read.SkipFlexible(Today.AddDays(-1)).IsSuccess.Should().BeTrue();
         await h.Run();
 
         var item = await h.Db.ProactiveItems.SingleAsync(i => i.Trigger == ProactiveTrigger.WeeklyReview);
         var facts = JsonSerializer.Deserialize<ProactiveFacts>(item.FactsJson)!;
         facts.TotalCompletions.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task WeeklyReview_PicksAHigherCompletionRateAheadOfAHigherCount()
+    {
+        using var h = new Harness(8);
+        h.User.SetWeekStartDay(1);
+        var gym = Flexible(h, "Gym", FrequencyUnit.Week, 3);
+        var read = Flexible(h, "Read", FrequencyUnit.Day, 1);
+        foreach (var day in new[] { 1, 2, 3, 8, 9, 10 }) gym.Log(Today.AddDays(-day), advanceDueDate: false).IsSuccess.Should().BeTrue();
+        foreach (var day in new[] { 1, 2, 3, 4, 5, 8, 9, 10, 11, 12 }) read.Log(Today.AddDays(-day), advanceDueDate: false).IsSuccess.Should().BeTrue();
+        await h.Run();
+
+        var item = await h.Db.ProactiveItems.SingleAsync(i => i.Trigger == ProactiveTrigger.WeeklyReview);
+        JsonSerializer.Deserialize<ProactiveFacts>(item.FactsJson)!.HabitTitles.Should().Equal("Gym");
+    }
+
+    [Fact]
+    public void SlotRank_DefersWeeklyReviewOnlyWhenMorningNamesAnOpenEveningHabit()
+    {
+        ProactiveFacts Evening(params string[] titles) => new(ProactiveTrigger.EveningCheckin, titles.ToList());
+        ProactiveFacts Morning(params string[] titles) => new(ProactiveTrigger.MorningPlan, titles.ToList());
+        ProactiveEngineService.SlotRank(ProactiveTrigger.WeeklyReview, [Evening("Read"), Morning("Walk", "Read")]).Should().Be(13);
+        ProactiveEngineService.SlotRank(ProactiveTrigger.MorningPlan, [Evening("Read"), Morning("Walk", "Read")]).Should().Be(12);
+        ProactiveEngineService.SlotRank(ProactiveTrigger.WeeklyReview, [Morning("Read")]).Should().Be(10);
+        ProactiveEngineService.SlotRank(ProactiveTrigger.WeeklyReview, [Evening("Read")]).Should().Be(10);
+        ProactiveEngineService.SlotRank(ProactiveTrigger.WeeklyReview, [Evening("Read"), Morning("read")]).Should().Be(10);
+    }
+
+    [Fact]
+    public void WeekTallyRate_IsZeroWhenNoDayWasScheduled()
+    {
+        var tally = typeof(ProactiveEngineService).GetNestedType("WeekTally", System.Reflection.BindingFlags.NonPublic)!;
+        tally.GetProperty("Rate")!.GetValue(Activator.CreateInstance(tally, "Gym")).Should().Be(0.0);
     }
 
     [Fact]

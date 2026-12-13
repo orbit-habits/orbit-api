@@ -1,24 +1,16 @@
 #!/usr/bin/env python3
-"""Run Stryker.NET only on the src/ lines that changed since a base commit.
-
-A mutant that survives in a changed line is a branch that no test guards, so the run fails.
-Stryker.NET mutate spans are character indices: https://stryker-mutator.io/docs/stryker-net/configuration/
-Stryker.NET resolves since only as a branch, a tag or a full SHA, so the base goes in as its SHA.
-Usage:
-
-    mutation_diff.py <base> [--plan] [pathspec...]
-"""
+"""Run Stryker.NET only on the src/ lines that changed since a base commit (https://stryker-mutator.io/docs/stryker-net/configuration/)."""
 import re
 import subprocess
 import sys
 
 TEST_PROJECTS = {
-    "Orbit.Domain": "tests/Orbit.Domain.Tests",
-    "Orbit.Application": "tests/Orbit.Application.Tests",
-    "Orbit.Infrastructure": "tests/Orbit.Infrastructure.Tests",
-    "Orbit.Api": "tests/Orbit.Infrastructure.Tests",
-    "Orbit.Analyzers": "tests/Orbit.Analyzers.Tests",
-    "Orbit.Analyzers.CodeFixes": "tests/Orbit.Analyzers.Tests",
+    "Orbit.Domain": ("tests/Orbit.Domain.Tests", "tests/Orbit.Application.Tests", "tests/Orbit.Infrastructure.Tests"),
+    "Orbit.Application": ("tests/Orbit.Application.Tests", "tests/Orbit.Infrastructure.Tests"),
+    "Orbit.Infrastructure": ("tests/Orbit.Application.Tests", "tests/Orbit.Infrastructure.Tests"),
+    "Orbit.Api": ("tests/Orbit.Infrastructure.Tests",),
+    "Orbit.Analyzers": ("tests/Orbit.Analyzers.Tests",),
+    "Orbit.Analyzers.CodeFixes": ("tests/Orbit.Analyzers.Tests",),
 }
 GENERATED = (".Designer.cs", ".g.cs", ".generated.cs")
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", re.M)
@@ -46,9 +38,9 @@ def spans(text: str, patch: str) -> list[tuple[int, int]]:
     return result
 
 
-def plan(base: str, pathspecs: list[str]) -> dict[tuple[str, str], list[str]]:
+def plan(base: str, pathspecs: list[str]) -> dict[str, list[str]]:
     changed = git("diff", "--name-only", "--no-renames", "--diff-filter=AM", f"{base}...HEAD", "--", *(pathspecs or ["src"]))
-    runs: dict[tuple[str, str], list[str]] = {}
+    runs: dict[str, list[str]] = {}
     for path in changed.splitlines():
         parts = path.split("/", 2)
         if len(parts) < 3 or parts[0] != "src" or parts[1] not in TEST_PROJECTS:
@@ -59,9 +51,17 @@ def plan(base: str, pathspecs: list[str]) -> dict[tuple[str, str], list[str]]:
         with open(path, encoding="utf-8-sig", newline="") as source:
             found = spans(source.read(), patch)
         if found:
-            key = (TEST_PROJECTS[parts[1]], f"{parts[1]}.csproj")
-            runs.setdefault(key, []).append(f"**/{parts[2]}" + "".join(f"{{{a}..{b}}}" for a, b in found))
+            runs.setdefault(parts[1], []).append(f"**/{parts[2]}" + "".join(f"{{{a}..{b}}}" for a, b in found))
     return runs
+
+
+def stryker_command(project: str, since: str, globs: list[str]) -> tuple[str, list[str]]:
+    test_dirs = TEST_PROJECTS[project]
+    config_dir = "tests/Orbit.Infrastructure.Tests" if "tests/Orbit.Infrastructure.Tests" in test_dirs else test_dirs[0]
+    command = ["dotnet", "stryker", "--config-file", f"../../{config_dir}/stryker-config.json", f"--since:{since}", "--project", f"{project}.csproj"]
+    command += [arg for d in test_dirs for arg in ("--test-project", f"../../{d}/{d.rsplit('/', 1)[1]}.csproj")]
+    command += [arg for glob in globs for arg in ("--mutate", glob)]
+    return f"src/{project}", command
 
 
 def main(argv: list[str]) -> int:
@@ -69,12 +69,11 @@ def main(argv: list[str]) -> int:
     runs = plan(base, [a for a in argv[1:] if a != "--plan"])
     since = git("rev-parse", "--verify", f"{base}^{{commit}}").strip()
     failed = False
-    for (test_dir, project), globs in runs.items():
-        command = ["dotnet", "stryker", f"--since:{since}", "--project", project]
-        command += [arg for glob in globs for arg in ("--mutate", glob)]
-        print(f"[{test_dir}] {' '.join(command)}", flush=True)
-        if not dry and subprocess.call(command, cwd=test_dir) != 0:
-            print(f"::error::A mutant survived in the changed code of {project}. The Stryker report above names the line.")
+    for project, globs in runs.items():
+        cwd, command = stryker_command(project, since, globs)
+        print(f"[{cwd}] {' '.join(command)}", flush=True)
+        if not dry and subprocess.call(command, cwd=cwd) != 0:
+            print(f"::error::A mutant survived in the changed code of {project}.csproj. The Stryker report above names the line.")
             failed = True
     return 1 if failed else 0
 
