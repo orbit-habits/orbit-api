@@ -31,8 +31,8 @@ public sealed class StrykerConfigGuardTests
     public void PullRequestJob_MutatesTheChangedLinesOfEachSrcProject()
     {
         File.ReadAllText(Path.Combine(Root, ".github", "workflows", "test.yml"))
-            .Should().Contain("name: Mutation Tests").And.Contain("python3 .github/scripts/mutation_diff.py origin/main");
-        var script = File.ReadAllText(Path.Combine(Root, ".github", "scripts", "mutation_diff.py"));
+            .Should().Contain("name: Mutation Tests").And.Contain("python3 -B tests/mutation_diff.py origin/main");
+        var script = File.ReadAllText(Path.Combine(Root, "tests", "mutation_diff.py"));
         var srcProjects = Directory.EnumerateFiles(Path.Combine(Root, "src"), "*.csproj", SearchOption.AllDirectories)
             .Select(Path.GetFileNameWithoutExtension).ToList();
         srcProjects.Should().NotBeEmpty();

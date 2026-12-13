@@ -30,6 +30,8 @@
 
 ## Test results
 TestResults/
+StrykerOutput/
+__pycache__/
 *.trhx
 
 ## BenchmarkDotNet
