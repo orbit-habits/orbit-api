@@ -272,16 +272,34 @@ public partial class ProcessUserChatCommandHandlerTests
             .Should().Equal(run.Children[5].Id);
     }
 
-    private static AiResponse SplitList(Habit[] children, int[]? deletePlaces, bool rename = true, int deleteFrom = 4)
+    private static AiResponse SplitList(Habit[] children, int[]? deletePlaces, bool rename = true, int deleteFrom = 4,
+        bool nameDeleted = true)
     {
         string[] actions = ["delete", "edit"];
         var deleted = children.Skip(deleteFrom).Take(2).Select(child => child.Id.ToString()).ToArray();
         var renamed = children.Select(child => child.Id.ToString()).Except(deleted).ToArray();
         (string, string, object) delete = ("delete", "bulk_delete_habits",
-            new { request_actions = actions, same_title_places = deletePlaces, habit_ids = deleted });
+            new { request_actions = actions, same_title_places = deletePlaces, habit_ids = nameDeleted ? deleted : null });
         (string, string, object) update = ("rename", "bulk_update_habits",
             new { request_actions = actions, filter = new { habit_ids = renamed }, updates = new { title = RenameTitle } });
         return ChangeList(null, true, rename ? [delete, update] : [delete]);
+    }
+
+    [Theory]
+    [InlineData("en")]
+    [InlineData("pt-BR")]
+    public async Task ChangeList_ADeleteThatDeclaresPlacesAndNamesNoRecordDeletesTheRecordsAtThosePlaces(string language)
+    {
+        var run = await RunChangeListAsync(language, children => SplitList(children, [5, 6], nameDeleted: false),
+            children => [Text(language)]);
+
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        run.ToolResults.Should().BeEmpty("the list needs no repair round");
+        var preview = run.Result.Value.PendingOperations.Should().ContainSingle().Subject;
+        preview.Items!.Where(item => item.Fields.Any(field => field.Field == "delete")).Select(item => item.EntityId)
+            .Should().BeEquivalentTo(run.Children[4..].Select(child => child.Id));
+        preview.Items!.Where(item => item.Fields.Any(field => field.Field == "title")).Select(item => item.EntityId)
+            .Should().BeEquivalentTo(run.Children[..4].Select(child => child.Id));
     }
 
     [Theory]

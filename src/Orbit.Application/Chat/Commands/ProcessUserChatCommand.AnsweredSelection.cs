@@ -18,10 +18,13 @@ public partial class ProcessUserChatCommandHandler
             return;
         var targets = choice.Targets.Select(target => Guid.TryParse(target, out var id) ? id : Guid.Empty)
             .Where(id => id != Guid.Empty).ToHashSet();
+        var chosen = choice.ChosenTargets.Select(target => Guid.TryParse(target, out var id) ? id : Guid.Empty).ToHashSet();
         var parentTitles = habits.ToDictionary(habit => habit.Id, habit => habit.Title);
         foreach (var habit in habits.Where(habit => habit.UserId == userId && targets.Contains(habit.Id)))
         {
             results.AnsweredTargetIds.Add(habit.Id);
+            if (chosen.Contains(habit.Id))
+                results.ChosenTargetIds.Add(habit.Id);
             results.ReadHabitItems[habit.Id.ToString()] = new HabitListCardItem(habit.Id.ToString(), habit.Title,
                 habit.Emoji, 0, habit.IsBadHabit, HabitListCardBuilder.StatusNone, habit.StartDate, habit.ParentHabitId,
                 habit.ParentHabitId is { } parentId ? parentTitles.GetValueOrDefault(parentId) : null);
