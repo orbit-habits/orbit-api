@@ -209,6 +209,23 @@ public partial class AskToolTests : IDisposable
         await _pipeline.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task PickList_RejectsItemsThatPassAloneButExceedTheBulkLimitTogether()
+    {
+        var items = Enumerable.Range(0, 5).Select(i => new
+        {
+            id = i.ToString(),
+            label = "Item " + i,
+            arguments = new { title = "Root " + i, sub_habits = Enumerable.Range(0, 20).Select(c => new { title = $"Child {i} {c}" }).ToArray() }
+        }).ToArray();
+        object PickList(object list) => new { form = "pickList", title = "Choose", action = "create_habits", items = list };
+        foreach (var item in items)
+            (await _tool.ExecuteAsync(JsonSerializer.SerializeToElement(PickList(new[] { item })), UserId, default)).Success.Should().BeTrue();
+        var result = await _tool.ExecuteAsync(JsonSerializer.SerializeToElement(PickList(items)), UserId, default);
+        result.Success.Should().BeFalse();
+        result.ErrorCode.Should().Be(ValidationErrorCodes.BulkCreateLimit);
+    }
+
     [Theory]
     [InlineData("create_habits", "{\"title\":\"\"}")]
     [InlineData("log_habits", "{\"habit_id\":\"bad\",\"date\":\"2026-04-03\"}")]
