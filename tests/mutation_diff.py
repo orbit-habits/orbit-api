@@ -3,6 +3,7 @@
 
 A mutant that survives in a changed line is a branch that no test guards, so the run fails.
 Stryker.NET mutate spans are character indices: https://stryker-mutator.io/docs/stryker-net/configuration/
+Stryker.NET resolves since only as a branch, a tag or a full SHA, so the base goes in as its SHA.
 Usage:
 
     mutation_diff.py <base> [--plan] [pathspec...]
@@ -66,9 +67,10 @@ def plan(base: str, pathspecs: list[str]) -> dict[tuple[str, str], list[str]]:
 def main(argv: list[str]) -> int:
     base, dry = argv[0], "--plan" in argv
     runs = plan(base, [a for a in argv[1:] if a != "--plan"])
+    since = git("rev-parse", "--verify", f"{base}^{{commit}}").strip()
     failed = False
     for (test_dir, project), globs in runs.items():
-        command = ["dotnet", "stryker", f"--since:{base}", "--project", project]
+        command = ["dotnet", "stryker", f"--since:{since}", "--project", project]
         command += [arg for glob in globs for arg in ("--mutate", glob)]
         print(f"[{test_dir}] {' '.join(command)}", flush=True)
         if not dry and subprocess.call(command, cwd=test_dir) != 0:
