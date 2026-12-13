@@ -1,0 +1,12 @@
+const origin = 'https://useorbit.org'
+export const userAgent = 'x-probe'
+const timeoutMs = 30_000
+
+async function read(fetchImpl, url) {
+  const response = await fetchImpl(url, { headers: { 'user-agent': userAgent }, signal: AbortSignal.timeout(timeoutMs) })
+  return { status: response.status, contentType: response.headers.get('content-type') ?? '', body: await response.text() }
+}
+
+export async function run(fetchImpl = fetch) {
+  return read(fetchImpl, `${origin}/.well-known/search?q=orbit`)
+}
