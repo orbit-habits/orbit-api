@@ -14,30 +14,25 @@ using Orbit.Domain.Interfaces;
 
 namespace Orbit.Application.Tests.Chat.Tools;
 
-public class BulkSkipHabitsToolTests
+public class BulkSkipHabitsToolTests : IDisposable
 {
-    private readonly IGenericRepository<Habit> _habitRepo = Substitute.For<IGenericRepository<Habit>>();
-    private readonly IMediator _mediator = Substitute.For<IMediator>();
-    private readonly IUserDateService _userDateService = Substitute.For<IUserDateService>();
+    private readonly ChatToolPipeline _pipeline = new();
+    private IGenericRepository<Habit> _habitRepo => _pipeline.HabitRepository;
+    private IUserDateService _userDateService => _pipeline.UserDates;
     private readonly BulkSkipHabitsTool _tool;
 
-    private static readonly Guid UserId = Guid.NewGuid();
+    private Guid UserId => _pipeline.User.Id;
     private static readonly DateOnly Today = new(2026, 4, 3);
 
     public BulkSkipHabitsToolTests()
     {
-        _tool = new BulkSkipHabitsTool(_mediator, _habitRepo, _userDateService,
+        _tool = new BulkSkipHabitsTool(_pipeline.Mediator, _habitRepo, _userDateService,
             new BulkHabitReplayPlanner(Substitute.For<IIdempotencyContext>(), Substitute.For<IIdempotencyStore>(),
-                Substitute.For<IUnitOfWork>()));
+                _pipeline.UnitOfWork));
         _userDateService.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(Today);
-        _mediator.Send(Arg.Any<BulkSkipHabitsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(call =>
-            {
-                var command = call.Arg<BulkSkipHabitsCommand>();
-                return Result.Success(new BulkSkipResult(command.Items.Select((item, index) =>
-                    new BulkSkipItemResult(index, BulkItemStatus.Success, item.HabitId)).ToList()));
-            });
     }
+
+    public void Dispose() => _pipeline.Dispose();
 
     [Theory]
     [InlineData(false, false)]
@@ -51,17 +46,6 @@ public class BulkSkipHabitsToolTests
         Habit[] habits = mixed ? [general, dated] : [general];
         SetupHabitLookup(habits);
         var before = (general.NextDueDate, general.UpdatedAtUtc);
-        var logs = Substitute.For<IGenericRepository<HabitLog>>();
-        var unit = Substitute.For<IUnitOfWork>();
-        unit.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<bool>>>(), Arg.Any<CancellationToken>())
-            .Returns(call => call.Arg<Func<CancellationToken, Task<bool>>>()(call.Arg<CancellationToken>()));
-        _habitRepo.TryRefreshRangeAsync(Arg.Any<IReadOnlyCollection<Habit>>(), Arg.Any<CancellationToken>()).Returns(true);
-        _habitRepo.FindTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
-            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>()).Returns(habits.ToList());
-        using var cache = new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions());
-        var handler = new BulkSkipHabitsCommandHandler(_habitRepo, logs, _userDateService, unit, cache, Substitute.For<IGenericRepository<Notification>>());
-        _mediator.Send(Arg.Any<BulkSkipHabitsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(call => handler.Handle(call.Arg<BulkSkipHabitsCommand>(), call.Arg<CancellationToken>()));
 
         var arguments = revised
             ? JsonSerializer.Serialize(new { revised_items = habits.Select(habit => new { habit_id = habit.Id, date = Today.ToString("yyyy-MM-dd") }) })
@@ -80,7 +64,7 @@ public class BulkSkipHabitsToolTests
         (general.NextDueDate, general.UpdatedAtUtc).Should().Be(before);
         if (mixed)
             dated.NextDueDate.Should().BeAfter(Today);
-        await unit.Received(mixed ? 1 : 0).SaveChangesAsync(Arg.Any<CancellationToken>());
+        await _pipeline.UnitOfWork.Received(mixed ? 1 : 0).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -133,12 +117,8 @@ public class BulkSkipHabitsToolTests
         completed.Log(Today);
         var active = CreateHabit("Water", FrequencyUnit.Day, 1, Today);
         SetupHabitLookup(completed, active);
-        _mediator.Send(Arg.Any<BulkSkipHabitsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new BulkSkipResult([
-                new(0, BulkItemStatus.Failed, completed.Id),
-                new(1, BulkItemStatus.Success, active.Id)])));
 
-        var result = await Execute($$$"""{"habit_ids": ["{{{completed.Id}}}", "{{{active.Id}}}"]}""");
+        var result = await Execute($$$"""{"revised_items": [{"habit_id": "{{{completed.Id}}}", "date": "2026-04-03"}, {"habit_id": "{{{active.Id}}}", "date": "2026-04-03"}]}""");
 
         result.Success.Should().BeTrue();
         result.EntityName.Should().Contain("Skipped 1 of 2");
@@ -173,7 +153,7 @@ public class BulkSkipHabitsToolTests
         result.Success.Should().BeFalse();
         result.Error.Should().Contain("cannot combine");
         await _habitRepo.DidNotReceiveWithAnyArgs().FindAsync(default!, default!, default);
-        await _mediator.DidNotReceiveWithAnyArgs().Send(default(BulkSkipHabitsCommand)!, default);
+        await _pipeline.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -185,9 +165,7 @@ public class BulkSkipHabitsToolTests
         var result = await Execute($$$"""{"habit_ids": ["{{{task.Id}}}"]}""");
 
         result.Success.Should().BeTrue();
-        await _mediator.Received(1).Send(
-            Arg.Is<BulkSkipHabitsCommand>(command => command.Items.Single().Date == Today),
-            Arg.Any<CancellationToken>());
+        task.NextDueDate.Should().Be(Today.AddDays(1));
     }
 
     [Fact]
@@ -210,24 +188,16 @@ public class BulkSkipHabitsToolTests
         var habits = Enumerable.Range(1, 205)
             .Select(index => CreateHabit($"Habit {index}", FrequencyUnit.Day, 1, Today))
             .ToArray();
-        var chunkSizes = new List<int>();
         SetupHabitLookup(habits);
-        _mediator.Send(Arg.Any<BulkSkipHabitsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(call =>
-            {
-                var command = call.Arg<BulkSkipHabitsCommand>();
-                chunkSizes.Add(command.Items.Count);
-                return Result.Success(new BulkSkipResult(command.Items.Select((item, index) =>
-                    new BulkSkipItemResult(index, BulkItemStatus.Success, item.HabitId)).ToList()));
-            });
 
         var result = await Execute("""{"filter":{"all":true}}""");
 
         result.EntityName.Should().Contain("Skipped 205 of 205");
-        chunkSizes.Should().Equal(AppConstants.MaxBulkOperationSize, AppConstants.MaxBulkOperationSize, 5);
+        habits.Should().OnlyContain(habit => habit.NextDueDate == Today.AddDays(1));
+        await _pipeline.UnitOfWork.Received(3).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
-    private static Habit CreateHabit(string title, FrequencyUnit? freq, int? qty, DateOnly dueDate)
+    private Habit CreateHabit(string title, FrequencyUnit? freq, int? qty, DateOnly dueDate)
     {
         return Habit.Create(new HabitCreateParams(((FrequencyUnit?)(freq)) is null ? HabitSchedule.OneTime : HabitSchedule.Recurring, UserId, title, freq, qty, DueDate: dueDate)).Value;
     }
@@ -243,6 +213,7 @@ public class BulkSkipHabitsToolTests
             var predicate = callInfo.ArgAt<Expression<Func<Habit, bool>>>(0).Compile();
             return habits.Where(predicate).ToList();
         });
+        _pipeline.Habits.AddRange(habits);
     }
 
     private async Task<ToolResult> Execute(string json)
