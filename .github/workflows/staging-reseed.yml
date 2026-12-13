@@ -107,7 +107,7 @@ jobs:
         if: steps.age.outputs.replace == 'true'
         env:
           STAGING_RESEED_STEP: Suspend the staging API before replacing its database
-        run: bash .github/scripts/staging-api-service.sh suspend
+        run: bash infra/staging-api-service.sh suspend
       - name: Replace staging database and refresh its API connection
         id: replace
         if: steps.age.outputs.replace == 'true'
@@ -180,7 +180,7 @@ jobs:
         if: steps.age.outputs.replace == 'true'
         env:
           STAGING_RESEED_STEP: Resume the staging API before its deploy
-        run: bash .github/scripts/staging-api-service.sh resume
+        run: bash infra/staging-api-service.sh resume
       - name: Deploy the staging API and wait for that deploy
         if: steps.age.outputs.replace == 'true'
         env:
@@ -234,13 +234,13 @@ jobs:
         if: steps.age.outputs.replace == 'true'
         env:
           STAGING_RESEED_STEP: Confirm the staging API is live after its deploy
-        run: bash .github/scripts/staging-api-service.sh live
+        run: bash infra/staging-api-service.sh live
       - name: Settle the staging API after a failed replacement
         if: (failure() || cancelled()) && steps.suspend.outputs.requested == 'true' && steps.resume.outputs.resumed != 'true'
         env:
           STAGING_RESEED_STEP: Settle the staging API after a failed replacement
           STAGING_APPLY_MARKER: ${{ runner.temp }}/staging-apply-started
-        run: bash .github/scripts/staging-api-service.sh settle
+        run: bash infra/staging-api-service.sh settle
       - name: Allow runner access for the owner seed
         if: steps.age.outputs.replace == 'true'
         env:
