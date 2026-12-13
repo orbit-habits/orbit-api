@@ -72,8 +72,31 @@ if (command === "plan") {
   writeFileSync(join(directory, "curl"), `#!/usr/bin/env bash
 printf 'curl %s\\n' "$*" >> "$MOCK_CALLS"
 if [[ "$MOCK_FAILURE" == "curl" ]]; then exit 22; fi
-printf '%s' "$MOCK_POSTGRES"
+url="\${@: -1}"
+output=""
+for ((i=1; i<=$#; i++)); do
+  if [[ "\${!i}" == "--output" ]]; then j=$((i+1)); output="\${!j}"; fi
+done
+case "$url" in
+  */suspend|*/resume)
+    verb="\${url##*/}"
+    if [[ "$MOCK_FAILURE" == "$verb" ]]; then
+      printf '{"message":"service is busy"}' > "$output"
+      printf '409'
+    else
+      if [[ "$MOCK_SERVICE_STUCK" != "true" ]]; then
+        if [[ "$verb" == "suspend" ]]; then printf 'suspended' > "$MOCK_SERVICE_STATE"; else printf 'not_suspended' > "$MOCK_SERVICE_STATE"; fi
+      fi
+      : > "$output"
+      printf '202'
+    fi ;;
+  */v1/services/srv-reseed-test)
+    printf '{"id":"srv-reseed-test","suspended":"%s"}' "$(cat "$MOCK_SERVICE_STATE")" ;;
+  *) printf '%s' "$MOCK_POSTGRES" ;;
+esac
 `, { mode: 0o755 })
+  writeFileSync(join(directory, "sleep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 })
+  writeFileSync(join(directory, "service-state"), options.serviceState ?? "not_suspended")
   writeFileSync(join(directory, "dotnet"), "#!/usr/bin/env bash\nprintf 'dotnet\\n' >> \"$MOCK_CALLS\"\n", { mode: 0o755 })
   writeFileSync(join(directory, "connection.mjs"), `
 export function requireConnection(args) {
@@ -146,6 +169,12 @@ if (operation === "dump") {
     MOCK_PLAN: planPath,
     MOCK_PLANS: join(directory, "plans.json"),
     MOCK_FAILURE: options.failure ?? "",
+    MOCK_SERVICE_STATE: join(directory, "service-state"),
+    MOCK_SERVICE_STUCK: String(options.stuck ?? false),
+    STAGING_SERVICE_ATTEMPTS: "3",
+    TF_VAR_staging_api_service_id: "srv-reseed-test",
+    STAGING_APPLY_MARKER: join(directory, "apply-started"),
+    ...options.env,
     MOCK_UNSAFE: String(options.unsafe ?? false),
     MOCK_DATABASE_URL: (options.connection ?? defaultConnection).url,
     MOCK_CONNECTION: JSON.stringify((options.connection ?? defaultConnection).env),
@@ -427,3 +456,132 @@ for (const { name } of steps) {
     })
   }
 }
+
+const suspendStep = "Suspend the staging API before replacing its database"
+const resumeStep = "Resume the staging API before its deploy"
+const liveStep = "Confirm the staging API is live after its deploy"
+const settleStep = "Settle the staging API after a failed replacement"
+const serviceUrl = "https://api.render.com/v1/services/srv-reseed-test"
+
+function runJob(t, names, options = {}) {
+  const env = Object.fromEntries(names.map((name, index) => [`STEP_${index}`, stepScript(name)]))
+  env.SETTLE = stepScript(settleStep)
+  const driver = `failed=0
+for i in ${Array.from(names.keys()).join(" ")}; do
+  var="STEP_$i"
+  if ((failed == 0)) && ! bash -e -c "\${!var}"; then failed=1; fi
+done
+if ((failed == 1)) && grep -q '^requested=true$' "$GITHUB_OUTPUT" && ! grep -q '^resumed=true$' "$GITHUB_OUTPUT"; then
+  bash -e -c "$SETTLE" || exit 70
+fi
+exit "$failed"`
+  return runStep(t, names[0], { ...options, script: driver, env: { ...env, ...options.env } })
+}
+
+test("the API is suspended before the replacement and resumed after migrations and before the deploy", () => {
+  const names = steps.map(step => step.name)
+  const suspend = names.indexOf(suspendStep)
+  const replace = names.indexOf(replaceStep)
+  const migrate = names.indexOf("Apply migrations to the replacement database")
+  const resume = names.indexOf(resumeStep)
+  const deploy = names.indexOf("Deploy the staging API and wait for that deploy")
+  const live = names.indexOf(liveStep)
+  const settle = names.indexOf(settleStep)
+  assert.ok(suspend >= 0 && suspend < replace, "Suspend before the apply step")
+  assert.ok(resume > migrate && resume < deploy, "Resume after the migrations and before the deploy")
+  assert.ok(live > deploy && settle > live)
+  assert.ok(suspend > names.indexOf("Back up staging data"), "The old database serves until its backup is done")
+  for (const name of [suspendStep, resumeStep, liveStep]) {
+    assert.match(steps.find(step => step.name === name).body, /^        if: steps.age.outputs.replace == 'true'$/m)
+  }
+  assert.match(steps.find(step => step.name === settleStep).body,
+    /^        if: \(failure\(\) \|\| cancelled\(\)\) && steps\.suspend\.outputs\.requested == 'true' && steps\.resume\.outputs\.resumed != 'true'$/m)
+  assert.match(workflow, /^  group: api-release-staging$/m)
+})
+
+test("a replacement run suspends, applies, then resumes", t => {
+  const result = runJob(t, [suspendStep, replaceStep, resumeStep, liveStep])
+  assert.equal(result.status, 0, result.stderr)
+  const calls = result.calls.split("\n").filter(Boolean)
+  const suspend = calls.findIndex(line => line.endsWith(`${serviceUrl}/suspend`))
+  const apply = calls.findIndex(line => line.includes('"apply"'))
+  const resume = calls.findIndex(line => line.endsWith(`${serviceUrl}/resume`))
+  assert.ok(suspend >= 0 && apply > suspend && resume > apply, result.calls)
+  assert.equal(calls.filter(line => line.endsWith("/suspend") || line.endsWith("/resume")).length, 2)
+  assert.equal(result.output, `requested=true\ndatabase_id=${databaseId}\nresumed=true\n`)
+  assert.ok(!(result.stdout + result.stderr + result.summary).includes(renderKey))
+})
+
+for (const failure of ["suspend", "resume"]) {
+  test(`${failure} answering a non-2xx status fails the step`, t => {
+    const result = runStep(t, failure === "suspend" ? suspendStep : resumeStep, { failure })
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, new RegExp(`Render ${failure} request for srv-reseed-test answered HTTP 409: service is busy`))
+    assert.equal(result.output, "")
+  })
+}
+
+test("a failed suspend stops the job before the apply and leaves the old database alone", t => {
+  const result = runJob(t, [suspendStep, replaceStep], { failure: "suspend" })
+  assert.notEqual(result.status, 0)
+  assert.doesNotMatch(result.calls, /"apply"|"plan"/)
+  assert.doesNotMatch(result.calls, /\/resume/)
+  assert.ok(!existsSync(join(root, "apply-started")))
+})
+
+test("a suspend that never reports suspended fails and resumes before the apply", t => {
+  const result = runJob(t, [suspendStep, replaceStep], { stuck: true })
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /reports not_suspended, not suspended/)
+  assert.doesNotMatch(result.calls, /"apply"/)
+  assert.match(result.calls, /\/resume/)
+})
+
+test("a resume that never reports live fails the step", t => {
+  const result = runStep(t, resumeStep, { serviceState: "suspended", stuck: true })
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /reports suspended, not not_suspended/)
+  assert.equal(result.output, "")
+})
+
+test("the live check fails while the service reports suspended", t => {
+  assert.notEqual(runStep(t, liveStep, { serviceState: "suspended" }).status, 0)
+  assert.equal(runStep(t, liveStep).status, 0)
+})
+
+for (const [label, options] of [
+  ["the plan fails", { failure: "plan" }],
+  ["the plan guard rejects the plan", { unsafe: true }],
+]) {
+  test(`a failure before the apply resumes the service: ${label}`, t => {
+    const result = runJob(t, [suspendStep, replaceStep], options)
+    assert.notEqual(result.status, 0)
+    assert.doesNotMatch(result.calls, /"apply"/)
+    assert.ok(result.calls.trimEnd().split("\n").some(line => line.endsWith(`${serviceUrl}/resume`)), result.calls)
+    assert.match(result.summary, /resumed on the old database/)
+  })
+}
+
+for (const [label, names, options] of [
+  ["the apply fails", [suspendStep, replaceStep], { failure: "apply" }],
+  ["the restore fails after the apply", [suspendStep, replaceStep, "Restore and verify staging data"], {}],
+  ["the resume fails after the apply", [suspendStep, replaceStep, resumeStep], { failure: "resume" }],
+]) {
+  test(`a failure after the apply leaves the service suspended and names it: ${label}`, t => {
+    const result = runJob(t, names, options)
+    assert.notEqual(result.status, 0)
+    assert.match(result.calls, /"apply"/)
+    assert.equal(result.calls.split("\n").filter(line => line.endsWith("/resume")).length, names.includes(resumeStep) ? 1 : 0)
+    assert.equal(result.summary.trimEnd().split("\n").length, 1)
+    assert.ok(result.summary.includes("srv-reseed-test stays suspended"))
+    assert.ok(result.summary.includes(`${serviceUrl}/resume`))
+    assert.ok(!(result.stdout + result.stderr + result.summary).includes(renderKey))
+  })
+}
+
+test("a failure after the resume does not suspend or settle the service again", t => {
+  const result = runJob(t, [suspendStep, replaceStep, resumeStep, "Restore and verify staging data"])
+  assert.notEqual(result.status, 0)
+  assert.equal(result.summary, "")
+  assert.equal(result.calls.split("\n").filter(line => line.endsWith("/resume")).length, 1)
+})
