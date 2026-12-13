@@ -99,6 +99,13 @@ public static class RelativeReadPeriod
         }
     }
 
+    /// <summary>
+    /// True when the count only repeats the length of a fixed period, such as 7 with last_7_days. The period already holds
+    /// that count, so the read keeps the period and drops the count instead of refusing a request that the model made twice.
+    /// </summary>
+    private static bool StatesFixedPeriodLength(string period, int? count) =>
+        count == 7 && string.Equals(period, "last_7_days", StringComparison.OrdinalIgnoreCase);
+
     private static Result ResolveWindow(JsonObject node, string selector, string countKey, string fromKey, string toKey,
         DateOnly today, int weekStartDay, bool exclusive = false)
     {
@@ -112,7 +119,7 @@ public static class RelativeReadPeriod
                 ? Result.Failure("A relative period is required with a period count.", ToolFailureCodes.InvalidArguments)
                 : Result.Success();
         }
-        var count = counted.Value;
+        var count = StatesFixedPeriodLength(period, counted.Value) ? null : counted.Value;
         var validation = new RelativeReadPeriodSelectionValidator().Validate(new RelativeReadPeriodSelection(period, count));
         if (!validation.IsValid)
             return Result.Failure(string.Join(" ", validation.Errors.Select(error => error.ErrorMessage).Distinct()), ToolFailureCodes.InvalidArguments);
