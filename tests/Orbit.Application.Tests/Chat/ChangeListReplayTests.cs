@@ -254,6 +254,59 @@ public partial class ProcessUserChatCommandHandlerTests
         run.Result.Value.AiMessage.Should().Be(NotPreparedFor(language));
     }
 
+    [Fact]
+    public async Task ChangeList_ACaseVariantOfASameTitleKeepsThePlaceOfItsIndexLabel()
+    {
+        AiResponse DeleteLast(Habit[] children) => ChangeList(null, true, ("delete", "bulk_delete_habits",
+            new { request_actions = new[] { "delete" }, same_title_places = new[] { 2 }, habit_ids = new[] { children[5].Id } }));
+
+        var run = await RunChangeListAsync("en", DeleteLast, children => [DeleteLast(children), Text("en")],
+            arrange: (_, children) =>
+            {
+                foreach (var child in children[4..])
+                    child.Update(new HabitUpdateParams(child.Schedule, "water - 710ml", null, child.FrequencyUnit,
+                        child.FrequencyQuantity, null, false, null)).IsSuccess.Should().BeTrue();
+            });
+
+        run.Result.Value.PendingOperations.Should().ContainSingle().Subject.Items!.Select(item => item.EntityId)
+            .Should().Equal(run.Children[5].Id);
+    }
+
+    private static AiResponse SplitList(Habit[] children, int[]? deletePlaces, bool rename = true, int deleteFrom = 4)
+    {
+        string[] actions = ["delete", "edit"];
+        var deleted = children.Skip(deleteFrom).Take(2).Select(child => child.Id.ToString()).ToArray();
+        var renamed = children.Select(child => child.Id.ToString()).Except(deleted).ToArray();
+        (string, string, object) delete = ("delete", "bulk_delete_habits",
+            new { request_actions = actions, same_title_places = deletePlaces, habit_ids = deleted });
+        (string, string, object) update = ("rename", "bulk_update_habits",
+            new { request_actions = actions, filter = new { habit_ids = renamed }, updates = new { title = RenameTitle } });
+        return ChangeList(null, true, rename ? [delete, update] : [delete]);
+    }
+
+    [Theory]
+    [InlineData("en", ChangeListCompiler.ActionMissing)]
+    [InlineData("pt-BR", ChangeListCompiler.ActionMissing)]
+    [InlineData("en", ChangeListCompiler.RecordsNotAtPlaces)]
+    [InlineData("pt-BR", ChangeListCompiler.RecordsNotAtPlaces)]
+    public async Task ChangeList_ADeleteOnlyOrMisplacedListOfAMixedRequestIsRepairedBeforeAnyPreview(string language, string code)
+    {
+        var run = await RunChangeListAsync(language,
+            children => code == ChangeListCompiler.ActionMissing
+                ? SplitList(children, [5, 6], rename: false)
+                : SplitList(children, [5, 6], deleteFrom: 0),
+            children => [SplitList(children, [5, 6]), Text(language)]);
+
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        run.ToolResults.Should().ContainSingle().Subject.SelectMany(ErrorsOf).Select(error => error.Code)
+            .Should().OnlyContain(error => error == code).And.NotBeEmpty();
+        var preview = run.Result.Value.PendingOperations.Should().ContainSingle().Subject;
+        preview.Items!.Where(item => item.Fields.Any(field => field.Field == "delete")).Select(item => item.EntityId)
+            .Should().BeEquivalentTo(run.Children[4..].Select(child => child.Id));
+        preview.Items!.Where(item => item.Fields.Any(field => field.Field == "title")).Select(item => item.EntityId)
+            .Should().BeEquivalentTo(run.Children[..4].Select(child => child.Id));
+    }
+
     [Theory]
     [InlineData("en")]
     [InlineData("pt-BR")]

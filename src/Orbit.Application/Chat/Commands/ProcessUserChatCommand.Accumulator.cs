@@ -50,9 +50,6 @@ public partial class ProcessUserChatCommandHandler
         /// <summary>The records that <c>ask_needed</c> refused once in this turn. A second change on them runs.</summary>
         public HashSet<Guid> AskNeededRefused { get; } = [];
 
-        /// <summary>The turn refused one change list that held fewer kinds of change than the request needs. The next list runs as it is.</summary>
-        public bool KindsRefused { get; set; }
-
         /// <summary>This turn refused one question that it already answers. The next question is issued.</summary>
         public bool SettledAskRefused { get; set; }
 

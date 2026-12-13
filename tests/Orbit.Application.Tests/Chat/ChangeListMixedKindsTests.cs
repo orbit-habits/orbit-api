@@ -9,7 +9,8 @@ using Orbit.Domain.Models;
 namespace Orbit.Application.Tests.Chat;
 
 /// <summary>
-/// A change list with more than one kind holds each record in one change only (thomasluizon/orbit-tickets#2667).
+/// A change list with more than one kind holds each record in one change only (thomasluizon/orbit-tickets#2667), and
+/// a list that lacks a declared action holds nothing (thomasluizon/orbit-tickets#2708).
 /// </summary>
 public sealed class ChangeListMixedKindsTests
 {
@@ -25,7 +26,8 @@ public sealed class ChangeListMixedKindsTests
 
     private static readonly AiToolRegistry Registry = new([
         new FakeTool("bulk_delete_habits"), new FakeTool("bulk_update_habits"), new FakeTool("update_habit"),
-        new FakeTool("bulk_log_habits"), new FakeTool("bulk_skip_habits"), new FakeTool("bulk_reschedule_habits")]);
+        new FakeTool("bulk_log_habits"), new FakeTool("bulk_skip_habits"), new FakeTool("bulk_reschedule_habits"),
+        new FakeTool("update_goal_progress")]);
 
     private static ChangeResult Prepared(string changeId, string kind, string field, params Guid[] records) =>
         PreparedTitled(changeId, kind, field, "Water", records);
@@ -36,6 +38,73 @@ public sealed class ChangeListMixedKindsTests
             Items: [.. records.Select(record => new PendingOperationItem(record.ToString(), record, title,
                 [new PendingOperationChange(record, title, field, null, null, "text")], "state"))]),
         null);
+
+    private static Task<ChangeListOutcome> CompileResponseAsync(IReadOnlyList<HeldPreview> earlier, string[] actions,
+        params string[] kinds)
+    {
+        var arguments = JsonSerializer.SerializeToElement(new { request_actions = actions });
+        ProposedChange[] changes = [.. kinds.SelectMany((kind, index) =>
+            ChangeDeclarations.Read(new AiToolCall(kind, "c" + index, arguments)))];
+        IReadOnlyList<ChangeResult> prepared = [.. kinds.Select((kind, index) => Prepared("c" + index, kind,
+            kind == "bulk_delete_habits" ? "delete" : "title", Guid.NewGuid()))];
+        return new ChangeListCompiler(Registry).CompileAsync(UserId, changes, new HashSet<Guid>(),
+            (_, _) => Task.FromResult(prepared), Substitute.For<IPendingAgentOperationStore>(), default, earlier: () => earlier);
+    }
+
+    [Theory]
+    [InlineData("bulk_delete_habits", "edit")]
+    [InlineData("bulk_update_habits", "delete")]
+    public async Task AResponseThatNamesTwoActionsAndHoldsOneNeverBecomesAPreview(string onlyKind, string missing)
+    {
+        var outcome = await CompileResponseAsync([], ["delete", "edit"], onlyKind);
+
+        outcome.Previews.Should().BeEmpty();
+        var error = outcome.Errors.Should().ContainSingle().Subject;
+        error.Code.Should().Be(ChangeListCompiler.ActionMissing);
+        error.Message.Should().StartWith($"request_actions names {missing},");
+    }
+
+    [Theory]
+    [InlineData(new[] { "edit" }, new[] { "update_goal_progress" })]
+    [InlineData(new[] { "log", "edit" }, new[] { "bulk_log_habits", "update_goal_progress" })]
+    public async Task AGoalProgressChangeDeclaredAsAnEditIsNotMissing(string[] actions, string[] kinds)
+    {
+        var outcome = await CompileResponseAsync([], actions, kinds);
+
+        outcome.Errors.Should().BeEmpty();
+        outcome.Previews.Should().NotBeEmpty();
+    }
+
+    [Fact]
+    public async Task AnActionThatAnEarlierPreviewHoldsAndTheOtherActionAreNotMissing()
+    {
+        var earlier = new HeldPreview("delete_habit", Prepared("e0", "bulk_delete_habits", "delete", Guid.NewGuid()).Preview!);
+
+        var outcome = await CompileResponseAsync([earlier], ["delete", "edit", "other"], "bulk_update_habits");
+
+        outcome.Errors.Should().BeEmpty();
+        outcome.Previews.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData("bulk_reschedule_habits", "edit", true)]
+    [InlineData("update_goal_progress", "log", true)]
+    [InlineData("manage_account", "delete", true)]
+    [InlineData("delete_tag", "delete", true)]
+    [InlineData("create_sub_habit", "create", true)]
+    [InlineData("bulk_skip_habits", "log", false)]
+    [InlineData("bulk_update_habits", "delete", false)]
+    public void EachChangeKindHoldsItsAction(string kind, string action, bool holds) =>
+        ChangeDeclarations.HoldsAction(kind, action).Should().Be(holds);
+
+    [Fact]
+    public void TheSchemaOfAKindHoldsTheDeclaredActionsBeforeTheCompletionFlag()
+    {
+        var schema = (System.Text.Json.Nodes.JsonObject)ChangeDeclarations.WithListArguments("bulk_delete_habits",
+            new { type = "object", properties = new { orbit_write_complete = new { type = "boolean" } } });
+
+        schema["properties"]!.AsObject().Select(property => property.Key).First().Should().Be(ChangeDeclarations.ActionsArgument);
+    }
 
     private static Task<ChangeListOutcome> CompileAsync(params (string Kind, string Field, Guid[] Records)[] changes) =>
         CompileAfterAsync([], changes);

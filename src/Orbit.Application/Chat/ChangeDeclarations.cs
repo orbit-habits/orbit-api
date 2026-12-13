@@ -11,10 +11,22 @@ namespace Orbit.Application.Chat;
 public static class ChangeDeclarations
 {
     public const string PlanTitleArgument = "plan_title";
+    public const string ActionsArgument = "request_actions";
+    public const string PlacesArgument = "same_title_places";
+    public const string OtherAction = "other";
 
-    public const string RequestKindsArgument = "request_kinds";
+    private static readonly string[] Actions = ["create", "delete", "edit", "log", "skip", OtherAction];
 
-    private const string RequestKindsDescription = "The number of different kinds of change that the whole request asks, each of delete, update, create, log, skip and the others counted once. A request to delete some records and rename the others asks 2. Send one call of each kind in this response.";
+    private static readonly HashSet<string> PlacedKinds = new(StringComparer.Ordinal)
+    {
+        "bulk_delete_habits", "bulk_update_habits", "bulk_update_habit_emojis", "update_habit"
+    };
+
+    private const string ActionsDescription = "Every action that the change calls of this response must hold for the request, the same list on each call. "
+        + "delete removes a whole record. edit changes a stored record, also a rename, a move, a link or an undo. log and skip record a day. other is any action that is none of these. "
+        + "Leave out only an action that needs a result of this response first.";
+
+    private const string PlacesDescription = "When this call changes some of the habits that share one title: the place of each one, the n of its (n of N) label in the habit index, such as [5, 6] for the last 2 of 6. Null in each other case.";
 
     private const string PlanTitleDescription = "A title of at most 40 characters for the plan of this request, in the person's language, when the request holds two or more changes. Null for one change.";
 
@@ -31,7 +43,6 @@ public static class ChangeDeclarations
     public static string Instruction() => "Send every account change of the request in one response: one call of its kind for each change. "
         + "A request with two kinds of change, such as to delete some records and rename the others, needs the call of each kind in that same response. Never send one kind and leave the other for after the approval. "
         + "Put each record in one change only: a record that you delete is in no update. Name the records that stay by their IDs, never by a filter that also matches a deleted record. "
-        + $"Set {RequestKindsArgument} on every change to the number of kinds of change that the whole request needs. "
         + $"When the response holds two or more changes, set {PlanTitleArgument} on one of them. Set {TerminalWriteDirective.CompleteArgument} to true on every change of a response that covers the entire request with every kind of change that it needs, and false when a read or a dependent change is still needed. "
         + SharedInstruction;
 
@@ -42,16 +53,56 @@ public static class ChangeDeclarations
         ["description"] = PlanTitleDescription
     };
 
-    /// <summary>Adds <c>plan_title</c> to the schema of one change kind.</summary>
-    public static object WithPlanTitle(object schema)
+    /// <summary>
+    /// Adds the arguments of the change list to the schema of one change kind: <c>plan_title</c>, the required
+    /// <c>request_actions</c> and, for a kind that selects habits to delete or edit, <c>same_title_places</c>. A required
+    /// field of a strict schema is always in the model call, so the server can check it:
+    /// https://developers.openai.com/api/docs/guides/structured-outputs
+    /// </summary>
+    public static object WithListArguments(string kind, object schema)
     {
         var root = JsonSerializer.SerializeToNode(schema)!.AsObject();
         root["properties"] ??= new JsonObject();
-        root["properties"]!.AsObject()[PlanTitleArgument] = PlanTitleSchema();
-        root["properties"]!.AsObject()[RequestKindsArgument] = new JsonObject { ["type"] = "integer", ["description"] = RequestKindsDescription };
+        root["required"] ??= new JsonArray();
+        var properties = root["properties"]!.AsObject();
+        properties[PlanTitleArgument] = PlanTitleSchema();
+        properties[ActionsArgument] = new JsonObject
+        {
+            ["type"] = "array",
+            ["items"] = new JsonObject { ["type"] = "string", ["enum"] = JsonSerializer.SerializeToNode(Actions) },
+            ["description"] = ActionsDescription
+        };
+        root["required"]!.AsArray().Add(ActionsArgument);
+        if (PlacedKinds.Contains(kind))
+        {
+            properties[PlacesArgument] = new JsonObject
+            {
+                ["type"] = new JsonArray("array", "null"),
+                ["items"] = new JsonObject { ["type"] = "integer" },
+                ["description"] = PlacesDescription
+            };
+            root["required"]!.AsArray().Add(PlacesArgument);
+        }
         ChatToolControlOrder.Apply(root);
         return root;
     }
+
+    /// <summary>
+    /// True when a change of <paramref name="kind"/> is a change of the action <paramref name="action"/>. A
+    /// <c>manage_</c> kind holds more than one action, so it is each of them.
+    /// </summary>
+    public static bool HoldsAction(string kind, string action) => ChangeKinds.KindOf(kind) switch
+    {
+        var name when name.StartsWith("manage_", StringComparison.Ordinal) => true,
+        "bulk_log_habits" => action == "log",
+        "update_goal_progress" => action is "log" or "edit",
+        "bulk_skip_habits" => action == "skip",
+        "bulk_create_habits" or "duplicate_habit" => action == "create",
+        "bulk_delete_habits" => action == "delete",
+        var name when name.StartsWith("create_", StringComparison.Ordinal) => action == "create",
+        var name when name.StartsWith("delete_", StringComparison.Ordinal) => action == "delete",
+        _ => action == "edit"
+    };
 
     /// <summary>True when <paramref name="call"/> is a call of a change kind.</summary>
     public static bool IsChangeCall(AiToolCall call, AiToolRegistry registry) =>
@@ -59,13 +110,9 @@ public static class ChangeDeclarations
 
     /// <summary>The change of one change call: a kind call is one change with the id of the call.</summary>
     public static IReadOnlyList<ProposedChange> Read(AiToolCall call) =>
-        [new ProposedChange(call.Id, call.Name, Without(Without(call.Args, PlanTitleArgument), RequestKindsArgument))];
-
-    /// <summary>The largest number of kinds of change that a change call of the response says the request needs; 0 when none says it.</summary>
-    public static int RequestKinds(IEnumerable<AiToolCall> calls) => calls
-        .Select(call => call.Args.ValueKind == JsonValueKind.Object && call.Args.TryGetProperty(RequestKindsArgument, out var kinds)
-            && kinds.ValueKind == JsonValueKind.Number && kinds.TryGetInt32(out var count) ? count : 0)
-        .DefaultIfEmpty(0).Max();
+        [new ProposedChange(call.Id, call.Name, Without(call.Args, PlanTitleArgument, ActionsArgument, PlacesArgument),
+            [.. ArrayOf(call.Args, ActionsArgument).Where(item => item.ValueKind == JsonValueKind.String).Select(item => item.GetString()!)],
+            [.. ArrayOf(call.Args, PlacesArgument).Where(item => item.ValueKind == JsonValueKind.Number && item.TryGetInt32(out _)).Select(item => item.GetInt32())])];
 
     /// <summary>The first plan title of the change calls of one response.</summary>
     public static string? PlanTitle(IEnumerable<AiToolCall> calls) => calls
@@ -73,11 +120,15 @@ public static class ChangeDeclarations
             && title.ValueKind == JsonValueKind.String ? title.GetString()?.Trim() : null)
         .FirstOrDefault(title => !string.IsNullOrWhiteSpace(title));
 
-    private static JsonElement Without(JsonElement args, string property)
+    private static IEnumerable<JsonElement> ArrayOf(JsonElement args, string property) =>
+        args.ValueKind == JsonValueKind.Object && args.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.Array
+            ? value.EnumerateArray() : [];
+
+    private static JsonElement Without(JsonElement args, params string[] properties)
     {
-        if (args.ValueKind != JsonValueKind.Object || !args.TryGetProperty(property, out _)) return args;
+        if (args.ValueKind != JsonValueKind.Object || !properties.Any(property => args.TryGetProperty(property, out _))) return args;
         var node = JsonNode.Parse(args.GetRawText())!.AsObject();
-        node.Remove(property);
+        foreach (var property in properties) node.Remove(property);
         return JsonSerializer.SerializeToElement(node);
     }
 }

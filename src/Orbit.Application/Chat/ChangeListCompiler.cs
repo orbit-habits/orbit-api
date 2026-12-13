@@ -1,14 +1,21 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Orbit.Application.Chat.Tools;
+using Orbit.Application.Habits.Services;
 using Orbit.Domain.Common;
+using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
 
 namespace Orbit.Application.Chat;
 
-/// <summary>One change of the typed change list: its id, its kind and the arguments of that kind.</summary>
-public sealed record ProposedChange(string Id, string Kind, JsonElement Arguments);
+/// <summary>
+/// One change of the typed change list: its id, its kind and the arguments of that kind. <see cref="Actions"/> holds the
+/// actions that the model declares for the response, and <see cref="Places"/> the same-title places that it declares for
+/// this change.
+/// </summary>
+public sealed record ProposedChange(string Id, string Kind, JsonElement Arguments,
+    IReadOnlyList<string>? Actions = null, IReadOnlyList<int>? Places = null);
 
 /// <summary>
 /// One typed error of a change list. <see cref="Change"/> is the id of the change, <see cref="Path"/> the argument that
@@ -60,7 +67,8 @@ public sealed record ChangeListOutcome(IReadOnlyList<ChangeResult> Results, IRea
 /// Compiles the typed change list of one model response as one unit, through the write tools and the executor that exist.
 /// All atomic changes form one change-set preview, each other change gets its own preview, and one response holds
 /// <see cref="MaxPreviews"/> previews at most. A record that a change deletes takes no other change, and two edits do not set one field of a record.
-/// If one change fails, the list holds nothing and returns every error in one typed list.
+/// A list that declares an action and holds no change of it is not complete, and a change holds the same-title places
+/// that it declares. If one change fails, the list holds nothing and returns every error in one typed list.
 /// </summary>
 public sealed class ChangeListCompiler(AiToolRegistry registry)
 {
@@ -74,7 +82,8 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     public const string InvalidArguments = "invalid_arguments";
     public const string AskNeeded = "ask_needed";
     public const string RecordInTwoChanges = "record_in_two_changes";
-    public const string KindMissing = "kind_missing";
+    public const string ActionMissing = "action_missing";
+    public const string RecordsNotAtPlaces = "records_not_at_places";
 
     private static readonly HashSet<string> EditKinds = new(StringComparer.Ordinal)
     {
@@ -183,20 +192,6 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
                 Candidates: [.. pair.Select(clash => clash.Record.ToString()).Distinct()]));
     }
 
-    /// <summary>
-    /// The error of a list that holds fewer kinds of change than <paramref name="asked"/>, the count that the model gave
-    /// before it wrote the first change, or <c>null</c>. The kinds of the earlier previews of the turn count as held.
-    /// </summary>
-    public static ChangeError? MissingKinds(int asked, IReadOnlyList<ProposedChange> changes, IEnumerable<string> earlierKinds)
-    {
-        if (changes.Count == 0)
-            return null;
-        var held = changes.Select(change => ChangeKinds.KindOf(change.Kind)).Concat(earlierKinds.Select(ChangeKinds.KindOf))
-            .Distinct(StringComparer.Ordinal).Count();
-        return asked <= held ? null : new(changes[0].Id, "request_kinds", KindMissing,
-            $"request_kinds says the request needs {asked} kinds of change, and the list holds {held}. Add the change of each missing kind and send the whole list again. If the request needs only the kinds that the list holds, send the whole list again with request_kinds set to {held}.");
-    }
-
     private const string EarlierSource = "";
 
     private static IEnumerable<HeldRecord> Records(string source, string kind, PendingAgentOperation preview) =>
@@ -206,6 +201,52 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
         first.Source != second.Source
         && (first.Deletes || second.Deletes
             || first.Edits && second.Edits && first.EditedFields.Intersect(second.EditedFields).Any());
+
+    /// <summary>
+    /// One error when the changes of the list declare an action that neither the list nor an earlier preview of the turn
+    /// holds, so a response that lacks one kind of change never becomes a preview.
+    /// </summary>
+    private static IEnumerable<ChangeError> MissingActionErrors(IReadOnlyList<ProposedChange> changes,
+        IReadOnlyList<HeldPreview> earlier)
+    {
+        var held = changes.Select(change => change.Kind).Concat(earlier.Select(preview => preview.Kind)).ToArray();
+        var missing = changes.SelectMany(change => change.Actions ?? []).Distinct(StringComparer.Ordinal)
+            .Where(action => action != ChangeDeclarations.OtherAction && !held.Any(kind => ChangeDeclarations.HoldsAction(kind, action)))
+            .ToArray();
+        if (missing.Length > 0)
+            yield return new(changes[0].Id, ChangeDeclarations.ActionsArgument, ActionMissing,
+                $"{ChangeDeclarations.ActionsArgument} names {string.Join(", ", missing)}, and this response holds no change call of it. "
+                + "Send the whole change list again with one change call for each named action.");
+    }
+
+    /// <summary>
+    /// The n of each (n of N) label of the habit index, by the rule of <see cref="SiblingTitleDisambiguator"/>: the
+    /// habits of each parent are numbered apart, by exact title, in the app list order.
+    /// </summary>
+    private static Dictionary<Guid, int> IndexPlaces(IEnumerable<Habit> indexed) => indexed
+        .GroupBy(habit => (habit.ParentHabitId, habit.Title))
+        .Where(group => group.Count() > 1)
+        .SelectMany(group => HabitAppListOrder.Level(group).Select((habit, index) => (habit.Id, Place: index + 1)))
+        .ToDictionary(entry => entry.Id, entry => entry.Place);
+
+    /// <summary>
+    /// One error for each change whose preview holds same-title records at other places than the change declares. A place
+    /// is the n of the (n of N) label of the habit index.
+    /// </summary>
+    private static IEnumerable<ChangeError> PlaceErrors(IReadOnlyList<ProposedChange> changes,
+        IReadOnlyList<ChangeResult> results, IReadOnlyDictionary<Guid, int> places)
+    {
+        foreach (var result in results.Where(result => result.Preview is not null))
+        {
+            if (changes.FirstOrDefault(change => change.Id == result.ChangeId)?.Places is not { Count: > 0 } declared) continue;
+            var held = (result.Preview!.Items ?? []).Select(item => item.EntityId is { } id && places.TryGetValue(id, out var place) ? place : (int?)null)
+                .OfType<int>().Distinct().Order().ToArray();
+            if (held.Length > 0 && !held.SequenceEqual(declared.Distinct().Order()))
+                yield return new(result.ChangeId, ChangeDeclarations.PlacesArgument, RecordsNotAtPlaces,
+                    $"{ChangeDeclarations.PlacesArgument} names the places {string.Join(", ", declared)}, and the records of this change are at the places {string.Join(", ", held)}. "
+                    + "Check the places that the person named, then send the records whose (n of N) label matches them.");
+        }
+    }
 
     /// <summary>
     /// The one compile flow of the chat round and of the pickList answer. <paramref name="dispatch"/> runs once with the
@@ -218,11 +259,17 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
         Func<IReadOnlyList<AiToolCall>, CancellationToken, Task<IReadOnlyList<ChangeResult>>> dispatch,
         IPendingAgentOperationStore store, CancellationToken ct,
         Action<IReadOnlyList<PendingAgentOperation>>? withdraw = null, IReadOnlyList<ChangeError>? refused = null,
-        Func<IReadOnlyList<HeldPreview>>? earlier = null)
+        Func<IReadOnlyList<HeldPreview>>? earlier = null, IEnumerable<Habit>? indexed = null)
     {
         var check = Check(changes, askRecords, refused);
         var results = await dispatch(check.Runnable, ct);
-        var errors = check.Errors.Concat(await SettleAsync(userId, check.Runnable, results, earlier, store, ct)).ToArray();
+        ChangeError[] errors =
+        [
+            .. check.Errors,
+            .. await SettleAsync(userId, check.Runnable, results, earlier, store, ct),
+            .. MissingActionErrors(changes, earlier?.Invoke() ?? []),
+            .. PlaceErrors(changes, results, IndexPlaces(indexed ?? []))
+        ];
         if (errors.Length == 0)
             return new(results, [], check.Waiting);
         var prepared = ChangeListOutcome.Prepared(results);
