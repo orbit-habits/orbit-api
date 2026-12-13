@@ -2,7 +2,7 @@ using System.Linq.Expressions;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentAssertions;
-using MediatR;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Tools;
@@ -16,7 +16,7 @@ using Orbit.Domain.Models;
 
 namespace Orbit.Application.Tests.Chat;
 
-public sealed class ProactiveProposalTests
+public sealed class ProactiveProposalTests : IDisposable
 {
     private readonly Guid user = Guid.NewGuid();
     private readonly AgentClientContext client = new(SupportsParts: true, SupportsPendingOperationChanges: true,
@@ -26,17 +26,21 @@ public sealed class ProactiveProposalTests
     private readonly IGenericRepository<Tag> tags = Substitute.For<IGenericRepository<Tag>>();
     private readonly IUserDateService dates = Substitute.For<IUserDateService>();
     private readonly AiToolRegistry tools;
+    private readonly Tools.ChatToolPipeline pipeline;
     private readonly PendingOperationChangePreviewer previewer;
 
     public ProactiveProposalTests()
     {
-        var mediator = Substitute.For<IMediator>();
         dates.GetUserTodayAsync(user, Arg.Any<CancellationToken>()).Returns(new DateOnly(2026, 10, 30));
         dates.GetUserTimeZoneAsync(user, Arg.Any<CancellationToken>()).Returns(TimeZoneInfo.Utc);
-        mediator.Send(Arg.Any<CheckChatCommandQuery>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
+        pipeline = new(services => services.AddSingleton(habits).AddSingleton(dates));
+        pipeline.Users.GetByIdAsync(user, Arg.Any<CancellationToken>()).Returns(pipeline.User);
+        var mediator = pipeline.Mediator;
         tools = new([new CreateHabitTool(dates, mediator), new UpdateHabitTool(habits, dates, mediator), new BulkCreateHabitsTool(mediator), new BulkUpdateHabitsTool(mediator), new UpdateChecklistTemplateTool(mediator)]);
         previewer = new(habits, goals, tags, dates, tools);
     }
+
+    public void Dispose() => pipeline.Dispose();
 
     [Fact]
     public async Task CompletedDatedReminderCanBeRemovedWithoutReturningOnRefresh()

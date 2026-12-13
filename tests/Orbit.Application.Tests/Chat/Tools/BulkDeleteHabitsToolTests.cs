@@ -1,12 +1,11 @@
 using System.Linq.Expressions;
 using System.Text.Json;
 using FluentAssertions;
-using MediatR;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Common;
-using Orbit.Application.Habits.Commands;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
@@ -14,15 +13,21 @@ using Orbit.Domain.Interfaces;
 
 namespace Orbit.Application.Tests.Chat.Tools;
 
-public class BulkDeleteHabitsToolTests
+public sealed class BulkDeleteHabitsToolTests : IDisposable
 {
-    private readonly IMediator _mediator = Substitute.For<IMediator>();
+    private readonly ChatToolPipeline _pipeline;
     private readonly IGenericRepository<Habit> _habitRepository = Substitute.For<IGenericRepository<Habit>>();
     private readonly BulkDeleteHabitsTool _tool;
 
     private static readonly Guid UserId = Guid.NewGuid();
 
-    public BulkDeleteHabitsToolTests() => _tool = new BulkDeleteHabitsTool(_mediator, _habitRepository);
+    public BulkDeleteHabitsToolTests()
+    {
+        _pipeline = new(services => services.AddSingleton(_habitRepository));
+        _tool = new BulkDeleteHabitsTool(_pipeline.Mediator, _habitRepository);
+    }
+
+    public void Dispose() => _pipeline.Dispose();
 
     [Fact]
     public void Metadata_IsExposed()
@@ -65,7 +70,7 @@ public class BulkDeleteHabitsToolTests
 
         result.Success.Should().BeFalse();
         result.Error.Should().Contain("habit_ids");
-        await _mediator.DidNotReceive().Send(Arg.Any<BulkDeleteHabitsCommand>(), Arg.Any<CancellationToken>());
+        await _pipeline.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -78,7 +83,7 @@ public class BulkDeleteHabitsToolTests
         result.Success.Should().BeFalse();
         result.Error.Should().Contain("cannot combine");
         await _habitRepository.DidNotReceiveWithAnyArgs().FindAsync(default!, default!, default);
-        await _mediator.DidNotReceiveWithAnyArgs().Send(default(BulkDeleteHabitsCommand)!, default);
+        await _pipeline.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -89,12 +94,7 @@ public class BulkDeleteHabitsToolTests
         var first = firstHabit.Id;
         var second = secondHabit.Id;
         SetupHabits(firstHabit, secondHabit);
-        _mediator.Send(Arg.Any<BulkDeleteHabitsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new BulkDeleteResult(new[]
-            {
-                new BulkDeleteItemResult(0, BulkItemStatus.Success, first),
-                new BulkDeleteItemResult(1, BulkItemStatus.Failed, second, "in use"),
-            })));
+        SetupTrackedHabits(firstHabit);
 
         var result = await Execute($$"""{"habit_ids": ["{{first}}", "{{second}}"]}""");
 
@@ -104,41 +104,35 @@ public class BulkDeleteHabitsToolTests
         var payload = JsonSerializer.SerializeToElement(result.Payload);
         payload.GetProperty("applied_count").GetInt32().Should().Be(1);
         payload.GetProperty("total_matched").GetInt32().Should().Be(2);
+        firstHabit.IsDeleted.Should().BeTrue();
+        secondHabit.IsDeleted.Should().BeFalse("it left the account between the selection and the delete");
     }
 
     [Fact]
-    public async Task CommandFails_PropagatesError()
+    public async Task CommandFails_ReportsThatNothingWasApplied()
     {
-        _mediator.Send(Arg.Any<BulkDeleteHabitsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<BulkDeleteResult>("Too many habits."));
-
         var habit = CreateHabit("Habit");
         SetupHabits(habit);
+        _pipeline.UnitOfWork.SaveChangesAsync(Arg.Any<CancellationToken>())
+            .Returns<int>(_ => throw new InvalidOperationException("Database unavailable."));
+
         var result = await Execute($$"""{"habit_ids": ["{{habit.Id}}"]}""");
 
         result.Success.Should().BeFalse();
-        result.Error.Should().Be("Too many habits.");
+        result.Error.Should().Be("Bulk habit operation failed before any changes were applied.");
     }
 
     [Fact]
     public async Task AllFilter_DeletesEveryMatchAcrossBoundedCommands()
     {
         var habits = Enumerable.Range(1, 205).Select(index => CreateHabit($"Habit {index}")).ToArray();
-        var chunkSizes = new List<int>();
         SetupHabits(habits);
-        _mediator.Send(Arg.Any<BulkDeleteHabitsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(call =>
-            {
-                var command = call.Arg<BulkDeleteHabitsCommand>();
-                chunkSizes.Add(command.HabitIds.Count);
-                return Result.Success(new BulkDeleteResult(command.HabitIds.Select((id, index) =>
-                    new BulkDeleteItemResult(index, BulkItemStatus.Success, id)).ToList()));
-            });
 
         var result = await Execute("""{"filter":{"all":true}}""");
 
         result.EntityName.Should().Contain("Deleted 205 of 205");
-        chunkSizes.Should().Equal(AppConstants.MaxBulkOperationSize, AppConstants.MaxBulkOperationSize, 5);
+        habits.Should().OnlyContain(habit => habit.IsDeleted);
+        await _pipeline.Streaks.Received(3).RecalculateAsync(UserId, cancellationToken: Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -160,14 +154,6 @@ public class BulkDeleteHabitsToolTests
             new DateOnly(2026, 9, 11),
             ParentHabitId: completed.Id)).Value;
         SetupHabits(active, completed, excludedChild);
-        _mediator.Send(Arg.Any<BulkDeleteHabitsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(call =>
-            {
-                var command = call.Arg<BulkDeleteHabitsCommand>();
-                return Result.Success(new BulkDeleteResult(command.HabitIds.Select((id, index) =>
-                    new BulkDeleteItemResult(index, BulkItemStatus.Success, id,
-                        CascadedHabitIds: [excludedChild.Id])).ToList()));
-            });
 
         var result = await Execute("""{"filter":{"all":true,"is_completed":true}}""");
 
@@ -180,16 +166,22 @@ public class BulkDeleteHabitsToolTests
         payload.GetProperty("total_matched").GetInt32().Should().Be(1);
         payload.GetProperty("skipped_count").GetInt32().Should().Be(0);
         payload.GetProperty("partial").GetBoolean().Should().BeFalse();
-        await _mediator.Received(1).Send(
-            Arg.Is<BulkDeleteHabitsCommand>(command => command.HabitIds.SequenceEqual(new[] { completed.Id })),
-            Arg.Any<CancellationToken>());
+        completed.IsDeleted.Should().BeTrue();
+        excludedChild.IsDeleted.Should().BeTrue("the delete of its parent cascades");
+        active.IsDeleted.Should().BeFalse();
     }
 
     private async Task<ToolResult> Execute(string json) =>
         await _tool.ExecuteAsync(JsonDocument.Parse(json).RootElement, UserId, CancellationToken.None);
 
+    private void SetupTrackedHabits(params Habit[] habits) =>
+        _habitRepository.FindTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
+                Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => habits.Where(call.ArgAt<Expression<Func<Habit, bool>>>(0).Compile()).ToList());
+
     private void SetupHabits(params Habit[] habits)
     {
+        SetupTrackedHabits(habits);
         _habitRepository.FindAsync(
                 Arg.Any<Expression<Func<Habit, bool>>>(),
                 Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>>(),

@@ -129,8 +129,9 @@ public sealed partial class PendingOperationChangePreviewerTests
             checklist_items = new[] { new { text = "Shoes", is_checked = true } },
             tag_ids = new[] { tag.Id }
         });
+        using var pipeline = new Tools.ChatToolPipeline();
         var previewer = new PendingOperationChangePreviewer(_habits, _goals, _tags, _userDateService,
-            new AiToolRegistry([new CreateSubHabitTool(Substitute.For<MediatR.IMediator>())]));
+            new AiToolRegistry([new CreateSubHabitTool(pipeline.Mediator)]));
         var preview = (await previewer.PreviewAsync(UserId, "create_sub_habit", args)).Value;
         preview.Should().NotBeNull();
         var fields = preview!.Items!.Single().Fields;

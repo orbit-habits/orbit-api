@@ -16,6 +16,7 @@ using Orbit.Application.Gamification.Services;
 using Orbit.Application.Habits.Services;
 using Orbit.Application.Subscriptions.Services;
 using Orbit.Application.Connections;
+using Orbit.Application.FeatureFlags;
 using Orbit.Application.Profile.Queries;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
@@ -90,6 +91,10 @@ internal sealed class ChatToolPipeline : IDisposable
         var appConfig = Substitute.For<IAppConfigService>();
         appConfig.GetAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(call => call.ArgAt<int>(1));
 
+        var flagManagement = Substitute.For<IFeatureFlagManagementService>();
+        flagManagement.ManageAsync(default!, default)
+            .ReturnsForAnyArgs(Result.Success(new AdminFeatureFlag("test", "Test", false, null, [])));
+
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddMemoryCache();
@@ -146,6 +151,7 @@ internal sealed class ChatToolPipeline : IDisposable
             .AddSingleton(UnitOfWork)
             .AddSingleton(UserDates)
             .AddSingleton(FeatureFlags)
+            .AddSingleton(flagManagement)
             .AddSingleton(appConfig)
             .AddSingleton(Substitute.For<IHabitLogReader>())
             .AddSingleton(Streaks)
