@@ -107,14 +107,10 @@ jobs:
         run: dotnet tool restore
       - name: Restore
         run: dotnet restore
+      # The restore audit reads only the vulnerability index, not the registration of each package.
+      # NU1900 (no vulnerability data) fails the step too. https://learn.microsoft.com/nuget/concepts/auditing-packages
       - name: Fail on vulnerable production packages
-        run: |
-          report=$(dotnet list src/Orbit.Api/Orbit.Api.csproj package --vulnerable --include-transitive)
-          echo "$report"
-          if echo "$report" | grep -qE 'has the following vulnerable packages'; then
-            echo "::error::Vulnerable NuGet package detected in production dependencies"
-            exit 1
-          fi
+        run: dotnet restore src/Orbit.Api/Orbit.Api.csproj --force-evaluate -p:NuGetAudit=true -p:NuGetAuditMode=all -p:NuGetAuditLevel=low "-p:WarningsAsErrors=NU1900%3BNU1901%3BNU1902%3BNU1903%3BNU1904"
       - name: SonarScanner Begin
         continue-on-error: true
         env:
