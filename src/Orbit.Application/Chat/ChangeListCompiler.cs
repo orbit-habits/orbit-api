@@ -12,11 +12,11 @@ namespace Orbit.Application.Chat;
 
 /// <summary>
 /// One change of the typed change list: its id, its kind and the arguments of that kind. <see cref="Actions"/> holds the
-/// actions that the model declares for the response, and <see cref="Places"/> the same-title places that it declares for
-/// this change.
+/// actions that the model declares for the response, <see cref="Places"/> the same-title places that it declares for
+/// this change, and <see cref="KeptPlaces"/> the same-title places that stay when the change is a delete.
 /// </summary>
 public sealed record ProposedChange(string Id, string Kind, JsonElement Arguments,
-    IReadOnlyList<string>? Actions = null, IReadOnlyList<int>? Places = null);
+    IReadOnlyList<string>? Actions = null, IReadOnlyList<int>? Places = null, IReadOnlyList<int>? KeptPlaces = null);
 
 /// <summary>
 /// One typed error of a change list. <see cref="Change"/> is the id of the change, <see cref="Path"/> the argument that
@@ -251,35 +251,59 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     }
 
     /// <summary>
-    /// A delete that declares same-title places and names no record, by <c>habit_ids</c> or a filter, deletes the records at
-    /// those places of the one same-title group of the habit index that has a record at each place. When no group or more
-    /// than one group fits, the change stays as it is and the check returns its error.
+    /// A change that declares same-title places, or a delete that declares the places that stay, selects the records at
+    /// those places of the one same-title group of the habit index: the code computes the records, never the model. A delete
+    /// of the kept places selects the other places of the group. The group is the one that holds the records that the change
+    /// names, or the one group that has a record at each declared place. When no group or more than one group fits, or the
+    /// change names a record outside the group, the change stays as it is and the check returns its error.
     /// </summary>
     internal static IReadOnlyList<ProposedChange> WithPlacedRecords(IReadOnlyList<ProposedChange> changes, IEnumerable<Habit>? indexed)
     {
-        if (indexed is null || !changes.Any(change => IsUnselectedPlacedDelete(change))) return changes;
+        if (indexed is null || !changes.Any(change => PlacedSelection(change))) return changes;
         var groups = indexed.GroupBy(habit => (habit.ParentHabitId, habit.Title)).Where(group => group.Count() > 1)
             .Select(group => HabitAppListOrder.Level(group).ToArray()).ToArray();
-        return [.. changes.Select(change =>
-        {
-            if (!IsUnselectedPlacedDelete(change)) return change;
-            var places = change.Places!.Distinct().Order().ToArray();
-            var fitting = groups.Where(group => places[0] >= 1 && places[^1] <= group.Length).ToArray();
-            if (fitting.Length != 1) return change;
-            var node = JsonNode.Parse(change.Arguments.GetRawText())!.AsObject();
-            node.Remove("filter");
-            node["habit_ids"] = new JsonArray([.. places.Select(place => (JsonNode)fitting[0][place - 1].Id.ToString())]);
-            return change with { Arguments = JsonSerializer.SerializeToElement(node) };
-        })];
+        return [.. changes.Select(change => PlacedSelection(change) ? WithRecordsAtPlaces(change, groups) : change)];
     }
 
-    private static bool IsUnselectedPlacedDelete(ProposedChange change) =>
-        ChangeKinds.KindOf(change.Kind) == "bulk_delete_habits" && change.Places is { Count: > 0 }
-        && change.Arguments.ValueKind == JsonValueKind.Object
-        && !HasValue(change.Arguments, "filter") && !HasValue(change.Arguments, "habit_ids");
+    private static bool PlacedSelection(ProposedChange change) =>
+        ChangeKinds.KindOf(change.Kind) is "bulk_delete_habits" or "bulk_update_habits" or "bulk_update_habit_emojis"
+        && (change.Places is { Count: > 0 } || change.KeptPlaces is { Count: > 0 } && IsDelete(change))
+        && change.Arguments.ValueKind == JsonValueKind.Object;
 
-    private static bool HasValue(JsonElement arguments, string name) =>
-        arguments.TryGetProperty(name, out var value) && value.ValueKind != JsonValueKind.Null;
+    private static bool IsDelete(ProposedChange change) => ChangeKinds.KindOf(change.Kind) == "bulk_delete_habits";
+
+    private static ProposedChange WithRecordsAtPlaces(ProposedChange change, Habit[][] groups)
+    {
+        var node = JsonNode.Parse(change.Arguments.GetRawText())!.AsObject();
+        var named = NamedRecords(node, IsDelete(change));
+        var declared = (change.KeptPlaces is { Count: > 0 } && IsDelete(change) ? change.KeptPlaces : change.Places!).Distinct().Order().ToArray();
+        var fitting = groups.Where(group => declared[0] >= 1 && declared[^1] <= group.Length).ToArray();
+        if (named.Count > 0)
+            fitting = [.. fitting.Where(group => named.All(id => group.Any(habit => habit.Id == id)))];
+        if (fitting.Length != 1) return change;
+        var group = fitting[0];
+        var places = change.KeptPlaces is { Count: > 0 } && IsDelete(change)
+            ? Enumerable.Range(1, group.Length).Except(declared).ToArray()
+            : declared;
+        if (places.Length == 0) return change;
+        var ids = new JsonArray([.. places.Select(place => (JsonNode)group[place - 1].Id.ToString())]);
+        if (IsDelete(change))
+        {
+            node.Remove("filter");
+            node["habit_ids"] = ids;
+        }
+        else
+            node["filter"] = new JsonObject { ["habit_ids"] = ids };
+        return change with { Arguments = JsonSerializer.SerializeToElement(node), Places = places };
+    }
+
+    private static IReadOnlyList<Guid> NamedRecords(JsonObject arguments, bool isDelete)
+    {
+        var holder = isDelete ? arguments : arguments["filter"] as JsonObject;
+        return holder?["habit_ids"] is JsonArray ids
+            ? [.. ids.Select(id => Guid.TryParse(id?.ToString(), out var parsed) ? parsed : Guid.Empty).Where(id => id != Guid.Empty)]
+            : [];
+    }
 
     /// <summary>
     /// The one compile flow of the chat round and of the pickList answer. <paramref name="dispatch"/> runs once with the

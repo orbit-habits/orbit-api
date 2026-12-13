@@ -13,6 +13,7 @@ public static class ChangeDeclarations
     public const string PlanTitleArgument = "plan_title";
     public const string ActionsArgument = "request_actions";
     public const string PlacesArgument = "same_title_places";
+    public const string KeptPlacesArgument = "same_title_kept_places";
     public const string OtherAction = "other";
 
     private static readonly string[] Actions = ["create", "delete", "edit", "log", "skip", OtherAction];
@@ -28,6 +29,8 @@ public static class ChangeDeclarations
 
     private const string PlacesDescription = "When this call changes some of the habits that share one title: the place of each one, the n of its (n of N) label in the habit index, such as [5, 6] for the last 2 of 6. Null in each other case.";
 
+    private const string KeptPlacesDescription = "When the person names the same-title habits that stay: the place of each one that stays, such as [1, 2, 3, 4] for keep the first 4 of 6. The server deletes the other places. Null in each other case.";
+
     private const string PlanTitleDescription = "A title of at most 40 characters for the plan of this request, in the person's language, when the request holds two or more changes. Null for one change.";
 
     private const string SharedInstruction = "The server prepares every change of one response as one unit and saves nothing before the person's approval. "
@@ -42,6 +45,7 @@ public static class ChangeDeclarations
     /// <summary>The prompt instruction of the change kinds, in place of <c>present_plan</c> and the write directive of the old path.</summary>
     public static string Instruction() => "Send every account change of the request in one response: one call of its kind for each change. "
         + "A request with two kinds of change, such as to delete some records and rename the others, needs the call of each kind in that same response. Never send one kind and leave the other for after the approval. "
+        + "The request is the whole conversation: a change that an earlier message asked for and no preview holds yet belongs in this response, also when the last message names only part of it. "
         + "Put each record in one change only: a record that you delete is in no update. Name the records that stay by their IDs, never by a filter that also matches a deleted record. "
         + $"When the response holds two or more changes, set {PlanTitleArgument} on one of them. Set {TerminalWriteDirective.CompleteArgument} to true on every change of a response that covers the entire request with every kind of change that it needs, and false when a read or a dependent change is still needed. "
         + SharedInstruction;
@@ -83,6 +87,16 @@ public static class ChangeDeclarations
             };
             root["required"]!.AsArray().Add(PlacesArgument);
         }
+        if (kind == "bulk_delete_habits")
+        {
+            properties[KeptPlacesArgument] = new JsonObject
+            {
+                ["type"] = new JsonArray("array", "null"),
+                ["items"] = new JsonObject { ["type"] = "integer" },
+                ["description"] = KeptPlacesDescription
+            };
+            root["required"]!.AsArray().Add(KeptPlacesArgument);
+        }
         ChatToolControlOrder.Apply(root);
         return root;
     }
@@ -110,9 +124,12 @@ public static class ChangeDeclarations
 
     /// <summary>The change of one change call: a kind call is one change with the id of the call.</summary>
     public static IReadOnlyList<ProposedChange> Read(AiToolCall call) =>
-        [new ProposedChange(call.Id, call.Name, Without(call.Args, PlanTitleArgument, ActionsArgument, PlacesArgument),
+        [new ProposedChange(call.Id, call.Name, Without(call.Args, PlanTitleArgument, ActionsArgument, PlacesArgument, KeptPlacesArgument),
             [.. ArrayOf(call.Args, ActionsArgument).Where(item => item.ValueKind == JsonValueKind.String).Select(item => item.GetString()!)],
-            [.. ArrayOf(call.Args, PlacesArgument).Where(item => item.ValueKind == JsonValueKind.Number && item.TryGetInt32(out _)).Select(item => item.GetInt32())])];
+            [.. PlacesOf(call.Args, PlacesArgument)], [.. PlacesOf(call.Args, KeptPlacesArgument)])];
+
+    private static IEnumerable<int> PlacesOf(JsonElement args, string property) =>
+        ArrayOf(args, property).Where(item => item.ValueKind == JsonValueKind.Number && item.TryGetInt32(out _)).Select(item => item.GetInt32());
 
     /// <summary>The first plan title of the change calls of one response.</summary>
     public static string? PlanTitle(IEnumerable<AiToolCall> calls) => calls

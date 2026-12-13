@@ -273,15 +273,15 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     private static AiResponse SplitList(Habit[] children, int[]? deletePlaces, bool rename = true, int deleteFrom = 4,
-        bool nameDeleted = true)
+        bool nameDeleted = true, int[]? keptPlaces = null, int[]? renamePlaces = null, bool nameRenamed = true)
     {
         string[] actions = ["delete", "edit"];
         var deleted = children.Skip(deleteFrom).Take(2).Select(child => child.Id.ToString()).ToArray();
         var renamed = children.Select(child => child.Id.ToString()).Except(deleted).ToArray();
         (string, string, object) delete = ("delete", "bulk_delete_habits",
-            new { request_actions = actions, same_title_places = deletePlaces, habit_ids = nameDeleted ? deleted : null });
+            new { request_actions = actions, same_title_places = deletePlaces, same_title_kept_places = keptPlaces, habit_ids = nameDeleted ? deleted : null });
         (string, string, object) update = ("rename", "bulk_update_habits",
-            new { request_actions = actions, filter = new { habit_ids = renamed }, updates = new { title = RenameTitle } });
+            new { request_actions = actions, same_title_places = renamePlaces, filter = nameRenamed ? new { habit_ids = renamed } : null, updates = new { title = RenameTitle } });
         return ChangeList(null, true, rename ? [delete, update] : [delete]);
     }
 
@@ -302,17 +302,44 @@ public partial class ProcessUserChatCommandHandlerTests
             .Should().BeEquivalentTo(run.Children[..4].Select(child => child.Id));
     }
 
+    private static async Task AssertDeletesLastTwoAndRenamesFirstFourAsync(Task<ChangeListRun> pending, string language)
+    {
+        var run = await pending;
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        run.ToolResults.Should().BeEmpty("the code computed the records, so the list needs no repair round");
+        var preview = run.Result.Value.PendingOperations.Should().ContainSingle().Subject;
+        preview.Items!.Where(item => item.Fields.Any(field => field.Field == "delete")).Select(item => item.EntityId)
+            .Should().BeEquivalentTo(run.Children[4..].Select(child => child.Id), language);
+        preview.Items!.Where(item => item.Fields.Any(field => field.Field == "title")).Select(item => item.EntityId)
+            .Should().BeEquivalentTo(run.Children[..4].Select(child => child.Id), language);
+    }
+
+    [Theory]
+    [InlineData("en")]
+    [InlineData("pt-BR")]
+    public async Task ChangeList_TheDeclaredPlacesOverrideTheRecordsThatTheModelNamedAtOtherPlaces(string language) =>
+        await AssertDeletesLastTwoAndRenamesFirstFourAsync(RunChangeListAsync(language,
+            children => SplitList(children, [5, 6], deleteFrom: 0, renamePlaces: [1, 2, 3, 4]),
+            _ => [Text(language)]), language);
+
+    [Theory]
+    [InlineData("en", false)]
+    [InlineData("en", true)]
+    [InlineData("pt-BR", false)]
+    [InlineData("pt-BR", true)]
+    public async Task ChangeList_ADeleteThatDeclaresTheKeptPlacesDeletesTheOtherPlacesOfTheGroup(string language, bool nameKeptAsDeleted) =>
+        await AssertDeletesLastTwoAndRenamesFirstFourAsync(RunChangeListAsync(language,
+            children => SplitList(children, null, deleteFrom: 0, nameDeleted: nameKeptAsDeleted, keptPlaces: [1, 2, 3, 4],
+                renamePlaces: [1, 2, 3, 4], nameRenamed: false),
+            _ => [Text(language)]), language);
+
     [Theory]
     [InlineData("en", ChangeListCompiler.ActionMissing)]
     [InlineData("pt-BR", ChangeListCompiler.ActionMissing)]
-    [InlineData("en", ChangeListCompiler.RecordsNotAtPlaces)]
-    [InlineData("pt-BR", ChangeListCompiler.RecordsNotAtPlaces)]
     public async Task ChangeList_ADeleteOnlyOrMisplacedListOfAMixedRequestIsRepairedBeforeAnyPreview(string language, string code)
     {
         var run = await RunChangeListAsync(language,
-            children => code == ChangeListCompiler.ActionMissing
-                ? SplitList(children, [5, 6], rename: false)
-                : SplitList(children, [5, 6], deleteFrom: 0),
+            children => SplitList(children, [5, 6], rename: false),
             children => [SplitList(children, [5, 6]), Text(language)]);
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
