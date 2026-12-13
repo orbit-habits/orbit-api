@@ -133,7 +133,7 @@ public sealed class RelativeReadPeriodTests
     [InlineData("get_period_analytics", "{\"relative_period\":\"last_n_weeks\",\"period_count\":0}", CountRule)]
     [InlineData("get_period_analytics", "{\"baseline_relative_period\":\"decade\"}", "Unknown relative period.")]
     [InlineData("get_period_analytics", "{\"relative_period\":\"this_week\",\"baseline_relative_period\":\"last_7_days\",\"baseline_period_count\":7}", CountRule)]
-    [InlineData("get_habit_metrics", "{\"relative_period\":\"last_7_days\",\"period_count\":7}", CountRule)]
+    [InlineData("get_habit_metrics", "{\"relative_period\":\"last_7_days\",\"period_count\":3}", CountRule)]
     [InlineData("get_habit_metrics", "{\"relative_period\":\"last_n_days\",\"period_count\":3660}", CountRule)]
     public async Task InvalidSelection_FailsWithTheValidatorMessageBeforeARead(string tool, string json, string rule)
     {
@@ -141,6 +141,19 @@ public sealed class RelativeReadPeriodTests
         scope.IsFailure.Should().BeTrue();
         scope.Error.Should().Contain(rule);
         scope.ErrorCode.Should().Be(ToolFailureCodes.InvalidArguments);
+    }
+
+    [Theory]
+    [InlineData("get_habit_metrics", "period_count", "date_from")]
+    [InlineData("get_period_analytics", "period_count", "date_from")]
+    public async Task LastSevenDaysWithTheCountSeven_ResolvesTheWindowAndDropsTheCount(string tool, string countKey, string fromKey)
+    {
+        var scope = await _blocks.ResolveAsync(tool,
+            Json("{\"relative_period\":\"last_7_days\",\"period_count\":7}"), _userId, default);
+
+        scope.IsSuccess.Should().BeTrue(scope.Error);
+        scope.Value.TryGetProperty(countKey, out _).Should().BeFalse();
+        scope.Value.TryGetProperty(fromKey, out _).Should().BeTrue();
     }
 
     [Theory]

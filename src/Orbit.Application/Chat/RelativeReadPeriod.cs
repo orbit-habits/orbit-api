@@ -15,7 +15,7 @@ public static class RelativeReadPeriod
         + "For these reads, use absolute dates only when the person names dates. Never calculate calendar boundaries yourself. "
         + "Map this week / esta semana to this_week, last week / semana passada to last_week, "
         + "this month / este mês to this_month, last month / mês passado to last_month, "
-        + "today / hoje to today, yesterday / ontem to yesterday, last 7 days / últimos 7 dias to last_7_days. "
+        + "today / hoje to today, yesterday / ontem to yesterday, last 7 days / últimos 7 dias to last_7_days with no period_count. "
         + "For last N days or weeks / últimos N dias ou últimas N semanas use last_n_days or last_n_weeks with period_count=N. "
         + "For comparisons use baseline_relative_period, with baseline_period_count when counted. "
         + "Ranking rolling_months and complete_months already resolve relative month counts on the server. "
@@ -99,6 +99,13 @@ public static class RelativeReadPeriod
         }
     }
 
+    /// <summary>
+    /// True when the count only repeats the length of a fixed period, such as 7 with last_7_days. The period already holds
+    /// that count, so the read keeps the period and drops the count instead of refusing a request that the model made twice.
+    /// </summary>
+    private static bool StatesFixedPeriodLength(string period, int? count) =>
+        count == 7 && string.Equals(period, "last_7_days", StringComparison.OrdinalIgnoreCase);
+
     private static Result ResolveWindow(JsonObject node, string selector, string countKey, string fromKey, string toKey,
         DateOnly today, int weekStartDay, bool exclusive = false)
     {
@@ -112,7 +119,7 @@ public static class RelativeReadPeriod
                 ? Result.Failure("A relative period is required with a period count.", ToolFailureCodes.InvalidArguments)
                 : Result.Success();
         }
-        var count = counted.Value;
+        var count = StatesFixedPeriodLength(period, counted.Value) ? null : counted.Value;
         var validation = new RelativeReadPeriodSelectionValidator().Validate(new RelativeReadPeriodSelection(period, count));
         if (!validation.IsValid)
             return Result.Failure(string.Join(" ", validation.Errors.Select(error => error.ErrorMessage).Distinct()), ToolFailureCodes.InvalidArguments);

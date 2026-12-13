@@ -60,7 +60,7 @@ public sealed class AgentOperationExecutorReadArgumentTests
         var executor = CreateExecutor(mediator, logger, Dates());
 
         var response = await executor.ExecuteAsync(
-            Request("""{"habit_id":"3fa85f64-5717-4562-b3fc-2c963f66afa6","relative_period":"last_7_days","period_count":7}"""),
+            Request("""{"habit_id":"3fa85f64-5717-4562-b3fc-2c963f66afa6","relative_period":"last_7_days","period_count":3}"""),
             default);
 
         response.Operation.Status.Should().Be(AgentOperationStatus.Failed);
