@@ -910,7 +910,7 @@ public partial class ProcessUserChatCommandHandler(
     [LoggerMessage(EventId = 20, Level = LogLevel.Debug, Message = "Saving changes to database...")]
     private static partial void LogSavingChanges(ILogger logger);
 
-    [LoggerMessage(EventId = 24, Level = LogLevel.Information, Message = "Tool {Name} requested clarification (operationId={OperationId}, missing={MissingKey})")]
+    [LoggerMessage(EventId = 24, Level = LogLevel.Debug, Message = "Tool {Name} requested clarification (operationId={OperationId}, missing={MissingKey})")]
     private static partial void LogClarificationRequested(ILogger logger, string name, Guid operationId, string missingKey);
 
     [LoggerMessage(EventId = 25, Level = LogLevel.Warning, Message = "Tool {Name} emitted a clarification payload on a Failed/Denied result and it was dropped: {Reason}")]
