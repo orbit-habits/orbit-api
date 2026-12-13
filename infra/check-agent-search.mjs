@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url'
 const origin = 'https://useorbit.org'
 const query = 'orbit'
 /** Fixed user agent of the daily check. The agent query report filters it out with `userAgent_neq`. */
-export const userAgent = 'orbit-agent-search-check'
+const userAgent = 'orbit-agent-search-check'
 const endpointTag = `<meta name="agent:endpoint" content="${origin}/.well-known/search?q={query}"`
 const timeoutMs = 30_000
 const firstLine = new RegExp(`^# Search results(?: for: "${query}")?$`)

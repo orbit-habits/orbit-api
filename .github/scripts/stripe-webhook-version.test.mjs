@@ -51,7 +51,7 @@ test('a refused connection on the endpoint side names the endpoint URL', async (
     if (url === `${production}/health/stripe`) throw new DOMException('The operation was aborted due to timeout', 'TimeoutError')
     return Response.json(health({ libraryApiVersion: library, endpointApiVersions: [library] }))
   }
-  await assert.rejects(verify(staging, production, sha, fetchImpl, quick), error => {
+  await assert.rejects(verify(staging, production, sha, fetchImpl), error => {
     assert.equal(error.message, `${production}/health/stripe: The operation was aborted due to timeout`)
     return true
   })
@@ -137,10 +137,10 @@ test('a line break that came from a health response cannot start a second log li
   const cases = [
     { failed: true, routes: { [`${staging}/health/stripe`]: health({ libraryApiVersion: library, endpointApiVersions: [forged] }) } },
     { failed: false, routes: { [`${staging}/health/stripe`]: health({ libraryApiVersion: library, endpointApiVersions: [library, forged] }) } },
-    { failed: true, routes: { [`${staging}/health/stripe`]: health({ libraryApiVersion: library, endpointApiVersions: [library] }, forged) } },
+    { failed: true, poll: quick, routes: { [`${staging}/health/stripe`]: health({ libraryApiVersion: library, endpointApiVersions: [library] }, forged) } },
   ]
-  for (const { failed, routes } of cases) {
-    const result = await outcome(staging, staging, sha, server(routes).fetchImpl, quick)
+  for (const { failed, routes, poll } of cases) {
+    const result = await outcome(staging, staging, sha, server(routes).fetchImpl, poll)
     assert.equal(result.failed, failed)
     assert.doesNotMatch(result.line, /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/)
     assert.ok(result.line.includes('2026-02-25.clover\\u000d\\u000a::error::forged\\u2028'), result.line)

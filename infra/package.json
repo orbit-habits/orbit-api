@@ -6,6 +6,7 @@
     "test": "node --test *.test.mjs && terraform test -no-color"
   },
   "devDependencies": {
+    "acorn": "8.19.2",
     "graphql": "17.1.0"
   }
 }
