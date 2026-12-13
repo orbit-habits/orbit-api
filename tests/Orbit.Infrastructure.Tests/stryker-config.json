@@ -1,11 +1,7 @@
 {
   "stryker-config": {
-    "project": "Orbit.Infrastructure.csproj",
-    "mutation-level": "Standard",
+    "mutation-level": "Standard", "reporters": ["ClearText"], "thresholds": { "high": 100, "low": 100, "break": 100 },
     "additional-timeout": 30000,
-    "test-case-filter": "FullyQualifiedName!=Orbit.Infrastructure.Tests.Memory.TokenizerMemoryProbeTests.Estimate_LoadsTheProductionTokenizerAndReportsRetainedMemory",
-    "reporters": ["ClearText"],
-    "since": { "enabled": false, "target": "origin/main", "ignore-changes-in": ["**/tests/**", "**/Migrations/**"] },
-    "thresholds": { "high": 100, "low": 100, "break": 100 }
+    "test-case-filter": "FullyQualifiedName!=Orbit.Infrastructure.Tests.Memory.TokenizerMemoryProbeTests.Estimate_LoadsTheProductionTokenizerAndReportsRetainedMemory"
   }
 }
