@@ -165,7 +165,7 @@ public sealed partial class PlanCommittedOutcomeTests
         fixture.Db.ChangeTracker.Clear();
         (await StoredOutcomeAsync(fixture, id)).TryGetProperty("PreviewRevised", out _).Should().BeTrue();
         var history = (await fixture.HistoryAsync()).Messages.Single(message => message.Role == "assistant");
-        using var context = JsonDocument.Parse(history.Content);
+        using var context = JsonDocument.Parse(history.ModelContext!.Json);
         context.RootElement.GetProperty("preview_outcomes").EnumerateArray().Single().EnumerateObject()
             .Select(property => property.Name)
             .Should().Equal("PendingOperationId", "Outcome", "Arguments", "Revision");

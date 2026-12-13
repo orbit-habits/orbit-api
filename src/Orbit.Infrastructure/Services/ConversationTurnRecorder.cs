@@ -5,6 +5,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Orbit.Application.Chat;
+using Orbit.Application.Chat.Commands;
+using Orbit.Application.Chat.Models;
 using Orbit.Application.Chat.Validators;
 using Orbit.Application.Common;
 using Orbit.Domain.Common;
@@ -154,10 +156,11 @@ public sealed partial class ConversationTurnRecorder(
         var messages = new List<ChatHistoryMessage>();
         foreach (var row in rows)
         {
-            var content = row.Content ?? string.Empty;
             if (row.Role == "assistant")
             {
-                content = row.ModelContextJson ?? BuildModelContext(row.Content, row.ResponseJson, row.ToolResultsJson, row.PreviewOutcomesJson);
+                messages.Add(AssistantHistory(row.Content, row.ResponseJson,
+                    row.ModelContextJson ?? BuildModelContext(row.Content, row.ResponseJson, row.ToolResultsJson, row.PreviewOutcomesJson)));
+                continue;
             }
             byte[]? bytes = null;
             if (ReferenceEquals(row, image))
@@ -168,9 +171,50 @@ public sealed partial class ConversationTurnRecorder(
                 await verified.CopyToAsync(buffer, cancellationToken);
                 bytes = buffer.ToArray();
             }
-            messages.Add(new(row.Role, content) { ServerOwned = true, ImageData = bytes, ImageMimeType = row.ImageContentType });
+            messages.Add(new(row.Role, row.Content ?? string.Empty) { ServerOwned = true, ImageData = bytes, ImageMimeType = row.ImageContentType });
         }
         return Result.Success(new StoredConversationHistory(rows.Count > 0, messages));
+    }
+
+    internal static ChatHistoryMessage AssistantHistory(string? content, string? responseJson, string modelContextJson) =>
+        new(ChatHistoryMessage.AssistantRole, content ?? string.Empty)
+        { ServerOwned = true, ModelContext = new(modelContextJson), Ask = ReadAsk(responseJson) };
+
+    private static RecordedAsk? ReadAsk(string? responseJson)
+    {
+        if (string.IsNullOrWhiteSpace(responseJson)) return null;
+        try
+        {
+            if (JsonSerializer.Deserialize<ChatResponse>(responseJson, ChatStreamEvent.SerializerOptions)?.Parts is not { Count: > 0 } parts)
+                return null;
+            List<string> texts = [], optionIds = [];
+            foreach (var part in parts.OfType<ChatBlockPart>())
+            {
+                if (part.Block is not JsonElement payload) continue;
+                if (part.Kind == AiBlockKinds.Choice && payload.Deserialize<AiChoiceBlock>(ChatStreamEvent.SerializerOptions) is { } choice)
+                {
+                    if (!string.IsNullOrEmpty(choice.Question)) texts.Add(choice.Question);
+                    AddOptions(choice.Options?.Select(option => (option.Id, option.Label)), texts, optionIds);
+                }
+                else if (part.Kind == AiBlockKinds.Question && payload.Deserialize<AiQuestionBlock>(ChatStreamEvent.SerializerOptions) is { } question)
+                    foreach (var item in question.Questions ?? [])
+                    {
+                        if (item.Prompt is not null) texts.Add(item.Prompt);
+                        AddOptions(item.Options?.Select(option => (option.Id, option.Label)), texts, optionIds);
+                    }
+            }
+            return texts.Count == 0 && optionIds.Count == 0 ? null : new(texts, optionIds);
+        }
+        catch (JsonException) { return null; }
+    }
+
+    private static void AddOptions(IEnumerable<(string Id, string Label)>? options, List<string> texts, List<string> ids)
+    {
+        foreach (var (id, label) in options ?? [])
+        {
+            if (label is not null) texts.Add(label);
+            if (id is not null) ids.Add(id);
+        }
     }
 
     internal static string BuildModelContext(string? content, string? response, string results, string previews)

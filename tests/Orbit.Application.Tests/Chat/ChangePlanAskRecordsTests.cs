@@ -152,12 +152,9 @@ public partial class ProcessUserChatCommandHandlerTests
     [InlineData("Which Water - 710ml do you mean?", true)]
     public async Task ChangePlanAskRecords_ServerOwnedHistoryIsReadByItsAssistantTextOnly(string assistantText, bool answered)
     {
-        var context = JsonSerializer.Serialize(new
-        {
-            assistant_text = assistantText,
-            tool_results = new[] { new { title = "Water - 710ml?", note = "Anything else?" } }
-        });
-        List<ChatHistoryMessage> history = [new("user", "Hi."), new("assistant", context) { ServerOwned = true }];
+        var results = JsonSerializer.Serialize(new[] { new { title = "Water - 710ml?", note = "Anything else?" } });
+        var context = ConversationTurnRecorder.BuildModelContext(assistantText, null, results, "[]");
+        List<ChatHistoryMessage> history = [new("user", "Hi."), ConversationTurnRecorder.AssistantHistory(assistantText, null, context)];
         var run = await RunShortRequestAsync("Delete the Water - 710ml habit.", "en", children => [DeleteCall(children[..1])],
             changePlan: true, history: history);
 
@@ -166,16 +163,21 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Theory]
-    [InlineData("choice")]
-    [InlineData("question")]
-    public async Task ChangePlanAskRecords_ATypedAnswerToARecordedAskTurnNeedsNoQuestionAgain(string form)
+    [InlineData("choice", false)]
+    [InlineData("question", false)]
+    [InlineData("choice", true)]
+    public async Task ChangePlanAskRecords_ATypedAnswerToARecordedAskTurnNeedsNoQuestionAgain(string form, bool overLimit)
     {
         var ask = await RunAboutAskAsync(3, "en", form == "choice" ? ["choice", "question"] : ["question"], (children, _) => children);
-        var response = ask.Result.Value;
+        var response = overLimit
+            ? ask.Result.Value with { Parts = [new ChatTextPart(new string('x', 4_200)), .. ask.Result.Value.Parts!] }
+            : ask.Result.Value;
         response.AiMessage.Should().BeEmpty("an ask turn keeps its question in the block part only");
-        var context = ConversationTurnRecorder.BuildModelContext(response.AiMessage,
-            JsonSerializer.Serialize(response, ChatStreamEvent.SerializerOptions), "[]", "[]");
-        List<ChatHistoryMessage> history = [new("user", "Rename my Water - 710ml habit to Water - 1L"), new("assistant", context) { ServerOwned = true }];
+        var responseJson = JsonSerializer.Serialize(response, ChatStreamEvent.SerializerOptions);
+        var context = ConversationTurnRecorder.BuildModelContext(response.AiMessage, responseJson, "[]", "[]");
+        if (overLimit) context.Should().NotContain("Which one?");
+        List<ChatHistoryMessage> history = [new("user", "Rename my Water - 710ml habit to Water - 1L"),
+            ConversationTurnRecorder.AssistantHistory(response.AiMessage, responseJson, context)];
         var run = await RunShortRequestAsync("The first one.", "en", children => [DeleteCall(children[..1])],
             changePlan: true, history: history);
 
@@ -186,10 +188,15 @@ public partial class ProcessUserChatCommandHandlerTests
     [Fact]
     public async Task ChangePlanAskRecords_ARecordedContextOverItsLimitStillShowsTheQuestion()
     {
+        const string question = "Which Water - 710ml do you mean?";
         var results = JsonSerializer.Serialize(Enumerable.Range(0, 200).Select(index => new { title = $"Habit {index}?", note = new string('x', 80) }));
-        var context = ConversationTurnRecorder.BuildModelContext("Which Water - 710ml do you mean?", null, results, "[]");
+        var context = ConversationTurnRecorder.BuildModelContext(question, null, results, "[]");
         context.Should().StartWith("""{"truncated":true""");
-        List<ChatHistoryMessage> history = [new("user", "Delete a Water habit."), new("assistant", context) { ServerOwned = true }];
+        List<ChatHistoryMessage> history =
+        [
+            new("user", "Delete a Water habit."),
+            ConversationTurnRecorder.AssistantHistory(question, null, context)
+        ];
         var run = await RunShortRequestAsync("The first one.", "en", children => [DeleteCall(children[..1])],
             changePlan: true, history: history);
 
@@ -273,13 +280,13 @@ public partial class ProcessUserChatCommandHandlerTests
     public async Task ChangePlanAskRecords_ATypedAnswerToACardThatNamesTheTitleInItsOptionsNeedsNoQuestionAgain()
     {
         Habit[] walks = [CreateHabit("Walk"), CreateHabit("Walk")];
-        var context = JsonSerializer.Serialize(new
-        {
-            assistant_text = "",
-            assistant_parts = new { parts = new[] { new { block = new { title = "Which one?", options = new[] { new { label = "Walk" } } } } } }
-        });
+        var responseJson = JsonSerializer.Serialize(new ChatResponse(string.Empty, [], Parts:
+            [new ChatBlockPart(AiBlockKinds.Choice, new AiChoiceBlock(Guid.NewGuid(), "Which one?",
+                [new("first", "Walk"), new("second", "Walk")], false, false, DateTime.UtcNow.AddHours(1)))]),
+            ChatStreamEvent.SerializerOptions);
+        var context = ConversationTurnRecorder.BuildModelContext(string.Empty, responseJson, "[]", "[]");
         var run = await ReplayTurnAsync("The second one in the list", "en", walks, [[LogCall(walks[1..])]],
-            [new("user", "Log it."), new("assistant", context) { ServerOwned = true }]);
+            [new("user", "Log it."), ConversationTurnRecorder.AssistantHistory(string.Empty, responseJson, context)]);
 
         run.Held.Select(request => request.OperationId).Should().Equal("bulk_log_habits");
     }
@@ -322,26 +329,14 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         var title = "Read twenty pages daily";
         Habit[] books = [CreateHabit(title), CreateHabit(title)];
-        var context = JsonSerializer.Serialize(new
-        {
-            assistant_text = "",
-            assistant_parts = new
-            {
-                parts = new[]
-                {
-                    new
-                    {
-                        block = new
-                        {
-                            title = "Which one?",
-                            options = books.Select(book => new { id = book.Id.ToString(), label = "Read twenty pages d…" }).ToArray()
-                        }
-                    }
-                }
-            }
-        });
+        var responseJson = JsonSerializer.Serialize(new ChatResponse(string.Empty, [], Parts:
+            [new ChatBlockPart(AiBlockKinds.Choice, new AiChoiceBlock(Guid.NewGuid(), "Which one?",
+                [.. books.Select(book => new AiBlockOption(book.Id.ToString(), "Read twenty pages d…"))],
+                false, false, DateTime.UtcNow.AddHours(1)))]),
+            ChatStreamEvent.SerializerOptions);
+        var context = ConversationTurnRecorder.BuildModelContext(string.Empty, responseJson, "[]", "[]");
         var run = await ReplayTurnAsync("The second one in the list", "en", books, [[LogCall(books[1..])]],
-            [new("user", "Log it."), new("assistant", context) { ServerOwned = true }]);
+            [new("user", "Log it."), ConversationTurnRecorder.AssistantHistory(string.Empty, responseJson, context)]);
 
         run.Held.Select(request => request.OperationId).Should().Equal("bulk_log_habits");
     }

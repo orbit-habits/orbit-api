@@ -90,7 +90,11 @@ public sealed class ShortReferenceTurn : IDisposable
         {
             var written = new List<ChatHistoryMessage>(history.Count);
             foreach (var entry in history)
-                written.Add(entry with { Content = await book.WriteAsync(entry.Content, ct) });
+                written.Add(entry with
+                {
+                    Content = await book.WriteAsync(entry.Content, ct),
+                    ModelContext = entry.ModelContext is null ? null : await entry.ModelContext.RewriteAsync(text => book.WriteAsync(text, ct))
+                });
             return written;
         }
 

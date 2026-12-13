@@ -84,13 +84,14 @@ public sealed partial class AiIntentService(
         var characters = prefix.Length + HistorySuffix.Length;
         foreach (var entry in history.Reverse())
         {
-            if (characters + entry.Content.Length + 20 > AppConstants.MaxAiHistoryTranscriptCharacters) break;
+            var text = entry.ModelContext?.Json ?? entry.Content;
+            if (characters + text.Length + 20 > AppConstants.MaxAiHistoryTranscriptCharacters) break;
             retained.Add(entry);
-            characters += entry.Content.Length + 20;
+            characters += text.Length + 20;
         }
         retained.Reverse();
         var transcript = string.Join("\n", retained.Select(entry => ChatHistoryMessage.NormalizeRole(entry.Role)!.ToUpperInvariant()
-            + ": " + PromptDataSanitizer.SanitizeBlock(entry.Content, 16_000)));
+            + ": " + PromptDataSanitizer.SanitizeBlock(entry.ModelContext?.Json ?? entry.Content, 16_000)));
         messages.Add(ResponseItem.CreateSystemMessageItem(prefix + transcript + "\n" + HistorySuffix));
         foreach (var entry in retained)
         {
