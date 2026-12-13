@@ -44,6 +44,7 @@ internal sealed class ChatToolPipeline : IDisposable
     public IEmailService Email { get; } = Substitute.For<IEmailService>();
     public List<ApiKey> ApiKeys { get; } = [];
     public List<Habit> Habits { get; } = [];
+    public List<Goal> Goals { get; } = [];
     public List<Referral> Referrals { get; } = [];
     public IPushNotificationService Push { get; } = Substitute.For<IPushNotificationService>();
     public ICalendarEventFetcher Calendar { get; } = Substitute.For<ICalendarEventFetcher>();
@@ -77,6 +78,10 @@ internal sealed class ChatToolPipeline : IDisposable
             .Returns(call => call.Arg<Func<CancellationToken, Task<Result<BulkCreateResult>>>>()(call.Arg<CancellationToken>()));
         UnitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task>>(), Arg.Any<CancellationToken>())
             .Returns(call => call.Arg<Func<CancellationToken, Task>>()(call.Arg<CancellationToken>()));
+        UnitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<Result<int>>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<Func<CancellationToken, Task<Result<int>>>>()(call.Arg<CancellationToken>()));
+        UnitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<Result<Guid>>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<Func<CancellationToken, Task<Result<Guid>>>>()(call.Arg<CancellationToken>()));
         Users = Repository([User]);
         ChecklistTemplateRepository = Repository(ChecklistTemplates);
         NotificationRepository = Repository(Notifications);
@@ -142,7 +147,7 @@ internal sealed class ChatToolPipeline : IDisposable
             .AddSingleton<IPriceResolver, PriceResolver>()
             .AddSingleton(Repository(UserAchievements))
             .AddSingleton(Repository(new List<HabitLog>()))
-            .AddSingleton(Repository(new List<Goal>()))
+            .AddSingleton(Repository(Goals))
             .AddSingleton(Repository(new List<XpAwardLog>()))
             .AddSingleton<GamificationRepositories>()
             .AddSingleton<IXpAwarder, XpAwarder>()
@@ -186,6 +191,8 @@ internal sealed class ChatToolPipeline : IDisposable
         repository.FindAsync(Arg.Any<Expression<Func<T, bool>>>(), Arg.Any<Func<IQueryable<T>, IQueryable<T>>?>(), Arg.Any<CancellationToken>())
             .Returns(call => call.Arg<Func<IQueryable<T>, IQueryable<T>>>()(Matching(call.Arg<Expression<Func<T, bool>>>()).AsQueryable()).ToList());
         repository.FindTrackedAsync(Arg.Any<Expression<Func<T, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => Matching(call.Arg<Expression<Func<T, bool>>>()));
+        repository.FindTrackedAsync(Arg.Any<Expression<Func<T, bool>>>(), Arg.Any<Func<IQueryable<T>, IQueryable<T>>?>(), Arg.Any<CancellationToken>())
             .Returns(call => Matching(call.Arg<Expression<Func<T, bool>>>()));
         repository.When(x => x.AddAsync(Arg.Any<T>(), Arg.Any<CancellationToken>())).Do(call => rows.Add(call.Arg<T>()));
         repository.DeleteAsync(Arg.Any<Expression<Func<T, bool>>>(), Arg.Any<CancellationToken>())

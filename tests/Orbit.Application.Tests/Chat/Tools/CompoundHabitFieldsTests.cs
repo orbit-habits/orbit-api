@@ -1,10 +1,8 @@
 using System.Text.Json;
 using FluentAssertions;
-using MediatR;
-using NSubstitute;
 using Orbit.Application.Chat.Tools.Implementations;
-using Orbit.Application.Habits.Commands;
-using Orbit.Domain.Common;
+using Orbit.Domain.Entities;
+using Orbit.Domain.Enums;
 
 namespace Orbit.Application.Tests.Chat.Tools;
 
@@ -15,27 +13,28 @@ public class CompoundHabitFieldsTests
     [Fact]
     public async Task ExistingParent_PreservesRemindersSlipAlertChecklistAndTimes()
     {
-        var mediator = Substitute.For<IMediator>();
-        CreateSubHabitCommand? sent = null;
-        mediator.Send(Arg.Do<CreateSubHabitCommand>(command => sent = command), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(Guid.NewGuid()));
+        using var pipeline = new ChatToolPipeline();
+        pipeline.User.GrantLifetimePro();
+        var parent = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, pipeline.User.Id, "Night", FrequencyUnit.Day, 1,
+            new DateOnly(2026, 5, 1))).Value;
+        pipeline.Habits.Add(parent);
         var args = JsonSerializer.SerializeToElement(new
         {
-            parent_habit_id = Guid.NewGuid(),
+            parent_habit_id = parent.Id,
             habits = new[] { new {
                 title = "Take magnesium", frequency_unit = "Day", due_time = "22:00", due_end_time = "22:30",
                 end_date = "2026-11-30", reminder_enabled = true, reminder_times = ReminderTimes,
                 slip_alert_enabled = true, checklist_items = new[] { new { text = "With water" } }
             } }
         });
-        (await new BulkCreateHabitsTool(mediator).ExecuteAsync(args, Guid.NewGuid(), default)).Success.Should().BeTrue();
-        sent.Should().NotBeNull();
-        sent!.Options!.ReminderEnabled.Should().BeTrue();
-        sent.Options.ReminderTimes.Should().Equal(10);
-        sent.Options.SlipAlertEnabled.Should().BeTrue();
-        sent.Options.ChecklistItems.Should().ContainSingle(item => item.Text == "With water");
-        sent.Options.DueTime.Should().Be(new TimeOnly(22, 0));
-        sent.Options.EndDate.Should().Be(new DateOnly(2026, 11, 30));
+        (await new BulkCreateHabitsTool(pipeline.Mediator).ExecuteAsync(args, pipeline.User.Id, default)).Success.Should().BeTrue();
+        var child = pipeline.Habits.Single(habit => habit.ParentHabitId == parent.Id);
+        child.ReminderEnabled.Should().BeTrue();
+        child.ReminderTimes.Should().Equal(10);
+        child.SlipAlertEnabled.Should().BeTrue();
+        child.ChecklistItems.Should().ContainSingle(item => item.Text == "With water");
+        child.DueTime.Should().Be(new TimeOnly(22, 0));
+        child.EndDate.Should().Be(new DateOnly(2026, 11, 30));
     }
 
     [Theory]
@@ -49,7 +48,8 @@ public class CompoundHabitFieldsTests
     [InlineData("start_date")]
     public void BatchCreate_ExposesFormFieldsOnEveryNode(string field)
     {
-        var schema = JsonSerializer.SerializeToElement(new BulkCreateHabitsTool(Substitute.For<IMediator>()).GetParameterSchema());
+        using var pipeline = new ChatToolPipeline();
+        var schema = JsonSerializer.SerializeToElement(new BulkCreateHabitsTool(pipeline.Mediator).GetParameterSchema());
         var root = schema.GetProperty("properties").GetProperty("habits").GetProperty("items").GetProperty("properties");
         root.TryGetProperty(field, out _).Should().BeTrue($"the form field {field} needs an AI creation path");
         var child = root.GetProperty("sub_habits").GetProperty("items").GetProperty("properties");
