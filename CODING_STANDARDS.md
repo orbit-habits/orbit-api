@@ -35,6 +35,7 @@ Review checks each of these defects.
 - DEFECT-2 A user-facing date that the code computes from a UTC instant.
 - DEFECT-3 A background job that assumes the server-local "today".
 - DEFECT-4 A field, a flag, an exit code or a response shape from an external interface, with no evidence in the pull request body. Confirm it against a real response or the installed source. A Cloudflare GraphQL query in a `.md` file is checked by `infra/graphql-docs.test.mjs` against `infra/evidence/cloudflare-graphql-agent-queries.json`. A scheduled probe of a path that such a query counts is checked by `infra/probe-user-agent.test.mjs` (class `probe-user-agent-excluded`).
+- DEFECT-5 A full-title match (`HabitNameMatcher.MentionsTitle`, `NamesTitleAfter`, `HabitSetRequestScope.Names*`) against assistant or card text. The server cuts a long title in a card label, so the match answers "no". Use `CardLabel.Mentions`. Check: `CardLabelTitleMatchGuardTests`.
 
 ## Tests
 

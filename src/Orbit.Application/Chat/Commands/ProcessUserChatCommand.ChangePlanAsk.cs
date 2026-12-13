@@ -86,7 +86,7 @@ public partial class ProcessUserChatCommandHandler
             var shared = named.Select(id => HabitAppListOrder.SameTitleGroup(owned[id], owned.Values, HabitNameMatcher.TitleKey))
                 .Where(group => group.Count > 1 && LeavesTheRecordsOpen(group, named, request.Message)
                     && !group.Where(habit => named.Contains(habit.Id)).All(habit => results.AnsweredTargetIds.Contains(habit.Id))
-                    && !(question is not null && HabitNameMatcher.MentionsTitle(question, group[0].Title))
+                    && !(question is not null && CardLabel.Mentions(question, group[0].Title))
                     && !group.Any(habit => cardIds.Contains(habit.Id.ToString())))
                 .SelectMany(group => group.Select(habit => habit.Id)).Distinct().ToArray();
             if (shared.Length == 0 || shared.All(results.AskNeededRefused.Contains))
@@ -143,7 +143,7 @@ public partial class ProcessUserChatCommandHandler
 
     private static bool AsksAboutSet(IReadOnlyList<Habit> group, string? question, IReadOnlySet<string> cardIds) =>
         group.Any(habit => cardIds.Contains(habit.Id.ToString()))
-        || question is not null && HabitNameMatcher.MentionsTitle(question, group[0].Title);
+        || question is not null && CardLabel.Mentions(question, group[0].Title);
 
     /// <summary>
     /// The change names one record of the set, or several although the message names their title with no word for more than one
@@ -285,12 +285,12 @@ public partial class ProcessUserChatCommandHandler
         var freeText = JsonArgumentParser.GetOptionalBool(call.Args, "allowFreeText") == true;
         return choice && records.Length <= MaxChoiceRecords
             ? new(new AiBlockDefinition(AiBlockKinds.Choice, question,
-                [.. records.Select(record => new AiBlockOption(record.Id.ToString(), Shorten(record.Title, 20), RecordDetail(record, owned, portuguese, 24)))],
+                [.. records.Select(record => new AiBlockOption(record.Id.ToString(), CardLabel.Shorten(record.Title, CardLabel.ChoiceLabelMax), RecordDetail(record, owned, portuguese, 24)))],
                 [], several, freeText), null)
             : new(new AiBlockDefinition(AiBlockKinds.Question, string.Empty, [], [],
                 Questions: [new AiQuestion(RecordQuestionId, several ? "multipleChoice" : "singleChoice", question,
                     [.. records.Select(record => new AiQuestionOption(record.Id.ToString(),
-                        RecordDetail(record, owned, portuguese, 37) is { } detail ? $"{Shorten(record.Title, 80)} ({detail})" : Shorten(record.Title, 120)))], freeText)]), null);
+                        RecordDetail(record, owned, portuguese, 37) is { } detail ? $"{CardLabel.Shorten(record.Title, CardLabel.QuestionTitleWithDetailMax)} ({detail})" : CardLabel.Shorten(record.Title, CardLabel.QuestionLabelMax)))], freeText)]), null);
     }
 
     /// <summary>The form of an id that names no habit of the person: <c>guid</c>, <c>reference</c> (a short reference) or <c>text</c>. It holds no value of the id.</summary>
@@ -306,8 +306,8 @@ public partial class ProcessUserChatCommandHandler
         {
             (null, null) => null,
             (null, _) => place,
-            (_, null) => Shorten(parent, max),
-            _ => $"{Shorten(parent, Math.Max(1, max - place.Length - 2))}, {place}"
+            (_, null) => CardLabel.Shorten(parent, max),
+            _ => $"{CardLabel.Shorten(parent, Math.Max(1, max - place.Length - 2))}, {place}"
         };
     }
 }
