@@ -42,19 +42,16 @@ public partial class ProcessUserChatCommandHandler
         public int FailedChangeLists { get; set; }
 
         /// <summary>
-        /// A round of this turn called <c>ask</c>, even when the call failed: the model has used its question. A yes or no question
-        /// refused as approval asked nothing about the records, so it does not count until the next round calls <c>ask</c>.
+        /// The records (with their hierarchy) that an executed <c>ask</c> of this turn named, other than a yes or no
+        /// question refused as <c>preview_asks_approval</c>.
         /// </summary>
-        public bool AskCalled { get; set; }
+        public HashSet<Guid> AskedRecords { get; } = [];
 
         /// <summary>The records that <c>ask_needed</c> refused once in this turn. A second change on them runs.</summary>
         public HashSet<Guid> AskNeededRefused { get; } = [];
 
-        /// <summary>This turn refused one question that it already answers. The next question is issued.</summary>
-        public bool SettledAskRefused { get; set; }
-
-        /// <summary>The turn refused a question as <c>repeated_decision</c>: the person already answered it, so the model owes the change.</summary>
-        public bool AskRefusedAsAnswered { get; set; }
+        /// <summary>The refused <c>ask</c> calls of this turn, keyed by refusal code and sorted target record ids.</summary>
+        public AskRefusalLedger AskRefusals { get; } = new();
 
         /// <summary>The last change list of the turn failed, so the turn holds no preview of it.</summary>
         public bool ChangesNotPrepared { get; set; }

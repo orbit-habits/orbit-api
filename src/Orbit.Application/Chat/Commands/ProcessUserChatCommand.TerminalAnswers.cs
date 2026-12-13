@@ -49,7 +49,7 @@ public partial class ProcessUserChatCommandHandler
 
     private static bool RequiresChangeAfterAnsweredAsk(AiResponse response, ToolExecutionAccumulator results, bool attempted) =>
         !attempted && !response.HasToolCalls && response.ConversationContext is not null
-        && results.Policy.ChangePlan && results.AskRefusedAsAnswered
+        && results.Policy.ChangePlan && results.AskRefusals.HasAnsweredRefusal
         && results.AskBlock is null && results.PendingSelection is null && results.PendingOperations.Count == 0
         && results.ActionResults.Count == 0 && !results.Previews.Prepared.Any();
 

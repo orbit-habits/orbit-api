@@ -42,7 +42,6 @@ public partial class ProcessUserChatCommandHandler
         var changeCalls = calls.Where(IsChangeListCall).ToArray();
         var ask = calls.FirstOrDefault(call => call.Name == "ask");
         var changes = ChangesOf(changeCalls, ask);
-        results.AskCalled |= ask is not null;
         var askRecords = ask is null ? new HashSet<Guid>()
             : WithHierarchy(ChangeListCompiler.RecordIds(AskTool.ExecutionArguments(ask.Args)).ToHashSet(), results.AllHabits);
         var others = calls.Where(call => !changeCalls.Contains(call) && call.Name != "ask")
@@ -64,7 +63,7 @@ public partial class ProcessUserChatCommandHandler
             execution.PendingOperationStore, ct,
             withdraw: prepared => results.Previews.WithdrawList(request.UserId, execution.PendingOperationStore, mark,
                 [.. prepared.Select(preview => preview.Id)]),
-            refused: AskEnabled(request, context) ? UnaskedDuplicates(request, changes, results) : [],
+            refused: AskEnabled(request, context) ? UnaskedDuplicates(request, changes, askRecords, results) : [],
             earlier: () => EarlierPreviewsOfTurn(results),
             indexed: context.PromptHabits);
         var errors = compiled.Errors;
@@ -82,7 +81,7 @@ public partial class ProcessUserChatCommandHandler
             outcomes[asked.Id] = errors.Count > 0
                 ? TypedChangeOutcome(new ProposedChange(asked.Id, asked.Name, asked.Args), ChangeListCompiler.NotPrepared,
                     new { error = ChangeListCompiler.NotPrepared, errors })
-                : await ExecuteAskCallAsync(asked, request, results, ct);
+                : RememberAskedRecords(askRecords, await ExecuteAskCallAsync(asked, request, results, ct), results);
         }
         foreach (var waiting in compiled.Waiting)
             outcomes[waiting.Change] = TypedChangeOutcome(changes.First(change => change.Id == waiting.Change), waiting.Code,
@@ -120,6 +119,14 @@ public partial class ProcessUserChatCommandHandler
             return new ToolRoundResult(recovery);
         return new ToolRoundResult(response, ProviderError: new AppError(
             continued.ErrorCode ?? ErrorMessages.AiUnavailable.Code, continued.Error));
+    }
+
+    private static ToolCallOutcome RememberAskedRecords(IReadOnlySet<Guid> askRecords, ToolCallOutcome outcome,
+        ToolExecutionAccumulator results)
+    {
+        if (outcome.FailureKey != AskRefusalLedger.PreviewAsksApproval)
+            results.AskedRecords.UnionWith(askRecords);
+        return outcome;
     }
 
     /// <summary>
