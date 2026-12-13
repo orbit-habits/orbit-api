@@ -69,7 +69,7 @@ public class QueryHabitsTool(
         string? Tag);
 
     private sealed record ScheduleContext(DateOnly Date, HabitTodaySnapshot Facts);
-    private sealed record HabitQueryResult(IReadOnlyList<Habit> Habits, ScheduleContext? Schedule, IReadOnlyDictionary<Guid, int> AppListRank);
+    private sealed record HabitQueryResult(IReadOnlyList<Habit> Habits, ScheduleContext? Schedule, IReadOnlyDictionary<Guid, int> AppListRank, IReadOnlyDictionary<Guid, string> IndexSuffixes);
 
     internal async Task<Orbit.Domain.Common.Result<(DateOnly Today, IReadOnlyList<Habit> Habits)>> ReadRestartSetAsync(
         Guid userId, CancellationToken ct)
@@ -116,7 +116,7 @@ public class QueryHabitsTool(
         var (page, pageHabits) = await ReadPageAsync(args, userId, rows, filters.Search, today, includeMetrics, limit, ct);
         var output = pageHabits.Count == 0 && query.Schedule is null
             ? "No habits found matching the given filters."
-            : BuildOutput(pageHabits, today, user.WeekStartDay, includeMetrics, query.Schedule, parentTitles, query.AppListRank);
+            : BuildOutput(pageHabits, today, user.WeekStartDay, includeMetrics, query.Schedule, parentTitles, query);
         return new ToolResult(true, EntityName: output,
             Payload: new HabitListCard(query.Schedule is null ? "all" : query.Schedule.Date == today ? "today" : "date",
                 page,
@@ -256,8 +256,10 @@ public class QueryHabitsTool(
         var normalizedSearch = NormalizeSearchValue(f.Search);
         var normalizedTag = NormalizeSearchValue(f.Tag);
 
-        var (account, candidates) = await LoadCandidatesAsync(userId, f, today, ct, useTurnSnapshot);
+        var (account, candidates, doneToday) = await LoadCandidatesAsync(userId, f, today, ct, useTurnSnapshot);
         var rank = AppListRank(account);
+        var index = SiblingTitleDisambiguator.IndexGroups(account, habit => !habit.IsBadHabit && doneToday.Contains(habit.Id))
+            .SelectMany(group => SiblingTitleDisambiguator.ComputeSuffixes(group)).ToDictionary(entry => entry.Key, entry => entry.Value);
         var habits = candidates.Where(habit => normalizedSearch is null || HabitNameMatcher.Matches(habit.Title, normalizedSearch)).ToList();
         if (normalizedTag is not null && habits.Count > 0)
         {
@@ -277,13 +279,13 @@ public class QueryHabitsTool(
                     || f.IsCompleted is null && schedule.SkippedIds.Contains(h.Id))
                 && (f.IsCompleted != false || !schedule.SkippedIds.Contains(h.Id))
                 && (f.IsCompleted is null || schedule.DoneTodayIds.Contains(h.Id) == f.IsCompleted.Value));
-            return new HabitQueryResult(scheduled.ToList(), new ScheduleContext(date, schedule), rank);
+            return new HabitQueryResult(scheduled.ToList(), new ScheduleContext(date, schedule), rank, index);
         }
 
         var expectedCompletion = f.IsCompleted ?? false;
         return new HabitQueryResult(habits
             .Where(h => h.IsCompleted == expectedCompletion)
-            .ToList(), null, rank);
+            .ToList(), null, rank, index);
     }
 
     /// <summary>The place of each habit of the whole account in the app list, so a filter that drops a parent keeps the order.</summary>
@@ -298,13 +300,15 @@ public class QueryHabitsTool(
 
     public sealed record HabitTagNames(Guid Id, string[] Names);
 
-    private async Task<(IReadOnlyList<Habit> Account, IReadOnlyList<Habit> Candidates)> LoadCandidatesAsync(Guid userId, HabitFilters f,
+    private async Task<(IReadOnlyList<Habit> Account, IReadOnlyList<Habit> Candidates, IReadOnlySet<Guid> DoneToday)> LoadCandidatesAsync(Guid userId, HabitFilters f,
         DateOnly today, CancellationToken ct, bool useTurnSnapshot)
     {
+        IReadOnlySet<Guid> doneToday = new HashSet<Guid>();
         async Task<IReadOnlyList<Habit>> LoadAsync()
         {
             var candidates = await habitRepository.ProjectAsync(habit => habit.UserId == userId,
                 q => ChatHabitCandidate.Select(q, today, false), ct);
+            doneToday = candidates.Where(candidate => candidate.CompletedToday).Select(candidate => candidate.Schedule.Id).ToHashSet();
             return candidates.Select(candidate => candidate.ToHabit(userId)).ToArray();
         }
         var scope = useTurnSnapshot ? ChatTurnReadScope.For(userId) : null;
@@ -313,7 +317,7 @@ public class QueryHabitsTool(
                 && (f.IsBadHabit == null || h.IsBadHabit == f.IsBadHabit.Value)
                 && (!f.FrequencyOneTime || h.Schedule == HabitSchedule.OneTime || h.Schedule == HabitSchedule.General)
                 && (f.Frequency == null || h.FrequencyUnit == f.Frequency.Value)
-                && (!f.Date.HasValue || h.Schedule != HabitSchedule.General)).ToArray());
+                && (!f.Date.HasValue || h.Schedule != HabitSchedule.General)).ToArray(), scope?.CompletedTodayIds ?? doneToday);
     }
 
     private static IQueryable<Habit> IncludeCandidates(IQueryable<Habit> query, DateOnly today, bool includeMetrics)
@@ -338,7 +342,7 @@ public class QueryHabitsTool(
         bool includeMetrics,
         ScheduleContext? schedule,
         IReadOnlyDictionary<Guid, string> parentTitles,
-        IReadOnlyDictionary<Guid, int> appListRank)
+        HabitQueryResult query)
     {
         var sb = new StringBuilder();
         var ids = results.Select(habit => habit.Id).ToHashSet();
@@ -354,7 +358,8 @@ public class QueryHabitsTool(
             sb.AppendLine("No habits found matching the given filters.");
         sb.AppendLine();
 
-        var suffixes = SiblingTitleDisambiguator.ComputeSuffixes([.. results.OrderBy(habit => appListRank.GetValueOrDefault(habit.Id, int.MaxValue))]);
+        var suffixes = results.Where(habit => !query.IndexSuffixes.ContainsKey(habit.Id)).OrderBy(habit => query.AppListRank.GetValueOrDefault(habit.Id, int.MaxValue)).GroupBy(habit => habit.ParentHabitId)
+            .SelectMany(level => SiblingTitleDisambiguator.ComputeSuffixes([.. level])).Concat(query.IndexSuffixes).ToDictionary(entry => entry.Key, entry => entry.Value);
         foreach (var habit in results)
         {
             sb.AppendLine(BuildHabitLine(

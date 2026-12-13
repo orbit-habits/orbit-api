@@ -225,10 +225,8 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     /// The n of each (n of N) label of the habit index, by the rule of <see cref="SiblingTitleDisambiguator"/>: the
     /// habits of each parent are numbered apart, by exact title, in the app list order.
     /// </summary>
-    internal static Dictionary<Guid, int> IndexPlaces(IEnumerable<Habit> indexed) => indexed
-        .GroupBy(habit => (habit.ParentHabitId, habit.Title))
-        .Where(group => group.Count() > 1)
-        .SelectMany(group => HabitAppListOrder.Level(group).Select((habit, index) => (habit.Id, Place: index + 1)))
+    internal static Dictionary<Guid, int> IndexPlaces(IEnumerable<Habit[]> groups) => groups
+        .SelectMany(group => group.Select((habit, index) => (habit.Id, Place: index + 1)))
         .ToDictionary(entry => entry.Id, entry => entry.Place);
 
     /// <summary>
@@ -257,11 +255,10 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     /// names, or the one group that has a record at each declared place. When no group or more than one group fits, or the
     /// change names a record outside the group, the change stays as it is and the check returns its error.
     /// </summary>
-    internal static IReadOnlyList<ProposedChange> WithPlacedRecords(IReadOnlyList<ProposedChange> changes, IEnumerable<Habit>? indexed)
+    internal static IReadOnlyList<ProposedChange> WithPlacedRecords(IReadOnlyList<ProposedChange> changes, IReadOnlyList<Habit[]>? indexed)
     {
         if (indexed is null || !changes.Any(change => PlacedSelection(change))) return changes;
-        var groups = indexed.GroupBy(habit => (habit.ParentHabitId, habit.Title)).Where(group => group.Count() > 1)
-            .Select(group => HabitAppListOrder.Level(group).ToArray()).ToArray();
+        var groups = indexed.ToArray();
         return [.. changes.Select(change => PlacedSelection(change) ? WithRecordsAtPlaces(change, groups) : change)];
     }
 
@@ -316,7 +313,7 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
         Func<IReadOnlyList<AiToolCall>, CancellationToken, Task<IReadOnlyList<ChangeResult>>> dispatch,
         IPendingAgentOperationStore store, CancellationToken ct,
         Action<IReadOnlyList<PendingAgentOperation>>? withdraw = null, IReadOnlyList<ChangeError>? refused = null,
-        Func<IReadOnlyList<HeldPreview>>? earlier = null, IEnumerable<Habit>? indexed = null)
+        Func<IReadOnlyList<HeldPreview>>? earlier = null, IReadOnlyList<Habit[]>? indexed = null)
     {
         changes = WithPlacedRecords(changes, indexed);
         var check = Check(changes, askRecords, refused);
