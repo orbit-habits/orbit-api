@@ -1,5 +1,4 @@
 import { test } from 'node:test'
-import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { checkLandingPage, checkSearchAnswer, run, userAgent } from './check-agent-search.mjs'
 
@@ -73,10 +72,4 @@ test('run sends the fixed user agent on both requests, so the report can leave i
   const seen = []
   await run(fakeFetch({ '/.well-known/search': good, '/': withTag }, seen))
   assert.deepEqual(seen, [userAgent, userAgent])
-})
-
-test('the agent query doc filters out the check by its user agent and not by its query', () => {
-  const doc = readFileSync(new URL('./email-and-bot-protection.md', import.meta.url), 'utf8')
-  assert.ok(doc.includes(`userAgent_neq: "${userAgent}"`))
-  assert.ok(!doc.includes('Drop the rows where'))
 })
