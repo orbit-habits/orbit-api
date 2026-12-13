@@ -296,10 +296,10 @@ public class AccountDeletionServiceTests
         var before = DateTime.UtcNow;
 
         user.Deactivate(DateTime.UtcNow.AddDays(30));
+        var after = DateTime.UtcNow;
 
         user.DeactivatedAt.Should().NotBeNull();
-        user.DeactivatedAt!.Value.Should().BeOnOrAfter(before);
-        user.DeactivatedAt!.Value.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromSeconds(5));
+        user.DeactivatedAt!.Value.Should().BeOnOrAfter(before).And.BeOnOrBefore(after);
     }
 
     [Fact]

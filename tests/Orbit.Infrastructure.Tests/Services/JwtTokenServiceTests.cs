@@ -50,10 +50,12 @@ public class JwtTokenServiceTests
         var beforeGeneration = DateTime.UtcNow;
 
         var token = service.GenerateToken(Guid.NewGuid(), "test@example.com", Guid.NewGuid());
+        var afterGeneration = DateTime.UtcNow;
 
         var jwt = new JwtSecurityTokenHandler().ReadJwtToken(token);
         jwt.ValidTo.Should().BeOnOrBefore(beforeGeneration.AddMinutes(60));
-        jwt.ValidTo.Should().BeCloseTo(beforeGeneration.AddMinutes(15), TimeSpan.FromSeconds(5));
+        jwt.ValidTo.Should().BeOnOrAfter(beforeGeneration.AddMinutes(15).AddSeconds(-1))
+            .And.BeOnOrBefore(afterGeneration.AddMinutes(15));
         settings.Validate();
     }
 
@@ -230,14 +232,13 @@ public class JwtTokenServiceTests
         var beforeGeneration = DateTime.UtcNow;
 
         var token = _sut.GenerateToken(userId, email, Guid.NewGuid());
+        var afterGeneration = DateTime.UtcNow;
 
         var handler = new JwtSecurityTokenHandler();
         var jwt = handler.ReadJwtToken(token);
-        var expectedExpiry = _settings.ExpiryMinutes > 0
-            ? beforeGeneration.AddMinutes(_settings.ExpiryMinutes)
-            : beforeGeneration.AddHours(_settings.ExpiryHours);
 
-        jwt.ValidTo.Should().BeCloseTo(expectedExpiry, TimeSpan.FromSeconds(5));
+        jwt.ValidTo.Should().BeOnOrAfter(beforeGeneration.AddMinutes(15).AddSeconds(-1))
+            .And.BeOnOrBefore(afterGeneration.AddMinutes(15));
     }
 
     [Theory]
@@ -261,8 +262,10 @@ public class JwtTokenServiceTests
         var beforeGeneration = DateTime.UtcNow;
 
         var token = service.GenerateToken(Guid.NewGuid(), "test@example.com", Guid.NewGuid());
+        var afterGeneration = DateTime.UtcNow;
 
         var jwt = new JwtSecurityTokenHandler().ReadJwtToken(token);
-        jwt.ValidTo.Should().BeCloseTo(beforeGeneration.AddMinutes(expectedMinutes), TimeSpan.FromSeconds(5));
+        jwt.ValidTo.Should().BeOnOrAfter(beforeGeneration.AddMinutes(expectedMinutes).AddSeconds(-1))
+            .And.BeOnOrBefore(afterGeneration.AddMinutes(expectedMinutes));
     }
 }
