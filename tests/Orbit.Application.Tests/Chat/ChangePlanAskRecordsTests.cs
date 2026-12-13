@@ -362,7 +362,7 @@ public partial class ProcessUserChatCommandHandlerTests
 
     /// <summary>One <c>ai_change_plan</c> turn in which the model sends the recorded calls of each round, then text.</summary>
     private async Task<ReplayedTurn> ReplayTurnAsync(string message, string language, Habit[] habits, AiToolCall[][] rounds,
-        List<ChatHistoryMessage>? history = null)
+        List<ChatHistoryMessage>? history = null, AiBlockAnswer? blockAnswer = null, List<string?>? feedbacks = null)
     {
         EnableChangePlan();
         var user = User.Create("Reader", "reader@example.test").Value;
@@ -386,9 +386,15 @@ public partial class ProcessUserChatCommandHandlerTests
         _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
                 Arg.Do<IReadOnlyList<AiToolCallResult>>(results => toolResults.Add([.. results])),
                 Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(_ => Result.Success(replies[Math.Min(next++, replies.Length - 1)]));
+            .Returns(call =>
+            {
+                var conversation = call.ArgAt<AiConversationContext>(0);
+                feedbacks?.Add(conversation.ResponseValidationFeedback);
+                conversation.ResponseValidationFeedback = null;
+                return Result.Success(replies[Math.Min(next++, replies.Length - 1)]);
+            });
 
-        var result = await handler.Handle(new ProcessUserChatCommand(UserId, message, History: history,
+        var result = await handler.Handle(new ProcessUserChatCommand(UserId, message, History: history, BlockAnswer: blockAnswer,
             ClientContext: new(SupportsParts: true, PartKinds: ["habitList", "choice", "question"],
                 SupportsHabitListCard: true, SupportsDatedHabitListCard: true)), default);
 

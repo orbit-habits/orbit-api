@@ -29,14 +29,20 @@ public partial class ProcessUserChatCommandHandler
         var user = await data.UserRepository.GetByIdAsync(request.UserId, ct);
         var card = AboutRecords(call.Args) is { } about
             ? RecordsCard(call, about, request.UserId, results.AllHabits, kinds,
-                LocaleHelper.IsPortuguese(ChatLocale.Resolve(client, user?.Language)))
+                LocaleHelper.IsPortuguese(ChatLocale.Resolve(client, user?.Language)), request.Message)
             : await ParseChangePlanAskAsync(call, request.UserId, client, ct);
         if (card.Error is { } error)
             return error;
         if (ChangePlanRepeatedDecisionError(card.Definition!, results) is { } repeated)
+        {
+            results.AskRefusedAsAnswered = true;
             return TypedAskError(call, "repeated_decision", new Dictionary<string, object?> { ["detail"] = repeated });
+        }
         if (SettledAskRefusal(card.Definition!, call.Args, request, results) is { } settled)
+        {
+            results.AskRefusedAsAnswered |= settled.Code == "repeated_decision";
             return TypedAskError(call, settled.Code, new Dictionary<string, object?> { ["detail"] = settled.Detail });
+        }
         return kinds.Contains(card.Definition!.Form, StringComparer.Ordinal)
             ? await IssueAskBlockAsync(call, card.Definition, request, results, user, ct)
             : TypedAskError(call, "ask_form_unsupported");
@@ -63,15 +69,20 @@ public partial class ProcessUserChatCommandHandler
     private static IReadOnlyList<ChangeError> UnaskedDuplicates(ProcessUserChatCommand request,
         IReadOnlyList<ProposedChange> changes, ToolExecutionAccumulator results)
     {
-        if (results.AskCalled || request.BlockAnswer is not null)
-            return [];
         var question = LastAssistantQuestion(request.History);
         var cardIds = LastAssistantOptionIds(request.History);
         var owned = results.AllHabits.Where(habit => habit.UserId == request.UserId).ToDictionary(habit => habit.Id);
         var refused = new List<ChangeError>();
         foreach (var change in changes)
         {
-            var named = ChangeListCompiler.RecordIds(change.Arguments).Where(owned.ContainsKey).ToHashSet();
+            var named = NamedRecords(change.Arguments, owned);
+            if (WrongAnsweredRecord(change, named, owned, request, results, question, cardIds) is { } wrong)
+            {
+                refused.Add(wrong);
+                continue;
+            }
+            if (results.AskCalled || request.BlockAnswer is not null)
+                continue;
             var shared = named.Select(id => HabitAppListOrder.SameTitleGroup(owned[id], owned.Values, HabitNameMatcher.TitleKey))
                 .Where(group => group.Count > 1 && LeavesTheRecordsOpen(group, named, request.Message)
                     && !group.Where(habit => named.Contains(habit.Id)).All(habit => results.AnsweredTargetIds.Contains(habit.Id))
@@ -87,6 +98,52 @@ public partial class ProcessUserChatCommandHandler
         }
         return refused;
     }
+
+    /// <summary>
+    /// The records that a change names: each habit id of its arguments, or, when it names none, each record whose title the
+    /// <c>search</c> of its filter matches, because the filter selects those records when the change runs.
+    /// </summary>
+    private static HashSet<Guid> NamedRecords(JsonElement arguments, IReadOnlyDictionary<Guid, Habit> owned)
+    {
+        var named = ChangeListCompiler.RecordIds(arguments).Where(owned.ContainsKey).ToHashSet();
+        if (named.Count > 0 || arguments.ValueKind != JsonValueKind.Object
+            || !arguments.TryGetProperty("filter", out var filter) || StringProperty(filter, "search") is not { Length: > 0 } search)
+            return named;
+        return [.. owned.Values.Where(habit => HabitNameMatcher.Matches(habit.Title, search)).Select(habit => habit.Id)];
+    }
+
+    /// <summary>
+    /// The refusal of a change on one record of a same-title set when the person already chose another record of that set:
+    /// by a card answer, or by a typed answer that only names the place of a record ("the second one"). The error names
+    /// the chosen record.
+    /// </summary>
+    private static ChangeError? WrongAnsweredRecord(ProposedChange change, IReadOnlySet<Guid> named,
+        IReadOnlyDictionary<Guid, Habit> owned, ProcessUserChatCommand request, ToolExecutionAccumulator results,
+        string? question, IReadOnlySet<string> cardIds)
+    {
+        var place = request.BlockAnswer is null && question is not null ? RecordPlaceAnswer.Of(request.Message) : null;
+        if (named.Count == 0 || results.ChosenTargetIds.Count == 0 && place is null)
+            return null;
+        foreach (var record in named)
+        {
+            var group = HabitAppListOrder.SameTitleGroup(owned[record], owned.Values, HabitNameMatcher.TitleKey);
+            if (group.Count < 2 || group.Count(habit => named.Contains(habit.Id)) != 1)
+                continue;
+            var answered = group.Where(habit => results.ChosenTargetIds.Contains(habit.Id)).ToArray();
+            var chosen = answered.Length == 1 ? answered[0]
+                : answered.Length == 0 && place is { } at && AsksAboutSet(group, question, cardIds)
+                    ? group.ElementAtOrDefault(at == RecordPlaceAnswer.Last ? group.Count - 1 : at - 1) : null;
+            if (chosen is not null && chosen.Id != record)
+                return new(change.Id, "arguments", ChangeListCompiler.AnsweredRecord,
+                    "The person chose another record of this set when answering the last question. Send this change again on the chosen record.",
+                    Candidates: [chosen.Id.ToString()]);
+        }
+        return null;
+    }
+
+    private static bool AsksAboutSet(IReadOnlyList<Habit> group, string? question, IReadOnlySet<string> cardIds) =>
+        group.Any(habit => cardIds.Contains(habit.Id.ToString()))
+        || question is not null && HabitNameMatcher.MentionsTitle(question, group[0].Title);
 
     /// <summary>
     /// The change names one record of the set, or several although the message names their title with no word for more than one
@@ -267,7 +324,7 @@ public partial class ProcessUserChatCommandHandler
     private sealed record RecordsCardVerdict(AiBlockDefinition? Definition, ToolCallOutcome? Error);
 
     private static RecordsCardVerdict RecordsCard(AiToolCall call, IReadOnlyList<string> about, Guid userId,
-        IReadOnlyList<Habit> habits, IReadOnlyCollection<string> kinds, bool portuguese)
+        IReadOnlyList<Habit> habits, IReadOnlyCollection<string> kinds, bool portuguese, string message)
     {
         var question = JsonArgumentParser.GetOptionalString(call.Args, "question");
         var ids = about.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -292,7 +349,9 @@ public partial class ProcessUserChatCommandHandler
 
         var chosen = ids.Select(Guid.Parse).ToHashSet();
         var records = HabitAppListOrder.Order(owned.Values).Where(habit => chosen.Contains(habit.Id)).ToArray();
-        var several = JsonArgumentParser.GetOptionalBool(call.Args, AskTool.SeveralArgument) == true;
+        var several = JsonArgumentParser.GetOptionalBool(call.Args, AskTool.SeveralArgument) == true
+            || records.Select(record => HabitNameMatcher.TitleKey(record.Title)).Distinct().Count() == 1
+            && HabitSetRequestScope.NamesSeveralMembers(message, records[0].Title);
         var freeText = JsonArgumentParser.GetOptionalBool(call.Args, "allowFreeText") == true;
         return choice && records.Length <= MaxChoiceRecords
             ? new(new AiBlockDefinition(AiBlockKinds.Choice, question,

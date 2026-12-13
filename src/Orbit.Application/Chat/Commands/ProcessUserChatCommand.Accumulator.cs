@@ -53,6 +53,9 @@ public partial class ProcessUserChatCommandHandler
         /// <summary>This turn refused one question that it already answers. The next question is issued.</summary>
         public bool SettledAskRefused { get; set; }
 
+        /// <summary>The turn refused a question as <c>repeated_decision</c>: the person already answered it, so the model owes the change.</summary>
+        public bool AskRefusedAsAnswered { get; set; }
+
         /// <summary>The last change list of the turn failed, so the turn holds no preview of it.</summary>
         public bool ChangesNotPrepared { get; set; }
 
@@ -101,6 +104,9 @@ public partial class ProcessUserChatCommandHandler
         public Dictionary<string, HabitSetupDraft> MissingHabitDrafts { get; } = new(StringComparer.Ordinal);
         public OrderedDictionary<string, HabitListCardItem> ReadHabitItems { get; } = new(StringComparer.OrdinalIgnoreCase);
         public HashSet<Guid> AnsweredTargetIds { get; } = [];
+
+        /// <summary>The records that the answered choice selected, a part of <see cref="AnsweredTargetIds"/>.</summary>
+        public HashSet<Guid> ChosenTargetIds { get; } = [];
         public HabitSelectionCandidates? PendingSelection { get; set; }
         public List<HabitSelectionCandidates> SelectionCandidates { get; } = [];
         public bool HasBudgetRecovery { get; set; }

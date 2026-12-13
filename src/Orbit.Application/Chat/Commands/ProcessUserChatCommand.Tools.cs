@@ -30,14 +30,14 @@ public partial class ProcessUserChatCommandHandler
         var tokenBudgetExceeded = !unmetered && totalBudgetTokens > AppConstants.MaxAiRequestTotalTokens;
         var hadToolFailure = false;
         var hasUnexecutedCalls = aiResponse.HasToolCalls;
-        var terminalAnswerCorrectionAttempted = false;
+        var corrections = new ToolFreeCorrections();
         ICallCorrection? correction = null;
         await RecordModelOfferDismissalsAsync(aiResponse, request, cancellationToken);
 
         if (tokenBudgetExceeded)
             LogAiRequestTokenCeilingReached(logger, totalReportedTokens, totalBudgetTokens, AppConstants.MaxAiRequestTotalTokens, iteration);
 
-        while ((aiResponse.HasToolCalls || RequiresTerminalAnswer(aiResponse, request, context, executionResults)) && !aiResponse.IsTruncated
+        while ((aiResponse.HasToolCalls || RequiresToolFreeRound(aiResponse, request, context, executionResults, corrections)) && !aiResponse.IsTruncated
             && iteration < ChatTurnLimits.MaxToolIterations && !tokenBudgetExceeded)
         {
             if (!aiResponse.HasToolCalls && TerminalAnswerDirective.TryRead(aiResponse.TextMessage, out var answer))
@@ -51,11 +51,10 @@ public partial class ProcessUserChatCommandHandler
 
             hasUnexecutedCalls = false;
             var roundResult = !aiResponse.HasToolCalls
-                ? await CorrectTerminalAnswerAsync(aiResponse, request, context, executionResults,
-                    terminalAnswerCorrectionAttempted, iteration, totalBudgetTokens, cancellationToken)
+                ? await CorrectToolFreeAnswerAsync(aiResponse, request, context, executionResults, corrections,
+                    iteration, totalBudgetTokens, cancellationToken)
                 : await context.Policy.ProcessRoundAsync(this, aiResponse, request, context, executionResults, iteration,
                     totalBudgetTokens, correction, language, aiStreamSink, cancellationToken);
-            if (!aiResponse.HasToolCalls) terminalAnswerCorrectionAttempted = true;
 
             if (roundResult.ProviderError is not null)
                 return new ToolLoopResult(aiResponse, iteration, tokenBudgetExceeded, hadToolFailure, roundResult.ProviderError);
