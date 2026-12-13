@@ -8,6 +8,7 @@ using Orbit.Application.Chat.References;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Common;
 using Orbit.Application.Goals.Services;
+using Orbit.Application.Habits.Services;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
@@ -256,9 +257,9 @@ public partial class ProcessUserChatCommandHandler(
     /// Each habit of the account, for the app list order of a same-title group. The turn snapshot serves the read
     /// until a write of the turn invalidates it.
     /// </summary>
-    private async Task<IReadOnlyList<Habit>> ReadAccountHabitsAsync(Guid userId, CancellationToken ct) =>
-        ChatTurnReadScope.For(userId)?.Habits
-        ?? await data.HabitRepository.FindAsync(habit => habit.UserId == userId, ct);
+    private async Task<AccountHabits> ReadAccountHabitsAsync(Guid userId, CancellationToken ct) =>
+        AccountHabits.Of(ChatTurnReadScope.For(userId)?.Habits
+            ?? await data.HabitRepository.FindAsync(habit => habit.UserId == userId, ct));
 
     private async Task<IReadOnlyList<string>> ResolveTurnFeatureFlagsAsync(Guid userId, CancellationToken ct)
     {

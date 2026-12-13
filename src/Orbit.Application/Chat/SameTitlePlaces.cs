@@ -1,7 +1,6 @@
 using System.Globalization;
 using Orbit.Application.Common;
 using Orbit.Application.Habits.Services;
-using Orbit.Domain.Entities;
 
 namespace Orbit.Application.Chat;
 
@@ -36,14 +35,14 @@ public sealed record SameTitlePlace(int Place, int Total, string? ParentTitle)
 /// </summary>
 public sealed class SameTitlePlaces
 {
-    public static readonly SameTitlePlaces None = new([]);
+    public static readonly SameTitlePlaces None = new(AccountHabits.Of([]));
 
     private readonly Dictionary<Guid, SameTitlePlace> _places = [];
     private readonly Dictionary<Guid, int> _listIndex = [];
 
-    public SameTitlePlaces(IEnumerable<Habit> habits)
+    public SameTitlePlaces(AccountHabits account)
     {
-        var ordered = HabitAppListOrder.Order(habits);
+        var ordered = HabitAppListOrder.Order(account);
         var titles = ordered.ToDictionary(habit => habit.Id, habit => habit.Title);
         for (var index = 0; index < ordered.Count; index++)
             _listIndex[ordered[index].Id] = index;
