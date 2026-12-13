@@ -251,6 +251,57 @@ public sealed class ProactiveEngineServiceTests
             .IsSuccess.Should().BeTrue();
 
     [Fact]
+    public async Task WeeklyReview_CountsNoSkippedDayOfAWeeklyTargetAsDone()
+    {
+        using var h = new Harness(8);
+        h.User.SetWeekStartDay(1);
+        var gym = Flexible(h, "Gym", FrequencyUnit.Week, 3);
+        gym.Log(Today.AddDays(-1), advanceDueDate: false).IsSuccess.Should().BeTrue();
+        foreach (var day in new[] { 2, 3 }) gym.SkipFlexible(Today.AddDays(-day)).IsSuccess.Should().BeTrue();
+        await h.Run();
+
+        var item = await h.Db.ProactiveItems.SingleAsync(i => i.Trigger == ProactiveTrigger.WeeklyReview);
+        var facts = JsonSerializer.Deserialize<ProactiveFacts>(item.FactsJson)!;
+        facts.TotalCompletions.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task WeeklyReview_NamesTheLargestSlipAndTheLargestGain()
+    {
+        using var h = new Harness(8);
+        h.User.SetWeekStartDay(1);
+        LogWeeks(h, "Steady", 7, 7);
+        LogWeeks(h, "Big drop", 2, 6);
+        LogWeeks(h, "Small drop", 5, 6);
+        LogWeeks(h, "Big gain", 6, 1);
+        LogWeeks(h, "Small gain", 5, 4);
+        await h.Run();
+
+        var item = await h.Db.ProactiveItems.SingleAsync(i => i.Trigger == ProactiveTrigger.WeeklyReview);
+        JsonSerializer.Deserialize<ProactiveFacts>(item.FactsJson)!.HabitTitles.Should().Equal("Steady", "Big drop", "Big gain");
+    }
+
+    [Fact]
+    public async Task WeeklyReview_BreaksEachHighlightTieByTitle()
+    {
+        using var h = new Harness(8);
+        h.User.SetWeekStartDay(1);
+        foreach (var (title, done, previous) in new[] { ("Bob", 7, 7), ("Ann", 7, 7), ("Dan", 3, 5), ("Cat", 3, 5), ("Fay", 5, 2), ("Eve", 5, 2) })
+            LogWeeks(h, title, done, previous);
+        await h.Run();
+
+        var item = await h.Db.ProactiveItems.SingleAsync(i => i.Trigger == ProactiveTrigger.WeeklyReview);
+        JsonSerializer.Deserialize<ProactiveFacts>(item.FactsJson)!.HabitTitles.Should().Equal("Ann", "Cat", "Eve");
+    }
+
+    private static void LogWeeks(Harness h, string title, int done, int previous)
+    {
+        var habit = Flexible(h, title, FrequencyUnit.Day, 1);
+        foreach (var day in Enumerable.Range(1, done).Concat(Enumerable.Range(8, previous)))
+            habit.Log(Today.AddDays(-day), advanceDueDate: false).IsSuccess.Should().BeTrue();
+    }
+
+    [Fact]
     public async Task WeeklyReview_GivesAMonthlyOrYearlyTargetNoWeeklyExpectation()
     {
         using var h = new Harness(8);
