@@ -1,10 +1,9 @@
 import assert from "node:assert/strict"
-import { spawnSync } from "node:child_process"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { readFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
+import { replayCommand } from "./_release-replay.mjs"
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
 const workflow = readFileSync(join(root, ".github/workflows/release.yml"), "utf8")
@@ -22,52 +21,7 @@ function healthScript(name) {
 }
 
 function replay(name, responses, expected = healthy.commit) {
-  const directory = mkdtempSync(join(tmpdir(), "orbit-release-health-"))
-  const statePath = join(directory, "state.json")
-  const sequencePath = join(directory, "responses.json")
-  writeFileSync(sequencePath, JSON.stringify(responses))
-  writeFileSync(statePath, JSON.stringify({ elapsed: 0, calls: [], waits: [] }))
-  const preload = join(directory, "preload.mjs")
-  writeFileSync(preload, `
-import { readFileSync, writeFileSync } from "node:fs"
-const statePath = ${JSON.stringify(statePath)}
-const responses = JSON.parse(readFileSync(${JSON.stringify(sequencePath)}))
-const state = JSON.parse(readFileSync(statePath))
-const save = () => writeFileSync(statePath, JSON.stringify(state))
-Object.defineProperty(globalThis, "performance", { value: { now: () => state.elapsed } })
-globalThis.setTimeout = (callback, delay) => {
-  state.waits.push(delay)
-  state.elapsed += delay
-  save()
-  queueMicrotask(callback)
-}
-const timeout = AbortSignal.timeout
-let requestLimit
-AbortSignal.timeout = delay => {
-  requestLimit = delay
-  return timeout(delay)
-}
-globalThis.fetch = async url => {
-  const entry = responses[Math.min(state.calls.length, responses.length - 1)]
-  state.calls.push({ url, timeout: requestLimit, start: state.elapsed })
-  save()
-  if (entry.transport) throw new Error("private transport details")
-  return new Response(entry.raw ?? JSON.stringify(entry.body), { status: entry.http ?? 200 })
-}
-`)
-  writeFileSync(join(directory, "node"), `#!/bin/sh\nexec '${process.execPath}' --import '${preload}' "$@"\n`, { mode: 0o755 })
-  try {
-    const result = spawnSync("bash", ["-c", healthScript(name)], {
-      cwd: root,
-      encoding: "utf8",
-      timeout: 5000,
-      env: { ...process.env, PATH: `${directory}:${process.env.PATH}`, COMMIT_SHA: expected },
-    })
-    assert.ifError(result.error)
-    return { ...result, ...JSON.parse(readFileSync(statePath)) }
-  } finally {
-    rmSync(directory, { recursive: true, force: true })
-  }
+  return replayCommand(healthScript(name), { cwd: root, responses, env: { COMMIT_SHA: expected } })
 }
 
 test("the first matching response does not finish before the hold ends", () => {
