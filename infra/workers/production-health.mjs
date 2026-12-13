@@ -1,4 +1,4 @@
-export const endpoints = ["/health", "/health/jobs"]
+const endpoints = ["/health", "/health/jobs"]
 
 export async function pollHealth(fetcher = fetch, emit = console.log, now = Date.now) {
   await Promise.all(endpoints.map(async endpoint => {

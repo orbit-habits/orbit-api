@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
-import { checkLandingPage, checkSearchAnswer, run, userAgent } from './check-agent-search.mjs'
+import { checkLandingPage, checkSearchAnswer, run } from './check-agent-search.mjs'
 
 const good = {
   status: 200,
@@ -69,14 +69,15 @@ test('run reports a network error as one line and keeps the other check', async 
   assert.deepEqual(failures, ['Request to /.well-known/search failed: TypeError'])
 })
 
-test('run sends the fixed user agent on both requests, so the report can leave it out', async () => {
+const agentDoc = readFileSync(new URL('./email-and-bot-protection.md', import.meta.url), 'utf8')
+
+test('run sends on both requests the user agent that the agent query doc filters out', async () => {
+  const filtered = agentDoc.match(/userAgent_neq: "([^"]+)"/)?.[1]
   const seen = []
   await run(fakeFetch({ '/.well-known/search': good, '/': withTag }, seen))
-  assert.deepEqual(seen, [userAgent, userAgent])
+  assert.deepEqual(seen, [filtered, filtered])
 })
 
-test('the agent query doc filters out the check by its user agent and not by its query', () => {
-  const doc = readFileSync(new URL('./email-and-bot-protection.md', import.meta.url), 'utf8')
-  assert.ok(doc.includes(`userAgent_neq: "${userAgent}"`))
-  assert.ok(!doc.includes('Drop the rows where'))
+test('the agent query doc does not filter out the check by its query', () => {
+  assert.ok(!agentDoc.includes('Drop the rows where'))
 })
