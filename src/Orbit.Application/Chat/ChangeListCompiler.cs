@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Habits.Services;
@@ -250,6 +251,37 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     }
 
     /// <summary>
+    /// A delete that declares same-title places and names no record, by <c>habit_ids</c> or a filter, deletes the records at
+    /// those places of the one same-title group of the habit index that has a record at each place. When no group or more
+    /// than one group fits, the change stays as it is and the check returns its error.
+    /// </summary>
+    internal static IReadOnlyList<ProposedChange> WithPlacedRecords(IReadOnlyList<ProposedChange> changes, IEnumerable<Habit>? indexed)
+    {
+        if (indexed is null || !changes.Any(change => IsUnselectedPlacedDelete(change))) return changes;
+        var groups = indexed.GroupBy(habit => (habit.ParentHabitId, habit.Title)).Where(group => group.Count() > 1)
+            .Select(group => HabitAppListOrder.Level(group).ToArray()).ToArray();
+        return [.. changes.Select(change =>
+        {
+            if (!IsUnselectedPlacedDelete(change)) return change;
+            var places = change.Places!.Distinct().Order().ToArray();
+            var fitting = groups.Where(group => places[0] >= 1 && places[^1] <= group.Length).ToArray();
+            if (fitting.Length != 1) return change;
+            var node = JsonNode.Parse(change.Arguments.GetRawText())!.AsObject();
+            node.Remove("filter");
+            node["habit_ids"] = new JsonArray([.. places.Select(place => (JsonNode)fitting[0][place - 1].Id.ToString())]);
+            return change with { Arguments = JsonSerializer.SerializeToElement(node) };
+        })];
+    }
+
+    private static bool IsUnselectedPlacedDelete(ProposedChange change) =>
+        ChangeKinds.KindOf(change.Kind) == "bulk_delete_habits" && change.Places is { Count: > 0 }
+        && change.Arguments.ValueKind == JsonValueKind.Object
+        && !HasValue(change.Arguments, "filter") && !HasValue(change.Arguments, "habit_ids");
+
+    private static bool HasValue(JsonElement arguments, string name) =>
+        arguments.TryGetProperty(name, out var value) && value.ValueKind != JsonValueKind.Null;
+
+    /// <summary>
     /// The one compile flow of the chat round and of the pickList answer. <paramref name="dispatch"/> runs once with the
     /// write call of each change that can run. A list with an error holds nothing: <paramref name="withdraw"/> takes back what
     /// the list prepared. A caller with no ledger of the turn leaves it out, and the store withdraws each preview of the list.
@@ -262,6 +294,7 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
         Action<IReadOnlyList<PendingAgentOperation>>? withdraw = null, IReadOnlyList<ChangeError>? refused = null,
         Func<IReadOnlyList<HeldPreview>>? earlier = null, IEnumerable<Habit>? indexed = null)
     {
+        changes = WithPlacedRecords(changes, indexed);
         var check = Check(changes, askRecords, refused);
         var results = await dispatch(check.Runnable, ct);
         ChangeError[] errors =
