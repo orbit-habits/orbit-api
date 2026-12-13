@@ -41,10 +41,11 @@ public class GetRecordListPageQueryHandlerTests
     public async Task CursorFromAnotherAccountOrKind_ReturnsFailureWithoutReadingRecords()
     {
         using var pipeline = new ChatToolPipeline();
-        var cursor = RecordListCursor.Create(Guid.NewGuid(), "notifications", 10);
+        var userId = pipeline.User.Id;
+        var cursor = RecordListCursor.Create(userId, "notifications", 10);
 
         var accountResult = await pipeline.Mediator.Send(new GetRecordListPageQuery(Guid.NewGuid(), "notifications", cursor));
-        var kindResult = await pipeline.Mediator.Send(new GetRecordListPageQuery(Guid.NewGuid(), "tags", cursor));
+        var kindResult = await pipeline.Mediator.Send(new GetRecordListPageQuery(userId, "tags", cursor));
 
         accountResult.IsFailure.Should().BeTrue();
         kindResult.IsFailure.Should().BeTrue();
