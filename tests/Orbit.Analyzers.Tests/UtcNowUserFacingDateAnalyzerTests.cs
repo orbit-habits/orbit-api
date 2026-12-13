@@ -111,15 +111,50 @@ public sealed class UtcNowUserFacingDateAnalyzerTests
         return VerifyAnalyzerAsync(source, "Orbit.Benchmarks");
     }
 
-    private static Task VerifyAnalyzerAsync(string source, string assemblyName)
+    [Theory]
+    [InlineData("/0/Migrations/20260101_Init.cs")]
+    [InlineData("C:\\repo\\Migrations\\20260101_Init.cs")]
+    [InlineData("/0/Habit.Designer.cs")]
+    [InlineData("/0/Habit.g.cs")]
+    [InlineData("/0/Habit.generated.cs")]
+    public Task Ignores_A_Migration_Or_Generated_File(string path)
+    {
+        const string source = """
+            using System;
+
+            public sealed class Fixture
+            {
+                public DateOnly Today() => DateOnly.FromDateTime(DateTime.UtcNow);
+            }
+            """;
+
+        return VerifyAnalyzerAsync(source, "Orbit.Infrastructure", path);
+    }
+
+    [Fact]
+    public Task Flags_In_A_File_Whose_Name_Only_Resembles_A_Generated_File()
+    {
+        const string source = """
+            using System;
+
+            public sealed class Fixture
+            {
+                public DateOnly Today() => {|ORBIT0004:DateOnly.FromDateTime(DateTime.UtcNow)|};
+            }
+            """;
+
+        return VerifyAnalyzerAsync(source, "Orbit.Infrastructure", "/0/Habit.Designer.cs.txt.cs");
+    }
+
+    private static Task VerifyAnalyzerAsync(string source, string assemblyName, string path = "/0/Test0.cs")
     {
         var test = new CSharpAnalyzerTest<UtcNowUserFacingDateAnalyzer, DefaultVerifier>
         {
-            TestCode = source,
             ReferenceAssemblies = ReferenceAssemblies.Net.Net80,
             MarkupOptions = MarkupOptions.UseFirstDescriptor,
         };
 
+        test.TestState.Sources.Add((path, source));
         test.SolutionTransforms.Add((solution, projectId) =>
             solution.WithProjectAssemblyName(projectId, assemblyName));
 
