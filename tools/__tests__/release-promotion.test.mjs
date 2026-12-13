@@ -1,72 +1,15 @@
 import assert from "node:assert/strict"
-import { spawnSync } from "node:child_process"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
 import { test } from "node:test"
+import { job, replayCommand, script, step } from "./_release-replay.mjs"
 
-const root = resolve(import.meta.dirname, "../..")
-const workflow = readFileSync(join(root, ".github/workflows/release.yml"), "utf8")
 const fixture = {
   deployments: [{ id: 7413456935, sha: "994b43a2f6b4cc9ee20f6f854cc6fc7acd1a9df3", environment: "staging", payload: {}, creator: { login: "github-actions[bot]" } }],
   statuses: [{ id: 20911869611, state: "success", environment: "staging" }],
 }
 const sha = fixture.deployments[0].sha
 const digest = "sha256:" + "a".repeat(64)
-
-function job(name) {
-  return workflow.split(`\n  ${name}:\n`)[1].split(/\n  \w+:\n/)[0]
-}
-
-function script(jobName, step) {
-  return job(jobName).split(`      - name: ${step}\n`)[1].split(/\n      - /)[0]
-    .split("        run: |\n")[1].replace(/^          /gm, "")
-}
-
-function replay(t, jobName, step, deployments = fixture.deployments, statuses = fixture.statuses, exit = 0, forceUnstaged = false, imageEnvironment = {}) {
-  const directory = mkdtempSync(join(tmpdir(), "orbit-release-promotion-"))
-  t.after(() => rmSync(directory, { recursive: true, force: true }))
-  const statePath = join(directory, "state.json")
-  const output = join(directory, "output")
-  const summary = join(directory, "summary")
-  writeFileSync(output, "")
-  writeFileSync(summary, "")
-  writeFileSync(statePath, JSON.stringify({ calls: [] }))
-  writeFileSync(join(directory, "gh"), `#!${process.execPath}
-const fs = require("node:fs")
-const args = process.argv.slice(2)
-const statePath = ${JSON.stringify(statePath)}
-const state = JSON.parse(fs.readFileSync(statePath))
-const input = args.includes("--input") ? fs.readFileSync(0, "utf8") : ""
-state.calls.push({ args, input })
-fs.writeFileSync(statePath, JSON.stringify(state))
-if (args.includes("POST")) {
-  process.stdout.write(args.includes("--jq") ? ${JSON.stringify(String(fixture.deployments[0].id))} : "{}")
-} else if (args[1] === "repos/thomasluizon/orbit-api/deployments?sha=${sha}&environment=staging&per_page=1") {
-  process.stdout.write(${JSON.stringify(JSON.stringify(deployments))})
-} else if (args[1] === "repos/thomasluizon/orbit-api/deployments/${fixture.deployments[0].id}/statuses") {
-  process.stdout.write(${JSON.stringify(JSON.stringify(statuses))})
-} else {
-  process.exit(99)
-}
-process.exitCode = ${exit}
-`, { mode: 0o755 })
-  writeFileSync(join(directory, "docker"), `#!/bin/sh
-[ "$*" = "buildx imagetools inspect ghcr.io/example-owner/orbit-api@${digest}" ] || exit 99
-exit "\${REGISTRY_EXIT:-0}"
-`, { mode: 0o755 })
-  const result = spawnSync("bash", ["-c", script(jobName, step)], {
-    cwd: root, encoding: "utf8", timeout: 5000,
-    env: {
-      ...process.env, PATH: `${directory}:${process.env.PATH}`, COMMIT_SHA: sha,
-      FORCE_UNSTAGED: String(forceUnstaged), OVERRIDE_REASON: "", RENDER_EXPORT_ID: "", IMAGE_DIGEST: digest, IMAGE_OWNER: "example-owner", GITHUB_REPOSITORY: "thomasluizon/orbit-api",
-      GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, RENDER_LOG_URL: "https://dashboard.render.com/web/service/deploys/deploy",
-      ...imageEnvironment,
-    },
-  })
-  assert.ifError(result.error)
-  return { ...result, ...JSON.parse(readFileSync(statePath)), output: readFileSync(output, "utf8"), summary: readFileSync(summary, "utf8") }
-}
+const replay = (_t, jobName, stepName, deployments = fixture.deployments, statuses = fixture.statuses, exit = 0, forceUnstaged = false, env = {}) =>
+  replayCommand(script(step(job(jobName), stepName)), { gh: { deployments, statuses, exit, id: fixture.deployments[0].id, sha }, bins: { docker: `[ "$*" = "buildx imagetools inspect ghcr.io/example-owner/orbit-api@${digest}" ] || exit 99\nexit "\${REGISTRY_EXIT:-0}"` }, env: { COMMIT_SHA: sha, FORCE_UNSTAGED: String(forceUnstaged), OVERRIDE_REASON: "", RENDER_EXPORT_ID: "", IMAGE_DIGEST: digest, IMAGE_OWNER: "example-owner", GITHUB_REPOSITORY: "thomasluizon/orbit-api", RENDER_LOG_URL: "https://dashboard.render.com/web/service/deploys/deploy", ...env } })
 
 function recordedImage(t) {
   const result = replay(t, "staging", "Record deployment")

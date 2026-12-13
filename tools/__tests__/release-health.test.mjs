@@ -1,28 +1,11 @@
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
-import { dirname, join, resolve } from "node:path"
 import { test } from "node:test"
-import { fileURLToPath } from "node:url"
-import { replayCommand } from "./_release-replay.mjs"
+import { job, replayCommand, script, step as workflowStep } from "./_release-replay.mjs"
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
-const workflow = readFileSync(join(root, ".github/workflows/release.yml"), "utf8")
 const healthy = { status: "Healthy", commit: "66bb9f0bc5734ac05592091be7b803c98a949d8a" }
 const stale = { ...healthy, commit: "15067e9e230fe7dd7d595cfe0cbac3f2396dbe57" }
 const step = "Verify API health and live commit"
-
-function healthScript(name) {
-  const start = workflow.indexOf(`      - name: ${name}\n`)
-  assert.ok(start >= 0)
-  const run = workflow.indexOf("        run: |\n", start) + "        run: |\n".length
-  const end = workflow.indexOf("          live_commit=", run)
-  assert.ok(end > run)
-  return workflow.slice(run, end).replace(/^          /gm, "")
-}
-
-function replay(name, responses, expected = healthy.commit) {
-  return replayCommand(healthScript(name), { cwd: root, responses, env: { COMMIT_SHA: expected } })
-}
+const replay = (name, responses, expected = healthy.commit) => replayCommand(script(workflowStep(job("production"), name)).split("\nlive_commit=")[0], { responses, env: { COMMIT_SHA: expected } })
 
 test("the first matching response does not finish before the hold ends", () => {
   const result = replay(step, [{ body: healthy }])

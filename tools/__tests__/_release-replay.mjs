@@ -1,108 +1,39 @@
-import assert from "node:assert/strict"
-import { spawnSync } from "node:child_process"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { parseArgs } from "node:util"
-
-const releaseHosts = new Set(["api.useorbit.org", "api-staging.useorbit.org"])
-const shQuote = value => `'${String(value).replaceAll("'", "'\\''")}'`
-const [readJson, writeJson] = [path => JSON.parse(readFileSync(path, "utf8")), (path, value) => writeFileSync(path, JSON.stringify(value))]
-const updateState = (statePath, fn) => { const s = readJson(statePath); const out = fn(s); writeJson(statePath, s); return out }
-
+import assert from "node:assert/strict"; import childProcess, { spawnSync } from "node:child_process"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"; import { syncBuiltinESMExports } from "node:module"
+import { tmpdir } from "node:os"; import { join, resolve } from "node:path"; import { parseArgs } from "node:util"
+export const root = resolve(import.meta.dirname, "../.."), workflow = readFileSync(join(root, ".github/workflows/release.yml"), "utf8"), job = name => workflow.split(`\n  ${name}:\n`)[1].split(/\n  \w+:\n/)[0]
+export const step = (src, name) => { const i = src.indexOf(`      - name: ${name}\n`); assert.ok(i >= 0, `Missing ${name}`); const n = src.indexOf("\n      - ", i + 1); return src.slice(i, n < 0 ? undefined : n) }, script = src => { assert.ok(src.includes("        run: |\n"), "Missing shell script"); return src.split("        run: |\n")[1].replace(/^          /gm, "") }
+const [hosts, shQuote, readJson, writeJson] = [new Set(["api.useorbit.org", "api-staging.useorbit.org"]), v => `'${String(v).replaceAll("'", "'\\''")}'`, p => JSON.parse(readFileSync(p, "utf8")), (p, v) => writeFileSync(p, JSON.stringify(v))], update = (p, fn) => { const s = readJson(p); const out = fn(s); writeJson(p, s); return out }
 function swapPayload(path, method, first, { sha, oldSha, variant, stripeVersion: v }) {
-  const commit = first && variant === "old-commit" ? oldSha : sha
-  if (path === "/health") return [200, { status: "Healthy", commit }]
+  const commit = first && variant === "old-commit" ? oldSha : sha; if (path === "/health") return [200, { status: "Healthy", commit }]
   if (path === "/health/stripe") return first && variant === "missing-stripe" ? [404, "Not Found"] : [200, { status: "Healthy", commit, checks: [{ name: "stripe-webhook-version", status: "Healthy", description: "stripe", data: { libraryApiVersion: v, endpointApiVersions: [v] } }] }]
-  if (path === "/api/auth/verify-code") return [200, { token: "smoke-token" }]
-  if (path === "/api/config") return [200, { features: { orbit_guided_flows: { enabled: true, planRequirement: null } } }]
-  if (path === "/api/habits" && method === "POST") return [200, { id: "00000000-0000-0000-0000-000000000001" }]
-  return [200, path === "/api/habits/count" ? { count: 0 } : {}]
+  return [200, path === "/api/config" ? { features: { orbit_guided_flows: { enabled: true, planRequirement: null } } } : path === "/api/auth/verify-code" ? { token: "smoke-token" } : path === "/api/habits" && method === "POST" ? { id: "00000000-0000-0000-0000-000000000001" } : path === "/api/habits/count" ? { count: 0 } : {}]
 }
-export function resolveRequest(statePath, config, { tool, method, url, timeout }) {
-  return updateState(statePath, state => {
-    if (config.responses) {
-      const entry = config.responses[Math.min(state.calls.length, config.responses.length - 1)]
-      state.calls.push({ url, timeout, start: state.elapsed })
-      return entry.transport ? { transport: true } : { http: entry.http ?? 200, body: entry.raw ?? JSON.stringify(entry.body) }
-    }
-    const [parsed, { swap }] = [URL.canParse(url) ? new URL(url) : null, config]
-    if (parsed && tool === "curl" && method === "GET" && parsed.origin === "https://api.render.com"
-      && parsed.pathname === `/v1/services/${swap.serviceId}/deploys` && parsed.searchParams.get("status") === "live") {
-      state.calls.push({ tool, method, url: parsed.href, host: parsed.hostname, path: parsed.pathname, start: state.elapsed, http: 200 })
-      return { http: 200, body: JSON.stringify([{ deploy: { image: { ref: swap.imageRef } } }]) }
-    }
-    if (!parsed || !releaseHosts.has(parsed.hostname)) { state.unexpected.push(url); return { unexpected: true, http: 599, body: "" } }
-    const count = (state.seen[parsed.href] = (state.seen[parsed.href] ?? 0) + 1)
-    const [http, payload] = swapPayload(parsed.pathname, method, count === 1, swap)
-    state.calls.push({ tool, method, url: parsed.href, host: parsed.hostname, path: parsed.pathname, timeout, start: state.elapsed, http, commit: payload?.commit })
-    return { http, body: typeof payload === "string" ? payload : JSON.stringify(payload) }
-  })
+const resolveRequest = (sp, cfg, { tool, method, url, timeout, args }) => update(sp, s => {
+  if (cfg.responses) { const e = cfg.responses[Math.min(s.calls.length, cfg.responses.length - 1)]; s.calls.push({ url, timeout, start: s.elapsed, args }); return e.transport ? { transport: true } : { http: e.http ?? 200, body: e.raw ?? JSON.stringify(e.body) } }
+  const [u, { swap }] = [URL.canParse(url) ? new URL(url) : null, cfg]
+  if (u && tool === "curl" && method === "GET" && u.origin === "https://api.render.com" && u.pathname === `/v1/services/${swap.serviceId}/deploys` && u.searchParams.get("status") === "live") { s.calls.push({ tool, method, url: u.href, host: u.hostname, path: u.pathname, start: s.elapsed, http: 200 }); return { http: 200, body: JSON.stringify([{ deploy: { image: { ref: swap.imageRef } } }]) } }
+  if (!u || !hosts.has(u.hostname)) { s.unexpected.push(url); return { unexpected: true, http: 599, body: "" } }
+  const [http, payload] = swapPayload(u.pathname, method, (s.seen[u.href] = (s.seen[u.href] ?? 0) + 1) === 1, swap)
+  s.calls.push({ tool, method, url: u.href, host: u.hostname, path: u.pathname, timeout, start: s.elapsed, http, commit: payload?.commit }); return { http, body: typeof payload === "string" ? payload : JSON.stringify(payload) }
+})
+const curlOpts = { request: { type: "string", short: "X" }, output: { type: "string", short: "o" }, "write-out": { type: "string", short: "w" }, "data-urlencode": { type: "string", multiple: true }, data: { type: "string", short: "d", multiple: true }, retry: { type: "string" }, "retry-delay": { type: "string" }, "retry-max-time": { type: "string" }, "connect-timeout": { type: "string" }, "max-time": { type: "string" }, header: { type: "string", short: "H", multiple: true }, "user-agent": { type: "string", short: "A" }, "dump-header": { type: "string", short: "D" }, get: { type: "boolean", short: "G" }, fail: { type: "boolean", short: "f" }, "fail-with-body": { type: "boolean" } }, ghOpts = { method: { type: "string", short: "X" }, input: { type: "string" }, jq: { type: "string", short: "q" }, field: { type: "string", short: "F", multiple: true }, "raw-field": { type: "string", short: "f", multiple: true }, header: { type: "string", short: "H", multiple: true } }
+if (process.env.ORBIT_REPLAY_STATE && process.argv[2] === "__cli__") {
+  const [sp, cfg, cmd, args] = [process.env.ORBIT_REPLAY_STATE, readJson(process.env.ORBIT_REPLAY_CONFIG), process.argv[3], process.argv.slice(4)]
+  if (cmd === "sleep") update(sp, s => { const ms = Math.max(0, Number(args[0]) || 0) * 1000; s.waits.push(ms); s.elapsed += ms })
+  else if (cmd === "gh") { const { values: v, positionals } = parseArgs({ args: args.slice(1), strict: false, options: ghOpts }); const [input, g, ep] = [v.input ? readFileSync(0, "utf8") : "", cfg.gh, positionals[0] ?? ""]; if (g) { update(sp, s => s.calls.push({ args, input })); process.stdout.write(args.includes("POST") ? (v.jq ? String(g.id) : "{}") : ep === `repos/thomasluizon/orbit-api/deployments?sha=${g.sha}&environment=staging&per_page=1` ? JSON.stringify(g.deployments) : ep === `repos/thomasluizon/orbit-api/deployments/${g.id}/statuses` ? JSON.stringify(g.statuses) : process.exit(99)); process.exit(g.exit ?? 0) } if (args[0] !== "api" || !/^repos\/[^/]+\/[^/]+\/(?:deployments(?:\/\d+\/statuses)?|statuses\/[a-f0-9]{40})$/.test(ep)) { update(sp, s => s.unexpected.push(`gh ${args.join(" ")}`)); process.exit(99) } update(sp, s => s.gh.push({ args, input, start: s.elapsed })); process.stdout.write(v.jq ? "1" : '{"id":1}') }
+  else { const { values: v, positionals } = parseArgs({ args, strict: false, options: curlOpts }); const [raw, data, fail] = [positionals[0], [...(v["data-urlencode"] ?? []), ...(v.data ?? [])], Boolean(v.fail || v["fail-with-body"])]; const ans = resolveRequest(sp, cfg, { tool: "curl", method: (v.request ?? (data.length && !v.get ? "POST" : "GET")).toUpperCase(), url: raw && v.get && data.length ? `${raw}${raw.includes("?") ? "&" : "?"}${data.join("&")}` : raw ?? "", args }); if (ans.unexpected || ans.transport) process.exit(ans.unexpected ? 99 : 22); const body = !v.output && fail && !v["fail-with-body"] && ans.http >= 400 ? "" : ans.body; if (v.output) writeFileSync(v.output, body); else process.stdout.write(body); if (v["write-out"]) process.stdout.write(v["write-out"].replaceAll("%{http_code}", String(ans.http))); if (fail && ans.http >= 400) process.exit(22) }
+} else if (process.env.ORBIT_REPLAY_PRELOAD) {
+  const [sp, cfg] = [process.env.ORBIT_REPLAY_STATE, readJson(process.env.ORBIT_REPLAY_CONFIG)]; let [nativeTimeout, limit] = [AbortSignal.timeout.bind(AbortSignal), undefined]
+  if (cfg.smokeStatus) { childProcess.execFileSync = (exe, a) => { if (exe !== "/usr/bin/gh" || a[0] !== "api" || !a[1].endsWith("/statuses?per_page=100&page=1")) throw new Error("Unexpected release admission subprocess"); return JSON.stringify([{ context: "api-staging-smoke", state: cfg.smokeStatus, creator: { login: "github-actions[bot]" } }]) }; syncBuiltinESMExports() }
+  Object.defineProperty(globalThis, "performance", { value: { now: () => readJson(sp).elapsed } }); globalThis.setTimeout = (cb, delay = 0) => { update(sp, s => { s.waits.push(delay); s.elapsed += delay }); queueMicrotask(cb) }; AbortSignal.timeout = d => ((limit = d), nativeTimeout(d))
+  globalThis.fetch = async (input, init) => { const [url, ans] = [String(input?.url ?? input), resolveRequest(sp, cfg, { tool: "fetch", method: (init?.method ?? input?.method ?? "GET").toUpperCase(), url: String(input?.url ?? input), timeout: limit })]; limit = undefined; if (ans.transport || ans.unexpected) throw new Error(ans.transport ? "private transport details" : `Unexpected fetch URL: ${url}`); return new Response(ans.body, { status: ans.http }) }
 }
-
-export function installPreload(statePath, configPath) {
-  const config = readJson(configPath)
-  Object.defineProperty(globalThis, "performance", { value: { now: () => readJson(statePath).elapsed } })
-  globalThis.setTimeout = (cb, delay = 0) => { updateState(statePath, s => { s.waits.push(delay); s.elapsed += delay }); queueMicrotask(cb) }
-  const nativeTimeout = AbortSignal.timeout.bind(AbortSignal)
-  let requestLimit
-  AbortSignal.timeout = delay => ((requestLimit = delay), nativeTimeout(delay))
-  globalThis.fetch = async (input, init) => {
-    const [url, method] = [String(input?.url ?? input), (init?.method ?? input?.method ?? "GET").toUpperCase()]
-    const answer = resolveRequest(statePath, config, { tool: "fetch", method, url, timeout: requestLimit })
-    requestLimit = undefined
-    if (answer.transport) throw new Error("private transport details")
-    if (answer.unexpected) throw new Error(`Unexpected fetch URL: ${url}`)
-    return new Response(answer.body, { status: answer.http })
-  }
+export function withReplaySandbox({ cwd = root, responses, swap, gh, smokeStatus, bins = {}, env: baseEnv = {} } = {}, callback) {
+  const dir = mkdtempSync(join(tmpdir(), "orbit-release-replay-")), [sp, cp, out, sum] = ["state.json", "config.json", "output", "summary"].map(f => join(dir, f))
+  for (const f of [out, sum]) writeFileSync(f, ""); writeJson(sp, { elapsed: 0, calls: [], waits: [], seen: {}, gh: [], unexpected: [] }); writeJson(cp, { responses, swap, gh, smokeStatus })
+  if (responses || swap || smokeStatus) writeFileSync(join(dir, "node"), `#!/bin/sh\nORBIT_REPLAY_PRELOAD=1 exec ${shQuote(process.execPath)} --import ${shQuote(import.meta.url)} "$@"\n`, { mode: 0o755 })
+  for (const t of [...(responses || swap ? ["curl", "sleep"] : []), ...(swap || gh ? ["gh"] : [])]) writeFileSync(join(dir, t), `#!/bin/sh\nexec ${shQuote(process.execPath)} ${shQuote(import.meta.filename)} __cli__ ${t} "$@"\n`, { mode: 0o755 }); for (const [k, body] of Object.entries(bins)) writeFileSync(join(dir, k), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+  try { return callback({ runStep: (cmd, stepEnv = {}) => { const res = spawnSync("bash", ["-eo", "pipefail", "-c", cmd], { cwd, encoding: "utf8", timeout: 10_000, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, ORBIT_REPLAY_STATE: sp, ORBIT_REPLAY_CONFIG: cp, GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: sum, ...baseEnv, ...stepEnv } }); assert.ifError(res.error); return res }, readState: () => ({ ...readJson(sp), output: readFileSync(out, "utf8"), summary: readFileSync(sum, "utf8") }) }) } finally { rmSync(dir, { recursive: true, force: true }) }
 }
-
-const curlOpts = { request: { type: "string", short: "X" }, output: { type: "string", short: "o" }, "write-out": { type: "string", short: "w" }, "data-urlencode": { type: "string", multiple: true }, data: { type: "string", short: "d", multiple: true }, retry: { type: "string" }, "retry-delay": { type: "string" }, "retry-max-time": { type: "string" }, "connect-timeout": { type: "string" }, "max-time": { type: "string" }, header: { type: "string", short: "H", multiple: true }, "user-agent": { type: "string", short: "A" }, "dump-header": { type: "string", short: "D" }, get: { type: "boolean", short: "G" }, fail: { type: "boolean", short: "f" }, "fail-with-body": { type: "boolean" } }
-const ghOpts = { method: { type: "string", short: "X" }, input: { type: "string" }, jq: { type: "string", short: "q" }, field: { type: "string", short: "F", multiple: true }, "raw-field": { type: "string", short: "f", multiple: true }, header: { type: "string", short: "H", multiple: true } }
-
-export function runFakeCli(statePath, configPath, command, args) {
-  const config = readJson(configPath)
-  if (command === "sleep") return updateState(statePath, s => { const ms = Math.max(0, Number(args[0]) || 0) * 1000; s.waits.push(ms); s.elapsed += ms })
-  if (command === "gh") {
-    const { values, positionals } = parseArgs({ args: args.slice(1), strict: false, options: ghOpts })
-    if (args[0] === "api" && /^repos\/[^/]+\/[^/]+\/(?:deployments(?:\/\d+\/statuses)?|statuses\/[a-f0-9]{40})$/.test(positionals[0] ?? "")) {
-      const input = values.input ? readFileSync(0, "utf8") : ""
-      updateState(statePath, s => s.gh.push({ args, input, start: s.elapsed }))
-      return process.stdout.write(values.jq ? "1" : '{"id":1}')
-    }
-    updateState(statePath, s => s.unexpected.push(`gh ${args.join(" ")}`))
-    process.exit(99)
-  }
-  const { values, positionals } = parseArgs({ args, strict: false, options: curlOpts })
-  const [rawUrl, data] = [positionals[0], [...(values["data-urlencode"] ?? []), ...(values.data ?? [])]]
-  const target = rawUrl && values.get && data.length ? `${rawUrl}${rawUrl.includes("?") ? "&" : "?"}${data.join("&")}` : rawUrl ?? ""
-  const method = (values.request ?? (data.length && !values.get ? "POST" : "GET")).toUpperCase()
-  const answer = resolveRequest(statePath, config, { tool: "curl", method, url: target })
-  if (answer.unexpected || answer.transport) process.exit(answer.unexpected ? 99 : 22)
-  const fail = Boolean(values.fail || values["fail-with-body"])
-  const payload = !values.output && fail && !values["fail-with-body"] && answer.http >= 400 ? "" : answer.body
-  if (values.output) writeFileSync(values.output, payload); else process.stdout.write(payload)
-  if (values["write-out"]) process.stdout.write(values["write-out"].replaceAll("%{http_code}", String(answer.http)))
-  if (fail && answer.http >= 400) process.exit(22)
-}
-
-export function withReplaySandbox({ cwd, responses, swap, env: baseEnv = {} }, callback) {
-  const directory = mkdtempSync(join(tmpdir(), "orbit-release-replay-"))
-  const [statePath, configPath, preloadPath, cliPath, outputPath, summaryPath] = ["state.json", "config.json", "preload.mjs", "cli.mjs", "output", "summary"].map(f => join(directory, f))
-  for (const file of [outputPath, summaryPath]) writeFileSync(file, "")
-  writeJson(statePath, { elapsed: 0, calls: [], waits: [], seen: {}, gh: [], unexpected: [] })
-  writeJson(configPath, { responses, swap })
-  writeFileSync(preloadPath, `import { installPreload } from ${JSON.stringify(import.meta.url)}\ninstallPreload(${JSON.stringify(statePath)}, ${JSON.stringify(configPath)})\n`)
-  writeFileSync(cliPath, `import { runFakeCli } from ${JSON.stringify(import.meta.url)}\nrunFakeCli(${JSON.stringify(statePath)}, ${JSON.stringify(configPath)}, process.argv[2], process.argv.slice(3))\n`)
-  writeFileSync(join(directory, "node"), `#!/bin/sh\nexec ${shQuote(process.execPath)} --import ${shQuote(preloadPath)} "$@"\n`, { mode: 0o755 })
-  for (const tool of ["curl", "gh", "sleep"]) writeFileSync(join(directory, tool), `#!/bin/sh\nexec ${shQuote(process.execPath)} ${shQuote(cliPath)} ${tool} "$@"\n`, { mode: 0o755 })
-  try {
-    const runStep = (script, stepEnv = {}) => {
-      const res = spawnSync("bash", ["-eo", "pipefail", "-c", script], { cwd, encoding: "utf8", timeout: 10_000, env: { ...process.env, PATH: `${directory}:${process.env.PATH}`, GITHUB_OUTPUT: outputPath, GITHUB_STEP_SUMMARY: summaryPath, ...baseEnv, ...stepEnv } })
-      assert.ifError(res.error)
-      return res
-    }
-    return callback({ runStep, readState: () => readJson(statePath) })
-  } finally { rmSync(directory, { recursive: true, force: true }) }
-}
-export const replayCommand = (script, options) => withReplaySandbox(options, ({ runStep, readState }) => ({ ...runStep(script), ...readState() }))
+export const replayCommand = (cmd, opts) => withReplaySandbox(opts, ({ runStep, readState }) => ({ ...runStep(cmd), ...readState() })), replay = (cmd, env = {}, cwd = root) => replayCommand(cmd, { cwd, env })
