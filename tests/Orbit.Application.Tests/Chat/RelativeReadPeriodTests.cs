@@ -1,6 +1,6 @@
 using System.Text.Json;
 using FluentAssertions;
-using MediatR;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Tools;
@@ -67,17 +67,14 @@ public sealed class RelativeReadPeriodTests
     [Fact]
     public async Task Comparison_ResolvesBothPeriodsBeforeProductionQuery()
     {
-        var mediator = Substitute.For<IMediator>();
         var habits = Substitute.For<IGenericRepository<Habit>>();
         var users = Substitute.For<IGenericRepository<User>>();
         var user = User.Create("Reader", "reader@example.test").Value;
         user.SetTimeZone("America/New_York");
         user.SetWeekStartDay(1);
         users.GetByIdAsync(_userId, Arg.Any<CancellationToken>()).Returns(user);
-        var query = new GetPeriodAnalyticsQueryHandler(habits, users);
-        mediator.Send(Arg.Any<GetPeriodAnalyticsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(call => query.Handle(call.Arg<GetPeriodAnalyticsQuery>(), call.Arg<CancellationToken>()));
-        var tool = new GetPeriodAnalyticsTool(mediator);
+        using var pipeline = new Tools.ChatToolPipeline(services => services.AddSingleton(habits).AddSingleton(users));
+        var tool = new GetPeriodAnalyticsTool(pipeline.Mediator);
         var executor = ReadBlockScopeTests.CreateExecutor(tool, _blocks);
 
         var result = await executor.ExecuteAsync(new(_userId, tool.Name, Json("""
@@ -261,7 +258,8 @@ public sealed class RelativeReadPeriodTests
     [Fact]
     public void PeriodTools_AdvertiseRelativeSelectorsWithoutRequiringAbsoluteDates()
     {
-        var mediator = Substitute.For<IMediator>();
+        using var pipeline = new Tools.ChatToolPipeline();
+        var mediator = pipeline.Mediator;
         IAiTool[] tools = [new GetPeriodAnalyticsTool(mediator), new GetRetrospectiveTool(mediator, _dates),
             new GetDailySummaryTool(mediator, _dates), new GetHabitMetricsTool(mediator), new GetHabitHistoryTool(mediator),
             new GetHabitMonthTool(mediator), new GetCalendarOverviewTool(mediator), new GetHabitRankingTool(mediator)];

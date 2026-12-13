@@ -2,14 +2,13 @@ using System.Linq.Expressions;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentAssertions;
-using MediatR;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Commands;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Domain.Entities;
-using Orbit.Domain.Common;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Models;
 
@@ -39,9 +38,9 @@ public sealed partial class PendingOperationChangePreviewerTests
         if (placement)
             items.Add(new JsonObject { ["title"] = "Stretch", ["parent_habit_id"] = parent.Id.ToString() });
         var arguments = JsonSerializer.SerializeToElement(new JsonObject { ["habits"] = items });
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<CheckChatCommandQuery>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
-        var tool = new BulkCreateHabitsTool(mediator);
+        using var pipeline = new Tools.ChatToolPipeline(services => services.AddSingleton(_habits).AddSingleton(_userDateService));
+        pipeline.Users.GetByIdAsync(UserId, Arg.Any<CancellationToken>()).Returns(pipeline.User);
+        var tool = new BulkCreateHabitsTool(pipeline.Mediator);
         var previewer = new PendingOperationChangePreviewer(_habits, _goals, _tags, _userDateService, new AiToolRegistry([tool]));
 
         var preview = (await previewer.PreviewAsync(UserId, tool.Name, arguments,

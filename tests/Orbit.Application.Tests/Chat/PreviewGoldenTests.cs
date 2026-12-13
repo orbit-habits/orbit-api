@@ -3,7 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using FluentAssertions;
-using MediatR;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
@@ -38,6 +38,7 @@ public sealed partial class PreviewGoldenTests : IDisposable
         .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
     private readonly IUserDateService _dates = Substitute.For<IUserDateService>();
     private readonly PendingOperationChangePreviewer _previewer;
+    private readonly Tools.ChatToolPipeline _pipeline;
     private readonly Habit[] _water;
     private readonly Habit _read;
     private readonly Habit _reminder;
@@ -66,8 +67,10 @@ public sealed partial class PreviewGoldenTests : IDisposable
         _db.Tags.Add(_tag);
         _db.SaveChanges();
         var habits = new GenericRepository<Habit>(_db);
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<CheckChatCommandQuery>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
+        _pipeline = new(services => services.AddSingleton<IGenericRepository<Habit>>(habits).AddSingleton(_dates)
+            .AddSingleton<IGenericRepository<User>>(new GenericRepository<User>(_db))
+            .AddSingleton<IGenericRepository<Goal>>(new GenericRepository<Goal>(_db)));
+        var mediator = _pipeline.Mediator;
         var inference = Substitute.For<IHabitEmojiInferenceService>();
         inference.InferAsync(UserId, Arg.Any<IReadOnlyList<HabitEmojiInferenceInput>>(), Arg.Any<CancellationToken>())
             .Returns(call => Result.Success<IReadOnlyDictionary<Guid, string>>(call.Arg<IReadOnlyList<HabitEmojiInferenceInput>>()
@@ -227,5 +230,9 @@ public sealed partial class PreviewGoldenTests : IDisposable
     private static string GoldenPath([CallerFilePath] string source = "") =>
         Path.Combine(Path.GetDirectoryName(source)!, "Golden", "preview-values.json");
 
-    public void Dispose() => _db.Dispose();
+    public void Dispose()
+    {
+        _pipeline.Dispose();
+        _db.Dispose();
+    }
 }

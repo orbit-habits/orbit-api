@@ -1,7 +1,7 @@
 using System.Linq.Expressions;
 using System.Text.Json;
 using FluentAssertions;
-using MediatR;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.EntityFrameworkCore;
 using NSubstitute;
 using Orbit.Application.Chat;
@@ -31,6 +31,7 @@ public sealed partial class SameTitleDetailTests : IDisposable
     private readonly OrbitDbContext _db = new(new DbContextOptionsBuilder<OrbitDbContext>()
         .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
     private readonly PendingOperationChangePreviewer _previewer;
+    private readonly Tools.ChatToolPipeline _pipeline;
     private readonly SameTitleDetailWriter _writer;
     private readonly User _user;
     private readonly Habit _morning;
@@ -58,8 +59,9 @@ public sealed partial class SameTitleDetailTests : IDisposable
         dates.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(Today);
         dates.GetUserTimeZoneAsync(UserId, Arg.Any<CancellationToken>()).Returns(TimeZoneInfo.Utc);
         var habits = new GenericRepository<Habit>(_db);
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<CheckChatCommandQuery>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
+        _pipeline = new(services => services.AddSingleton<IGenericRepository<Habit>>(habits).AddSingleton(dates)
+            .AddSingleton<IGenericRepository<User>>(new GenericRepository<User>(_db)));
+        var mediator = _pipeline.Mediator;
         var unit = Substitute.For<IUnitOfWork>();
         var planner = new BulkHabitReplayPlanner(Substitute.For<IIdempotencyContext>(), Substitute.For<IIdempotencyStore>(), unit);
         var registry = new AiToolRegistry([
@@ -325,5 +327,9 @@ public sealed partial class SameTitleDetailTests : IDisposable
         await users.DidNotReceiveWithAnyArgs().GetByIdAsync(default, default);
     }
 
-    public void Dispose() => _db.Dispose();
+    public void Dispose()
+    {
+        _pipeline.Dispose();
+        _db.Dispose();
+    }
 }

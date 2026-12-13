@@ -1,16 +1,10 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentAssertions;
-using MediatR;
-using NSubstitute;
-using Orbit.Application.Calendar.Commands;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
-using Orbit.Application.ChecklistTemplates.Commands;
-using Orbit.Application.FeatureFlags;
-using Orbit.Application.FeatureFlags.Commands;
-using Orbit.Application.Profile.Commands;
 using Orbit.Domain.Common;
+using Orbit.Domain.Entities;
 
 namespace Orbit.Application.Tests.Chat.Tools;
 
@@ -39,35 +33,28 @@ public sealed class AdditionalOptionalToolTests
     [MemberData(nameof(OptionalActions))]
     public async Task OptionalNull_ActionDispatchesTheSameCommandOrErrorAsAbsent(Type type, string json, string field)
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<CheckChatCommandQuery>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
-        mediator.Send(Arg.Any<SetNameCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
-        mediator.Send(Arg.Any<SetSelectedCalendarsCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
-        mediator.Send(Arg.Any<UpdateChecklistTemplateCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
-        mediator.Send(Arg.Any<ManageFeatureFlagsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new AdminFeatureFlag("test", "Test", false, null, [])));
         using var context = new HeldWriteTestContext();
-        var tool = type == typeof(ManageFeatureFlagsTool) || type == typeof(UpdateProfilePreferencesTool)
-            || type == typeof(ManageCalendarSyncTool) || type == typeof(UpdateChecklistTemplateTool)
-                ? (IAiTool)Activator.CreateInstance(type, mediator)!
-                : (IAiTool)Activator.CreateInstance(type, context.Mediator)!;
+        var template = ChecklistTemplate.Create(context.UserId, "Read", ["Read"]).Value;
+        typeof(Entity).GetProperty(nameof(Entity.Id))!.SetValue(template, Guid.Parse("11111111-1111-1111-1111-111111111111"));
+        context.Records.Add(template);
+        var tool = (IAiTool)Activator.CreateInstance(type, context.Mediator)!;
         var args = JsonNode.Parse(json)!.AsObject();
+        async Task<ToolResult> Run()
+        {
+            try { return await tool.ExecuteAsync(JsonSerializer.SerializeToElement(args), context.UserId, default); }
+            catch (FluentValidation.ValidationException error) { return new(false, Error: error.Message); }
+        }
         args.Remove(field);
-        var absent = await tool.ExecuteAsync(JsonSerializer.SerializeToElement(args), context.UserId, default);
+        var absent = await Run();
         var commands = context.Commands.Select(command => JsonSerializer.Serialize(command, command.GetType())).ToArray();
-        var dispatched = mediator.ReceivedCalls().Select(call => call.GetArguments()[0])
-            .Where(command => command is not null).Select(command => JsonSerializer.Serialize(command, command!.GetType())).ToArray();
         context.Commands.Clear();
-        mediator.ClearReceivedCalls();
         args[field] = null;
-        var explicitNull = await tool.ExecuteAsync(JsonSerializer.SerializeToElement(args), context.UserId, default);
+        var explicitNull = await Run();
         if (type == typeof(ManageApiKeysTool))
             explicitNull.Should().BeEquivalentTo(absent, options => options.Excluding(result => result.EntityId).Excluding(result => result.Payload));
         else
             explicitNull.Should().BeEquivalentTo(absent);
         context.Commands.Select(command => JsonSerializer.Serialize(command, command.GetType())).Should().Equal(commands);
-        mediator.ReceivedCalls().Select(call => call.GetArguments()[0]).Where(command => command is not null)
-            .Select(command => JsonSerializer.Serialize(command, command!.GetType())).Should().Equal(dispatched);
         if (tool is IArgumentCheckTool check)
         {
             args.Remove(field);

@@ -1,8 +1,6 @@
 using System.Linq.Expressions;
 using System.Text.Json;
 using FluentAssertions;
-using FluentValidation;
-using MediatR;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
@@ -21,7 +19,7 @@ using Orbit.Domain.Models;
 
 namespace Orbit.Application.Tests.Chat;
 
-public sealed class PendingOperationRevisionServiceTests
+public sealed class PendingOperationRevisionServiceTests : IDisposable
 {
     private readonly Guid _userId = Guid.NewGuid();
     private readonly IPendingAgentOperationStore _store = Substitute.For<IPendingAgentOperationStore>();
@@ -30,12 +28,13 @@ public sealed class PendingOperationRevisionServiceTests
     private readonly IGenericRepository<Tag> _tags = Substitute.For<IGenericRepository<Tag>>();
     private readonly IUserDateService _dateService = Substitute.For<IUserDateService>();
     private readonly AiToolRegistry _tools;
+    private readonly Tools.ChatToolPipeline _pipeline;
 
     public PendingOperationRevisionServiceTests()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<CheckChatCommandQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
+        _pipeline = new(services => services.AddSingleton(_habits).AddSingleton(_dateService));
+        _pipeline.Users.GetByIdAsync(_userId, Arg.Any<CancellationToken>()).Returns(_pipeline.User);
+        var mediator = _pipeline.Mediator;
         var replay = new BulkHabitReplayPlanner(Substitute.For<IIdempotencyContext>(),
             Substitute.For<IIdempotencyStore>(), Substitute.For<IUnitOfWork>());
         _tools = new AiToolRegistry([
@@ -278,6 +277,7 @@ public sealed class PendingOperationRevisionServiceTests
         var first = CreateHabit("First");
         var second = CreateHabit("Second");
         SetupHabits([first, second]);
+        _dateService.GetUserTodayAsync(_userId, Arg.Any<CancellationToken>()).Returns(new DateOnly(2026, 9, 26));
         var pendingId = Guid.NewGuid();
         var arguments = JsonDocument.Parse("""{"filter":{"all":true},"date":"2026-09-25"}""")
             .RootElement.Clone();
@@ -351,24 +351,9 @@ public sealed class PendingOperationRevisionServiceTests
     public async Task ReviseAsync_InvalidCreateCanBeApprovedAfterEditingOrRemovingItem(bool remove)
     {
         SetupHabits([]);
-        var config = Substitute.For<IAppConfigService>();
-        config.GetAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
-            .Returns(call => call.ArgAt<int>(1));
-        var payGate = Substitute.For<IPayGateService>();
-        payGate.CanCreateHabits(Arg.Any<Guid>(), Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
-        using var services = new ServiceCollection()
-            .AddSingleton(config)
-            .AddSingleton(payGate)
-            .AddSingleton<IValidator<BulkCreateHabitsCommand>>(new BulkCreateHabitsCommandValidator())
-            .AddSingleton(_dateService).BuildServiceProvider();
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<CheckChatCommandQuery>(), Arg.Any<CancellationToken>())
-            .Returns(call => new CheckChatCommandQueryHandler(services).Handle(
-                call.Arg<CheckChatCommandQuery>(), call.Arg<CancellationToken>()));
-        var tools = new AiToolRegistry([new BulkCreateHabitsTool(mediator)]);
-        var previewer = new PendingOperationChangePreviewer(_habits, _goals, _tags, _dateService, tools);
+        var previewer = new PendingOperationChangePreviewer(_habits, _goals, _tags, _dateService, _tools);
         var service = new PendingOperationRevisionService(_store, previewer,
-            new RevisePendingOperationRequestValidator(), tools);
+            new RevisePendingOperationRequestValidator(), _tools);
         var pendingId = Guid.NewGuid();
         var arguments = JsonDocument.Parse("""{"habits":[{"title":"Valid"},{"title":"Invalid","frequency_unit":"Day","frequency_quantity":0}]}""")
             .RootElement.Clone();
@@ -401,7 +386,7 @@ public sealed class PendingOperationRevisionServiceTests
         result.Preview.Items.Should().OnlyContain(item => item.ValidationErrors == null);
         (await service.CanApproveAsync(_userId, current, CancellationToken.None)).Should().BeTrue();
         (await service.IsCurrentAsync(_userId, current, CancellationToken.None)).Should().BeTrue();
-        await mediator.DidNotReceive().Send(Arg.Any<BulkCreateHabitsCommand>(), Arg.Any<CancellationToken>());
+        await _habits.DidNotReceive().AddAsync(Arg.Any<Habit>(), Arg.Any<CancellationToken>());
     }
 
     [Theory]
@@ -464,6 +449,8 @@ public sealed class PendingOperationRevisionServiceTests
         foreach (var field in json.GetProperty("changes").EnumerateArray())
             field.GetProperty("entityEmoji").GetString().Should().Be(expected);
     }
+
+    public void Dispose() => _pipeline.Dispose();
 
     private Habit CreateHabit(string title, string? emoji = null) => Habit.Create(new HabitCreateParams(HabitSchedule.Recurring,
         _userId, title, FrequencyUnit.Day, 1, new DateOnly(2026, 9, 25), Emoji: emoji)).Value;
