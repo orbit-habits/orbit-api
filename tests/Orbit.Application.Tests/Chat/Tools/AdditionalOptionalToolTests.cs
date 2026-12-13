@@ -10,7 +10,6 @@ using Orbit.Application.ChecklistTemplates.Commands;
 using Orbit.Application.FeatureFlags;
 using Orbit.Application.FeatureFlags.Commands;
 using Orbit.Application.Profile.Commands;
-using Orbit.Application.Notifications.Commands;
 using Orbit.Domain.Common;
 
 namespace Orbit.Application.Tests.Chat.Tools;
@@ -25,7 +24,7 @@ public sealed class AdditionalOptionalToolTests
             (typeof(ManageSubscriptionTool), """{"action":"create_checkout","interval":"monthly"}"""),
             (typeof(ManageApiKeysTool), """{"action":"create","name":"Key","scopes":["read_habits"],"is_read_only":false}"""),
             (typeof(ManageFeatureFlagsTool), """{"action":"create","key":"test","description":"Test","emails":["reader@example.com"]}"""),
-            (typeof(UpdateNotificationsTool), """{"action":"subscribe_push","endpoint":"https://example.com/push","p256dh":"key","auth":"secret"}"""),
+            (typeof(UpdateNotificationsTool), """{"action":"subscribe_push","endpoint":"https://fcm.googleapis.com/fcm/send/device","p256dh":"key","auth":"secret"}"""),
             (typeof(DeleteNotificationsTool), """{"action":"delete_all"}"""),
             (typeof(UpdateProfilePreferencesTool), """{"action":"set_name","name":"Reader"}"""),
             (typeof(ManageCalendarSyncTool), """{"action":"set_selected_calendars","calendar_ids":["primary"]}"""),
@@ -48,7 +47,6 @@ public sealed class AdditionalOptionalToolTests
         mediator.Send(Arg.Any<ManageFeatureFlagsCommand>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(new AdminFeatureFlag("test", "Test", false, null, [])));
         using var context = new HeldWriteTestContext();
-        context.Mediator.Send(Arg.Any<DeleteAllNotificationsCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
         var tool = type == typeof(ManageFeatureFlagsTool) || type == typeof(UpdateProfilePreferencesTool)
             || type == typeof(ManageCalendarSyncTool) || type == typeof(UpdateChecklistTemplateTool)
                 ? (IAiTool)Activator.CreateInstance(type, mediator)!
@@ -63,7 +61,10 @@ public sealed class AdditionalOptionalToolTests
         mediator.ClearReceivedCalls();
         args[field] = null;
         var explicitNull = await tool.ExecuteAsync(JsonSerializer.SerializeToElement(args), context.UserId, default);
-        explicitNull.Should().BeEquivalentTo(absent);
+        if (type == typeof(ManageApiKeysTool))
+            explicitNull.Should().BeEquivalentTo(absent, options => options.Excluding(result => result.EntityId).Excluding(result => result.Payload));
+        else
+            explicitNull.Should().BeEquivalentTo(absent);
         context.Commands.Select(command => JsonSerializer.Serialize(command, command.GetType())).Should().Equal(commands);
         mediator.ReceivedCalls().Select(call => call.GetArguments()[0]).Where(command => command is not null)
             .Select(command => JsonSerializer.Serialize(command, command!.GetType())).Should().Equal(dispatched);

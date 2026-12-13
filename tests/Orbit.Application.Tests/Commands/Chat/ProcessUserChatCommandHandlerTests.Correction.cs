@@ -300,13 +300,10 @@ public partial class ProcessUserChatCommandHandlerTests
         var second = Notification.Create(UserId, "Second", "Body");
         context.Records.AddRange([first, second]);
         OwnRecords(_notificationRepo, record => new ReferenceRecord(record.Id, record.Title), first, second);
-        var owner = new DeleteNotificationCommandHandler(context.Repository<Notification>(), context.UnitOfWork);
-        context.Mediator.Send(Arg.Any<DeleteNotificationCommand>(), Arg.Any<CancellationToken>()).Returns(async call =>
-        {
-            var command = call.ArgAt<DeleteNotificationCommand>(0);
-            return command.NotificationId == second.Id ? Result.Failure("synthetic_second_item_rejection")
-                : await owner.Handle(command, call.ArgAt<CancellationToken>(1));
-        });
+        var lookups = 0;
+        context.Repository<Notification>().FindOneTrackedAsync(Arg.Any<System.Linq.Expressions.Expression<Func<Notification, bool>>>(),
+                Arg.Any<Func<IQueryable<Notification>, IQueryable<Notification>>>(), Arg.Any<CancellationToken>())
+            .Returns(_ => ++lookups == 1 ? first : throw new InvalidOperationException("synthetic_second_item_failure"));
         var tool = context.Tool("delete_notifications");
         var handler = CreateHandler(tool);
         var gateway = InstallCorrectionGateway(tool);
@@ -487,8 +484,7 @@ public partial class ProcessUserChatCommandHandlerTests
         await AssertCertifiedCandidateRefused((IPreparedIntentTool)context.Tool("manage_account"),
             """{"action":"request_deletion"}""", """{"action":"confirm_deletion","code":"wrong"}""");
 
-        await context.Mediator.DidNotReceive().Send(Arg.Is<CheckChatCommandQuery>(query =>
-            query.Command is Orbit.Application.Auth.Commands.ConfirmAccountDeletionCommand), Arg.Any<CancellationToken>());
+        context.Checks.Should().NotContain(query => query.Command is Orbit.Application.Auth.Commands.ConfirmAccountDeletionCommand);
         context.Commands.Should().BeEmpty();
     }
 

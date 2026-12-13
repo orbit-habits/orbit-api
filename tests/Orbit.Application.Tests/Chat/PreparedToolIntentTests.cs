@@ -81,7 +81,7 @@ public class PreparedToolIntentTests
 
         prepared.Should().BeNull();
         context.Commands.Should().BeEmpty();
-        context.Mediator.ReceivedCalls().Should().BeEmpty();
+        context.Checks.Should().BeEmpty();
     }
 
     [Theory]
