@@ -4,7 +4,6 @@ using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Common;
 using NSubstitute;
-using MediatR;
 using Orbit.Domain.Interfaces;
 using FluentAssertions;
 
@@ -22,14 +21,15 @@ public partial class CreateHabitToolTests
         var original = JsonNode.Parse(expected.RootElement.GetRawText())!;
         WithoutDescriptions(JsonSerializer.SerializeToNode(_tool.GetParameterSchema())!).ToJsonString()
             .Should().Be(WithoutDescriptions(original.DeepClone()).ToJsonString());
-        var bulk = new BulkCreateHabitsTool(Substitute.For<IMediator>());
+        using var pipeline = new ChatToolPipeline();
+        var bulk = new BulkCreateHabitsTool(pipeline.Mediator);
         var bulkSchema = JsonSerializer.SerializeToNode(bulk.GetParameterSchema())!;
         WithoutDescriptions(bulkSchema["properties"]!["habits"]!["items"]!).ToJsonString()
             .Should().Be(WithoutDescriptions(original.DeepClone()).ToJsonString());
-        var ask = new AskTool(bulk, new BulkLogHabitsTool(Substitute.For<IMediator>(),
+        var ask = new AskTool(bulk, new BulkLogHabitsTool(pipeline.Mediator,
             Substitute.For<IGenericRepository<Orbit.Domain.Entities.Habit>>(), Substitute.For<IUserDateService>(),
             new BulkHabitReplayPlanner(Substitute.For<IIdempotencyContext>(), Substitute.For<IIdempotencyStore>(), Substitute.For<IUnitOfWork>())),
-            new BulkSkipHabitsTool(Substitute.For<IMediator>(),
+            new BulkSkipHabitsTool(pipeline.Mediator,
             Substitute.For<IGenericRepository<Orbit.Domain.Entities.Habit>>(), Substitute.For<IUserDateService>(),
             new BulkHabitReplayPlanner(Substitute.For<IIdempotencyContext>(), Substitute.For<IIdempotencyStore>(), Substitute.For<IUnitOfWork>())),
             Substitute.For<IUserDateService>());
@@ -37,7 +37,7 @@ public partial class CreateHabitToolTests
         var pickListCreate = askSchema["properties"]!["input"]!["anyOf"]![1]!["properties"]!["items"]!["items"]!["properties"]!["arguments"]!["anyOf"]![0]!.AsObject();
         pickListCreate["type"]!.GetValue<string>().Should().Be("string");
         pickListCreate.ContainsKey("properties").Should().BeFalse();
-        var sub = JsonSerializer.SerializeToNode(new CreateSubHabitTool(Substitute.For<IMediator>()).GetParameterSchema())!;
+        var sub = JsonSerializer.SerializeToNode(new CreateSubHabitTool(pipeline.Mediator).GetParameterSchema())!;
         var expectedSub = original.DeepClone();
         var leaf = expectedSub;
         for (var level = 1; level < AppConstants.MaxHabitDepth - 1; level++)

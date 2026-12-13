@@ -1,5 +1,4 @@
 using System.Text.Json;
-using MediatR;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -18,7 +17,8 @@ public class ChatToolMetadataTests
     [Fact]
     public void ToolMetadata_ExposesExpectedNamesDescriptionsAndSchemas()
     {
-        var mediator = Substitute.For<MediatR.IMediator>();
+        using var pipeline = new ChatToolPipeline();
+        var mediator = pipeline.Mediator;
         var userDateService = Substitute.For<IUserDateService>();
         var payGateService = Substitute.For<IPayGateService>();
         var unitOfWork = Substitute.For<IUnitOfWork>();
@@ -33,8 +33,8 @@ public class ChatToolMetadataTests
         var bulkRescheduleHabitsTool = new BulkRescheduleHabitsTool(mediator);
         var replayPlanner = new BulkHabitReplayPlanner(Substitute.For<IIdempotencyContext>(),
             Substitute.For<IIdempotencyStore>(), unitOfWork);
-        var bulkLogHabitsTool = new BulkLogHabitsTool(Substitute.For<IMediator>(), Repo<Habit>(), userDateService, replayPlanner);
-        var bulkSkipHabitsTool = new BulkSkipHabitsTool(Substitute.For<IMediator>(), Repo<Habit>(), userDateService, replayPlanner);
+        var bulkLogHabitsTool = new BulkLogHabitsTool(mediator, Repo<Habit>(), userDateService, replayPlanner);
+        var bulkSkipHabitsTool = new BulkSkipHabitsTool(mediator, Repo<Habit>(), userDateService, replayPlanner);
         var createGoalTool = new CreateGoalTool(Orbit.Tests.Shared.GoalToolCommandMediator.Create(Repo<Goal>(), unitOfWork));
         var createHabitTool = new CreateHabitTool(userDateService, Orbit.Tests.Shared.HabitToolCommandMediator.Create(Repo<Habit>(), Repo<Tag>(), Repo<Goal>(), userDateService, payGateService, unitOfWork));
         var createSubHabitTool = new CreateSubHabitTool(mediator);
@@ -45,8 +45,8 @@ public class ChatToolMetadataTests
         var getRetrospectiveTool = new GetRetrospectiveTool(mediator, userDateService);
         var getHabitMetricsTool = new GetHabitMetricsTool(mediator);
         var goalReviewTool = new GoalReviewTool(Repo<Goal>(), userDateService, goalProgressReadSyncer);
-        var linkHabitsTool = new LinkHabitsToGoalTool(Substitute.For<IMediator>(), Repo<Goal>());
-        var logHabitTool = new LogHabitTool(Substitute.For<IMediator>(), Repo<Habit>(), userDateService);
+        var linkHabitsTool = new LinkHabitsToGoalTool(mediator, Repo<Goal>());
+        var logHabitTool = new LogHabitTool(mediator, Repo<Habit>(), userDateService);
         var unlogHabitTool = new UnlogHabitTool(Repo<Habit>(), userDateService, unitOfWork,
             payGateService, Substitute.For<IUserStreakService>(), goalCompletionService);
         var moveHabitTool = new MoveHabitTool(mediator, Repo<Habit>());
