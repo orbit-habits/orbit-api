@@ -225,7 +225,7 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     /// The n of each (n of N) label of the habit index, by the rule of <see cref="SiblingTitleDisambiguator"/>: the
     /// habits of each parent are numbered apart, by exact title, in the app list order.
     /// </summary>
-    private static Dictionary<Guid, int> IndexPlaces(IEnumerable<Habit> indexed) => indexed
+    internal static Dictionary<Guid, int> IndexPlaces(IEnumerable<Habit> indexed) => indexed
         .GroupBy(habit => (habit.ParentHabitId, habit.Title))
         .Where(group => group.Count() > 1)
         .SelectMany(group => HabitAppListOrder.Level(group).Select((habit, index) => (habit.Id, Place: index + 1)))
