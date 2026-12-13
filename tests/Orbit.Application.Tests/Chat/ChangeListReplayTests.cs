@@ -475,18 +475,18 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         var run = await RunChangeListAsync("en", children =>
         {
-            var list = ChangeList(null, false, RenameChange("dependent", [children[0].Id]), DeleteChange("independent", children[5..]));
+            var list = ChangeList(null, false, RenameChange("dependent", [children[0].Id]), RenameChange("failed", [Guid.NewGuid()]));
             return list with
             {
                 ToolCalls = [.. list.ToolCalls!, new AiToolCall("ask", "ask", JsonSerializer.SerializeToElement(new
                 {
-                    input = new { form = "choice", missing_input = "record_selection", question = "Which?", about = new[] { children[0].Id.ToString() } }
+                    input = new { form = "choice", missing_input = "record_selection", question = "Which?", about = children[..2].Select(child => child.Id.ToString()) }
                 }))]
             };
         }, _ => [Text("en")], tools: [RealAskTool()]);
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
-        var results = run.ToolResults.Should().ContainSingle("an ask about one record fails, so the turn continues").Subject;
+        var results = run.ToolResults.Should().ContainSingle("a failed sibling change keeps the turn open without issuing the ask").Subject;
         var waiting = ErrorsOf(results.Single(result => result.Id == "dependent")).ToArray();
         waiting.Should().ContainSingle().Which.Should().Match<ChangeError>(error => error.Change == "dependent"
             && error.Code == ChangeListCompiler.WaitsForAnswer && error.Candidates!.Single() == run.Children[0].Id.ToString());

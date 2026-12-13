@@ -42,8 +42,8 @@ public partial class ProcessUserChatCommandHandler
         public int FailedChangeLists { get; set; }
 
         /// <summary>
-        /// A round of this turn called <c>ask</c>, even when the call failed: the model has used its question. A yes or no question
-        /// refused as approval asked nothing about the records, so it does not count until the next round calls <c>ask</c>.
+        /// A round of this turn issued an <c>ask</c> card or had an <c>ask</c> refused as <c>repeated_decision</c>. A question
+        /// refused as <c>preview_asks_approval</c>, or an <c>ask</c> that failed before it issued a card, does not count.
         /// </summary>
         public bool AskCalled { get; set; }
 

@@ -16,14 +16,45 @@ public partial class ProcessUserChatCommandHandler
     private const int MaxChoiceRecords = 4;
     private const int MaxQuestionRecords = 10;
 
+    private sealed record ChangePlanAskDecision(AiToolCall Call, AiBlockDefinition? Definition, User? User, ToolCallOutcome? Refusal)
+    {
+        public bool WillIssue => Definition is not null;
+    }
+
     /// <summary>The <c>ask</c> of the <c>ai_change_plan</c> path: no read-before-ask gate, <c>about</c> record hydration, and typed errors.</summary>
     private async Task<ToolCallOutcome> ExecuteChangePlanAskAsync(AiToolCall call, ProcessUserChatCommand request,
+        ToolExecutionAccumulator results, CancellationToken ct)
+    {
+        var decision = await DecideChangePlanAskAsync(call, request, results, ct);
+        return decision.Refusal ?? await IssueChangePlanAskAsync(decision, request, results, ct);
+    }
+
+    private async Task<ChangePlanAskDecision?> DecideRoundAskAsync(AiToolCall? ask, ProcessUserChatCommand request,
+        ToolExecutionAccumulator results, CancellationToken ct)
+    {
+        if (ask is null)
+            return null;
+        using var phase = ChatTurnTimer.Measure(ChatPhase.ToolCall);
+        var asked = NormalizeExecutionArguments(ask with { Args = AskTool.ExecutionArguments(ask.Args) });
+        if (_referenceTurn?.FailureOf(asked.Id) is { } referenceFailure)
+            return new(asked, null, null, new ToolCallOutcome(new AiToolCallResult(asked.Name, asked.Id, false, null, null,
+                referenceFailure.Error() + AskRecoveryInstruction(request, results)), null, null, null, null,
+                FailureKey: NormalizedToolCall.ErrorCode));
+        return await DecideChangePlanAskAsync(asked, request, results, ct);
+    }
+
+    /// <summary>
+    /// Decides the <c>ask</c> of a change-list response before the list compiles: parses the card and runs each refusal
+    /// once, without issuing a block. Only a card that will be issued or a <c>repeated_decision</c> refusal counts as the
+    /// question of the turn.
+    /// </summary>
+    private async Task<ChangePlanAskDecision> DecideChangePlanAskAsync(AiToolCall call, ProcessUserChatCommand request,
         ToolExecutionAccumulator results, CancellationToken ct)
     {
         var flags = await data.FeatureFlagService.GetEnabledKeysForUserAsync(request.UserId, ct);
         if (request.AuthMethod != AgentAuthMethod.Jwt || flags.Contains(FeatureFlagKeys.AiAskBlocksDisabled)
             || flags.Contains(FeatureFlagKeys.AiPartsDisabled) || request.ClientContext?.SupportsParts != true || results.AskBlock is not null)
-            return TypedAskError(call, "ask_unavailable");
+            return new(call, null, null, TypedAskError(call, "ask_unavailable"));
         var client = request.ClientContext;
         var kinds = client.PartKinds ?? [];
         var user = await data.UserRepository.GetByIdAsync(request.UserId, ct);
@@ -32,20 +63,30 @@ public partial class ProcessUserChatCommandHandler
                 LocaleHelper.IsPortuguese(ChatLocale.Resolve(client, user?.Language)), request.Message)
             : await ParseChangePlanAskAsync(call, request.UserId, client, ct);
         if (card.Error is { } error)
-            return error;
+            return new(call, null, user, error);
         if (ChangePlanRepeatedDecisionError(card.Definition!, results) is { } repeated)
         {
+            results.AskCalled = true;
             results.AskRefusedAsAnswered = true;
-            return TypedAskError(call, "repeated_decision", new Dictionary<string, object?> { ["detail"] = repeated });
+            return new(call, null, user, TypedAskError(call, "repeated_decision", new Dictionary<string, object?> { ["detail"] = repeated }));
         }
         if (SettledAskRefusal(card.Definition!, call.Args, request, results) is { } settled)
         {
-            results.AskRefusedAsAnswered |= settled.Code == "repeated_decision";
-            return TypedAskError(call, settled.Code, new Dictionary<string, object?> { ["detail"] = settled.Detail });
+            var answered = settled.Code == "repeated_decision";
+            results.AskCalled |= answered;
+            results.AskRefusedAsAnswered |= answered;
+            return new(call, null, user, TypedAskError(call, settled.Code, new Dictionary<string, object?> { ["detail"] = settled.Detail }));
         }
         return kinds.Contains(card.Definition!.Form, StringComparer.Ordinal)
-            ? await IssueAskBlockAsync(call, card.Definition, request, results, user, ct)
-            : TypedAskError(call, "ask_form_unsupported");
+            ? new(call, card.Definition, user, null)
+            : new(call, null, user, TypedAskError(call, "ask_form_unsupported"));
+    }
+
+    private async Task<ToolCallOutcome> IssueChangePlanAskAsync(ChangePlanAskDecision decision,
+        ProcessUserChatCommand request, ToolExecutionAccumulator results, CancellationToken ct)
+    {
+        results.AskCalled = true;
+        return await IssueAskBlockAsync(decision.Call, decision.Definition!, request, results, decision.User, ct);
     }
 
     private async Task<RecordsCardVerdict> ParseChangePlanAskAsync(AiToolCall call, Guid userId,
@@ -67,7 +108,7 @@ public partial class ProcessUserChatCommandHandler
     /// each record set: it asks, or it sends the change again when the message already tells the records apart.
     /// </summary>
     private static IReadOnlyList<ChangeError> UnaskedDuplicates(ProcessUserChatCommand request,
-        IReadOnlyList<ProposedChange> changes, ToolExecutionAccumulator results)
+        IReadOnlyList<ProposedChange> changes, ToolExecutionAccumulator results, bool asksInRound)
     {
         var question = LastAssistantQuestion(request.History);
         var cardIds = LastAssistantOptionIds(request.History);
@@ -81,7 +122,7 @@ public partial class ProcessUserChatCommandHandler
                 refused.Add(wrong);
                 continue;
             }
-            if (results.AskCalled || request.BlockAnswer is not null)
+            if (asksInRound || results.AskCalled || request.BlockAnswer is not null)
                 continue;
             var shared = named.Select(id => HabitAppListOrder.SameTitleGroup(owned[id], owned.Values, HabitNameMatcher.TitleKey))
                 .Where(group => group.Count > 1 && LeavesTheRecordsOpen(group, named, request.Message)
@@ -236,7 +277,6 @@ public partial class ProcessUserChatCommandHandler
             refusal = ("repeated_decision",
                 "The person answered your last question and named the records by their order. Prepare the change from that answer. Send this question again only when the answer does not settle the records.");
         results.SettledAskRefused = refusal is not null;
-        results.AskCalled &= refusal?.Item1 != "preview_asks_approval";
         return refusal;
     }
 
