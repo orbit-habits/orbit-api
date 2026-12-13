@@ -144,12 +144,12 @@ public sealed class RelativeReadPeriodTests
     }
 
     [Theory]
-    [InlineData("get_habit_metrics", "period_count", "date_from")]
-    [InlineData("get_period_analytics", "period_count", "date_from")]
-    public async Task LastSevenDaysWithTheCountSeven_ResolvesTheWindowAndDropsTheCount(string tool, string countKey, string fromKey)
+    [InlineData("get_habit_metrics", "{\"relative_period\":\"last_7_days\",\"period_count\":7}", "period_count", "date_from")]
+    [InlineData("get_period_analytics", "{\"relative_period\":\"last_7_days\",\"period_count\":7}", "period_count", "date_from")]
+    [InlineData("get_period_analytics", "{\"relative_period\":\"this_week\",\"baseline_relative_period\":\"last_7_days\",\"baseline_period_count\":7}", "baseline_period_count", "baseline_from")]
+    public async Task LastSevenDaysWithTheCountSeven_ResolvesTheWindowAndDropsTheCount(string tool, string json, string countKey, string fromKey)
     {
-        var scope = await _blocks.ResolveAsync(tool,
-            Json("{\"relative_period\":\"last_7_days\",\"period_count\":7}"), _userId, default);
+        var scope = await _blocks.ResolveAsync(tool, Json(json), _userId, default);
 
         scope.IsSuccess.Should().BeTrue(scope.Error);
         scope.Value.TryGetProperty(countKey, out _).Should().BeFalse();
