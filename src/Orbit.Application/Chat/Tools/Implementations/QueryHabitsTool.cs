@@ -287,7 +287,7 @@ public class QueryHabitsTool(
     }
 
     /// <summary>The place of each habit of the whole account in the app list, so a filter that drops a parent keeps the order.</summary>
-    private static Dictionary<Guid, int> AppListRank(IReadOnlyList<Habit> account)
+    private static Dictionary<Guid, int> AppListRank(AccountHabits account)
     {
         var ordered = HabitAppListOrder.Order(account);
         var rank = new Dictionary<Guid, int>(ordered.Count);
@@ -298,7 +298,7 @@ public class QueryHabitsTool(
 
     public sealed record HabitTagNames(Guid Id, string[] Names);
 
-    private async Task<(IReadOnlyList<Habit> Account, IReadOnlyList<Habit> Candidates)> LoadCandidatesAsync(Guid userId, HabitFilters f,
+    private async Task<(AccountHabits Account, IReadOnlyList<Habit> Candidates)> LoadCandidatesAsync(Guid userId, HabitFilters f,
         DateOnly today, CancellationToken ct, bool useTurnSnapshot)
     {
         async Task<IReadOnlyList<Habit>> LoadAsync()
@@ -309,7 +309,7 @@ public class QueryHabitsTool(
         }
         var scope = useTurnSnapshot ? ChatTurnReadScope.For(userId) : null;
         var habits = scope is null ? await LoadAsync() : await scope.ReadHabitsAsync(habitRepository, today, false, ct);
-        return (habits, habits.Where(h => (f.IsGeneral == null || (h.Schedule == HabitSchedule.General) == f.IsGeneral.Value)
+        return (AccountHabits.Of(habits), habits.Where(h => (f.IsGeneral == null || (h.Schedule == HabitSchedule.General) == f.IsGeneral.Value)
                 && (f.IsBadHabit == null || h.IsBadHabit == f.IsBadHabit.Value)
                 && (!f.FrequencyOneTime || h.Schedule == HabitSchedule.OneTime || h.Schedule == HabitSchedule.General)
                 && (f.Frequency == null || h.FrequencyUnit == f.Frequency.Value)
