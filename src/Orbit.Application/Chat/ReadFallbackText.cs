@@ -37,7 +37,7 @@ internal sealed class ReadFallbackText(string? language, string? timeZone, DateO
             .Concat(card.Items.Select(item => $"{item.Title} ({Text(item.Status)})"))),
         RecordListCard { Kind: "habitHistory" } card => Lines(new[] { HistoryHeading(card) }
             .Concat(card.Items.Select(item => $"{(item.LogDate is { } date ? Date(date) : Text("notSet"))}: {Number(item.Value ?? 0)}"))),
-        PeriodTotalCard card => $"{Total(card.Metric, card.Value)} ({Window(card.Metrics.Window)})",
+        PeriodTotalCard card => Lines(new[] { card.HabitTitle, $"{Total(card.Metric, card.Value)} ({Window(card.Metrics.Window)})" }),
         PeriodComparisonCard card => $"{Total(card.Metric, card.CurrentValue)} ({Window(card.Current.Window)})\n"
             + $"{Total(card.Metric, card.BaselineValue)} ({Window(card.Baseline.Window)})\n{Total("difference", card.AbsoluteDelta)} {Unit(card.Unit)}",
         MetricsCard { PeriodMetrics: { } period } card => Lines(new[]

@@ -16,6 +16,13 @@ public class ReadFallbackTextTests
     private static readonly DateOnly To = new(2026, 10, 26);
     private static readonly PeriodHabitMetrics Metrics = new(new(From, To), 6, 4, 3, 7, 42.86m, 2, 4, CompletedHabits: 3);
 
+    [Theory]
+    [InlineData("en")]
+    [InlineData("pt-BR")]
+    public void APeriodTotalOfOneHabitNamesThatHabit(string language) =>
+        ProcessUserChatCommandHandler.ReadFallback(new PeriodTotalCard("positiveLogRecords", "records", 5, Metrics, new("day", []), HabitTitle: "Water"), language)
+            .Should().StartWith("Water\n");
+
     public static IEnumerable<object[]> Branches()
     {
         foreach (var language in new[] { "en", "pt-BR" })

@@ -124,6 +124,34 @@ public sealed class PeriodAnalyticsTests
     }
 
     [Fact]
+    public async Task ATotalOfOneHabitNamesThatHabit()
+    {
+        var user = User.Create("Reader", "reader@example.test").Value;
+        var from = new DateOnly(2026, 4, 1);
+        Habit Create(string title) => Habit.Create(new HabitCreateParams(HabitSchedule.Recurring,
+            user.Id, title, FrequencyUnit.Day, 1, DueDate: from)).Value;
+        var water = Create("Water");
+        var waterBottle = Create("Water bottle");
+        var read = Create("Read");
+        water.Log(from, advanceDueDate: false);
+        var habits = Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Habit>>();
+        var users = Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<User>>();
+        users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+        var handler = new GetPeriodAnalyticsQueryHandler(habits, users);
+        void Returns(params Habit[] rows) => habits.FindAsync(Arg.Any<System.Linq.Expressions.Expression<Func<Habit, bool>>>(),
+            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>>(), Arg.Any<CancellationToken>()).Returns(rows.ToList());
+
+        Returns(water);
+        (await handler.Handle(new(user.Id, from, from.AddDays(6), HabitId: water.Id), default)).Value.Total.HabitTitle.Should().Be("Water");
+        Returns(water, read);
+        (await handler.Handle(new(user.Id, from, from.AddDays(6), Search: "Water"), default)).Value.Total.HabitTitle.Should().Be("Water");
+        Returns(water, waterBottle, read);
+        (await handler.Handle(new(user.Id, from, from.AddDays(6), Search: "Water"), default)).Value.Total.HabitTitle.Should().BeNull();
+        Returns(water, read);
+        (await handler.Handle(new(user.Id, from, from.AddDays(6)), default)).Value.Total.HabitTitle.Should().BeNull();
+    }
+
+    [Fact]
     public void CountsKeepRecordsDatesAndScheduleSeparate()
     {
         var day = new DateOnly(2026, 4, 1);

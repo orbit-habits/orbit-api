@@ -74,7 +74,10 @@ public sealed class GetPeriodAnalyticsQueryHandler(
                 .Select(l => new { l.Id, l.Date, l.Value, l.UpdatedAtUtc })
             })
         });
+        var habitTitle = request.HabitId.HasValue || !string.IsNullOrWhiteSpace(request.Search)
+            ? selected is [var only] ? only.Title : null
+            : null;
         return Result.Success(new PeriodAnalyticsResponse(
-            new(request.Metric, unit, value, current, series, request.HabitId), comparison, revision));
+            new(request.Metric, unit, value, current, series, request.HabitId, HabitTitle: habitTitle), comparison, revision));
     }
 }
