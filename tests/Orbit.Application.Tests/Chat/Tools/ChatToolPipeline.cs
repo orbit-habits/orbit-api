@@ -97,6 +97,7 @@ internal sealed class ChatToolPipeline : IDisposable
         Run(UnitOfWork, default(GoalCompletionUpdate?));
         Run(UnitOfWork, default(Result<LogHabitCommandHandler.PersistedLog>));
         Run(UnitOfWork, default(Result<LogHabitResponse>));
+        Run(UnitOfWork, default(Result<SkipHabitResponse>));
         UnitOfWork.ExecuteInSavepointAsync(Arg.Any<Func<CancellationToken, Task<int>>>(), Arg.Any<CancellationToken>()).Returns(c => c.Arg<Func<CancellationToken, Task<int>>>()(c.Arg<CancellationToken>()));
         UserList = [User];
         Users = Repository(UserList);
@@ -155,6 +156,8 @@ internal sealed class ChatToolPipeline : IDisposable
             .AddSingleton<GetCalendarEventsRepositories>()
             .AddSingleton<CalendarAutoSyncDependencies>()
             .AddSingleton<BulkCreateHabitsRepositories>()
+            .AddSingleton<CreateHabitRepositories>()
+            .AddSingleton<SkipHabitRepositories>()
             .AddSingleton<BulkLogServices>()
             .AddSingleton<IGoalCompletionService, GoalCompletionService>()
             .AddSingleton(HabitRepository)
@@ -174,6 +177,7 @@ internal sealed class ChatToolPipeline : IDisposable
             .AddSingleton<IPriceResolver, PriceResolver>()
             .AddSingleton(Repository(UserAchievements))
             .AddSingleton(Repository(HabitLogs))
+            .AddSingleton(Repository(new List<HabitSkipUndo>()))
             .AddSingleton(Repository(new List<SentReminder>()))
             .AddSingleton(GoalRepository)
             .AddSingleton(Repository(new List<XpAwardLog>()))
@@ -236,6 +240,7 @@ internal sealed class ChatToolPipeline : IDisposable
         repository.AnyAsync(Arg.Any<Expression<Func<T, bool>>>(), Arg.Any<CancellationToken>()).Returns(c => Matching(c.Arg<Expression<Func<T, bool>>>()).Count > 0);
         repository.CountAsync(Arg.Any<Expression<Func<T, bool>>>(), Arg.Any<CancellationToken>())
             .Returns(call => Matching(call.Arg<Expression<Func<T, bool>>>()).Count);
+        repository.TryRefreshAsync(Arg.Any<T>(), Arg.Any<CancellationToken>()).Returns(true);
         repository.TryRefreshRangeAsync(Arg.Any<IReadOnlyCollection<T>>(), Arg.Any<CancellationToken>()).Returns(true);
         return repository;
     }

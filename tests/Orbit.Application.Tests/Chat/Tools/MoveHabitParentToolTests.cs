@@ -1,30 +1,28 @@
 using System.Text.Json;
-using Orbit.Domain.Entities;
-using Orbit.Domain.Interfaces;
 using FluentAssertions;
-using MediatR;
 using NSubstitute;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
-using Orbit.Application.Habits.Commands;
-using Orbit.Domain.Common;
+using Orbit.Application.Common;
+using Orbit.Domain.Entities;
 
 namespace Orbit.Application.Tests.Chat.Tools;
 
-public class MoveHabitParentToolTests
+public class MoveHabitParentToolTests : IDisposable
 {
-    private readonly IMediator _mediator = Substitute.For<IMediator>();
-    private readonly IGenericRepository<Habit> _habitRepo = Substitute.For<IGenericRepository<Habit>>();
-    private readonly Habit _habit = HabitToolTestFactory.CreateHabit(UserId, "Floss");
+    private readonly ChatToolPipeline _pipeline = new();
+    private readonly Habit _habit;
     private readonly MoveHabitParentTool _tool;
-
-    private static readonly Guid UserId = Guid.NewGuid();
+    private Guid UserId => _pipeline.User.Id;
 
     public MoveHabitParentToolTests()
     {
-        _tool = new MoveHabitParentTool(_mediator, _habitRepo);
-        HabitToolTestFactory.SetupHabitFound(_habitRepo, _habit);
+        _habit = HabitToolTestFactory.CreateHabit(UserId, "Floss");
+        _pipeline.Habits.Add(_habit);
+        _tool = new MoveHabitParentTool(_pipeline.Mediator, _pipeline.HabitRepository);
     }
+
+    public void Dispose() => _pipeline.Dispose();
 
     [Fact]
     public void Metadata_IsExposed()
@@ -58,75 +56,76 @@ public class MoveHabitParentToolTests
 
         result.Success.Should().BeFalse();
         result.Error.Should().Contain("parent_id must be a valid GUID");
-        await _mediator.DidNotReceive().Send(Arg.Any<MoveHabitParentCommand>(), Arg.Any<CancellationToken>());
+        _habit.ParentHabitId.Should().BeNull();
+        await _pipeline.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task PromoteToTopLevel_SendsNullParent_ReturnsSuccess()
     {
-        MoveHabitParentCommand? captured = null;
-        _mediator.Send(Arg.Any<MoveHabitParentCommand>(), Arg.Any<CancellationToken>())
-            .Returns(callInfo => { captured = callInfo.Arg<MoveHabitParentCommand>(); return Result.Success(); });
-        var habitId = _habit.Id;
+        var parent = HabitToolTestFactory.CreateHabit(UserId, "Evening");
+        _pipeline.Habits.Add(parent);
+        _habit.SetParentHabitId(parent.Id);
 
-        var result = await Execute($$"""{"habit_id": "{{habitId}}"}""");
+        var result = await Execute($$"""{"habit_id": "{{_habit.Id}}"}""");
 
         result.Success.Should().BeTrue();
-        result.EntityId.Should().Be(habitId.ToString());
+        result.EntityId.Should().Be(_habit.Id.ToString());
         result.EntityName.Should().Be("Floss");
-        captured!.ParentId.Should().BeNull();
-        captured.UserId.Should().Be(UserId);
+        _habit.ParentHabitId.Should().BeNull();
+        await _pipeline.UnitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task Reparent_ForwardsParentId()
     {
-        MoveHabitParentCommand? captured = null;
-        _mediator.Send(Arg.Any<MoveHabitParentCommand>(), Arg.Any<CancellationToken>())
-            .Returns(callInfo => { captured = callInfo.Arg<MoveHabitParentCommand>(); return Result.Success(); });
-        var habitId = _habit.Id;
-        var parentId = Guid.NewGuid();
+        var parent = HabitToolTestFactory.CreateHabit(UserId, "Evening");
+        _pipeline.Habits.Add(parent);
 
-        var result = await Execute($$"""{"habit_id": "{{habitId}}", "parent_id": "{{parentId}}"}""");
+        var result = await Execute($$"""{"habit_id": "{{_habit.Id}}", "parent_id": "{{parent.Id}}"}""");
 
         result.Success.Should().BeTrue();
-        captured!.ParentId.Should().Be(parentId);
+        _habit.ParentHabitId.Should().Be(parent.Id);
+        await _pipeline.UnitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task CommandFails_PropagatesError()
     {
-        _mediator.Send(Arg.Any<MoveHabitParentCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure("Cannot create a cycle."));
+        var child = HabitToolTestFactory.CreateHabit(UserId, "Child");
+        child.SetParentHabitId(_habit.Id);
+        _pipeline.Habits.Add(child);
 
-        var result = await Execute($$"""{"habit_id": "{{_habit.Id}}"}""");
+        var result = await Execute($$"""{"habit_id": "{{_habit.Id}}", "parent_id": "{{child.Id}}"}""");
 
         result.Success.Should().BeFalse();
-        result.Error.Should().Be("Cannot create a cycle.");
+        result.Error.Should().Be(ErrorMessages.CircularReference.Message);
         result.EntityName.Should().BeNull();
+        _habit.ParentHabitId.Should().BeNull();
     }
 
     [Fact]
     public async Task MissingHabit_ReturnsNotFoundWithoutDispatch()
     {
-        _mediator.Send(Arg.Any<MoveHabitParentCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
         var id = Guid.NewGuid();
         var result = await Execute($$"""{"habit_id":"{{id}}"}""");
         result.Success.Should().BeFalse();
         result.Error.Should().Be($"Habit {id} not found.");
-        await _mediator.DidNotReceive().Send(Arg.Any<MoveHabitParentCommand>(), Arg.Any<CancellationToken>());
+        await _pipeline.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task ForeignHabit_LookupRejectsCallerAndDoesNotDispatch()
     {
-        _mediator.Send(Arg.Any<MoveHabitParentCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
         var foreign = HabitToolTestFactory.CreateHabit(Guid.NewGuid(), "Private title");
-        HabitToolTestFactory.SetupHabitFound(_habitRepo, foreign);
+        foreign.SetParentHabitId(Guid.NewGuid());
+        _pipeline.Habits.Add(foreign);
         var result = await Execute($$"""{"habit_id":"{{foreign.Id}}"}""");
         result.Success.Should().BeFalse();
         result.EntityName.Should().BeNull();
-        await _mediator.DidNotReceive().Send(Arg.Any<MoveHabitParentCommand>(), Arg.Any<CancellationToken>());
+        result.Error.Should().Be($"Habit {foreign.Id} not found.");
+        foreign.ParentHabitId.Should().NotBeNull();
+        await _pipeline.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     private async Task<ToolResult> Execute(string json) =>

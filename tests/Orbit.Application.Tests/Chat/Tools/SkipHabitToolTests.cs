@@ -1,9 +1,9 @@
 using System.Linq.Expressions;
 using System.Text.Json;
 using FluentAssertions;
-using MediatR;
 using Orbit.Application.Habits.Commands;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
@@ -12,20 +12,19 @@ using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
 using Orbit.Infrastructure.Persistence;
 using Orbit.Application.Common;
-using Orbit.Application.Goals.Services;
 using Orbit.Application.Tests.Common;
 using Orbit.Domain.Common;
-using Microsoft.Extensions.Caching.Memory;
 using Orbit.Infrastructure.Configuration;
 
 namespace Orbit.Application.Tests.Chat.Tools;
 
-public class SkipHabitToolTests
+public class SkipHabitToolTests : IDisposable
 {
     private readonly IGenericRepository<Habit> _habitRepo = Substitute.For<IGenericRepository<Habit>>();
     private readonly IGenericRepository<HabitLog> _habitLogRepo = Substitute.For<IGenericRepository<HabitLog>>();
     private readonly IUserDateService _userDateService = Substitute.For<IUserDateService>();
-    private readonly IMediator _mediator = Substitute.For<IMediator>();
+    private readonly IUnitOfWork _unitOfWork = Substitute.For<IUnitOfWork>();
+    private readonly ChatToolPipeline _pipeline;
     private readonly SkipHabitTool _tool;
 
     private static readonly Guid UserId = Guid.NewGuid();
@@ -34,17 +33,15 @@ public class SkipHabitToolTests
     public SkipHabitToolTests()
     {
         _habitRepo.TryRefreshAsync(Arg.Any<Habit>(), Arg.Any<CancellationToken>()).Returns(true);
-        _tool = new SkipHabitTool(_mediator, _habitRepo);
         _userDateService.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(Today);
-        var unitOfWork = Substitute.For<IUnitOfWork>();
-        unitOfWork.PassThroughTransactions<Result<SkipHabitResponse>>();
-        var handler = new SkipHabitCommandHandler(
+        _unitOfWork.PassThroughTransactions<Result<SkipHabitResponse>>();
+        _pipeline = CreatePipeline(
             new SkipHabitRepositories(_habitRepo, _habitLogRepo, Substitute.For<IGenericRepository<HabitSkipUndo>>(), Substitute.For<IGenericRepository<Notification>>()),
-            _userDateService, Substitute.For<IGoalCompletionService>(), unitOfWork,
-            new MemoryCache(new MemoryCacheOptions()));
-        _mediator.Send(Arg.Any<SkipHabitCommand>(), Arg.Any<CancellationToken>())
-            .Returns(call => handler.Handle(call.Arg<SkipHabitCommand>(), call.Arg<CancellationToken>()));
+            _userDateService, _unitOfWork);
+        _tool = new SkipHabitTool(_pipeline.Mediator, _habitRepo);
     }
+
+    public void Dispose() => _pipeline.Dispose();
 
     [Fact]
     public async Task GeneralHabit_ReturnsTypedRejectionWithoutMutation()
@@ -72,10 +69,8 @@ public class SkipHabitToolTests
 
         result.Success.Should().BeTrue();
         result.EntityName.Should().Be("Water");
-        habit.NextDueDate.Should().BeAfter(Today);
-        await _mediator.Received(1).Send(
-            Arg.Is<SkipHabitCommand>(command => command.UserId == UserId && command.HabitId == habit.Id),
-            Arg.Any<CancellationToken>());
+        habit.NextDueDate.Should().Be(Today.AddDays(1));
+        await _unitOfWork.Received().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -171,7 +166,6 @@ public class SkipHabitToolTests
 
         result.Success.Should().BeTrue();
         await _habitLogRepo.Received(1).AddAsync(Arg.Any<HabitLog>(), Arg.Any<CancellationToken>());
-        await _mediator.Received(1).Send(Arg.Any<SkipHabitCommand>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -190,15 +184,12 @@ public class SkipHabitToolTests
         await using var context = CreateContext(databaseName);
         var userDateService = Substitute.For<IUserDateService>();
         userDateService.GetUserTodayAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(Today);
-        var mediator = Substitute.For<IMediator>();
         using var unitOfWork = new UnitOfWork(context, new DatabaseConnectionSettings());
-        var handler = new SkipHabitCommandHandler(new SkipHabitRepositories(
+        using var pipeline = CreatePipeline(new SkipHabitRepositories(
             new GenericRepository<Habit>(context), new GenericRepository<HabitLog>(context),
-            new GenericRepository<HabitSkipUndo>(context), new GenericRepository<Notification>(context)), userDateService,
-            Substitute.For<IGoalCompletionService>(), unitOfWork, new MemoryCache(new MemoryCacheOptions()));
-        mediator.Send(Arg.Any<SkipHabitCommand>(), Arg.Any<CancellationToken>())
-            .Returns(call => handler.Handle(call.Arg<SkipHabitCommand>(), call.Arg<CancellationToken>()));
-        var tool = new SkipHabitTool(mediator, new GenericRepository<Habit>(context));
+            new GenericRepository<HabitSkipUndo>(context), new GenericRepository<Notification>(context)),
+            userDateService, unitOfWork);
+        var tool = new SkipHabitTool(pipeline.Mediator, new GenericRepository<Habit>(context));
 
         var attackerId = Guid.NewGuid();
         var attackerResult = await tool.ExecuteAsync(ArgsFor(habitId), attackerId, CancellationToken.None);
@@ -218,6 +209,9 @@ public class SkipHabitToolTests
             (await afterOwner.Habits.SingleAsync(h => h.Id == habitId)).NextDueDate
                 .Should().BeAfter(Today);
     }
+
+    private static ChatToolPipeline CreatePipeline(SkipHabitRepositories repos, IUserDateService dates, IUnitOfWork unitOfWork) =>
+        new(services => services.AddSingleton(repos).AddSingleton(dates).AddSingleton(unitOfWork));
 
     private static JsonElement ArgsFor(Guid habitId) =>
         JsonDocument.Parse($$"""{"habit_id":"{{habitId}}"}""").RootElement;

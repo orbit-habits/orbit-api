@@ -1,51 +1,39 @@
 using System.Linq.Expressions;
 using System.Text.Json;
 using FluentAssertions;
-using MediatR;
 using NSubstitute;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
-using Orbit.Application.Habits.Commands;
-using Orbit.Domain.Common;
+using Orbit.Application.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
-using Orbit.Domain.Interfaces;
 
 namespace Orbit.Application.Tests.Chat.Tools;
 
-public class MoveHabitToolTests
+public class MoveHabitToolTests : IDisposable
 {
-    private readonly IGenericRepository<Habit> _habitRepo = Substitute.For<IGenericRepository<Habit>>();
-    private readonly IMediator _mediator = Substitute.For<IMediator>();
+    private readonly ChatToolPipeline _pipeline = new();
     private readonly MoveHabitTool _tool;
-
-    private static readonly Guid UserId = Guid.NewGuid();
+    private Guid UserId => _pipeline.User.Id;
     private static readonly DateOnly Today = new(2026, 4, 3);
 
-    public MoveHabitToolTests()
-    {
-        _mediator.Send(Arg.Any<MoveHabitParentCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
-        _tool = new MoveHabitTool(_mediator, _habitRepo);
-    }
+    public MoveHabitToolTests() => _tool = new MoveHabitTool(_pipeline.Mediator, _pipeline.HabitRepository);
+
+    public void Dispose() => _pipeline.Dispose();
 
     [Fact]
     public async Task MoveUnderParent_RoutesToGuardedCommand()
     {
         var child = CreateHabit("Floss");
         var parent = CreateHabit("Before Bed");
-        SetupFindAsyncSingle(child);
+        _pipeline.Habits.AddRange([child, parent]);
 
         var result = await Execute($$$"""{"habit_id": "{{{child.Id}}}", "new_parent_id": "{{{parent.Id}}}"}""");
 
         result.Success.Should().BeTrue();
         result.EntityName.Should().Be("Floss");
-        await _mediator.Received(1).Send(
-            Arg.Is<MoveHabitParentCommand>(command =>
-                command.UserId == UserId
-                && command.HabitId == child.Id
-                && command.ParentId == parent.Id),
-            Arg.Any<CancellationToken>());
+        child.ParentHabitId.Should().Be(parent.Id);
+        await _pipeline.UnitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -53,55 +41,50 @@ public class MoveHabitToolTests
     {
         var child = CreateHabit("Floss");
         child.SetParentHabitId(Guid.NewGuid());
-        SetupFindAsyncSingle(child);
+        _pipeline.Habits.Add(child);
 
         var result = await Execute($$$"""{"habit_id": "{{{child.Id}}}"}""");
 
         result.Success.Should().BeTrue();
-        await _mediator.Received(1).Send(
-            Arg.Is<MoveHabitParentCommand>(command => command.ParentId == null),
-            Arg.Any<CancellationToken>());
+        child.ParentHabitId.Should().BeNull();
+        await _pipeline.UnitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task HabitNotFound_ReturnsError()
     {
         var id = Guid.NewGuid();
-        _mediator.Send(Arg.Any<MoveHabitParentCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure("Habit not found."));
 
         var result = await Execute($$$"""{"habit_id": "{{{id}}}"}""");
 
         result.Success.Should().BeFalse();
-        result.Error.Should().Contain("not found");
+        result.Error.Should().Be(ErrorMessages.HabitNotFound.Message);
     }
 
     [Fact]
     public async Task ParentNotFound_ReturnsError()
     {
         var child = CreateHabit("Floss");
+        _pipeline.Habits.Add(child);
         var missingParentId = Guid.NewGuid();
-
-        _mediator.Send(Arg.Any<MoveHabitParentCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure("Target parent habit not found."));
 
         var result = await Execute($$$"""{"habit_id": "{{{child.Id}}}", "new_parent_id": "{{{missingParentId}}}"}""");
 
         result.Success.Should().BeFalse();
-        result.Error.Should().Contain("not found");
+        result.Error.Should().Be(ErrorMessages.TargetParentNotFound.Message);
+        child.ParentHabitId.Should().BeNull();
     }
 
     [Fact]
     public async Task SelfReference_ReturnsError()
     {
         var habit = CreateHabit("Water");
-        _mediator.Send(Arg.Any<MoveHabitParentCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure("A habit cannot be its own parent."));
+        _pipeline.Habits.Add(habit);
 
         var result = await Execute($$$"""{"habit_id": "{{{habit.Id}}}", "new_parent_id": "{{{habit.Id}}}"}""");
 
         result.Success.Should().BeFalse();
-        result.Error.Should().Contain("own parent");
+        result.Error.Should().Be(ErrorMessages.SelfParent.Message);
     }
 
     [Fact]
@@ -117,20 +100,17 @@ public class MoveHabitToolTests
     public async Task WrongUser_CommandFailurePreventsDisplayLookup()
     {
         var child = CreateHabit("Owner child");
+        child.SetParentHabitId(Guid.NewGuid());
+        _pipeline.Habits.Add(child);
         var attackerId = Guid.NewGuid();
-        _mediator.Send(Arg.Any<MoveHabitParentCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure("Habit not found."));
 
         var attackerResult = await _tool.ExecuteAsync(
             PromoteArgs(child.Id), attackerId, CancellationToken.None);
 
         attackerResult.Success.Should().BeFalse();
-        attackerResult.Error.Should().Contain("not found");
-        await _mediator.Received(1).Send(
-            Arg.Is<MoveHabitParentCommand>(command =>
-                command.UserId == attackerId && command.HabitId == child.Id),
-            Arg.Any<CancellationToken>());
-        await _habitRepo.DidNotReceive().FindAsync(
+        attackerResult.Error.Should().Be(ErrorMessages.HabitNotFound.Message);
+        child.ParentHabitId.Should().NotBeNull();
+        await _pipeline.HabitRepository.DidNotReceive().FindAsync(
             Arg.Any<Expression<Func<Habit, bool>>>(),
             Arg.Any<CancellationToken>());
     }
@@ -138,41 +118,27 @@ public class MoveHabitToolTests
     [Fact]
     public async Task PromoteAtCeiling_ReturnsNeutralFailureWithoutMutatingChild()
     {
-        var parentId = Guid.NewGuid();
+        var root = CreateHabit("Existing");
         var child = CreateHabit("Floss");
-        child.SetParentHabitId(parentId);
-        _mediator.Send(
-                Arg.Is<MoveHabitParentCommand>(command => command.ParentId == null),
-                Arg.Any<CancellationToken>())
-            .Returns(Result.Failure("You've reached the 1000 habit limit."));
+        child.SetParentHabitId(root.Id);
+        _pipeline.Habits.AddRange([root, child]);
+        _pipeline.AppConfig.GetAsync(AppConfigKeys.FreeMaxHabits, Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(1);
 
         var result = await Execute($$$"""{"habit_id": "{{{child.Id}}}"}""");
 
         result.Success.Should().BeFalse();
-        result.Error.Should().Be("You've reached the 1000 habit limit.");
-        result.ErrorCode.Should().BeNull();
-        child.ParentHabitId.Should().Be(parentId);
+        result.Error.Should().Be("You've reached the 1 habit limit.");
+        result.ErrorCode.Should().Be(ErrorCodes.HabitLimitReached);
+        child.ParentHabitId.Should().Be(root.Id);
     }
 
     private static JsonElement PromoteArgs(Guid habitId) =>
         JsonDocument.Parse($$"""{"habit_id":"{{habitId}}"}""").RootElement;
 
-    private static Habit CreateHabit(string title)
-    {
-        return Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, title, FrequencyUnit.Day, 1, DueDate: Today)).Value;
-    }
+    private Habit CreateHabit(string title) =>
+        Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, title, FrequencyUnit.Day, 1, DueDate: Today)).Value;
 
-    private void SetupFindAsyncSingle(Habit habit)
-    {
-        _habitRepo.FindAsync(
-            Arg.Any<Expression<Func<Habit, bool>>>(),
-            Arg.Any<CancellationToken>()
-        ).Returns([habit]);
-    }
-
-    private async Task<ToolResult> Execute(string json)
-    {
-        var args = JsonDocument.Parse(json).RootElement;
-        return await _tool.ExecuteAsync(args, UserId, CancellationToken.None);
-    }
+    private async Task<ToolResult> Execute(string json) =>
+        await _tool.ExecuteAsync(JsonDocument.Parse(json).RootElement, UserId, CancellationToken.None);
 }

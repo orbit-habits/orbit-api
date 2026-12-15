@@ -19,10 +19,7 @@ dotnet_diagnostic.ORBIT0005.severity = none
 [tests/Orbit.Infrastructure.Tests/Services/AiIntentServiceTests.cs]
 dotnet_diagnostic.ORBIT0006.severity = none
 
-[tests/Orbit.Application.Tests/Chat/Tools/{MoveHabitParentToolTests.cs,MoveHabitToolTests.cs,OptionalToolArgumentsTests.cs}]
-dotnet_diagnostic.ORBIT0008.severity = none
-
-[tests/Orbit.Application.Tests/Chat/Tools/{ReorderHabitsToolTests.cs,RepeatReminderToolTests.cs,SetProactiveAiToolTests.cs,SkipHabitToolTests.cs,TagToolTests.cs,ToolSchemaReferencesTests.cs,UndoSkipHabitToolTests.cs,UpdateChecklistToolTests.cs,UpdateHabitToolTests.cs}]
+[tests/Orbit.Application.Tests/Chat/Tools/{TagToolTests.cs,UndoSkipHabitToolTests.cs,UpdateChecklistToolTests.cs,UpdateHabitToolTests.cs}]
 dotnet_diagnostic.ORBIT0008.severity = none
 
 [tests/Orbit.Application.Tests/Commands/Auth/{CompleteSignupJobTests.cs,GoogleCodeAuthCommandHandlerTests.cs}]
