@@ -59,10 +59,10 @@ case "$action" in
   live) wait_for_state not_suspended ;;
   settle)
     : "${STAGING_APPLY_MARKER:?}"
-    request_state_change resume; wait_for_state not_suspended
     if [[ -e "$STAGING_APPLY_MARKER" ]]; then
-      echo "Staging API service ${TF_VAR_staging_api_service_id} resumed after the database replacement started. The staging database may be missing or unmigrated. Recover it before you rely on staging." | tee -a "$GITHUB_STEP_SUMMARY"
+      echo "Staging API service ${TF_VAR_staging_api_service_id} stays suspended after the database replacement started. Resume it after recovery: curl --request POST --header \"Authorization: Bearer \$RENDER_API_KEY\" ${service_url}/resume" | tee -a "$GITHUB_STEP_SUMMARY"
     else
+      request_state_change resume; wait_for_state not_suspended
       echo "Staging API service ${TF_VAR_staging_api_service_id} resumed on the old database because the replacement never started" | tee -a "$GITHUB_STEP_SUMMARY"
     fi ;;
   *) echo "Unknown staging API service action: ${action}" >&2; exit 2 ;;

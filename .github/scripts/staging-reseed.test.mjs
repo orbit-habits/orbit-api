@@ -392,10 +392,10 @@ for (const [label, options] of [["the plan fails", { failure: "plan" }], ["the p
   const result = runJob(t, [suspendStep, replaceStep], options)
   assert.ok(result.status !== 0 && !/"apply"/.test(result.calls) && result.calls.includes(`${serviceUrl}/resume`) && /resumed on the old database/.test(result.summary))
 })
-for (const [label, names, options, resumes] of [["the apply fails", [suspendStep, replaceStep], { failure: "apply" }, 1], ["the restore fails", [suspendStep, replaceStep, "Restore and verify staging data"], {}, 1], ["the resume step fails", [suspendStep, replaceStep, resumeStep], { failure: "resume" }, 2]]) test(`a failure after the apply makes the settle step resume the service: ${label}`, t => {
+for (const [label, names, options] of [["the apply fails", [suspendStep, replaceStep], { failure: "apply" }], ["the restore fails after the apply", [suspendStep, replaceStep, "Restore and verify staging data"], {}], ["the resume fails after the apply", [suspendStep, replaceStep, resumeStep], { failure: "resume" }]]) test(`a failure after the apply leaves the service suspended and names it: ${label}`, t => {
   const result = runJob(t, names, options), summary = result.summary.trimEnd()
-  assert.ok(result.status !== 0 && /"apply"/.test(result.calls) && result.calls.split("\n").filter(l => l.endsWith("/resume")).length === resumes && !(result.stdout + result.stderr + summary).includes(renderKey))
-  assert.ok(options.failure === "resume" ? summary === "" : summary.split("\n").length === 1 && summary.includes("srv-reseed-test resumed after the database replacement started") && /missing or unmigrated/.test(summary))
+  assert.ok(result.status !== 0 && /"apply"/.test(result.calls) && result.calls.split("\n").filter(l => l.endsWith("/resume")).length === (names.includes(resumeStep) ? 1 : 0))
+  assert.ok(summary.split("\n").length === 1 && summary.includes("srv-reseed-test stays suspended") && summary.includes(`${serviceUrl}/resume`) && !(result.stdout + result.stderr + summary).includes(renderKey))
 })
 test("the state wait retries a failed GET and the suspend step refuses a service that is not the staging one", t => {
   const wrong = runJob(t, [suspendStep, replaceStep], { env: { MOCK_SERVICE_NAME: "orbit-api" } })
