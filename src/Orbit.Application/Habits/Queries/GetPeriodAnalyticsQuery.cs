@@ -74,8 +74,10 @@ public sealed class GetPeriodAnalyticsQueryHandler(
                 .Select(l => new { l.Id, l.Date, l.Value, l.UpdatedAtUtc })
             })
         });
+        // other metric counts the legacy set, which leaves out a sub-habit unless the read names it by its id.
+        var counted = request.Metric == "completedHabits" ? selected : legacySelected;
         var habitTitle = request.HabitId.HasValue || !string.IsNullOrWhiteSpace(request.Search)
-            ? selected is [var only] ? only.Title : null
+            ? counted is [var only] ? only.Title : null
             : null;
         return Result.Success(new PeriodAnalyticsResponse(
             new(request.Metric, unit, value, current, series, request.HabitId, HabitTitle: habitTitle), comparison, revision));

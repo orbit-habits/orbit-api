@@ -149,6 +149,18 @@ public sealed class PeriodAnalyticsTests
         (await handler.Handle(new(user.Id, from, from.AddDays(6), Search: "Water"), default)).Value.Total.HabitTitle.Should().BeNull();
         Returns(water, read);
         (await handler.Handle(new(user.Id, from, from.AddDays(6)), default)).Value.Total.HabitTitle.Should().BeNull();
+
+        var hydrate = Create("Hydrate");
+        var subWater = Create("Water");
+        subWater.SetParentHabitId(hydrate.Id);
+        for (var day = 0; day < 5; day++)
+            subWater.Log(from.AddDays(day), advanceDueDate: false);
+        Returns(hydrate, subWater);
+        var sub = (await handler.Handle(new(user.Id, from, from.AddDays(6), "positiveLogRecords", Search: "Water"), default)).Value.Total;
+        new { sub.HabitTitle, sub.Value }.Should().BeEquivalentTo(new { HabitTitle = (string?)null, Value = 0 },
+            "the title names the habit that the number counts");
+        var completed = (await handler.Handle(new(user.Id, from, from.AddDays(6), "completedHabits", Search: "Water"), default)).Value.Total;
+        new { completed.HabitTitle, completed.Value }.Should().BeEquivalentTo(new { HabitTitle = (string?)"Water", Value = 1 });
     }
 
     [Fact]
