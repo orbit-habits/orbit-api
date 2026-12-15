@@ -68,11 +68,13 @@ public class AuthSessionServiceTests
 
         var user = User.Create("Alex", "alex@test.com").Value;
         _userRepository.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+        var before = DateTime.UtcNow;
         await _sut.CreateSessionAsync(user.Id, "alex@test.com", CancellationToken.None);
+        var after = DateTime.UtcNow;
 
         captured.Should().NotBeNull();
         captured!.ExpiresAtUtc.Should().NotBeNull();
-        captured.ExpiresAtUtc!.Value.Should().BeCloseTo(DateTime.UtcNow.AddDays(90), TimeSpan.FromMinutes(1));
+        captured.ExpiresAtUtc!.Value.Should().BeOnOrAfter(before.AddDays(90)).And.BeOnOrBefore(after.AddDays(90));
     }
 
     [Fact]
