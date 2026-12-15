@@ -74,12 +74,16 @@ public sealed class GetPeriodAnalyticsQueryHandler(
                 .Select(l => new { l.Id, l.Date, l.Value, l.UpdatedAtUtc })
             })
         });
-        // other metric counts the legacy set, which leaves out a sub-habit unless the read names it by its id.
-        var counted = request.Metric == "completedHabits" ? selected : legacySelected;
-        var habitTitle = request.HabitId.HasValue || !string.IsNullOrWhiteSpace(request.Search)
-            ? counted is [var only] ? only.Title : null
-            : null;
+        var habitTitle = TitleOfCounted(request, request.Metric == "completedHabits" ? selected : legacySelected);
         return Result.Success(new PeriodAnalyticsResponse(
             new(request.Metric, unit, value, current, series, request.HabitId, HabitTitle: habitTitle), comparison, revision));
     }
+
+    /// <summary>
+    /// The title of the one habit that the number counts, when the read names a habit by its id or by a search.
+    /// <c>completedHabits</c> counts each selected habit, and every other metric counts the legacy set, which leaves
+    /// out a sub-habit unless the read names it by its id. Null for a read of more than one habit.
+    /// </summary>
+    private static string? TitleOfCounted(GetPeriodAnalyticsQuery request, IReadOnlyList<Habit> counted) =>
+        (request.HabitId.HasValue || !string.IsNullOrWhiteSpace(request.Search)) && counted is [var only] ? only.Title : null;
 }
