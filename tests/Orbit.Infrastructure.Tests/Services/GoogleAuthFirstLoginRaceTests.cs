@@ -119,7 +119,7 @@ public class GoogleAuthFirstLoginRaceTests
                 new GenericRepository<UserSession>(context), new GenericRepository<UserSessionRefreshToken>(context),
                 new GenericRepository<User>(context), tokenService, work,
                 Options.Create(new JwtSettings { SecretKey = "unused-test-secret", Issuer = "test", Audience = "test", RefreshExpiryDays = 90 }));
-            var flow = new GoogleSignInFlow(new AuthUserStore(context), work, sessions, new SignupJobDispatcher(jobs, new HttpContextAccessor(), NullLogger<SignupJobDispatcher>.Instance), jobs, new AccountReactivation(Substitute.For<IGenericRepository<OwedSubscriptionCancellation>>()));
+            var flow = new GoogleSignInFlow(new AuthUserStore(context, Substitute.For<IDisposableEmailDomains>()), work, sessions, new SignupJobDispatcher(jobs, new HttpContextAccessor(), NullLogger<SignupJobDispatcher>.Instance), jobs, new AccountReactivation(Substitute.For<IGenericRepository<OwedSubscriptionCancellation>>()));
             if (concurrently)
             {
                 if (Interlocked.Increment(ref arrivals) == 2)
@@ -163,7 +163,7 @@ public class GoogleAuthFirstLoginRaceTests
             new GenericRepository<User>(context), tokenService, work,
             Options.Create(new JwtSettings { SecretKey = "unused-test-secret", Issuer = "test", Audience = "test", RefreshExpiryDays = 90 }));
         var dispatcher = new SignupJobDispatcher(jobs, new HttpContextAccessor(), NullLogger<SignupJobDispatcher>.Instance);
-        var users = new AuthUserStore(context);
+        var users = new AuthUserStore(context, Substitute.For<IDisposableEmailDomains>());
         using var cache = new MemoryCache(new MemoryCacheOptions());
         ChallengeTestDatabase.For(cache).Seed("verify:google@example.com", "123456");
         var result = google

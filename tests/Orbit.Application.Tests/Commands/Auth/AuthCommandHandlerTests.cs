@@ -38,7 +38,7 @@ public class AuthCommandHandlerTests
     [Fact]
     public async Task SendCode_Valid_CachesCodeAndEnqueuesEmail()
     {
-        var handler = new SendCodeCommandHandler(ChallengeTestDatabase.For(_cache).Store(), ChallengeTestDatabase.Environment(), _backgroundJobClient);
+        var handler = new SendCodeCommandHandler(ChallengeTestDatabase.For(_cache).Store(), ChallengeTestDatabase.Environment(), _backgroundJobClient, Substitute.For<IAuthUserStore>());
         var command = new SendCodeCommand(TestEmail);
 
         var result = await handler.Handle(command, CancellationToken.None);
@@ -63,7 +63,7 @@ public class AuthCommandHandlerTests
     {
         ChallengeTestDatabase.For(_cache).Seed($"verify:{TestEmail}", "123456");
 
-        var handler = new SendCodeCommandHandler(ChallengeTestDatabase.For(_cache).Store(), ChallengeTestDatabase.Environment(), _backgroundJobClient);
+        var handler = new SendCodeCommandHandler(ChallengeTestDatabase.For(_cache).Store(), ChallengeTestDatabase.Environment(), _backgroundJobClient, Substitute.For<IAuthUserStore>());
         var command = new SendCodeCommand(TestEmail);
 
         var result = await handler.Handle(command, CancellationToken.None);

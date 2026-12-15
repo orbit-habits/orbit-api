@@ -30,6 +30,7 @@ public partial class OAuthAppleControllerTests
     private readonly OAuthController _controller;
     private readonly IOAuthClientMetadataService _metadata = OAuthTestClient.Metadata();
     private readonly AppleAuthorizationFlow _flow;
+    private readonly IAuthUserStore _userStore = Substitute.For<IAuthUserStore>();
     private readonly Dictionary<(string Key, string Kind), string> _entries = [];
     private const string Redirect = "https://claude.ai/api/mcp/auth_callback";
 
@@ -45,7 +46,7 @@ public partial class OAuthAppleControllerTests
         _states.Take(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<DateTime>()).Returns(call =>
             _entries.Remove((call.ArgAt<string>(0), call.ArgAt<string>(1)), out var value) ? value : null);
         var users = Substitute.For<IGenericRepository<User>>();
-        var userStore = Substitute.For<IAuthUserStore>();
+        var userStore = _userStore;
         userStore.UpsertAsync(Arg.Any<User>(), Arg.Any<CancellationToken>()).Returns(call => call.Arg<User>());
         var work = Substitute.For<IUnitOfWork>();
         work.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<Result<LoginResponse>>>>(), Arg.Any<CancellationToken>())
@@ -72,6 +73,17 @@ public partial class OAuthAppleControllerTests
         _controller = new(Substitute.For<IMediator>(), _store, Substitute.For<IGenericRepository<ApiKey>>(), work,
             Options.Create(new GoogleSettings()), new ConfigurationBuilder().Build(), NullLogger<OAuthController>.Instance, _metadata, Substitute.For<IGenericRepository<OAuthClient>>())
         { ControllerContext = new() { HttpContext = new DefaultHttpContext() } };
+    }
+
+    [Fact]
+    public async Task TemporaryEmail_AppleCallback_ReturnsToSignInPageWithRefusal()
+    {
+        _userStore.RefusesNewAccountAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true);
+        OAuthTestClient.Bind(_controller.HttpContext, _store, "state");
+        var start = (RedirectResult)await _controller.AppleStart(_flow, "https://claude.ai/oauth/mcp-oauth-client-metadata", Redirect, "state", "challenge", "S256");
+        var state = System.Web.HttpUtility.ParseQueryString(new Uri(start.Url).Query)["state"]!;
+        await _controller.AppleCallback(_flow, new() { State = state, Code = "code" }, default);
+        _controller.Response.Headers.Location.ToString().Should().StartWith("/oauth/authorize?").And.Contain("google_error=disposable_email");
     }
 
     [Fact]

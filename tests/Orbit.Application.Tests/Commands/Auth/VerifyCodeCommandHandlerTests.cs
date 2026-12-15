@@ -168,7 +168,7 @@ public class VerifyCodeCommandHandlerTests
     [Fact]
     public async Task Handle_ResendingCode_DoesNotResetAttemptBudget()
     {
-        var sendCodeHandler = new SendCodeCommandHandler(ChallengeTestDatabase.For(_cache).Store(), ChallengeTestDatabase.Environment(), Substitute.For<IBackgroundJobClient>());
+        var sendCodeHandler = new SendCodeCommandHandler(ChallengeTestDatabase.For(_cache).Store(), ChallengeTestDatabase.Environment(), Substitute.For<IBackgroundJobClient>(), Substitute.For<IAuthUserStore>());
         await sendCodeHandler.Handle(new SendCodeCommand(TestEmail), CancellationToken.None);
 
         for (var attempt = 0; attempt < 3; attempt++)

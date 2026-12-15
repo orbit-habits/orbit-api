@@ -110,7 +110,7 @@ public partial class AppleSignInTests
         var flow = AuthorizationFlow();
         _apple.AuthenticateWebAsync("code", Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Identity());
         var result = await flow.CompleteAsync(StateFrom(flow.Start("client", "en", null)!), "code", name, false, default);
-        result.Value.Login.Name.Should().Be("apple");
+        result.Value.Login.Value.Name.Should().Be("apple");
     }
 
     [Theory]
@@ -143,7 +143,7 @@ public partial class AppleSignInTests
         var flow = AuthorizationFlow(refuseStorage: exhausted);
         if (!exhausted) _apple.IsConfigured.Returns(false);
         flow.Start("state", "en", null).Should().BeNull();
-        var handoff = flow.IssueHandoff(new(new(Guid.NewGuid(), "access", "name", "email"), new("state", "nonce", "en", null, "uri")));
+        var handoff = flow.IssueHandoff(new(Result.Success(new LoginResponse(Guid.NewGuid(), "access", "name", "email")), new("state", "nonce", "en", null, "uri")));
         if (exhausted) handoff.Should().BeNull();
         else handoff.Should().NotBeNullOrEmpty();
     }
@@ -163,7 +163,7 @@ public partial class AppleSignInTests
     public void Handoff_Disabled_DoesNotReturnSession()
     {
         var flow = AuthorizationFlow();
-        var handoff = flow.IssueHandoff(new(new(Guid.NewGuid(), "access", "name", "email"), new("state", "nonce", "en", null, "uri")))!;
+        var handoff = flow.IssueHandoff(new(Result.Success(new LoginResponse(Guid.NewGuid(), "access", "name", "email")), new("state", "nonce", "en", null, "uri")))!;
         _apple.IsConfigured.Returns(false);
         flow.TakeHandoff(handoff, "state").IsFailure.Should().BeTrue();
     }
