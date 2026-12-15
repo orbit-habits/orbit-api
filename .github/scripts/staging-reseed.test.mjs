@@ -71,10 +71,7 @@ function runStep(t, name, options = {}) {
     MOCK_COUNTS: options.counts ?? '["public", "Users", 4]\n["public", "Habits", 12]\n["public", "EmptyTable", 0]\n["public", "__EFMigrationsHistory", 7]\n',
     STAGING_CARRY_DIRECTORY: options.carryDirectory ?? join(directory, "carry"),
   }
-  delete env.BASH_ENV
-  delete env.POSTGRES_ID
-  delete env.STAGING_RESEED_STEP
-  for (const key of Object.keys(defaultConnection.env)) delete env[key]
+  for (const key of ["BASH_ENV", "POSTGRES_ID", "STAGING_RESEED_STEP", ...Object.keys(defaultConnection.env)]) delete env[key]
   if (bashEnv) env.BASH_ENV = bashEnv.replace("${{ github.workspace }}", root)
   if (/^          POSTGRES_ID: /m.test(step.body)) env.POSTGRES_ID = options.postgresId ?? databaseId
   if (stepName) env.STAGING_RESEED_STEP = stepName
@@ -86,6 +83,11 @@ function runStep(t, name, options = {}) {
 const replaceStep = "Replace staging database and refresh its API connection"
 const ageStep = "Read staging database age"
 const expiryStep = "Record replacement staging database expiry"
+const lookupFailures = [
+  { failure: "curl" },
+  { postgres: { id: databaseId, createdAt: null } },
+  { postgres: { id: "dpg-other", createdAt: defaultPostgres.createdAt } },
+]
 
 for (const [label, postgres, expires, replace] of [
   ["a young free database", { id: databaseId, createdAt: new Date().toISOString(), expiresAt: "2099-01-01T00:00:00Z" },
@@ -126,11 +128,7 @@ test("replacement targets only the database and its environment group, leaving t
 test("a Render lookup failure cannot abort restore, migrations or seed after replacement", t => {
   const recovery = [replaceStep, "Restore and verify staging data",
     "Apply migrations to the replacement database", "Seed the owner account"]
-  for (const options of [
-    { failure: "curl" },
-    { postgres: { id: databaseId, createdAt: null } },
-    { postgres: { id: "dpg-other", createdAt: defaultPostgres.createdAt } },
-  ]) {
+  for (const options of lookupFailures) {
     const result = runStep(t, "Back up staging data", { ...options, then: recovery })
     assert.equal(result.status, 0, result.stderr)
     assert.equal(result.calls.match(/^dotnet$/gm)?.length, 2)
@@ -156,11 +154,7 @@ test("replacement expiry step records none when the replacement database has no 
 })
 
 test("replacement expiry step stops when Render fails or returns another database", t => {
-  for (const options of [
-    { failure: "curl" },
-    { postgres: { id: databaseId, createdAt: null } },
-    { postgres: { id: "dpg-other", createdAt: defaultPostgres.createdAt } },
-  ]) {
+  for (const options of lookupFailures) {
     const result = runStep(t, expiryStep, options)
     assert.notEqual(result.status, 0)
     assert.equal(result.summary, "")
