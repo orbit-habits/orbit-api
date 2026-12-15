@@ -101,13 +101,13 @@ public partial class ProcessUserChatCommandHandler
     {
         if (offered.Length <= 4 && kinds.Contains(AiBlockKinds.Choice, StringComparer.Ordinal) && card.Prompt.Length <= 120)
             return new(new AiBlockDefinition(AiBlockKinds.Choice, card.Prompt,
-                [.. offered.Select(record => new AiBlockOption(record.Id, Shorten(record.Title, 20), group.PlaceOf(record.Id, portuguese)))],
+                [.. offered.Select(record => new AiBlockOption(record.Id, CardLabel.Shorten(record.Title, CardLabel.ChoiceLabelMax), group.PlaceOf(record.Id, portuguese)))],
                 [], several, card.AllowFreeText), null);
         if (offered.Length <= 10 && kinds.Contains(AiBlockKinds.Question, StringComparer.Ordinal))
             return new(new AiBlockDefinition(AiBlockKinds.Question, string.Empty, [], [],
                 Questions: [new AiQuestion(RecordQuestionId, several ? "multipleChoice" : "singleChoice", card.Prompt,
                     [.. offered.Select(record => new AiQuestionOption(record.Id, group.PlaceOf(record.Id, portuguese) is { } place
-                        ? $"{Shorten(record.Title, 100)} ({place})" : Shorten(record.Title, 120)))], card.AllowFreeText)]), null);
+                        ? $"{CardLabel.Shorten(record.Title, CardLabel.QuestionTitleWithPlaceMax)} ({place})" : CardLabel.Shorten(record.Title, CardLabel.QuestionLabelMax)))], card.AllowFreeText)]), null);
         return new(null, $"This card cannot hold the answer: the person must be able to select each of the {offered.Length} habits that the card is about, {group.Members.Length} of them titled \"{group.Members[0].Title}\", and this client cannot show one option for each of them. Use form choice with 2 to 4 options whose target_ids together hold each of those habit IDs, and set multiSelect=true when the person picks several options. The card was not shown.");
     }
 
@@ -157,6 +157,4 @@ public partial class ProcessUserChatCommandHandler
             }]
         }
         : definition with { MultiSelect = true };
-
-    private static string Shorten(string text, int max) => text.Length <= max ? text : text[..(max - 1)] + "…";
 }

@@ -297,7 +297,7 @@ public partial class ProcessUserChatCommandHandler
                 var item = results.ReadHabitItems[option.Id];
                 options[Array.IndexOf(options, option)] = option with
                 {
-                    Label = Shorten(item.Title, 20),
+                    Label = CardLabel.Shorten(item.Title, CardLabel.ChoiceLabelMax),
                     Description = distinction?.Invoke(item) ?? PlaceInGroup(places, option.Id, LocaleHelper.IsPortuguese(language))
                 };
             }
@@ -358,7 +358,7 @@ public partial class ProcessUserChatCommandHandler
     private static bool MatchesAskRecord(string? id, string? label, Habit habit) =>
         Guid.TryParse(id, out var parsed) && parsed == habit.Id
         || string.Equals(HabitNameMatcher.TitleKey(id), HabitNameMatcher.TitleKey(habit.Title), StringComparison.Ordinal)
-        || label is not null && string.Equals(HabitNameMatcher.TitleKey(label), HabitNameMatcher.TitleKey(habit.Title), StringComparison.Ordinal);
+        || label is not null && CardLabel.NamesTitle(label, habit.Title);
 
     private static string AskRecoveryInstruction(ProcessUserChatCommand request, ToolExecutionAccumulator results) =>
         " A failed ask did not issue a question. Continue the original request with the appropriate tools when its inputs are clear; no ask is needed for an actionable request."
