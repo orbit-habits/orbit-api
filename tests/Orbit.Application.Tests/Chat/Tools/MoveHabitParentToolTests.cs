@@ -123,6 +123,7 @@ public class MoveHabitParentToolTests : IDisposable
         var result = await Execute($$"""{"habit_id":"{{foreign.Id}}"}""");
         result.Success.Should().BeFalse();
         result.EntityName.Should().BeNull();
+        result.Error.Should().Be($"Habit {foreign.Id} not found.");
         foreign.ParentHabitId.Should().NotBeNull();
         await _pipeline.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
