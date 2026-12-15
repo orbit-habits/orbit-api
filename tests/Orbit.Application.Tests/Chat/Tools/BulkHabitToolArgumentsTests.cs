@@ -18,8 +18,9 @@ public sealed class BulkHabitToolArgumentsTests
             DueDate: new DateOnly(2027, 1, 1), Description: "Keep description", Emoji: "📖",
             Days: [DayOfWeek.Monday], DueTime: new TimeOnly(8, 0), EndDate: new DateOnly(2027, 2, 1))).Value;
         var absent = BulkHabitToolArguments.ParseChanges(Parse("""{"updates":{}}"""));
+        using var pipeline = new ChatToolPipeline();
         var modelArguments = OptionalToolArguments.OmitOptionalNulls(Parse("{\"updates\":{\"" + field + "\":null}}"),
-            new BulkUpdateHabitsTool(NSubstitute.Substitute.For<MediatR.IMediator>()).GetParameterSchema());
+            new BulkUpdateHabitsTool(pipeline.Mediator).GetParameterSchema());
         var explicitNull = BulkHabitToolArguments.ParseChanges(modelArguments);
         absent.Error.Should().BeNull();
         explicitNull.Error.Should().BeNull();

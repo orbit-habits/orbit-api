@@ -1,73 +1,67 @@
 using System.Linq.Expressions;
 using System.Text.Json;
 using FluentAssertions;
-using MediatR;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
-using Orbit.Application.Habits.Commands;
-using Orbit.Domain.Common;
+using Orbit.Application.Common;
 using Orbit.Domain.Entities;
-using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
 
 namespace Orbit.Application.Tests.Chat.Tools;
 
-public class DuplicateHabitToolTests
+public sealed class DuplicateHabitToolTests : IDisposable
 {
-    private readonly IMediator _mediator = Substitute.For<IMediator>();
-    private readonly IGenericRepository<Habit> _habitRepo = Substitute.For<IGenericRepository<Habit>>();
+    private readonly ChatToolPipeline _pipeline = new();
+    private readonly IGenericRepository<Habit> _habitRepo;
     private readonly DuplicateHabitTool _tool;
 
-    private static readonly Guid UserId = Guid.NewGuid();
+    private Guid UserId => _pipeline.User.Id;
 
     public DuplicateHabitToolTests()
     {
-        _tool = new DuplicateHabitTool(_mediator, _habitRepo);
+        _habitRepo = _pipeline.Services.GetRequiredService<IGenericRepository<Habit>>();
+        _tool = new DuplicateHabitTool(_pipeline.Mediator, _habitRepo);
     }
+
+    public void Dispose() => _pipeline.Dispose();
 
     [Fact]
     public async Task SuccessfulDuplicate_ReturnsSuccessWithNewId()
     {
-        var habitId = Guid.NewGuid();
-        var duplicate = HabitToolTestFactory.CreateHabit(UserId, "Read books");
-        var newId = duplicate.Id;
-        _mediator.Send(Arg.Any<DuplicateHabitCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(newId));
-        HabitToolTestFactory.SetupHabitFound(_habitRepo, duplicate);
+        var original = HabitToolTestFactory.CreateHabit(UserId, "Read books");
+        _pipeline.Habits.Add(original);
 
-        var result = await Execute($$$"""{"habit_id": "{{{habitId}}}"}""");
+        var result = await Execute($$$"""{"habit_id": "{{{original.Id}}}"}""");
 
         result.Success.Should().BeTrue();
-        result.EntityId.Should().Be(newId.ToString());
+        result.EntityId.Should().Be(_pipeline.Habits.Single(habit => habit.Id != original.Id).Id.ToString());
         result.EntityName.Should().Be("Read books");
     }
 
     [Fact]
     public async Task SuccessfulDuplicate_WhenNewHabitCannotBeResolved_ReturnsNullEntityName()
     {
-        var newId = Guid.NewGuid();
-        _mediator.Send(Arg.Any<DuplicateHabitCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(newId));
+        var original = HabitToolTestFactory.CreateHabit(UserId, "Read books");
+        _pipeline.Habits.Add(original);
+        _habitRepo.FindOneTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
+            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>()).Returns((Habit?)null);
 
-        var result = await Execute($$$"""{"habit_id": "{{{Guid.NewGuid()}}}"}""");
+        var result = await Execute($$$"""{"habit_id": "{{{original.Id}}}"}""");
 
         result.Success.Should().BeTrue();
-        result.EntityId.Should().Be(newId.ToString());
+        result.EntityId.Should().Be(_pipeline.Habits.Single(habit => habit.Id != original.Id).Id.ToString());
         result.EntityName.Should().BeNull();
     }
 
     [Fact]
     public async Task HabitNotFound_ReturnsError()
     {
-        var habitId = Guid.NewGuid();
-        _mediator.Send(Arg.Any<DuplicateHabitCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<Guid>("Habit not found."));
-
-        var result = await Execute($$$"""{"habit_id": "{{{habitId}}}"}""");
+        var result = await Execute($$$"""{"habit_id": "{{{Guid.NewGuid()}}}"}""");
 
         result.Success.Should().BeFalse();
-        result.Error.Should().Contain("not found");
+        result.Error.Should().Be(ErrorMessages.HabitNotFound.Message);
         result.EntityName.Should().BeNull();
     }
 
@@ -93,13 +87,12 @@ public class DuplicateHabitToolTests
     public async Task ForeignHabit_LookupRejectsCallerAndDoesNotExposeName()
     {
         var foreign = HabitToolTestFactory.CreateHabit(Guid.NewGuid(), "Private title");
-        HabitToolTestFactory.SetupHabitFound(_habitRepo, foreign);
-        _mediator.Send(Arg.Any<DuplicateHabitCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(foreign.Id));
+        _pipeline.Habits.Add(foreign);
 
         var result = await Execute($$"""{"habit_id": "{{foreign.Id}}"}""");
 
         result.EntityName.Should().BeNull();
+        _pipeline.Habits.Should().Equal(foreign);
     }
 
     private async Task<ToolResult> Execute(string json)

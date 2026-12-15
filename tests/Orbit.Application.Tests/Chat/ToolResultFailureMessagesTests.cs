@@ -4,7 +4,6 @@ using Orbit.Application.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
 using FluentAssertions;
-using MediatR;
 using NSubstitute;
 using Orbit.Application.Chat;
 using Orbit.Domain.Models;
@@ -47,7 +46,8 @@ public sealed class ToolResultFailureMessagesTests
         repository.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
                 Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>>(), Arg.Any<CancellationToken>())
             .Returns(new List<Habit>());
-        var tool = new BulkDeleteHabitsTool(Substitute.For<IMediator>(), repository);
+        using var pipeline = new Tools.ChatToolPipeline();
+        var tool = new BulkDeleteHabitsTool(pipeline.Mediator, repository);
         var call = new AiToolCall(tool.Name, "call", JsonDocument.Parse("""{"filter":{"all":true}}""").RootElement);
 
         var result = await tool.ExecuteAsync(call.Args, Guid.NewGuid(), CancellationToken.None);
@@ -170,7 +170,8 @@ public sealed class ToolResultFailureMessagesTests
     [InlineData(typeof(DeleteNotificationsTool), """{"action":"delete_selected","notification_ids":["invalid"]}""", "invalidNotificationIds", null)]
     public async Task ToolExecutionFailure_UsesProducerError(Type toolType, string args, string key, string? value)
     {
-        var tool = (IAiTool)Activator.CreateInstance(toolType, Substitute.For<IMediator>())!;
+        using var pipeline = new Tools.ChatToolPipeline();
+        var tool = (IAiTool)Activator.CreateInstance(toolType, pipeline.Mediator)!;
         var call = new AiToolCall(tool.Name, "call", JsonDocument.Parse(args).RootElement);
 
         var result = await tool.ExecuteAsync(call.Args, Guid.NewGuid(), CancellationToken.None);

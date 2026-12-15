@@ -1,5 +1,4 @@
 using FluentAssertions;
-using MediatR;
 using NSubstitute;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Queries;
@@ -7,7 +6,8 @@ using Orbit.Application.ApiKeys.Queries;
 using Orbit.Application.ChecklistTemplates.Queries;
 using Orbit.Application.Notifications.Queries;
 using Orbit.Application.Tags.Queries;
-using Orbit.Domain.Common;
+using Orbit.Application.Tests.Chat.Tools;
+using Orbit.Domain.Entities;
 
 namespace Orbit.Application.Tests.Chat;
 
@@ -16,20 +16,9 @@ public class GetRecordListPageQueryHandlerTests
     [Fact]
     public async Task Notifications_ThirtySevenRows_PageThroughToTheEnd()
     {
-        var userId = Guid.NewGuid();
-        var start = new DateTime(2026, 9, 25, 12, 0, 0, DateTimeKind.Utc);
-        var items = Enumerable.Range(0, 37)
-            .Select(index => new NotificationItemDto(Guid.NewGuid(), $"Notice {index}", "Body", null, null, false,
-                start.AddMinutes(-index))).ToList();
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<GetNotificationsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(call =>
-            {
-                var query = call.Arg<GetNotificationsQuery>();
-                return Task.FromResult(Result.Success(new GetNotificationsResponse(
-                    items.Skip(query.Offset).Take(query.Limit).ToList(), 0, items.Count)));
-            });
-        var handler = new GetRecordListPageQueryHandler(mediator);
+        using var pipeline = new ChatToolPipeline();
+        var userId = pipeline.User.Id;
+        var items = SeedNotifications(pipeline, 37);
         var card = RecordListCardBuilder.BuildNotifications(new GetNotificationsResponse(items, 0, 37), userId);
 
         card.Items.Select(item => item.Title).Should().Equal(items.Take(10).Select(item => item.Title));
@@ -37,7 +26,7 @@ public class GetRecordListPageQueryHandlerTests
         for (var offset = 10; offset < 37; offset += 10)
         {
             card.NextCursor.Should().NotBeNull();
-            var result = await handler.Handle(new GetRecordListPageQuery(userId, "notifications", card.NextCursor!), CancellationToken.None);
+            var result = await pipeline.Mediator.Send(new GetRecordListPageQuery(userId, "notifications", card.NextCursor!));
             result.IsSuccess.Should().BeTrue();
             card = result.Value;
             card.TotalCount.Should().Be(37);
@@ -51,16 +40,17 @@ public class GetRecordListPageQueryHandlerTests
     [Fact]
     public async Task CursorFromAnotherAccountOrKind_ReturnsFailureWithoutReadingRecords()
     {
-        var mediator = Substitute.For<IMediator>();
-        var handler = new GetRecordListPageQueryHandler(mediator);
-        var cursor = RecordListCursor.Create(Guid.NewGuid(), "notifications", 10);
+        using var pipeline = new ChatToolPipeline();
+        var userId = pipeline.User.Id;
+        var cursor = RecordListCursor.Create(userId, "notifications", 10);
 
-        var accountResult = await handler.Handle(new GetRecordListPageQuery(Guid.NewGuid(), "notifications", cursor), CancellationToken.None);
-        var kindResult = await handler.Handle(new GetRecordListPageQuery(Guid.NewGuid(), "tags", cursor), CancellationToken.None);
+        var accountResult = await pipeline.Mediator.Send(new GetRecordListPageQuery(Guid.NewGuid(), "notifications", cursor));
+        var kindResult = await pipeline.Mediator.Send(new GetRecordListPageQuery(userId, "tags", cursor));
 
         accountResult.IsFailure.Should().BeTrue();
         kindResult.IsFailure.Should().BeTrue();
-        await mediator.DidNotReceiveWithAnyArgs().Send(default(GetNotificationsQuery)!, default);
+        pipeline.NotificationRepository.ReceivedCalls().Should().BeEmpty();
+        pipeline.TagRepository.ReceivedCalls().Should().BeEmpty();
     }
 
     [Theory]
@@ -69,23 +59,18 @@ public class GetRecordListPageQueryHandlerTests
     [InlineData("keys")]
     public async Task ReferenceRecords_PageFromElevenThroughLastPage(string kind)
     {
-        var userId = Guid.NewGuid();
+        using var pipeline = new ChatToolPipeline();
+        var userId = pipeline.User.Id;
         var now = new DateTime(2026, 9, 25, 12, 0, 0, DateTimeKind.Utc);
-        var tags = Enumerable.Range(0, 23).Select(index =>
-            new TagResponse(Guid.NewGuid(), $"Tag {index}", "#ffffff")).ToList();
-        var templates = Enumerable.Range(0, 23).Select(index =>
-            new ChecklistTemplateResponse(Guid.NewGuid(), $"Template {index}", ["Step"])).ToList();
-        var keys = Enumerable.Range(0, 23).Select(index =>
-            new ApiKeyResponse(Guid.NewGuid(), $"Key {index}", $"orb_{index}", ["read"], true,
-                null, now, null, false)).ToList();
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<GetTagsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success<IReadOnlyList<TagResponse>>(tags));
-        mediator.Send(Arg.Any<GetChecklistTemplatesQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success<IReadOnlyList<ChecklistTemplateResponse>>(templates));
-        mediator.Send(Arg.Any<GetApiKeysQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success<IReadOnlyList<ApiKeyResponse>>(keys));
-        var handler = new GetRecordListPageQueryHandler(mediator);
+        pipeline.Tags.AddRange(Enumerable.Range(0, 23).Select(index =>
+            Tag.Create(userId, $"Tag {index}", "#ffffff").Value));
+        pipeline.ChecklistTemplates.AddRange(Enumerable.Range(0, 23).Select(index =>
+            ChecklistTemplate.Create(userId, $"Template {index}", ["Step"]).Value));
+        pipeline.ApiKeys.AddRange(Enumerable.Range(0, 23).Select(index =>
+            ApiKey.Create(userId, $"Key {index}").Value.Entity));
+        var tags = (await pipeline.Mediator.Send(new GetTagsQuery(userId, BypassCache: true))).Value;
+        var templates = (await pipeline.Mediator.Send(new GetChecklistTemplatesQuery(userId, BypassCache: true))).Value;
+        var keys = (await pipeline.Mediator.Send(new GetApiKeysQuery(userId, BypassCache: true))).Value;
         var card = kind switch
         {
             "tags" => RecordListCardBuilder.BuildTags(tags, userId),
@@ -97,30 +82,37 @@ public class GetRecordListPageQueryHandlerTests
         card.TotalCount.Should().Be(23);
         for (var offset = 10; offset < 23; offset += 10)
         {
-            var result = await handler.Handle(new GetRecordListPageQuery(userId, kind, card.NextCursor!), CancellationToken.None);
+            var result = await pipeline.Mediator.Send(new GetRecordListPageQuery(userId, kind, card.NextCursor!));
             result.IsSuccess.Should().BeTrue();
             card = result.Value;
             card.Items.Should().HaveCount(Math.Min(10, 23 - offset));
         }
 
         card.NextCursor.Should().BeNull();
-        var exhausted = await handler.Handle(new GetRecordListPageQuery(userId, kind,
-            RecordListCursor.Create(userId, kind, 30)), CancellationToken.None);
+        var exhausted = await pipeline.Mediator.Send(new GetRecordListPageQuery(userId, kind,
+            RecordListCursor.Create(userId, kind, 30)));
         exhausted.IsFailure.Should().BeTrue();
     }
 
     [Fact]
     public async Task Notifications_ExhaustedCursor_ReturnsFailure()
     {
-        var userId = Guid.NewGuid();
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<GetNotificationsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new GetNotificationsResponse([], 0, 10)));
-        var handler = new GetRecordListPageQueryHandler(mediator);
+        using var pipeline = new ChatToolPipeline();
+        var userId = pipeline.User.Id;
+        SeedNotifications(pipeline, 10);
 
-        var result = await handler.Handle(new GetRecordListPageQuery(userId, "notifications",
-            RecordListCursor.Create(userId, "notifications", 10)), CancellationToken.None);
+        var result = await pipeline.Mediator.Send(new GetRecordListPageQuery(userId, "notifications",
+            RecordListCursor.Create(userId, "notifications", 10)));
 
         result.IsFailure.Should().BeTrue();
+    }
+
+    private static List<NotificationItemDto> SeedNotifications(ChatToolPipeline pipeline, int count)
+    {
+        pipeline.Notifications.AddRange(Enumerable.Range(0, count)
+            .Select(index => Notification.Create(pipeline.User.Id, $"Notice {index}", "Body")));
+        return pipeline.Notifications.OrderByDescending(row => row.CreatedAtUtc).ThenByDescending(row => row.Id)
+            .Select(row => new NotificationItemDto(row.Id, row.Title, row.Body, null, null, false, row.CreatedAtUtc))
+            .ToList();
     }
 }

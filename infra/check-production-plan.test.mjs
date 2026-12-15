@@ -272,3 +272,25 @@ test('CLI accepts clean plans, rejects guarded changes and fails closed on malfo
     assert.ok(!(result.stdout + result.stderr).includes('contact@useorbit.org'), 'Diagnostics must not disclose plan values')
   }
 })
+const recorded = JSON.parse(readFileSync(new URL('./fixtures/web-digest-readback.json', import.meta.url), 'utf8')).resource_changes
+const digestReadBack = (address, mutate = () => {}) => {
+  const plan = clean()
+  const resource = plan.resource_changes.find(item => item.address === address)
+  resource.change = structuredClone(recorded.find(item => item.address === address).change)
+  mutate(resource.change)
+  return plan
+}
+for (const address of ['render_web_service.production_api', 'render_web_service.production_web']) {
+  test(`accepts the @sha256 read-back of an unchanged digest on ${address}`, () => {
+    assert.deepEqual(checkProductionPlan(digestReadBack(address)), [])
+  })
+  test(`rejects a changed repository, digest or attribute next to the @sha256 read-back on ${address}`, () => {
+    const repository = digestReadBack(address, change => { change.after.runtime_source.image.image_url = 'ghcr.io/other/orbit-api' })
+    assert.ok(checkProductionPlan(repository).some(issue => issue.includes(`Unexpected production change to ${address}`)))
+    const changedDigest = digestReadBack(address, change => { change.after.runtime_source.image.digest = `sha256:${'c'.repeat(64)}` })
+    assert.ok(checkProductionPlan(changedDigest).some(issue => issue.includes(address)))
+    const attribute = digestReadBack(address, change => { change.after.plan = 'standard' })
+    const issues = checkProductionPlan(attribute).join('\n')
+    assert.match(issues, new RegExp(`Unexpected production change to ${address}: update \\(plan\\)`))
+  })
+}

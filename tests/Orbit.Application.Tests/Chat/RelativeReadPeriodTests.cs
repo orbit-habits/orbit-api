@@ -1,6 +1,6 @@
 using System.Text.Json;
 using FluentAssertions;
-using MediatR;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Tools;
@@ -67,17 +67,14 @@ public sealed class RelativeReadPeriodTests
     [Fact]
     public async Task Comparison_ResolvesBothPeriodsBeforeProductionQuery()
     {
-        var mediator = Substitute.For<IMediator>();
         var habits = Substitute.For<IGenericRepository<Habit>>();
         var users = Substitute.For<IGenericRepository<User>>();
         var user = User.Create("Reader", "reader@example.test").Value;
         user.SetTimeZone("America/New_York");
         user.SetWeekStartDay(1);
         users.GetByIdAsync(_userId, Arg.Any<CancellationToken>()).Returns(user);
-        var query = new GetPeriodAnalyticsQueryHandler(habits, users);
-        mediator.Send(Arg.Any<GetPeriodAnalyticsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(call => query.Handle(call.Arg<GetPeriodAnalyticsQuery>(), call.Arg<CancellationToken>()));
-        var tool = new GetPeriodAnalyticsTool(mediator);
+        using var pipeline = new Tools.ChatToolPipeline(services => services.AddSingleton(habits).AddSingleton(users));
+        var tool = new GetPeriodAnalyticsTool(pipeline.Mediator);
         var executor = ReadBlockScopeTests.CreateExecutor(tool, _blocks);
 
         var result = await executor.ExecuteAsync(new(_userId, tool.Name, Json("""
@@ -132,8 +129,8 @@ public sealed class RelativeReadPeriodTests
     [InlineData("get_period_analytics", "{\"relative_period\":\"last_n_weeks\"}", CountRule)]
     [InlineData("get_period_analytics", "{\"relative_period\":\"last_n_weeks\",\"period_count\":0}", CountRule)]
     [InlineData("get_period_analytics", "{\"baseline_relative_period\":\"decade\"}", "Unknown relative period.")]
-    [InlineData("get_period_analytics", "{\"relative_period\":\"this_week\",\"baseline_relative_period\":\"last_7_days\",\"baseline_period_count\":7}", CountRule)]
-    [InlineData("get_habit_metrics", "{\"relative_period\":\"last_7_days\",\"period_count\":7}", CountRule)]
+    [InlineData("get_period_analytics", "{\"relative_period\":\"this_week\",\"baseline_relative_period\":\"last_7_days\",\"baseline_period_count\":3}", CountRule)]
+    [InlineData("get_habit_metrics", "{\"relative_period\":\"last_7_days\",\"period_count\":3}", CountRule)]
     [InlineData("get_habit_metrics", "{\"relative_period\":\"last_n_days\",\"period_count\":3660}", CountRule)]
     public async Task InvalidSelection_FailsWithTheValidatorMessageBeforeARead(string tool, string json, string rule)
     {
@@ -141,6 +138,19 @@ public sealed class RelativeReadPeriodTests
         scope.IsFailure.Should().BeTrue();
         scope.Error.Should().Contain(rule);
         scope.ErrorCode.Should().Be(ToolFailureCodes.InvalidArguments);
+    }
+
+    [Theory]
+    [InlineData("get_habit_metrics", "{\"relative_period\":\"last_7_days\",\"period_count\":7}", "period_count", "date_from")]
+    [InlineData("get_period_analytics", "{\"relative_period\":\"last_7_days\",\"period_count\":7}", "period_count", "date_from")]
+    [InlineData("get_period_analytics", "{\"relative_period\":\"this_week\",\"baseline_relative_period\":\"last_7_days\",\"baseline_period_count\":7}", "baseline_period_count", "baseline_from")]
+    public async Task LastSevenDaysWithTheCountSeven_ResolvesTheWindowAndDropsTheCount(string tool, string json, string countKey, string fromKey)
+    {
+        var scope = await _blocks.ResolveAsync(tool, Json(json), _userId, default);
+
+        scope.IsSuccess.Should().BeTrue(scope.Error);
+        scope.Value.TryGetProperty(countKey, out _).Should().BeFalse();
+        scope.Value.TryGetProperty(fromKey, out _).Should().BeTrue();
     }
 
     [Theory]
@@ -248,7 +258,8 @@ public sealed class RelativeReadPeriodTests
     [Fact]
     public void PeriodTools_AdvertiseRelativeSelectorsWithoutRequiringAbsoluteDates()
     {
-        var mediator = Substitute.For<IMediator>();
+        using var pipeline = new Tools.ChatToolPipeline();
+        var mediator = pipeline.Mediator;
         IAiTool[] tools = [new GetPeriodAnalyticsTool(mediator), new GetRetrospectiveTool(mediator, _dates),
             new GetDailySummaryTool(mediator, _dates), new GetHabitMetricsTool(mediator), new GetHabitHistoryTool(mediator),
             new GetHabitMonthTool(mediator), new GetCalendarOverviewTool(mediator), new GetHabitRankingTool(mediator)];

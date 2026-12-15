@@ -1,49 +1,13 @@
 import assert from "node:assert/strict"
-import { execFileSync, spawnSync } from "node:child_process"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { execFileSync } from "node:child_process"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join, resolve } from "node:path"
+import { join } from "node:path"
 import { test } from "node:test"
-import { fileURLToPath, pathToFileURL } from "node:url"
+import { job, replay, replayCommand, root, script, step } from "./_release-replay.mjs"
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
-const workflow = readFileSync(join(root, ".github/workflows/release.yml"), "utf8")
 const healthy = { status: "Healthy", commit: "49c0442128380129c5bfe7749c7baf62c4e5bcf9" }
 const otherSha = "377eca519ab8d5e5f5eb41b05b448f42db88d589"
-
-function job(name) {
-  return workflow.split(`\n  ${name}:\n`)[1].split(/\n  \w+:\n/)[0]
-}
-
-function step(source, name) {
-  const start = source.indexOf(`      - name: ${name}\n`)
-  assert.ok(start >= 0, `Missing ${name}`)
-  const next = source.indexOf("\n      - ", start + 1)
-  return source.slice(start, next < 0 ? undefined : next)
-}
-
-function script(source) {
-  assert.ok(source.includes("        run: |\n"), "Missing shell script")
-  return source.split("        run: |\n")[1].replace(/^          /gm, "")
-}
-
-function replay(source, env = {}, cwd = root) {
-  const directory = mkdtempSync(join(tmpdir(), "orbit-release-selection-"))
-  const output = join(directory, "output")
-  const summary = join(directory, "summary")
-  writeFileSync(output, "")
-  writeFileSync(summary, "")
-  try {
-    const result = spawnSync("bash", ["-c", source], {
-      cwd, encoding: "utf8", timeout: 5000,
-      env: { ...process.env, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, ...env },
-    })
-    assert.ifError(result.error)
-    return { ...result, output: readFileSync(output, "utf8"), summary: readFileSync(summary, "utf8") }
-  } finally {
-    rmSync(directory, { recursive: true, force: true })
-  }
-}
 
 const selectionEnv = {
   GITHUB_REF: "refs/heads/main", RELEASE_ENVIRONMENT: "staging", RELEASE_BRANCH: "main",
@@ -122,36 +86,8 @@ function stagingGate(body, { force = "false", reason = "", smoke = "success", tr
   const gate = step(production, "Require healthy staging commit")
   assert.ok(production.indexOf(gate) < production.indexOf("      - name: Trigger and monitor Render deploy"))
   assert.match(gate, /FORCE_UNSTAGED: \$\{\{ inputs.force_unstaged \}\}/)
-  const directory = mkdtempSync(join(tmpdir(), "orbit-release-staging-"))
-  const calls = join(directory, "calls")
-  writeFileSync(calls, "")
-  const preload = join(directory, "github-cli.mjs")
-  writeFileSync(preload, `import childProcess from "node:child_process"
-import { syncBuiltinESMExports } from "node:module"
-childProcess.execFileSync = (executable, args) => {
-  if (executable !== "/usr/bin/gh" || args[0] !== "api" || !args[1].endsWith("/statuses?per_page=100&page=1")) {
-    throw new Error("Unexpected release admission subprocess")
-  }
-  return JSON.stringify([{context: "api-staging-smoke", state: ${JSON.stringify(smoke)}, creator: {login: "github-actions[bot]"}}])
-}
-syncBuiltinESMExports()
-`)
-  writeFileSync(join(directory, "curl"), `#!${process.execPath}
-const fs = require("node:fs")
-fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(process.argv.slice(2)) + "\\n")
-process.stdout.write(${JSON.stringify(raw ?? JSON.stringify(body))})
-process.exitCode = ${transport ? 22 : 0}
-`, { mode: 0o755 })
-  try {
-    const result = replay(script(gate), {
-      PATH: `${directory}:${process.env.PATH}`, COMMIT_SHA: healthy.commit, FORCE_UNSTAGED: force,
-      OVERRIDE_REASON: reason, GITHUB_REPOSITORY: "thomasluizon/orbit-api",
-      NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import=${pathToFileURL(preload).href}`,
-    })
-    return { ...result, calls: readFileSync(calls, "utf8") }
-  } finally {
-    rmSync(directory, { recursive: true, force: true })
-  }
+  const res = replayCommand(script(gate), { responses: [{ body, raw, transport }], smokeStatus: smoke, env: { COMMIT_SHA: healthy.commit, FORCE_UNSTAGED: force, OVERRIDE_REASON: reason, GITHUB_REPOSITORY: "thomasluizon/orbit-api" } })
+  return { ...res, calls: JSON.stringify(res.calls) }
 }
 
 test("production admits only the exact Healthy commit served by staging", () => {

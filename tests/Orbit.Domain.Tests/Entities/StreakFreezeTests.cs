@@ -11,12 +11,14 @@ public class StreakFreezeTests
     {
         var userId = Guid.NewGuid();
         var date = new DateOnly(2026, 8, 21);
+        var before = DateTime.UtcNow;
 
         var freeze = StreakFreeze.Create(userId, date, StreakFreezeOrigin.Automatic);
 
+        var after = DateTime.UtcNow;
         freeze.UserId.Should().Be(userId);
         freeze.UsedOnDate.Should().Be(date);
-        freeze.CreatedAtUtc.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromSeconds(5));
+        freeze.CreatedAtUtc.Should().BeOnOrAfter(before).And.BeOnOrBefore(after);
         freeze.Id.Should().NotBeEmpty();
         freeze.Origin.Should().Be(StreakFreezeOrigin.Automatic);
     }

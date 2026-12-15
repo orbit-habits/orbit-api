@@ -18,12 +18,14 @@ public static class ChatToolControlOrder
 
     private static int Priority(string name) => name switch
     {
+        ChangeDeclarations.ActionsArgument => 0,
         TerminalReadDirective.CompleteArgument => 0,
         TerminalWriteDirective.CompleteArgument => 1,
         ProactiveOfferDismissal.Argument => 2,
         ProactiveProposal.Argument => 3,
         ProactiveProposal.Metadata => 4,
         ProactiveReadOffer.Argument => 5,
-        _ => 6
+        ChangeDeclarations.PlacesArgument => 6,
+        _ => 7
     };
 }

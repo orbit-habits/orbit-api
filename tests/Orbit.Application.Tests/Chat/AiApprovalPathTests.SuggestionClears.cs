@@ -2,16 +2,12 @@ using System.Text.Json;
 using FluentAssertions;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using NSubstitute;
+using Microsoft.Extensions.DependencyInjection;
 using Orbit.Application.Chat.Commands;
 using Orbit.Application.Chat.Tools.Implementations;
-using Orbit.Application.Habits.Commands;
-using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
-using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
-using Orbit.Infrastructure.Persistence;
 
 namespace Orbit.Application.Tests.Chat;
 
@@ -38,19 +34,8 @@ public sealed partial class AiApprovalPathTests
         {
             habits = new[] { PreviewHabitSuggestionCommandHandler.Arguments(draft, existing) }
         });
-        var habits = new GenericRepository<Habit>(_db);
-        var unit = Substitute.For<IUnitOfWork>();
-        unit.SaveChangesAsync(Arg.Any<CancellationToken>()).Returns(call => _db.SaveChangesAsync(call.Arg<CancellationToken>()));
-        unit.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<Result<string>>>>(), Arg.Any<CancellationToken>())
-            .Returns(call => call.Arg<Func<CancellationToken, Task<Result<string>>>>()(call.Arg<CancellationToken>()));
-        var update = new UpdateHabitCommandHandler(habits, new GenericRepository<SentReminder>(_db),
-            new GenericRepository<Goal>(_db), Substitute.For<IPayGateService>(),
-            Substitute.For<Orbit.Application.Goals.Services.IGoalCompletionService>(), _dates, unit, _cache,
-            new GenericRepository<Tag>(_db), Substitute.For<IAppConfigService>());
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<UpdateHabitFieldsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(call => update.Handle(call.Arg<UpdateHabitFieldsCommand>(), call.Arg<CancellationToken>()));
-        var tool = new BulkCreateHabitsTool(mediator);
+        using var services = DatabasePipeline();
+        var tool = new BulkCreateHabitsTool(services.GetRequiredService<IMediator>());
         var (executor, store, revisions) = Build(tool);
 
         var held = await executor.ExecuteAsync(new(_userId, tool.Name, arguments,
@@ -78,7 +63,6 @@ public sealed partial class AiApprovalPathTests
         }
         existing.EndDate.Should().Be(_today.AddDays(30));
         existing.FrequencyQuantity.Should().Be(1);
-        await mediator.DidNotReceive().Send(Arg.Any<UpdateHabitFieldsCommand>(), Arg.Any<CancellationToken>());
         var confirmation = store.Confirm(_userId, preview.Id)!;
 
         var approved = await executor.ExecuteAsync(new(_userId, tool.Name, pending.Arguments,
@@ -93,6 +77,5 @@ public sealed partial class AiApprovalPathTests
         saved.Schedule.Should().Be(oneTime ? HabitSchedule.OneTime : HabitSchedule.Recurring);
         saved.DueTime.Should().Be(draft.DueTime);
         saved.DueEndTime.Should().Be(draft.DueEndTime);
-        await mediator.Received(1).Send(Arg.Any<UpdateHabitFieldsCommand>(), Arg.Any<CancellationToken>());
     }
 }

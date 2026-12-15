@@ -120,7 +120,7 @@ test('image paths take the owner from ghcr_owner and the plan passes GHCR_OWNER 
     for (const path of paths) assert.match(path, /^ghcr\.io\/\$\{var\.ghcr_owner\}\/orbit-(api|web)$/, file)
   }
   const variables = readFileSync(new URL('./variables.tf', import.meta.url), 'utf8')
-  assert.match(variables, /variable "ghcr_owner" \{[^}]*default\s*=\s*"thomasluizon"/)
+  assert.match(variables, /variable "ghcr_owner" \{[^}]*default\s*=\s*"orbit-habits"/)
   assert.match(workflow, /GHCR_OWNER: \$\{\{ vars\.GHCR_OWNER \}\}/)
   assert.match(workflow, /if \[ -n "\$GHCR_OWNER" \]; then export TF_VAR_ghcr_owner="\$\{GHCR_OWNER,,\}"; fi/)
 })
@@ -169,4 +169,11 @@ test('both landing sites build from the organization repository', () => {
     const urls = [...source.matchAll(/repo_url\s*=\s*"([^"]+)"/g)].map(match => match[1])
     assert.deepEqual(urls, ['https://github.com/orbit-habits/orbit-landing-page'], file)
   }
+})
+test('the agent-search job runs the check with a read-only token, no environment and no secret', () => {
+  const job = workflow.split('\n  agent-search:\n')[1]
+  assert.ok(job, 'The workflow needs the job agent-search')
+  assert.match(job, /run: node infra\/check-agent-search\.mjs/)
+  assert.match(job, /permissions:\n      contents: read/)
+  assert.doesNotMatch(job, /environment:|secrets\.|id-token/)
 })

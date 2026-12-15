@@ -18,7 +18,7 @@ public sealed class ConversationTurn : Entity
     public Guid? ConversationId { get; private set; }
     public long? TurnOrder { get; private set; }
     public string ToolResultsJson { get; private set; } = "[]";
-    public string? ModelContextJson { get; private set; }
+    internal string? ModelContextJson { get; private set; }
     public string PreviewOutcomesJson { get; private set; } = "[]";
     public string? ImageObjectKey { get; private set; }
     public string? ImageContentType { get; private set; }

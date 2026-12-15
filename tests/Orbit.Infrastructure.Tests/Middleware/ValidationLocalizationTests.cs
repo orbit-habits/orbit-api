@@ -5,9 +5,12 @@ using FluentAssertions;
 using FluentValidation;
 using FluentValidation.Results;
 using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using Orbit.Api.Middleware;
 using Orbit.Application.Common;
 using Orbit.Application.Uploads.Common;
@@ -182,6 +185,35 @@ public partial class ValidationLocalizationTests(ITestOutputHelper output)
             .Select(message => message.GetString()).Should().Contain(expected);
     }
 
+    [Fact]
+    public async Task TransientStoredLanguageReadFailure_StillWrites400WithAcceptLanguageCopy()
+    {
+        var userId = Guid.NewGuid();
+        var repository = Substitute.For<IGenericRepository<User>>();
+        repository.GetByIdAsync(userId, Arg.Any<CancellationToken>())
+            .ThrowsAsync(new RetryLimitExceededException("Maximum retries exceeded.", new NpgsqlException("Failed to connect", new TimeoutException())));
+        var context = new DefaultHttpContext
+        {
+            TraceIdentifier = "validation-transient-db",
+            Response = { Body = new MemoryStream() },
+            User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, userId.ToString())], "Test"))
+        };
+        context.Request.Headers.AcceptLanguage = "pt-BR";
+        using var services = new ServiceCollection()
+            .AddSingleton<IRequestLanguageResolver>(new RequestLanguageResolver(repository, NullLogger<RequestLanguageResolver>.Instance))
+            .BuildServiceProvider();
+        context.RequestServices = services;
+
+        var (validationResult, _, _, _) = FailureFor("Auth");
+        (await new ValidationExceptionHandler(NullLogger<ValidationExceptionHandler>.Instance)
+            .TryHandleAsync(context, new ValidationException(validationResult.Errors), CancellationToken.None)).Should().BeTrue();
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+        context.Response.Body.Position = 0;
+        using var document = await JsonDocument.ParseAsync(context.Response.Body);
+        document.RootElement.GetProperty("errors").GetProperty("Code")[1].GetString().Should().Be("Digite os 6 dígitos");
+    }
+
     private static (ValidationResult Result, string Property, string Code, string Portuguese) Case<T>(
         IValidator<T> validator, T request, string property, string code, string portuguese) =>
         (validator.Validate(request), property, code, portuguese);
@@ -231,7 +263,8 @@ public partial class ValidationLocalizationTests(ITestOutputHelper output)
         }
 
         using var services = new ServiceCollection()
-            .AddSingleton<IRequestLanguageResolver>(new RequestLanguageResolver(repository))
+            .AddSingleton<IRequestLanguageResolver>(
+                new RequestLanguageResolver(repository, NullLogger<RequestLanguageResolver>.Instance))
             .BuildServiceProvider();
         context.RequestServices = services;
 

@@ -1,29 +1,31 @@
 using System.Text.Json;
 using FluentAssertions;
-using MediatR;
 using NSubstitute;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
+using Orbit.Application.Common;
 using Orbit.Application.Habits.Queries;
 using Orbit.Domain.Common;
+using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
 
 namespace Orbit.Application.Tests.Chat.Tools;
 
-public class GetDailySummaryToolTests
+public class GetDailySummaryToolTests : IDisposable
 {
-    private readonly IMediator _mediator = Substitute.For<IMediator>();
-    private readonly IUserDateService _userDateService = Substitute.For<IUserDateService>();
+    private readonly ChatToolPipeline _pipeline = new();
     private readonly GetDailySummaryTool _tool;
 
-    private static readonly Guid UserId = Guid.NewGuid();
+    private Guid UserId => _pipeline.User.Id;
     private static readonly DateOnly Today = new(2026, 6, 4);
 
     public GetDailySummaryToolTests()
     {
-        _tool = new GetDailySummaryTool(_mediator, _userDateService);
-        _userDateService.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(Today);
+        _tool = new GetDailySummaryTool(_pipeline.Mediator, _pipeline.UserDates);
+        _pipeline.UserDates.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(Today);
     }
+
+    public void Dispose() => _pipeline.Dispose();
 
     [Fact]
     public void Description_OffersTheNarrativeForTodaysNextPendingStep()
@@ -39,43 +41,37 @@ public class GetDailySummaryToolTests
     [Fact]
     public async Task Success_ReturnsPayload()
     {
-        var response = new DailySummaryResponse("You completed 3 of 4 habits today.", "Log your evening walk next.", FromCache: false);
-        _mediator.Send(Arg.Any<GetDailySummaryQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(response));
+        _pipeline.Summaries.GenerateSummaryAsync(Arg.Any<IEnumerable<Habit>>(),
+            Arg.Is<DailySummaryContext>(c => c.UserId == UserId && c.DateFrom == Today && c.DateTo == Today && c.Language == "en"),
+            Arg.Any<CancellationToken>())
+            .Returns(Result.Success(new DailySummaryContent("You completed 3 of 4 habits today.", "")));
 
-        var result = await Execute("{}");
+        var result = await Execute("""{"generate_narrative":true}""");
 
         result.Success.Should().BeTrue();
-        result.Payload.Should().Be(response);
+        result.Payload.Should().BeOfType<DailySummaryResponse>().Which.Summary.Should().Be("You completed 3 of 4 habits today.");
     }
 
     [Fact]
     public async Task PayGateFailure_PropagatesError()
     {
-        _mediator.Send(Arg.Any<GetDailySummaryQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.PayGateFailure<DailySummaryResponse>("Upgrade to Pro to use the daily summary."));
+        _pipeline.User.StartTrial(DateTime.UtcNow.AddDays(-1));
 
         var result = await Execute("{}");
 
         result.Success.Should().BeFalse();
-        result.Error.Should().Contain("Upgrade to Pro");
+        result.Error.Should().Be(ErrorMessages.ProFeature.Message);
     }
 
     [Fact]
     public async Task NoDates_DefaultsBothToUserToday()
     {
-        _mediator.Send(Arg.Any<GetDailySummaryQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new DailySummaryResponse("ok", "", false)));
+        var result = await Execute("{}");
 
-        await Execute("{}");
-
-        await _mediator.Received(1).Send(
-            Arg.Is<GetDailySummaryQuery>(q =>
-                q.UserId == UserId &&
-                q.DateFrom == Today &&
-                q.DateTo == Today &&
-                q.Language == "en" && !q.GenerateNarrative),
-            Arg.Any<CancellationToken>());
+        var payload = result.Payload.Should().BeOfType<DailySummaryResponse>().Subject;
+        payload.Summary.Should().BeEmpty();
+        payload.ReadCard!.Date.Should().Be(Today);
+        await _pipeline.Summaries.DidNotReceiveWithAnyArgs().GenerateSummaryAsync(default!, default!, default);
     }
 
     private async Task<ToolResult> Execute(string json)

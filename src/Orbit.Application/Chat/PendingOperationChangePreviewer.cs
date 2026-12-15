@@ -1,4 +1,5 @@
 using static Orbit.Application.Chat.Tools.ToolArgumentNames;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -17,6 +18,7 @@ using Orbit.Domain.ValueObjects;
 
 namespace Orbit.Application.Chat;
 
+[method: SuppressMessage("Major Code Smell", "S107:Methods should not have too many parameters", Justification = "Each parameter is one port of the preview, and the optional ports keep the existing construction sites.")]
 public sealed partial class PendingOperationChangePreviewer(
     IGenericRepository<Habit> habitRepository,
     IGenericRepository<Goal> goalRepository,
@@ -24,7 +26,8 @@ public sealed partial class PendingOperationChangePreviewer(
     IUserDateService userDateService,
     AiToolRegistry toolRegistry,
     IDestructiveOperationPreviewer? destructivePreviewer = null,
-    IGenericRepository<ChecklistTemplate>? templateRepository = null) : IPendingOperationChangePreviewer
+    IGenericRepository<ChecklistTemplate>? templateRepository = null,
+    IGenericRepository<User>? userRepository = null) : IPendingOperationChangePreviewer
 {
     private const string IsGeneralField = "is_general";
     private const string ChecklistItemsField = "checklist_items";
@@ -59,7 +62,7 @@ public sealed partial class PendingOperationChangePreviewer(
         CancellationToken cancellationToken)
     {
         if (operationId == AccountChangeSet.OperationName)
-            return Result.Success(await AccountChangeSet.PreviewAsync(userId, arguments, this, cancellationToken, clientContext));
+            return Result.Success(await PreviewChangeSetAsync(userId, arguments, clientContext, cancellationToken));
         if (!arguments.TryGetProperty("revised_items", out _) && toolRegistry.GetTool(operationId) is { } tool)
             arguments = tool is BulkCreateHabitsTool bulk
                 ? bulk.PrepareArguments(arguments)
@@ -70,32 +73,33 @@ public sealed partial class PendingOperationChangePreviewer(
         if (RequiresEmojiInference(operationId, arguments))
             return await PreviewInferredEmojisAsync(userId, arguments, cancellationToken);
         if (operationId is "create_habit" or "create_sub_habit" or BulkCreateHabits)
-            return Result.Success(await LocalizePreviewAsync(await PreviewPlacementAsync(userId, operationId, arguments, cancellationToken, clientContext), userId, clientContext, cancellationToken));
-        return Result.Success(await LocalizePreviewAsync(await PreviewChangesAsync(userId, operationId, arguments, cancellationToken), userId, clientContext, cancellationToken));
+            return Result.Success(await PreviewPlacementAsync(userId, operationId, arguments, cancellationToken, clientContext));
+        return Result.Success(await PreviewChangesAsync(userId, operationId, arguments, cancellationToken));
     }
 
-    private async Task<PendingOperationChangePreview?> LocalizePreviewAsync(PendingOperationChangePreview? preview,
+    private async Task<PendingOperationChangePreview> LocalizeAsync(PendingOperationChangePreview preview,
         Guid userId, AgentClientContext? client, CancellationToken ct)
     {
-        if (preview is null)
-            return null;
-        var hasRepeat = preview.Changes.Any(c => c.Field == RepeatReminderToolArguments.Field)
-            || preview.Items?.Any(i => i.Fields.Any(f => f.Field == RepeatReminderToolArguments.Field)) == true;
-        var zone = hasRepeat ? await userDateService.GetUserTimeZoneAsync(userId, ct) : null;
-        return LocalizeActions(preview, client, zone ?? TimeZoneInfo.Utc);
-    }
-
-    private static PendingOperationChangePreview? LocalizeActions(PendingOperationChangePreview? preview, AgentClientContext? client, TimeZoneInfo zone)
-    {
-        if (preview is null) return null;
-        var skip = Orbit.Application.Common.LocaleHelper.IsPortuguese(client?.Locale) ? "Pular" : "Skip";
+        static bool IsRepeat(PendingOperationChange field) => field.Field == RepeatReminderToolArguments.Field
+            || field.Field.EndsWith("/" + RepeatReminderToolArguments.Field, StringComparison.Ordinal);
+        var hasRepeat = preview.Changes.Any(IsRepeat) || preview.Items?.Any(item => item.Fields.Any(IsRepeat)) == true;
+        var zone = (hasRepeat ? await userDateService.GetUserTimeZoneAsync(userId, ct) : null) ?? TimeZoneInfo.Utc;
+        static bool IsSkip(PendingOperationChange field) => field is { Field: "action", NewValue: "skip" };
+        var needsLanguage = hasRepeat || preview.Changes.Any(IsSkip)
+            || preview.Items?.Any(item => item.Fields.Any(IsSkip)) == true;
+        var language = needsLanguage
+            ? await ChatLocale.ResolveAsync(client, async () => userRepository is null
+                ? null : (await userRepository.GetByIdAsync(userId, ct))?.Language)
+            : null;
+        var skip = Orbit.Application.Common.LocaleHelper.IsPortuguese(language) ? "Pular" : "Skip";
         PendingOperationChange Localize(PendingOperationChange field) => field.Field == RepeatReminderToolArguments.Field
             ? field with
             {
-                OldValue = RepeatReminderPreview.Format(field.OldValue, client, zone),
-                NewValue = RepeatReminderPreview.Format(field.NewValue, client, zone)
+                OldValue = RepeatReminderPreview.Format(field.OldValue, language, zone),
+                NewValue = RepeatReminderPreview.Format(field.NewValue, language, zone)
             }
-            : field is { Field: "action", NewValue: "skip" } ? field with { NewValue = skip } : field;
+            : IsRepeat(field) ? field with { NewValue = RepeatReminderPreview.Format(field.NewValue, language, zone) }
+            : IsSkip(field) ? field with { NewValue = skip } : field;
         return preview with
         {
             Changes = preview.Changes.Select(Localize).ToArray(),
@@ -714,7 +718,8 @@ public sealed partial class PendingOperationChangePreviewer(
             var entityEmoji = existing is not null ? existing.Emoji : AgentArgumentPreview.DraftEmoji(habit);
             fields = fields.Select(field => field with { EntityEmoji = entityEmoji }).ToList();
             items.Add(new PendingOperationItem(itemId, existing?.Id,
-                existing?.Title ?? name, fields, AgentOperationFingerprint.Compute(BulkCreateHabits + parentFingerprint, habit.GetRawText()),
+                existing?.Title ?? name, fields, AgentOperationFingerprint.Compute(BulkCreateHabits + parentFingerprint,
+                    ProactiveProposal.StripMetadata(habit).GetRawText()),
                 RemovesData: false, ValidationErrors: errors.Count > 0 ? errors : null,
                 FieldOptions: parentOptions is null && reuseOptions is null ? null
                     : new[] { parentOptions, reuseOptions }.OfType<PendingOperationFieldOptions>().ToArray(),
@@ -860,8 +865,7 @@ public sealed partial class PendingOperationChangePreviewer(
             return BulkNoChangesOutcome.Supports(operationId)
                 ? new PendingOperationChangePreview([], 0, [])
                 : null;
-        var fingerprint = AgentOperationFingerprint.Compute(operationId, JsonSerializer.Serialize(items));
-        return new PendingOperationChangePreview(changes, items.Count, items, fingerprint);
+        return new PendingOperationChangePreview(changes, items.Count, items, PreviewHashView.Compute(operationId, items));
     }
 
     private static string FingerprintHabit(Habit habit) => AgentOperationFingerprint.Compute(

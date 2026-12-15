@@ -1,40 +1,36 @@
 using System.Text.Json;
 using FluentAssertions;
-using MediatR;
-using NSubstitute;
 using Orbit.Application.Chat.Tools.Implementations;
-using Orbit.Application.Common;
-using Orbit.Application.Goals.Commands;
-using Orbit.Domain.Common;
+using Orbit.Domain.Entities;
 
 namespace Orbit.Application.Tests.Chat.Tools;
 
-public class DeleteGoalToolTests
+public sealed class DeleteGoalToolTests : IDisposable
 {
-    private readonly IMediator _mediator = Substitute.For<IMediator>();
-    private static readonly Guid UserId = Guid.NewGuid();
+    private readonly ChatToolPipeline _pipeline = new();
+
+    public void Dispose() => _pipeline.Dispose();
 
     [Fact]
     public async Task ExecuteAsync_SoftDeletesGoalThroughDeleteGoalCommand()
     {
-        var goalId = Guid.NewGuid();
-        _mediator.Send(Arg.Any<DeleteGoalCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
-        var result = await new DeleteGoalTool(_mediator).ExecuteAsync(Args(goalId), UserId, default);
+        var goal = Goal.Create(_pipeline.User.Id, "Books", 20m, "books").Value;
+        _pipeline.Goals.Add(goal);
+        var result = await new DeleteGoalTool(_pipeline.Mediator).ExecuteAsync(Args(goal.Id), _pipeline.User.Id, default);
         result.Success.Should().BeTrue();
-        result.EntityId.Should().Be(goalId.ToString());
-        await _mediator.Received(1).Send(Arg.Is<DeleteGoalCommand>(c => c.UserId == UserId && c.GoalId == goalId), Arg.Any<CancellationToken>());
+        result.EntityId.Should().Be(goal.Id.ToString());
+        goal.IsDeleted.Should().BeTrue();
     }
 
     [Fact]
     public async Task ExecuteAsync_CommandReturnsGoalNotFound_ReturnsNotFoundResult()
     {
-        var caller = Guid.NewGuid();
-        var goalId = Guid.NewGuid();
-        _mediator.Send(Arg.Is<DeleteGoalCommand>(c => c.UserId == caller && c.GoalId == goalId), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure(ErrorMessages.GoalNotFound));
-        var result = await new DeleteGoalTool(_mediator).ExecuteAsync(Args(goalId), caller, default);
+        var foreign = Goal.Create(Guid.NewGuid(), "Foreign", 20m, "books").Value;
+        _pipeline.Goals.Add(foreign);
+        var result = await new DeleteGoalTool(_pipeline.Mediator).ExecuteAsync(Args(foreign.Id), _pipeline.User.Id, default);
         result.Success.Should().BeFalse();
-        result.Error.Should().Be($"Goal {goalId} not found.");
+        result.Error.Should().Be($"Goal {foreign.Id} not found.");
+        foreign.IsDeleted.Should().BeFalse();
     }
 
     private static JsonElement Args(Guid goalId) => JsonSerializer.SerializeToElement(new { goal_id = goalId });

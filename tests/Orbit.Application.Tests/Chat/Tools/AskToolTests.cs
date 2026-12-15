@@ -1,35 +1,41 @@
+using System.Linq.Expressions;
 using System.Text.Json;
 using FluentAssertions;
-using MediatR;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Common;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
+using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
 
 namespace Orbit.Application.Tests.Chat.Tools;
 
-public partial class AskToolTests
+public partial class AskToolTests : IDisposable
 {
-    private readonly IMediator _mediator = Substitute.For<IMediator>();
+    private readonly ChatToolPipeline _pipeline;
+    private readonly IGenericRepository<Habit> _habits = Substitute.For<IGenericRepository<Habit>>();
     private readonly IUserDateService _dates = Substitute.For<IUserDateService>();
     private readonly AskTool _tool;
     private static readonly Guid UserId = Guid.NewGuid();
 
     public AskToolTests()
     {
-        var habits = Substitute.For<IGenericRepository<Habit>>();
         var planner = new BulkHabitReplayPlanner(Substitute.For<IIdempotencyContext>(),
             Substitute.For<IIdempotencyStore>(), Substitute.For<IUnitOfWork>());
-        _tool = new AskTool(new BulkCreateHabitsTool(_mediator),
-            new BulkLogHabitsTool(_mediator, habits, _dates, planner),
-            new BulkSkipHabitsTool(_mediator, habits, _dates, planner), _dates);
+        _pipeline = new(services => services.AddSingleton(_habits).AddSingleton(_dates));
+        _pipeline.Users.GetByIdAsync(UserId, Arg.Any<CancellationToken>()).Returns(_pipeline.User);
+        var mediator = _pipeline.Mediator;
+        _tool = new AskTool(new BulkCreateHabitsTool(mediator),
+            new BulkLogHabitsTool(mediator, _habits, _dates, planner),
+            new BulkSkipHabitsTool(mediator, _habits, _dates, planner), _dates);
         _dates.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(new DateOnly(2026, 4, 3));
-        _mediator.Send(Arg.Any<CheckChatCommandQuery>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
     }
+
+    public void Dispose() => _pipeline.Dispose();
 
     [Fact]
     public void Description_OwnsSelectionGuidanceOutsideTheGlobalPrompt()
@@ -163,7 +169,7 @@ public partial class AskToolTests
         foreach (var field in expanded)
             item.Arguments.GetProperty(field.Key).GetRawText().Should().Be(field.Value.GetRawText());
         item.Arguments.GetProperty("due_date").GetString().Should().Be("2026-04-03");
-        _mediator.ReceivedCalls().Should().OnlyContain(call => call.GetArguments()[0] is CheckChatCommandQuery);
+        await _habits.DidNotReceive().AddAsync(Arg.Any<Habit>(), Arg.Any<CancellationToken>());
     }
 
     [Theory]
@@ -175,12 +181,16 @@ public partial class AskToolTests
     [InlineData("skip_habits", true)]
     public async Task PickList_ChecksEachItemAndCombinedArgumentsWithoutWriting(string action, bool includeIntro)
     {
+        var habits = Enumerable.Range(0, 2).Select(i => Habit.Create(new HabitCreateParams(HabitSchedule.Recurring,
+            UserId, "Habit " + i, FrequencyUnit.Day, 1, new DateOnly(2026, 4, 3))).Value).ToArray();
+        _habits.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>>(),
+            Arg.Any<CancellationToken>()).Returns(call => habits.Where(call.Arg<Expression<Func<Habit, bool>>>().Compile()).ToList());
         var items = Enumerable.Range(0, 2).Select(i => new
         {
             id = i.ToString(),
             label = "Item " + i,
             arguments = action == "create_habits" ? JsonSerializer.SerializeToElement(new { title = "Habit " + i })
-                : JsonSerializer.SerializeToElement(new { habit_id = Guid.NewGuid(), date = "2026-04-03" })
+                : JsonSerializer.SerializeToElement(new { habit_id = habits[i].Id, date = "2026-04-03" })
         });
         var result = await _tool.ExecuteAsync(JsonSerializer.SerializeToElement(new
         {
@@ -196,8 +206,24 @@ public partial class AskToolTests
         definition.Items.Should().HaveCount(2);
         if (action == "create_habits")
             definition.Items.Should().OnlyContain(item => item.Arguments.GetProperty("due_date").GetString() == "2026-04-03");
-        await _mediator.Received(3).Send(Arg.Any<CheckChatCommandQuery>(), Arg.Any<CancellationToken>());
-        _mediator.ReceivedCalls().Should().OnlyContain(call => call.GetArguments()[0] is CheckChatCommandQuery);
+        await _pipeline.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task PickList_RejectsItemsThatPassAloneButExceedTheBulkLimitTogether()
+    {
+        var items = Enumerable.Range(0, 5).Select(i => new
+        {
+            id = i.ToString(),
+            label = "Item " + i,
+            arguments = new { title = "Root " + i, sub_habits = Enumerable.Range(0, 20).Select(c => new { title = $"Child {i} {c}" }).ToArray() }
+        }).ToArray();
+        object PickList(object list) => new { form = "pickList", title = "Choose", action = "create_habits", items = list };
+        foreach (var item in items)
+            (await _tool.ExecuteAsync(JsonSerializer.SerializeToElement(PickList(new[] { item })), UserId, default)).Success.Should().BeTrue();
+        var result = await _tool.ExecuteAsync(JsonSerializer.SerializeToElement(PickList(items)), UserId, default);
+        result.Success.Should().BeFalse();
+        result.ErrorCode.Should().Be(ValidationErrorCodes.BulkCreateLimit);
     }
 
     [Theory]
@@ -231,10 +257,16 @@ public partial class AskToolTests
     [Fact]
     public async Task PickList_PropagatesBulkCommandValidationFailure()
     {
-        _mediator.Send(Arg.Any<CheckChatCommandQuery>(), Arg.Any<CancellationToken>()).Returns(Result.Failure("Habit limit reached."));
-        var result = await _tool.ExecuteAsync(JsonDocument.Parse("""{"form":"pickList","title":"Choose","action":"create_habits","items":[{"id":"a","label":"Walk","arguments":{"title":"Walk"}}]}""").RootElement, UserId, default);
+        var title = new string('a', AppConstants.MaxHabitTitleLength + 1);
+        var result = await _tool.ExecuteAsync(JsonSerializer.SerializeToElement(new
+        {
+            form = "pickList",
+            title = "Choose",
+            action = "create_habits",
+            items = new[] { new { id = "a", label = "Long", arguments = new { title } } }
+        }), UserId, default);
         result.Success.Should().BeFalse();
-        result.Error.Should().Be("Habit limit reached.");
+        result.Error.Should().Contain(AppConstants.MaxHabitTitleLength.ToString());
     }
 
     [Theory]

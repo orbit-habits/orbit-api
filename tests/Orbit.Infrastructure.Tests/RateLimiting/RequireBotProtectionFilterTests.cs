@@ -88,7 +88,7 @@ public class RequireBotProtectionFilterTests
     {
         using var cache = new MemoryCache(new MemoryCacheOptions());
         var jobs = Substitute.For<IBackgroundJobClient>();
-        var handler = new SendCodeCommandHandler(ChallengeTestDatabase.For(cache).Store(), ChallengeTestDatabase.Environment(), jobs);
+        var handler = new SendCodeCommandHandler(ChallengeTestDatabase.For(cache).Store(), ChallengeTestDatabase.Environment(), jobs, Substitute.For<IAuthUserStore>());
         var context = CreateContext(new AuthController.SendCodeRequest("attacker-chosen@example.com"));
 
         await EnabledFilter().OnActionExecutionAsync(context, async () =>
@@ -107,7 +107,7 @@ public class RequireBotProtectionFilterTests
     {
         using var cache = new MemoryCache(new MemoryCacheOptions());
         var jobs = Substitute.For<IBackgroundJobClient>();
-        var handler = new SendCodeCommandHandler(ChallengeTestDatabase.For(cache).Store(), ChallengeTestDatabase.Environment(), jobs);
+        var handler = new SendCodeCommandHandler(ChallengeTestDatabase.For(cache).Store(), ChallengeTestDatabase.Environment(), jobs, Substitute.For<IAuthUserStore>());
         _verifier.VerifyAsync("valid", Arg.Any<CancellationToken>())
             .Returns(new TurnstileVerificationResult(true, [], "app.useorbit.org"));
         var request = new AuthController.SendCodeRequest("person@example.com", TurnstileToken: "valid");

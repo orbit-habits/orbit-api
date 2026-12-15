@@ -38,6 +38,36 @@ public partial class ProcessUserChatCommandHandler
         /// <summary>The path of the turn (<see cref="ChatContext.Policy"/>).</summary>
         public TurnPolicy Policy { get; init; } = TurnPolicy.Legacy;
 
+        /// <summary>The change lists of the turn that failed to compile. The model gets one repair round.</summary>
+        public int FailedChangeLists { get; set; }
+
+        /// <summary>
+        /// A round of this turn issued an <c>ask</c> card or had an <c>ask</c> refused as <c>repeated_decision</c>. A question
+        /// refused as <c>preview_asks_approval</c>, or an <c>ask</c> that failed before it issued a card, does not count.
+        /// </summary>
+        public bool AskCalled { get; set; }
+
+        /// <summary>The records that <c>ask_needed</c> refused once in this turn. A second change on them runs.</summary>
+        public HashSet<Guid> AskNeededRefused { get; } = [];
+
+        /// <summary>The same-title records whose split <c>check_split</c> returned once in this turn. The next list on them is held.</summary>
+        public HashSet<Guid> CheckedSplits { get; } = [];
+
+        /// <summary>The changes of the last incomplete change list, which the next list takes when it leaves them out.</summary>
+        public IReadOnlyList<ProposedChange> KeptChanges { get; set; } = [];
+
+        /// <summary>The turn returned a change list once because it only lacked an action. The next one is a failed list.</summary>
+        public bool MissingActionReturned { get; set; }
+
+        /// <summary>This turn refused one question that it already answers. The next question is issued.</summary>
+        public bool SettledAskRefused { get; set; }
+
+        /// <summary>The turn refused a question as <c>repeated_decision</c>: the person already answered it, so the model owes the change.</summary>
+        public bool AskRefusedAsAnswered { get; set; }
+
+        /// <summary>The last change list of the turn failed, so the turn holds no preview of it.</summary>
+        public bool ChangesNotPrepared { get; set; }
+
         public SemaphoreSlim PlanGate => _toolStepGate;
         public IReadOnlyList<Orbit.Domain.Entities.Habit> Habits { get; set; } = [];
         public IReadOnlyList<Orbit.Domain.Entities.Habit> AllHabits { get; set; } = [];
@@ -83,6 +113,9 @@ public partial class ProcessUserChatCommandHandler
         public Dictionary<string, HabitSetupDraft> MissingHabitDrafts { get; } = new(StringComparer.Ordinal);
         public OrderedDictionary<string, HabitListCardItem> ReadHabitItems { get; } = new(StringComparer.OrdinalIgnoreCase);
         public HashSet<Guid> AnsweredTargetIds { get; } = [];
+
+        /// <summary>The records that the answered choice selected, a part of <see cref="AnsweredTargetIds"/>.</summary>
+        public HashSet<Guid> ChosenTargetIds { get; } = [];
         public HabitSelectionCandidates? PendingSelection { get; set; }
         public List<HabitSelectionCandidates> SelectionCandidates { get; } = [];
         public bool HasBudgetRecovery { get; set; }

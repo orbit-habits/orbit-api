@@ -1,11 +1,13 @@
 using System.Text.Json;
 using FluentAssertions;
 using MediatR;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Queries;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Chat.Validators;
+using Orbit.Application.Tests.Chat.Tools;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
@@ -90,27 +92,27 @@ public partial class HabitSuggestionTests
     [Fact]
     public void SuggestTool_ExclusionArgumentIsOptionalInSchema()
     {
-        var schema = JsonSerializer.SerializeToElement(new SuggestHabitsTool(Substitute.For<IMediator>()).GetParameterSchema());
+        using var pipeline = new ChatToolPipeline();
+        var schema = JsonSerializer.SerializeToElement(new SuggestHabitsTool(pipeline.Mediator).GetParameterSchema());
         schema.GetProperty("properties").GetProperty("excluded_activities").GetProperty("type").GetString().Should().Be("array");
         schema.GetProperty("required").EnumerateArray().Select(value => value.GetString()).Should().NotContain("excluded_activities");
     }
 
     [Theory]
-    [InlineData("{\"count\":1}", false)]
-    [InlineData("{\"count\":1,\"excluded_activities\":null}", false)]
-    [InlineData("{\"count\":1,\"excluded_activities\":[]}", true)]
+    [InlineData("{\"instruction\":\"ideas\",\"count\":1}", false)]
+    [InlineData("{\"instruction\":\"ideas\",\"count\":1,\"excluded_activities\":null}", false)]
+    [InlineData("{\"instruction\":\"ideas\",\"count\":1,\"excluded_activities\":[]}", true)]
     public async Task SuggestTool_PreservesOmittedNullAndEmptyExclusions(string json, bool supplied)
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<SuggestHabitDraftsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new HabitSuggestionsCard("en", [Draft()])));
+        Generate(Draft());
+        using var services = SuggestPipeline();
         using var args = JsonDocument.Parse(json);
 
-        var result = await new SuggestHabitsTool(mediator).ExecuteAsync(args.RootElement, _userId, default);
+        var result = await new SuggestHabitsTool(services.GetRequiredService<IMediator>()).ExecuteAsync(args.RootElement, _userId, default);
 
-        result.Success.Should().BeTrue();
-        await mediator.Received(1).Send(Arg.Is<SuggestHabitDraftsQuery>(query =>
-            supplied ? query.ExcludedActivities != null && query.ExcludedActivities.Count == 0 : query.ExcludedActivities == null),
+        result.Success.Should().BeTrue(result.Error);
+        await _generator.Received(1).GenerateAsync(Arg.Is<HabitSuggestionRequest>(request =>
+            supplied ? request.ExcludedActivities != null && request.ExcludedActivities.Count == 0 : request.ExcludedActivities == null),
             Arg.Any<CancellationToken>());
     }
 
@@ -123,14 +125,14 @@ public partial class HabitSuggestionTests
     [InlineData("[\"!!!\"]")]
     public async Task SuggestTool_RejectsMalformedExclusionsBeforeDispatch(string value)
     {
-        var mediator = Substitute.For<IMediator>();
+        using var services = SuggestPipeline();
         using var args = JsonDocument.Parse("{\"count\":1,\"excluded_activities\":" + value + "}");
 
-        var result = await new SuggestHabitsTool(mediator).ExecuteAsync(args.RootElement, _userId, default);
+        var result = await new SuggestHabitsTool(services.GetRequiredService<IMediator>()).ExecuteAsync(args.RootElement, _userId, default);
 
         result.Success.Should().BeFalse();
         result.ErrorCode.Should().Be("HABIT_SUGGESTION_INVALID");
-        await mediator.DidNotReceive().Send(Arg.Any<SuggestHabitDraftsQuery>(), Arg.Any<CancellationToken>());
+        await _generator.DidNotReceive().GenerateAsync(Arg.Any<HabitSuggestionRequest>(), Arg.Any<CancellationToken>());
     }
 
     [Theory]

@@ -56,3 +56,65 @@ test("reads Terraform plan JSON from standard input", () => {
   assert.equal(creation.status, 0)
   assert.match(creation.stdout, /guard passed/)
 })
+
+const readBack = (address = "render_web_service.staging_web") => {
+  const plan = fixture("web-digest-readback.json")
+  plan.resource_changes[0].address = address
+  return plan
+}
+const image = plan => plan.resource_changes[0].change.after.runtime_source.image
+
+for (const address of ["render_web_service.production_web", "render_web_service.staging_web"]) {
+  test(`allows the @sha256 read-back of an unchanged digest on ${address}`, () => {
+    assert.deepEqual(checkPlan(readBack(address)), [])
+  })
+}
+
+test("allows the @sha256 read-back when the plan holds a null tag", () => {
+  const plan = readBack()
+  delete plan.resource_changes[0].change.after_unknown.runtime_source.image.tag
+  image(plan).tag = null
+  assert.deepEqual(checkPlan(plan), [])
+})
+
+test("rejects a changed image repository behind the @sha256 read-back", () => {
+  const plan = readBack()
+  image(plan).image_url = "ghcr.io/other/orbit-web"
+  const issues = checkPlan(plan)
+  assert.equal(issues.length, 1)
+  assert.match(issues[0], /runtime_source/)
+})
+
+test("rejects a changed digest behind the @sha256 read-back", () => {
+  const plan = readBack()
+  image(plan).digest = "sha256:" + "a".repeat(64)
+  assert.equal(checkPlan(plan).length, 1)
+})
+
+test("rejects a repository that only starts with the live one", () => {
+  const plan = readBack()
+  plan.resource_changes[0].change.before.runtime_source.image.image_url = "ghcr.io/orbit-habits/orbit-web-old@sha256"
+  assert.equal(checkPlan(plan).length, 1)
+})
+
+test("rejects another attribute change next to the @sha256 read-back", () => {
+  const plan = readBack()
+  plan.resource_changes[0].change.after.health_check_path = "/api/health-probe"
+  const issues = checkPlan(plan)
+  assert.equal(issues.length, 1)
+  assert.match(issues[0], /health_check_path/)
+  assert.doesNotMatch(issues[0], /runtime_source/)
+})
+
+test("rejects a configured tag that differs from the live tag", () => {
+  const plan = readBack()
+  delete plan.resource_changes[0].change.after_unknown.runtime_source.image.tag
+  image(plan).tag = "latest"
+  assert.equal(checkPlan(plan).length, 1)
+})
+
+test("rejects a replacement of a digest image", () => {
+  const plan = readBack()
+  plan.resource_changes[0].change.actions = ["delete", "create"]
+  assert.match(checkPlan(plan)[0], /replacement/)
+})

@@ -24,6 +24,7 @@ public class S3ObjectStorageServiceTests
         var before = TimeProvider.System.GetUtcNow();
 
         var result = await service.CreateSignedUploadAsync(Key, "image/webp", 1024);
+        var after = TimeProvider.System.GetUtcNow();
 
         var upload = new Uri(result.SignedUrl);
         var query = ParseQuery(upload);
@@ -34,7 +35,8 @@ public class S3ObjectStorageServiceTests
         query["X-Amz-Expires"].Should().Be("600");
         query["X-Amz-SignedHeaders"].Split(';').Should().Contain(["content-type", "content-length", "host"]);
         DateTimeOffset.ParseExact(query["X-Amz-Date"], "yyyyMMddTHHmmssZ", null)
-            .Should().BeCloseTo(before, TimeSpan.FromSeconds(5));
+            .Should().BeOnOrAfter(before.AddSeconds(-1))
+            .And.BeOnOrBefore(after);
         result.PublicUrl.Should().Be($"https://api-staging.useorbit.org/api/uploads/object/{Key}");
 
         var readUrl = new Uri(await service.CreateReadUrlAsync(Key));

@@ -20,11 +20,12 @@ public partial class ProcessUserChatCommandHandlerTests
         .Returns([FeatureFlagKeys.AiChangePlan, .. others]);
 
     /// <summary>Two habits share a title, so the old path appends the habit target instruction.</summary>
-    private async Task<AiToolRequest> CaptureTurnRequestAsync(bool changePlan = false, string message = "Show my habits")
+    private async Task<AiToolRequest> CaptureTurnRequestAsync(bool changePlan = false, string message = "Show my habits",
+        params string[] flags)
     {
         SetupResolutionAccount();
         if (changePlan)
-            EnableChangePlan();
+            EnableChangePlan(flags);
         Habit[] twins = [CreateHabit("Water"), CreateHabit("Water")];
         _habitRepo.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<CancellationToken>()).Returns(twins);
         _habitRepo.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>()).Returns(twins);
@@ -86,7 +87,7 @@ public partial class ProcessUserChatCommandHandlerTests
             .Should().Be(ChangePlanToolDescriptions.ForSelection);
         queryProperties.GetProperty("limit").GetProperty("maximum").GetInt32().Should().Be(200);
         var ask = Declaration(request, "ask");
-        ask.GetProperty("description").GetString().Should().Be(AskTool.ChangePlanDescription);
+        ask.GetProperty("description").GetString().Should().Be(ChangePlanToolDescriptions.Ask);
         var forms = ask.GetProperty("parameters").GetProperty("properties").GetProperty("input").GetProperty("anyOf").EnumerateArray().ToArray();
         static bool Has(JsonElement form, string field) => form.GetProperty("properties").TryGetProperty(field, out _);
         forms.Count(form => Has(form, "about")).Should().Be(1);
@@ -107,6 +108,16 @@ public partial class ProcessUserChatCommandHandlerTests
         ChangePlanToolDescriptions.For(other, "The profile.").Should().Be("The profile.");
         ChangePlanToolDescriptions.QueryHabits.Should().NotContain("then ask").And.NotContain("for_selection");
         ChangePlanToolDescriptions.ForSelection.Should().NotContain("then ask").And.NotContain("requires ask");
+    }
+
+    [Fact]
+    public void ChangePlanToolDescriptions_AnswerADayReadWithNoQuestion()
+    {
+        ChangePlanToolDescriptions.QueryHabits.Should().Contain(
+            "A request for the habits of a day, such as what habits do I have today, asks for the full schedule: "
+            + "omit is_completed to include entries already done, and ask nothing.");
+        ChangePlanToolDescriptions.Ask.Should().Contain(
+            "Never call ask for a request that only reads records: call the read tool and answer.");
     }
 
     [Theory]

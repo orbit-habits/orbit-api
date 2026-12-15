@@ -66,10 +66,9 @@ public static class CrisisSupportGuard
     public static string EnsureResources(string? reply, CrisisLocales locales, IReadOnlyList<ChatHistoryMessage>? history)
     {
         var text = reply ?? string.Empty;
-        var lastAssistant = history?.LastOrDefault();
-        var priorReply = lastAssistant is not null
-            && ChatHistoryMessage.NormalizeRole(lastAssistant.Role) == ChatHistoryMessage.AssistantRole
-                ? lastAssistant.Content
+        var priorReply = history?.LastOrDefault() is { } prior
+            && ChatHistoryMessage.NormalizeRole(prior.Role) == ChatHistoryMessage.AssistantRole
+                ? prior.Content
                 : string.Empty;
 
         var lines = new List<string>(2);

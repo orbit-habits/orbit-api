@@ -20,9 +20,6 @@ public class ActiveHabitsSection : IPromptSection
         var indexedHabits = context.ActiveHabits.ToList();
         var children = indexedHabits.ToLookup(habit => habit.ParentHabitId);
         var byId = indexedHabits.ToDictionary(habit => habit.Id);
-        var parents = indexedHabits
-            .Where(h => h.ParentHabitId is null && ShouldIncludeInIndex(h, children, context))
-            .ToList();
         var (total, general, dueToday, overdue) = ComputeHabitCounts(indexedHabits, context);
 
         sb.AppendLine(CultureInfo.InvariantCulture, $"## User's Habits ({total} total, {general} general, {dueToday} due today, {overdue} overdue)");
@@ -38,7 +35,7 @@ public class ActiveHabitsSection : IPromptSection
                 ? "Use this index only to resolve tool arguments and duplicates. Call the appropriate read before answering; the index alone does not ground names, counts or dates."
                 : "Use this index to resolve tool arguments and duplicate checks. Call query_habits before making factual claims in your reply; the index alone does not ground names, counts, or dates.");
         }
-        sb.AppendLine("Repeated identical habits are marked (n of N) - each is a separate, individually-tracked entry. When listing, output every numbered instance; never merge them into one.");
+        sb.AppendLine("Repeated identical habits are marked (n of N) - each is a separate, individually-tracked entry. n counts from the top of the app list. When listing, output every numbered instance; never merge them into one.");
         if (context.UserToday.HasValue)
         {
             sb.AppendLine("TODAY and OVERDUE labels help resolve tool arguments. Fetch current-turn tool results before answering schedule questions, and preserve the returned entries and counts.");
@@ -55,7 +52,7 @@ public class ActiveHabitsSection : IPromptSection
 
         sb.AppendLine("### Active Habit Index:");
         sb.AppendLine("Completed one-time tasks logged today appear for today's schedule. Other completed parents may preserve the path to active sub-habits. Only non-COMPLETED entries count for duplicate checks.");
-        var orderedParents = parents.OrderBy(habit => habit.Position).ThenBy(habit => habit.Id).ToList();
+        var orderedParents = SiblingTitleDisambiguator.IndexLevel(children, null, habit => IsDoneToday(habit, context));
         var parentSuffixes = SiblingTitleDisambiguator.ComputeSuffixes(orderedParents);
         foreach (var habit in orderedParents)
         {
@@ -140,31 +137,10 @@ public class ActiveHabitsSection : IPromptSection
             ?? habit.Logs.Any(log => !log.IsDeleted
                 && log.Date == context.UserToday.Value && log.Value > 0 && log.IsSlip != true));
 
-    private static bool ShouldIncludeInIndex(Habit habit, ILookup<Guid?, Habit> children, PromptContext context)
-    {
-        return !habit.IsCompleted
-            || (habit.Schedule is HabitSchedule.OneTime or HabitSchedule.General) && IsDoneToday(habit, context)
-            || HasRelevantDescendant(children, habit.Id, context);
-    }
-
-    private static bool HasRelevantDescendant(ILookup<Guid?, Habit> children, Guid parentId, PromptContext context)
-    {
-        foreach (var child in children[parentId])
-        {
-            if (ShouldIncludeInIndex(child, children, context))
-                return true;
-        }
-
-        return false;
-    }
-
     private static void AppendChildren(StringBuilder sb, ILookup<Guid?, Habit> children, IReadOnlyDictionary<Guid, Habit> byId, Guid parentId, int depth, PromptContext context)
     {
         var indent = new string(' ', depth * 2);
-        var included = children[parentId]
-            .Where(h => ShouldIncludeInIndex(h, children, context))
-            .OrderBy(h => h.Position).ThenBy(h => h.Id)
-            .ToList();
+        var included = SiblingTitleDisambiguator.IndexLevel(children, parentId, habit => IsDoneToday(habit, context));
         var childSuffixes = SiblingTitleDisambiguator.ComputeSuffixes(included);
         foreach (var child in included)
         {

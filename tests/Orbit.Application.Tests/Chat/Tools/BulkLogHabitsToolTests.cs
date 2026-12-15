@@ -14,31 +14,25 @@ using Orbit.Domain.Interfaces;
 
 namespace Orbit.Application.Tests.Chat.Tools;
 
-public class BulkLogHabitsToolTests
+public class BulkLogHabitsToolTests : IDisposable
 {
-    private readonly IGenericRepository<Habit> _habitRepo = Substitute.For<IGenericRepository<Habit>>();
-    private readonly IMediator _mediator = Substitute.For<IMediator>();
-    private readonly IUserDateService _userDateService = Substitute.For<IUserDateService>();
+    private readonly ChatToolPipeline _pipeline = new();
+    private IGenericRepository<Habit> _habitRepo => _pipeline.HabitRepository;
+    private IUserDateService _userDateService => _pipeline.UserDates;
     private readonly BulkLogHabitsTool _tool;
 
-    private static readonly Guid UserId = Guid.NewGuid();
+    private Guid UserId => _pipeline.User.Id;
     private static readonly DateOnly Today = new(2026, 4, 3);
 
     public BulkLogHabitsToolTests()
     {
-        _tool = new BulkLogHabitsTool(_mediator, _habitRepo, _userDateService,
+        _tool = new BulkLogHabitsTool(_pipeline.Mediator, _habitRepo, _userDateService,
             new BulkHabitReplayPlanner(Substitute.For<IIdempotencyContext>(), Substitute.For<IIdempotencyStore>(),
-                Substitute.For<IUnitOfWork>()));
+                _pipeline.UnitOfWork));
         _userDateService.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(Today);
-        _mediator.Send(Arg.Any<BulkLogHabitsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(call =>
-            {
-                var command = call.Arg<BulkLogHabitsCommand>();
-                var items = command.Items.Select((item, index) => new BulkLogItemResult(
-                    index, BulkItemStatus.Success, item.HabitId, Guid.NewGuid())).ToList();
-                return Result.Success(new BulkLogResult(items));
-            });
     }
+
+    public void Dispose() => _pipeline.Dispose();
 
     [Theory]
     [MemberData(nameof(OptionalParameterCases.Fields), typeof(BulkLogHabitsTool), "", MemberType = typeof(OptionalParameterCases))]
@@ -46,18 +40,15 @@ public class BulkLogHabitsToolTests
     {
         var habit = CreateHabit("Read");
         SetupHabitsFound(habit);
-        var commands = new List<BulkLogHabitsCommand>();
-        _mediator.Send(Arg.Do<BulkLogHabitsCommand>(commands.Add), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new BulkLogResult([])));
-        var body = field == "habit_ids"
-            ? new Dictionary<string, object?> { ["filter"] = new { all = true } }
-            : new Dictionary<string, object?> { ["habit_ids"] = new[] { habit.Id } };
+        var body = field == "habit_ids" ? new Dictionary<string, object?> { ["filter"] = new { all = true } } : new Dictionary<string, object?> { ["habit_ids"] = new[] { habit.Id } };
         (await Execute(JsonSerializer.Serialize(body))).Success.Should().BeTrue();
+        var second = CreateHabit("Read");
+        _pipeline.Habits.Clear();
+        SetupHabitsFound(second);
+        if (field != "habit_ids") body["habit_ids"] = new[] { second.Id };
         body[field] = null;
         (await Execute(JsonSerializer.Serialize(body))).Success.Should().BeTrue();
-        commands.Should().HaveCount(2);
-        commands[1].Should().BeEquivalentTo(commands[0]);
-        commands[1].Items.Should().ContainSingle(item => item.HabitId == habit.Id && item.Date == Today);
+        _pipeline.HabitLogs.Select(log => log.Date).Should().Equal(Today, Today);
     }
 
     [Fact]
@@ -72,9 +63,7 @@ public class BulkLogHabitsToolTests
         result.Success.Should().BeTrue();
         result.EntityName.Should().Contain("Logged 2 of 2");
         result.EntityName.Should().Contain("Complete result");
-        await _mediator.Received(1).Send(
-            Arg.Is<BulkLogHabitsCommand>(command => command.Items.Count == 2),
-            Arg.Any<CancellationToken>());
+        _pipeline.HabitLogs.Select(log => log.HabitId).Should().BeEquivalentTo([h1.Id, h2.Id]);
     }
 
     [Fact]
@@ -104,12 +93,9 @@ public class BulkLogHabitsToolTests
     public async Task AlreadyLogged_CountsTheHabitAsUnchangedAndKeepsTheResultComplete()
     {
         var logged = CreateHabit("Water");
+        logged.Log(Today);
         var fresh = CreateHabit("Exercise");
         SetupHabitsFound(logged, fresh);
-        _mediator.Send(Arg.Any<BulkLogHabitsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new BulkLogResult([
-                new(0, BulkItemStatus.Success, logged.Id),
-                new(1, BulkItemStatus.Success, fresh.Id, Guid.NewGuid())])));
 
         var result = await Execute($$$"""{"habit_ids": ["{{{logged.Id}}}", "{{{fresh.Id}}}"]}""");
 
@@ -128,12 +114,9 @@ public class BulkLogHabitsToolTests
     public async Task AlreadyLoggedNextToAFailedItem_StillReportsAPartialResult()
     {
         var logged = CreateHabit("Water");
-        var failed = CreateHabit("Exercise");
+        logged.Log(Today);
+        var failed = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, "Exercise", FrequencyUnit.Day, 1, DueDate: Today.AddDays(5))).Value;
         SetupHabitsFound(logged, failed);
-        _mediator.Send(Arg.Any<BulkLogHabitsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new BulkLogResult([
-                new(0, BulkItemStatus.Success, logged.Id),
-                new(1, BulkItemStatus.Failed, failed.Id, Error: "Not scheduled")])));
 
         var result = await Execute($$$"""{"habit_ids": ["{{{logged.Id}}}", "{{{failed.Id}}}"]}""");
 
@@ -173,7 +156,7 @@ public class BulkLogHabitsToolTests
         result.Success.Should().BeFalse();
         result.Error.Should().Contain("cannot combine");
         await _habitRepo.DidNotReceiveWithAnyArgs().FindAsync(default!, default!, default);
-        await _mediator.DidNotReceiveWithAnyArgs().Send(default(BulkLogHabitsCommand)!, default);
+        await _pipeline.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -185,9 +168,7 @@ public class BulkLogHabitsToolTests
         var result = await Execute($$$"""{"habit_ids": ["{{{h1.Id}}}"], "note": "Morning routine"}""");
 
         result.Success.Should().BeTrue();
-        await _mediator.Received(1).Send(
-            Arg.Is<BulkLogHabitsCommand>(command => command.Items.Single().Date == Today),
-            Arg.Any<CancellationToken>());
+        _pipeline.HabitLogs.Should().ContainSingle(log => log.HabitId == h1.Id && log.Date == Today);
     }
 
     [Fact]
@@ -200,28 +181,20 @@ public class BulkLogHabitsToolTests
 
         attackerResult.Success.Should().BeFalse();
         attackerResult.Error.Should().Contain("No matching habits");
-        await _mediator.DidNotReceive().Send(Arg.Any<BulkLogHabitsCommand>(), Arg.Any<CancellationToken>());
+        _pipeline.HabitLogs.Should().BeEmpty();
     }
 
     [Fact]
     public async Task AllFilter_LogsEveryMatchAcrossBoundedCommands()
     {
         var habits = Enumerable.Range(1, 205).Select(index => CreateHabit($"Habit {index}")).ToArray();
-        var chunkSizes = new List<int>();
         SetupHabitsFound(habits);
-        _mediator.Send(Arg.Any<BulkLogHabitsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(call =>
-            {
-                var command = call.Arg<BulkLogHabitsCommand>();
-                chunkSizes.Add(command.Items.Count);
-                return Result.Success(new BulkLogResult(command.Items.Select((item, index) =>
-                    new BulkLogItemResult(index, BulkItemStatus.Success, item.HabitId, Guid.NewGuid())).ToList()));
-            });
 
         var result = await Execute("""{"filter":{"all":true}}""");
 
         result.EntityName.Should().Contain("Logged 205 of 205");
-        chunkSizes.Should().Equal(AppConstants.MaxBulkOperationSize, AppConstants.MaxBulkOperationSize, 5);
+        _pipeline.HabitLogs.Should().HaveCount(205);
+        await _pipeline.Streaks.Received(3).RecalculateAsync(UserId, cancellationToken: Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -230,16 +203,8 @@ public class BulkLogHabitsToolTests
         var habits = Enumerable.Range(1, 205).Select(index => CreateHabit($"Habit {index}")).ToArray();
         var commandCount = 0;
         SetupHabitsFound(habits);
-        _mediator.Send(Arg.Any<BulkLogHabitsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(call =>
-            {
-                commandCount++;
-                var command = call.Arg<BulkLogHabitsCommand>();
-                return commandCount == 2
-                    ? Result.Failure<BulkLogResult>("write failed")
-                    : Result.Success(new BulkLogResult(command.Items.Select((item, index) =>
-                        new BulkLogItemResult(index, BulkItemStatus.Success, item.HabitId, Guid.NewGuid())).ToList()));
-            });
+        _pipeline.Streaks.RecalculateAsync(UserId, cancellationToken: Arg.Any<CancellationToken>())
+            .Returns(_ => ++commandCount == 2 ? Task.FromException<Orbit.Domain.Models.UserStreakState?>(new InvalidOperationException("write failed")) : Task.FromResult<Orbit.Domain.Models.UserStreakState?>(null));
 
         var result = await Execute("""{"filter":{"all":true}}""");
 
@@ -254,16 +219,8 @@ public class BulkLogHabitsToolTests
         var habits = Enumerable.Range(1, 205).Select(index => CreateHabit($"Habit {index}")).ToArray();
         var commandCount = 0;
         SetupHabitsFound(habits);
-        _mediator.Send(Arg.Any<BulkLogHabitsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(call =>
-            {
-                commandCount++;
-                if (commandCount == 2)
-                    return Task.FromException<Result<BulkLogResult>>(new InvalidOperationException("write failed"));
-                var command = call.Arg<BulkLogHabitsCommand>();
-                return Task.FromResult(Result.Success(new BulkLogResult(command.Items.Select((item, index) =>
-                    new BulkLogItemResult(index, BulkItemStatus.Success, item.HabitId, Guid.NewGuid())).ToList())));
-            });
+        _pipeline.Streaks.RecalculateAsync(UserId, cancellationToken: Arg.Any<CancellationToken>())
+            .Returns(_ => ++commandCount == 2 ? Task.FromException<Orbit.Domain.Models.UserStreakState?>(new InvalidOperationException("write failed")) : Task.FromResult<Orbit.Domain.Models.UserStreakState?>(null));
 
         var result = await Execute("""{"filter":{"all":true}}""");
 
@@ -280,7 +237,7 @@ public class BulkLogHabitsToolTests
     private static JsonElement ArgsFor(Guid habitId) =>
         JsonDocument.Parse($$"""{"habit_ids":["{{habitId}}"]}""").RootElement;
 
-    private static Habit CreateHabit(string title)
+    private Habit CreateHabit(string title)
     {
         return Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, title, FrequencyUnit.Day, 1, DueDate: Today)).Value;
     }
@@ -296,6 +253,7 @@ public class BulkLogHabitsToolTests
             var predicate = callInfo.ArgAt<Expression<Func<Habit, bool>>>(0).Compile();
             return habits.Where(predicate).ToList();
         });
+        _pipeline.Habits.AddRange(habits);
     }
 
     private async Task<ToolResult> Execute(string json)

@@ -1,0 +1,6 @@
+const origin = 'https://useorbit.org'
+const timeoutMs = 30_000
+
+export async function run(fetchImpl = fetch) {
+  return fetchImpl(`${origin}/.well-known/search?q=orbit`, { signal: AbortSignal.timeout(timeoutMs) })
+}

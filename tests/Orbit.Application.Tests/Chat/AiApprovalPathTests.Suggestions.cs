@@ -1,12 +1,12 @@
 using FluentAssertions;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Commands;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
-using Orbit.Application.Habits.Commands;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
@@ -53,24 +53,15 @@ public sealed partial class AiApprovalPathTests
         draft.Days.Should().Equal(existing.Days);
         draft.ChecklistItems.Should().Equal(existing.ChecklistItems.Select(item => item.Text));
 
-        var unit = Substitute.For<IUnitOfWork>();
-        unit.SaveChangesAsync(Arg.Any<CancellationToken>()).Returns(call => _db.SaveChangesAsync(call.Arg<CancellationToken>()));
-        unit.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<Result<string>>>>(), Arg.Any<CancellationToken>())
-            .Returns(call => call.Arg<Func<CancellationToken, Task<Result<string>>>>()(call.Arg<CancellationToken>()));
-        var handler = new UpdateHabitCommandHandler(habits, new GenericRepository<SentReminder>(_db), goals,
-            Substitute.For<IPayGateService>(), Substitute.For<Orbit.Application.Goals.Services.IGoalCompletionService>(),
-            _dates, unit, _cache, new GenericRepository<Tag>(_db), Substitute.For<IAppConfigService>());
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<UpdateHabitFieldsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(call => handler.Handle(call.Arg<UpdateHabitFieldsCommand>(), call.Arg<CancellationToken>()));
-        var tool = new UpdateHabitTool(habits, _dates, mediator);
+        using var services = DatabasePipeline();
+        var tool = new UpdateHabitTool(habits, _dates, services.GetRequiredService<IMediator>());
         var (executor, store, _) = Build(tool);
         var changes = new AccountChangeSetService(store, Substitute.For<IPendingOperationChangePreviewer>(),
             new AgentCatalogService([tool]), new AiToolRegistry([tool]));
         var preview = previewAll
-            ? await new PreviewAllHabitSuggestionsCommandHandler(suggestions, executor, changes, store)
+            ? await new PreviewAllHabitSuggestionsCommandHandler(suggestions, executor, changes, store, SameTitleDetailWriters.NoHabits())
                 .Handle(new(_userId, [draft], language), default)
-            : await new PreviewHabitSuggestionCommandHandler(suggestions, executor)
+            : await new PreviewHabitSuggestionCommandHandler(suggestions, executor, SameTitleDetailWriters.NoHabits())
                 .Handle(new(_userId, draft, language), default);
         preview.IsSuccess.Should().BeTrue(preview.Error);
         preview.Value.Operation.Status.Should().Be(AgentOperationStatus.PendingConfirmation);

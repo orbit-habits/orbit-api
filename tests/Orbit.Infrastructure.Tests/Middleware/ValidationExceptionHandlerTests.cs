@@ -32,7 +32,9 @@ public class ValidationExceptionHandlerTests
         context.Response.Body = new MemoryStream();
         context.RequestServices = new ServiceCollection()
             .AddSingleton<IRequestLanguageResolver>(
-                new RequestLanguageResolver(Substitute.For<IGenericRepository<User>>()))
+                new RequestLanguageResolver(
+                    Substitute.For<IGenericRepository<User>>(),
+                    NullLogger<RequestLanguageResolver>.Instance))
             .BuildServiceProvider();
         return context;
     }

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Orbit.Application.Chat.References;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Models;
@@ -48,6 +49,10 @@ public partial class ProcessUserChatCommandHandler
         ToolExecutionAccumulator results, CancellationToken ct)
     {
         using var phase = ChatTurnTimer.Measure(ChatPhase.ToolCall);
+        if (_referenceTurn?.FailureOf(call.Id) is { } referenceFailure)
+            return new ToolCallOutcome(new AiToolCallResult(call.Name, call.Id, false, null, null,
+                referenceFailure.Error() + AskRecoveryInstruction(request, results)), null, null, null, null,
+                FailureKey: NormalizedToolCall.ErrorCode);
         call = call with { Args = AskTool.ExecutionArguments(call.Args) };
         return await results.Policy.ExecuteAskAsync(this, call, request, results, ct);
     }
@@ -82,8 +87,10 @@ public partial class ProcessUserChatCommandHandler
         var user = await data.UserRepository.GetByIdAsync(request.UserId, ct);
         definition = AskBlockNegotiation.Definition(definition, request.ClientContext!, call.Args);
         var locale = ChatLocale.Resolve(request.ClientContext, user?.Language);
-        definition = GroundDuplicateRecordOptions(definition, results, locale);
-        var card = HoldTheAnswer(call.Args, definition, request, results, locale);
+        var places = TurnRecords(results).Any()
+            ? new SameTitlePlaces(await ReadAccountHabitsAsync(request.UserId, ct)) : SameTitlePlaces.None;
+        definition = GroundDuplicateRecordOptions(definition, results, locale, places);
+        var card = HoldTheAnswer(call.Args, definition, request, results, locale, places);
         if (card.Definition is null)
             return Failed("ask_selection_incomplete", card.Error!);
         definition = card.Definition;
@@ -263,10 +270,10 @@ public partial class ProcessUserChatCommandHandler
 
     /// <summary>
     /// Choice options for records that share a title show the record title and the first detail that tells the
-    /// records apart. When no detail does, each option shows the place of its record in the read.
+    /// records apart. When no detail does, each option shows the place of its record in its same-title group.
     /// </summary>
     private static AiBlockDefinition GroundDuplicateRecordOptions(AiBlockDefinition definition,
-        ToolExecutionAccumulator results, string? language)
+        ToolExecutionAccumulator results, string? language, SameTitlePlaces places)
     {
         if (definition.Form != AiBlockKinds.Choice)
             return definition;
@@ -285,14 +292,13 @@ public partial class ProcessUserChatCommandHandler
             };
             var distinction = details.FirstOrDefault(detail => candidates.All(item => detail(item) is { Length: > 0 and <= 24 })
                 && candidates.Select(detail).Distinct(StringComparer.Ordinal).Count() == candidates.Length);
-            var sameTitle = SameTitleRecords(group.Key, results);
             foreach (var option in group)
             {
                 var item = results.ReadHabitItems[option.Id];
                 options[Array.IndexOf(options, option)] = option with
                 {
-                    Label = Shorten(item.Title, 20),
-                    Description = distinction?.Invoke(item) ?? PlaceInGroup(sameTitle, option.Id, LocaleHelper.IsPortuguese(language))
+                    Label = CardLabel.Shorten(item.Title, CardLabel.ChoiceLabelMax),
+                    Description = distinction?.Invoke(item) ?? PlaceInGroup(places, option.Id, LocaleHelper.IsPortuguese(language))
                 };
             }
         }
@@ -352,7 +358,7 @@ public partial class ProcessUserChatCommandHandler
     private static bool MatchesAskRecord(string? id, string? label, Habit habit) =>
         Guid.TryParse(id, out var parsed) && parsed == habit.Id
         || string.Equals(HabitNameMatcher.TitleKey(id), HabitNameMatcher.TitleKey(habit.Title), StringComparison.Ordinal)
-        || label is not null && string.Equals(HabitNameMatcher.TitleKey(label), HabitNameMatcher.TitleKey(habit.Title), StringComparison.Ordinal);
+        || label is not null && CardLabel.NamesTitle(label, habit.Title);
 
     private static string AskRecoveryInstruction(ProcessUserChatCommand request, ToolExecutionAccumulator results) =>
         " A failed ask did not issue a question. Continue the original request with the appropriate tools when its inputs are clear; no ask is needed for an actionable request."

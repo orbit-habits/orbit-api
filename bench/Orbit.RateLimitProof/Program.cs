@@ -253,7 +253,10 @@ internal sealed class PostgresProof(ProofSettings settings)
         {
             caller.Cancel();
             try { await pending.WaitAsync(TimeSpan.FromSeconds(10)); }
-            catch (OperationCanceledException) { }
+            catch (OperationCanceledException)
+            {
+                Console.WriteLine(JsonSerializer.Serialize(new { Case = label, pendingCanceled = true }));
+            }
         }
         await using (var readback = new OrbitDbContext(Options()))
         {

@@ -9,9 +9,10 @@ namespace Orbit.Application.Habits.Services;
 /// </summary>
 public static class HabitAppListOrder
 {
-    public static IReadOnlyList<Habit> Order(IEnumerable<Habit> habits)
+    public static IReadOnlyList<Habit> Order(AccountHabits account)
     {
-        var all = habits.DistinctBy(habit => habit.Id).ToArray();
+        ArgumentNullException.ThrowIfNull(account);
+        var all = account.Habits.DistinctBy(habit => habit.Id).ToArray();
         var ids = all.Select(habit => habit.Id).ToHashSet();
         var children = all.Where(habit => habit.ParentHabitId is { } parent && ids.Contains(parent))
             .ToLookup(habit => habit.ParentHabitId!.Value);
@@ -37,13 +38,14 @@ public static class HabitAppListOrder
     /// The records that share the title of <paramref name="record"/>, after normalizing case, accents and spacing, in
     /// the app list order. The place of a record in this group is its index plus one.
     /// </summary>
-    public static IReadOnlyList<Habit> SameTitleGroup(Habit record, IEnumerable<Habit> habits, Func<string, string> titleKey)
+    public static IReadOnlyList<Habit> SameTitleGroup(Habit record, AccountHabits account, Func<string, string> titleKey)
     {
         var key = titleKey(record.Title);
-        return [.. Order(habits).Where(habit => titleKey(habit.Title) == key)];
+        return [.. Order(account).Where(habit => titleKey(habit.Title) == key)];
     }
 
-    private static IEnumerable<Habit> Level(IEnumerable<Habit> habits) => habits
+    /// <summary>The order of the habits of one level of the app list, such as the children of one parent.</summary>
+    public static IEnumerable<Habit> Level(IEnumerable<Habit> habits) => habits
         .OrderBy(habit => habit.Position ?? int.MaxValue)
         .ThenBy(habit => habit.CreatedAtUtc)
         .ThenBy(habit => habit.Id);

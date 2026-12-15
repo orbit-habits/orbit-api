@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Orbit.Application.Chat.References;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Common;
@@ -15,26 +16,77 @@ public partial class ProcessUserChatCommandHandler
     private const int MaxChoiceRecords = 4;
     private const int MaxQuestionRecords = 10;
 
+    private sealed record ChangePlanAskDecision(AiToolCall Call, AiBlockDefinition? Definition, User? User, ToolCallOutcome? Refusal)
+    {
+        public bool WillIssue => Definition is not null;
+    }
+
     /// <summary>The <c>ask</c> of the <c>ai_change_plan</c> path: no read-before-ask gate, <c>about</c> record hydration, and typed errors.</summary>
     private async Task<ToolCallOutcome> ExecuteChangePlanAskAsync(AiToolCall call, ProcessUserChatCommand request,
+        ToolExecutionAccumulator results, CancellationToken ct)
+    {
+        var decision = await DecideChangePlanAskAsync(call, request, results, ct);
+        return decision.Refusal ?? await IssueChangePlanAskAsync(decision, request, results, ct);
+    }
+
+    private async Task<ChangePlanAskDecision?> DecideRoundAskAsync(AiToolCall? ask, ProcessUserChatCommand request,
+        ToolExecutionAccumulator results, CancellationToken ct)
+    {
+        if (ask is null)
+            return null;
+        using var phase = ChatTurnTimer.Measure(ChatPhase.ToolCall);
+        var asked = NormalizeExecutionArguments(ask with { Args = AskTool.ExecutionArguments(ask.Args) });
+        if (_referenceTurn?.FailureOf(asked.Id) is { } referenceFailure)
+            return new(asked, null, null, new ToolCallOutcome(new AiToolCallResult(asked.Name, asked.Id, false, null, null,
+                referenceFailure.Error() + AskRecoveryInstruction(request, results)), null, null, null, null,
+                FailureKey: NormalizedToolCall.ErrorCode));
+        return await DecideChangePlanAskAsync(asked, request, results, ct);
+    }
+
+    /// <summary>
+    /// Decides the <c>ask</c> of a change-list response before the list compiles: parses the card and runs each refusal
+    /// once, without issuing a block. Only a card that will be issued or a <c>repeated_decision</c> refusal counts as the
+    /// question of the turn.
+    /// </summary>
+    private async Task<ChangePlanAskDecision> DecideChangePlanAskAsync(AiToolCall call, ProcessUserChatCommand request,
         ToolExecutionAccumulator results, CancellationToken ct)
     {
         var flags = await data.FeatureFlagService.GetEnabledKeysForUserAsync(request.UserId, ct);
         if (request.AuthMethod != AgentAuthMethod.Jwt || flags.Contains(FeatureFlagKeys.AiAskBlocksDisabled)
             || flags.Contains(FeatureFlagKeys.AiPartsDisabled) || request.ClientContext?.SupportsParts != true || results.AskBlock is not null)
-            return TypedAskError(call, "ask_unavailable");
+            return new(call, null, null, TypedAskError(call, "ask_unavailable"));
         var client = request.ClientContext;
         var kinds = client.PartKinds ?? [];
         var user = await data.UserRepository.GetByIdAsync(request.UserId, ct);
         var card = AboutRecords(call.Args) is { } about
-            ? RecordsCard(call, about, request.UserId, results.AllHabits, kinds,
-                LocaleHelper.IsPortuguese(ChatLocale.Resolve(client, user?.Language)))
+            ? RecordsCard(call, about, request.UserId, AccountHabits.Of(results.AllHabits), kinds,
+                LocaleHelper.IsPortuguese(ChatLocale.Resolve(client, user?.Language)), request.Message)
             : await ParseChangePlanAskAsync(call, request.UserId, client, ct);
         if (card.Error is { } error)
-            return error;
+            return new(call, null, user, error);
+        if (ChangePlanRepeatedDecisionError(card.Definition!, results) is { } repeated)
+        {
+            results.AskCalled = true;
+            results.AskRefusedAsAnswered = true;
+            return new(call, null, user, TypedAskError(call, "repeated_decision", new Dictionary<string, object?> { ["detail"] = repeated }));
+        }
+        if (SettledAskRefusal(card.Definition!, call.Args, request, results) is { } settled)
+        {
+            var answered = settled.Code == "repeated_decision";
+            results.AskCalled |= answered;
+            results.AskRefusedAsAnswered |= answered;
+            return new(call, null, user, TypedAskError(call, settled.Code, new Dictionary<string, object?> { ["detail"] = settled.Detail }));
+        }
         return kinds.Contains(card.Definition!.Form, StringComparer.Ordinal)
-            ? await IssueAskBlockAsync(call, card.Definition, request, results, user, ct)
-            : TypedAskError(call, "ask_form_unsupported");
+            ? new(call, card.Definition, user, null)
+            : new(call, null, user, TypedAskError(call, "ask_form_unsupported"));
+    }
+
+    private async Task<ToolCallOutcome> IssueChangePlanAskAsync(ChangePlanAskDecision decision,
+        ProcessUserChatCommand request, ToolExecutionAccumulator results, CancellationToken ct)
+    {
+        results.AskCalled = true;
+        return await IssueAskBlockAsync(decision.Call, decision.Definition!, request, results, decision.User, ct);
     }
 
     private async Task<RecordsCardVerdict> ParseChangePlanAskAsync(AiToolCall call, Guid userId,
@@ -50,6 +102,132 @@ public partial class ProcessUserChatCommandHandler
             : new(null, TypedAskError(call, "ask_invalid_arguments", new Dictionary<string, object?> { ["detail"] = result.Error }));
     }
 
+    /// <summary>
+    /// The refusal of a change on records of a set with one title (<see cref="LeavesTheRecordsOpen"/>) when nothing asks which
+    /// one. The person answered no question about that set and the turn can ask one, so the model gets <c>ask_needed</c> once for
+    /// each record set: it asks, or it sends the change again when the message already tells the records apart.
+    /// </summary>
+    private static IReadOnlyList<ChangeError> UnaskedDuplicates(ProcessUserChatCommand request,
+        IReadOnlyList<ProposedChange> changes, ToolExecutionAccumulator results, bool asksInRound)
+    {
+        var question = LastAssistantQuestion(request.History);
+        var cardIds = LastAssistantOptionIds(request.History);
+        var account = AccountHabits.Of(results.AllHabits);
+        var owned = account.Habits.Where(habit => habit.UserId == request.UserId).ToDictionary(habit => habit.Id);
+        var refused = new List<ChangeError>();
+        foreach (var change in changes)
+        {
+            var named = NamedRecords(change.Arguments, owned);
+            if (WrongAnsweredRecord(change, named, account, owned, request, results, question, cardIds) is { } wrong)
+            {
+                refused.Add(wrong);
+                continue;
+            }
+            if (asksInRound || results.AskCalled || request.BlockAnswer is not null)
+                continue;
+            var shared = named.Select(id => HabitAppListOrder.SameTitleGroup(owned[id], account, HabitNameMatcher.TitleKey))
+                .Where(group => group.Count > 1 && LeavesTheRecordsOpen(group, named, request.Message)
+                    && !group.Where(habit => named.Contains(habit.Id)).All(habit => results.AnsweredTargetIds.Contains(habit.Id))
+                    && !(question is not null && CardLabel.Mentions(question, group[0].Title))
+                    && !group.Any(habit => cardIds.Contains(habit.Id.ToString())))
+                .SelectMany(group => group.Select(habit => habit.Id)).Distinct().ToArray();
+            if (shared.Length == 0 || shared.All(results.AskNeededRefused.Contains))
+                continue;
+            results.AskNeededRefused.UnionWith(shared);
+            refused.Add(new(change.Id, "arguments", ChangeListCompiler.AskNeeded,
+                "Records with one title fit this change and nothing in this response asks which one. When the message, the conversation or the account does not tell them apart, send one ask with about set to the candidates and no change on them. Otherwise send this change again.",
+                Candidates: [.. shared.Select(id => id.ToString())]));
+        }
+        return refused;
+    }
+
+    /// <summary>
+    /// The records that a change names: each habit id of its arguments, or, when it names none, each record whose title the
+    /// <c>search</c> of its filter matches, because the filter selects those records when the change runs.
+    /// </summary>
+    private static HashSet<Guid> NamedRecords(JsonElement arguments, IReadOnlyDictionary<Guid, Habit> owned)
+    {
+        var named = ChangeListCompiler.RecordIds(arguments).Where(owned.ContainsKey).ToHashSet();
+        if (named.Count > 0 || arguments.ValueKind != JsonValueKind.Object
+            || !arguments.TryGetProperty("filter", out var filter) || StringProperty(filter, "search") is not { Length: > 0 } search)
+            return named;
+        return [.. owned.Values.Where(habit => HabitNameMatcher.Matches(habit.Title, search)).Select(habit => habit.Id)];
+    }
+
+    /// <summary>
+    /// The refusal of a change on one record of a same-title set when the person already chose another record of that set:
+    /// by a card answer, or by a typed answer that only names the place of a record ("the second one"). The error names
+    /// the chosen record.
+    /// </summary>
+    private static ChangeError? WrongAnsweredRecord(ProposedChange change, IReadOnlySet<Guid> named,
+        AccountHabits account, IReadOnlyDictionary<Guid, Habit> owned, ProcessUserChatCommand request,
+        ToolExecutionAccumulator results, string? question, IReadOnlySet<string> cardIds)
+    {
+        var place = request.BlockAnswer is null && question is not null ? RecordPlaceAnswer.Of(request.Message) : null;
+        if (named.Count == 0 || results.ChosenTargetIds.Count == 0 && place is null)
+            return null;
+        foreach (var record in named)
+        {
+            var group = HabitAppListOrder.SameTitleGroup(owned[record], account, HabitNameMatcher.TitleKey);
+            if (group.Count < 2 || group.Count(habit => named.Contains(habit.Id)) != 1)
+                continue;
+            var answered = group.Where(habit => results.ChosenTargetIds.Contains(habit.Id)).ToArray();
+            var chosen = answered.Length == 1 ? answered[0]
+                : answered.Length == 0 && place is { } at && AsksAboutSet(group, question, cardIds)
+                    ? group.ElementAtOrDefault(at == RecordPlaceAnswer.Last ? group.Count - 1 : at - 1) : null;
+            if (chosen is not null && chosen.Id != record)
+                return new(change.Id, "arguments", ChangeListCompiler.AnsweredRecord,
+                    "The person chose another record of this set when answering the last question. Send this change again on the chosen record.",
+                    Candidates: [chosen.Id.ToString()]);
+        }
+        return null;
+    }
+
+    private static bool AsksAboutSet(IReadOnlyList<Habit> group, string? question, IReadOnlySet<string> cardIds) =>
+        group.Any(habit => cardIds.Contains(habit.Id.ToString()))
+        || question is not null && CardLabel.Mentions(question, group[0].Title);
+
+    /// <summary>
+    /// The change names one record of the set, or several although the message names their title with no word for more than one
+    /// record. A change that names no record of the set, or a record that shares its title with no other, leaves nothing open.
+    /// </summary>
+    private static bool LeavesTheRecordsOpen(IReadOnlyList<Habit> group, HashSet<Guid> named, string message) =>
+        group.Count(habit => named.Contains(habit.Id)) switch
+        {
+            0 => false,
+            1 => true,
+            _ => HabitNameMatcher.MentionsTitle(message, group[0].Title) && !HabitSetRequestScope.NamesSeveral(message, group[0].Title)
+        };
+
+    /// <summary>
+    /// The questions of the last assistant message, or <c>null</c> when it asks none. A recorded conversation keeps the plain
+    /// reply in <see cref="ChatHistoryMessage.Content"/> and the typed ask texts in <see cref="ChatHistoryMessage.Ask"/>, so
+    /// a tool payload never counts as a question.
+    /// </summary>
+    private static string? LastAssistantQuestion(IReadOnlyList<ChatHistoryMessage>? history)
+    {
+        if (history?.LastOrDefault() is not { Role: "assistant" } last)
+            return null;
+        if (!last.ServerOwned)
+            return last.Content.Contains('?') ? last.Content : null;
+        var blocks = last.Ask?.Texts ?? [];
+        var questions = string.Join('\n', last.Content.Contains('?') ? blocks.Prepend(last.Content) : blocks);
+        return questions.Length == 0 ? null : questions;
+    }
+
+    /// <summary>
+    /// The option ids of the ask blocks of the last assistant message. A record card sets each id to its habit, and its labels
+    /// are shortened titles, so the ids tell which records the card asked about.
+    /// </summary>
+    private static HashSet<string> LastAssistantOptionIds(IReadOnlyList<ChatHistoryMessage>? history) =>
+        history?.LastOrDefault() is { Role: "assistant", ServerOwned: true, Ask.OptionIds: { } ids }
+            ? [.. ids]
+            : [];
+
+    private static string? StringProperty(JsonElement element, string name) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString() : null;
+
     private static ToolCallOutcome TypedAskError(AiToolCall call, string code, IReadOnlyDictionary<string, object?>? details = null) =>
         new(TypedToolError(call, code, details), null, null, null, null, FailureKey: code);
 
@@ -59,20 +237,101 @@ public partial class ProcessUserChatCommandHandler
             ? [.. about.EnumerateArray().Select(item => item.ValueKind == JsonValueKind.String ? item.GetString() ?? string.Empty : string.Empty)]
             : null;
 
+    /// <summary>
+    /// After the person answered a choice about records in this turn, a new question about the same records asks the same
+    /// decision again. The typed error tells the model to prepare the preview from the answer.
+    /// </summary>
+    private static string? ChangePlanRepeatedDecisionError(AiBlockDefinition definition, ToolExecutionAccumulator results)
+    {
+        if (results.AnsweredTargetIds.Count == 0)
+            return null;
+        return AskTargets(definition).Any(target => Guid.TryParse(target, out var id) && results.AnsweredTargetIds.Contains(id))
+            ? "The person already answered this decision, and the answer covers these records. Do not ask it again, from another side or as a confirmation. Prepare the change for the chosen record with the matching write tool."
+            : null;
+    }
+
+    private static IEnumerable<string> AskTargets(AiBlockDefinition definition) => definition.Form switch
+    {
+        AiBlockKinds.Choice => definition.Options.SelectMany(AiChoiceSelection.TargetsOf),
+        _ => (definition.Questions ?? []).SelectMany(question => question.Options ?? []).Select(option => option.Id)
+    };
+
+    /// <summary>
+    /// The refusal, once for each turn, of a question that the turn already answers. A yes or no question asks for the approval
+    /// that the preview asks for. A question about records after the person answered the last question by the order of those
+    /// records asks that decision again. A card that offers no habit of a set that the message splits settles nothing. The same
+    /// question sent again is issued. Both replies are recorded in
+    /// https://github.com/thomasluizon/orbit-tickets/issues/2668
+    /// </summary>
+    private static (string Code, string Detail)? SettledAskRefusal(AiBlockDefinition definition, JsonElement args,
+        ProcessUserChatCommand request, ToolExecutionAccumulator results)
+    {
+        if (results.SettledAskRefused)
+            return null;
+        (string, string)? refusal = null;
+        if (AsksYesOrNo(definition) && JsonArgumentParser.GetOptionalString(args, "draft_call_id") is null)
+            refusal = ("preview_asks_approval",
+                "The preview already asks the person to approve. Prepare the change. Send this question again only when you cannot prepare it.");
+        else if (request.BlockAnswer is null && LastAssistantQuestion(request.History) is not null
+            && AskTargets(definition).ToHashSet(StringComparer.OrdinalIgnoreCase) is var targets
+            && results.AllHabits.FirstOrDefault(habit => targets.Contains(habit.Id.ToString())) is { } record
+            && HabitSetRequestScope.NamesMembersByOrder(request.Message, record.Title))
+            refusal = ("repeated_decision",
+                "The person answered your last question and named the records by their order. Prepare the change from that answer. Send this question again only when the answer does not settle the records.");
+        else if (AskNamesNoRecordOfTheSplitSet(definition, args, request, results))
+            refusal = ("ask_names_no_record",
+                "The message splits the habits of one title into groups, and no option of this card selects one of those habits. When the message or the conversation tells which habits each action takes, write the change of each action now. Otherwise ask with form choice and about set to the IDs of those habits, and name the action in the question.");
+        results.SettledAskRefused = refusal is not null;
+        return refusal;
+    }
+
+    /// <summary>
+    /// The message names several habits of one title by count, and the card offers none of them, so no answer to it can tell
+    /// which habits the change takes. A question about a missing field of a draft stays.
+    /// </summary>
+    private static bool AskNamesNoRecordOfTheSplitSet(AiBlockDefinition definition, JsonElement args,
+        ProcessUserChatCommand request, ToolExecutionAccumulator results)
+    {
+        if (request.BlockAnswer is not null || definition.Form is not (AiBlockKinds.Choice or AiBlockKinds.Question)
+            || JsonArgumentParser.GetOptionalString(args, "draft_call_id") is not null)
+            return false;
+        var targets = AskTargets(definition).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return results.AllHabits.Where(habit => habit.UserId == request.UserId)
+            .GroupBy(habit => HabitNameMatcher.TitleKey(habit.Title))
+            .Any(group => group.Count() > 2 && HabitNameMatcher.MentionsTitle(request.Message, group.First().Title)
+                && HabitSetRequestScope.NamesSeveralMembers(request.Message, group.First().Title)
+                && !group.Any(habit => targets.Contains(habit.Id.ToString())));
+    }
+
+    private static bool AsksYesOrNo(AiBlockDefinition definition) => definition.Form switch
+    {
+        AiBlockKinds.Choice => IsYesAndNo(definition.Options.Select(option => option.Label)),
+        AiBlockKinds.Question => definition.Questions is [var only]
+            && (only.Type == "yesNo" || IsYesAndNo((only.Options ?? []).Select(option => option.Label))),
+        _ => false
+    };
+
+    private static bool IsYesAndNo(IEnumerable<string> labels) =>
+        labels.Select(HabitNameMatcher.Normalize).Order(StringComparer.Ordinal).ToArray() is ["no", "yes"] or ["nao", "sim"];
+
     private sealed record RecordsCardVerdict(AiBlockDefinition? Definition, ToolCallOutcome? Error);
 
     private static RecordsCardVerdict RecordsCard(AiToolCall call, IReadOnlyList<string> about, Guid userId,
-        IReadOnlyList<Habit> habits, IReadOnlyCollection<string> kinds, bool portuguese)
+        AccountHabits account, IReadOnlyCollection<string> kinds, bool portuguese, string message)
     {
         var question = JsonArgumentParser.GetOptionalString(call.Args, "question");
         var ids = about.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         if (string.IsNullOrWhiteSpace(question) || question.Length > 120 || ids.Length < 2)
             return new(null, TypedAskError(call, "ask_invalid_arguments",
                 new Dictionary<string, object?> { ["detail"] = "A choice about records needs a question of 1 to 120 characters and at least 2 distinct records." }));
-        var owned = habits.Where(habit => habit.UserId == userId).ToDictionary(habit => habit.Id);
-        var unknown = ids.Count(id => !Guid.TryParse(id, out var parsed) || !owned.ContainsKey(parsed));
-        if (unknown > 0)
-            return new(null, TypedAskError(call, "unknown_record", new Dictionary<string, object?> { ["count"] = unknown }));
+        var owned = account.Habits.Where(habit => habit.UserId == userId).ToDictionary(habit => habit.Id);
+        var unknown = ids.Where(id => !Guid.TryParse(id, out var parsed) || !owned.ContainsKey(parsed)).ToArray();
+        if (unknown.Length > 0)
+            return new(null, TypedAskError(call, "unknown_record", new Dictionary<string, object?>
+            {
+                ["count"] = unknown.Length,
+                ["forms"] = unknown.Select(IdForm).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray()
+            }));
         var choice = kinds.Contains(AiBlockKinds.Choice, StringComparer.Ordinal);
         var form = kinds.Contains(AiBlockKinds.Question, StringComparer.Ordinal);
         if (!choice && !form)
@@ -82,31 +341,36 @@ public partial class ProcessUserChatCommandHandler
             return new(null, TypedAskError(call, "too_many_candidates", new Dictionary<string, object?> { ["count"] = ids.Length, ["limit"] = limit }));
 
         var chosen = ids.Select(Guid.Parse).ToHashSet();
-        var records = HabitAppListOrder.Order(owned.Values).Where(habit => chosen.Contains(habit.Id)).ToArray();
-        var several = JsonArgumentParser.GetOptionalBool(call.Args, AskTool.SeveralArgument) == true;
+        var records = HabitAppListOrder.Order(account).Where(habit => chosen.Contains(habit.Id)).ToArray();
+        var several = JsonArgumentParser.GetOptionalBool(call.Args, AskTool.SeveralArgument) == true
+            || records.Select(record => HabitNameMatcher.TitleKey(record.Title)).Distinct().Count() == 1
+            && HabitSetRequestScope.NamesSeveralMembers(message, records[0].Title);
         var freeText = JsonArgumentParser.GetOptionalBool(call.Args, "allowFreeText") == true;
         return choice && records.Length <= MaxChoiceRecords
             ? new(new AiBlockDefinition(AiBlockKinds.Choice, question,
-                [.. records.Select(record => new AiBlockOption(record.Id.ToString(), Shorten(record.Title, 20), RecordDetail(record, owned, portuguese, 24)))],
+                [.. records.Select(record => new AiBlockOption(record.Id.ToString(), CardLabel.Shorten(record.Title, CardLabel.ChoiceLabelMax), RecordDetail(record, account, owned, portuguese, 24)))],
                 [], several, freeText), null)
             : new(new AiBlockDefinition(AiBlockKinds.Question, string.Empty, [], [],
                 Questions: [new AiQuestion(RecordQuestionId, several ? "multipleChoice" : "singleChoice", question,
                     [.. records.Select(record => new AiQuestionOption(record.Id.ToString(),
-                        RecordDetail(record, owned, portuguese, 37) is { } detail ? $"{Shorten(record.Title, 80)} ({detail})" : Shorten(record.Title, 120)))], freeText)]), null);
+                        RecordDetail(record, account, owned, portuguese, 37) is { } detail ? $"{CardLabel.Shorten(record.Title, CardLabel.QuestionTitleWithDetailMax)} ({detail})" : CardLabel.Shorten(record.Title, CardLabel.QuestionLabelMax)))], freeText)]), null);
     }
 
-    private static string? RecordDetail(Habit record, IReadOnlyDictionary<Guid, Habit> owned, bool portuguese, int max)
+    /// <summary>The form of an id that names no habit of the person: <c>guid</c>, <c>reference</c> (a short reference) or <c>text</c>. It holds no value of the id.</summary>
+    private static string IdForm(string id) => Guid.TryParse(id, out _) ? "guid" : ReferenceCodes.IsReference(id) ? "reference" : "text";
+
+    private static string? RecordDetail(Habit record, AccountHabits account, IReadOnlyDictionary<Guid, Habit> owned, bool portuguese, int max)
     {
         var parent = record.ParentHabitId is { } parentId && owned.TryGetValue(parentId, out var parentHabit) ? parentHabit.Title : null;
-        var group = HabitAppListOrder.SameTitleGroup(record, owned.Values, HabitNameMatcher.TitleKey);
+        var group = HabitAppListOrder.SameTitleGroup(record, account, HabitNameMatcher.TitleKey);
         var place = group.Count < 2 ? null : string.Format(CultureInfo.InvariantCulture,
             portuguese ? "{0}º de {1}" : "{0} of {1}", group.ToList().FindIndex(habit => habit.Id == record.Id) + 1, group.Count);
         return (parent, place) switch
         {
             (null, null) => null,
             (null, _) => place,
-            (_, null) => Shorten(parent, max),
-            _ => $"{Shorten(parent, Math.Max(1, max - place.Length - 2))}, {place}"
+            (_, null) => CardLabel.Shorten(parent, max),
+            _ => $"{CardLabel.Shorten(parent, Math.Max(1, max - place.Length - 2))}, {place}"
         };
     }
 }

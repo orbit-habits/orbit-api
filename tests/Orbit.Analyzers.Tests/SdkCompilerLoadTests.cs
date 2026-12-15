@@ -56,12 +56,54 @@ public sealed class SdkCompilerLoadTests
         }
         """;
 
+    private const string MediatorSubstituteStub = """
+        namespace MediatR
+        {
+            public interface IMediator { }
+        }
+        namespace NSubstitute
+        {
+            public static class Substitute
+            {
+                public static T For<T>() where T : class => null!;
+            }
+        }
+        public static class PipelineTests
+        {
+            public static MediatR.IMediator Mediator() => NSubstitute.Substitute.For<MediatR.IMediator>();
+        }
+        """;
+
+    private const string RawArgumentsStub = """
+        namespace Orbit.Application.Chat.Tools
+        {
+            public interface IAiTool
+            {
+                System.Threading.Tasks.Task ExecuteAsync(System.Text.Json.JsonElement args, System.Guid userId, System.Threading.CancellationToken ct);
+            }
+            public interface IPreparedIntentTool : IAiTool
+            {
+                System.Threading.Tasks.Task PrepareIntentAsync(System.Text.Json.JsonElement args, System.Guid userId, System.Threading.CancellationToken ct);
+            }
+        }
+        public static class PreparedTests
+        {
+            public static async System.Threading.Tasks.Task Run(Orbit.Application.Chat.Tools.IPreparedIntentTool tool, System.Text.Json.JsonElement args)
+            {
+                await tool.PrepareIntentAsync(args, System.Guid.Empty, default);
+                await tool.ExecuteAsync(args, System.Guid.Empty, default);
+            }
+        }
+        """;
+
     public static TheoryData<string, string, string, string?> Violations => new()
     {
         { "ORBIT0001", "Orbit.Application", CommentStub, null },
         { "ORBIT0004", "Orbit.Application", UtcNowDateOnlyStub, null },
         { "ORBIT0005", "Orbit.Application.Tests", SourceReadStub, null },
         { "ORBIT0006", "Orbit.Application.Tests", ConstantEchoStub, ProductionConstantStub },
+        { "ORBIT0008", "Orbit.Application.Tests", MediatorSubstituteStub, null },
+        { "ORBIT0009", "Orbit.Infrastructure.Tests", RawArgumentsStub, null },
     };
 
     [Theory]

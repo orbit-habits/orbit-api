@@ -324,6 +324,35 @@ public class ConversationTurnRecorderTests
     }
 
     [Fact]
+    public async Task LoadHistory_PutsReplyTextInContent_SuppressesDuplicatePortugueseCrisis_AndRewritesShortReferences()
+    {
+        using var fixture = new Fixture();
+        var water = Habit.Create(new(Orbit.Domain.Enums.HabitSchedule.OneTime, fixture.User.Id, "Water", null, null, new DateOnly(2026, 12, 31))).Value;
+        var firstReply = $"{CrisisSupportGuard.PortugueseSupport}\n\n{CrisisSupportGuard.PortugueseResource}";
+        (await fixture.Store.RecordAsync(fixture.Capture() with
+        {
+            UserContent = "Quero me machucar",
+            AssistantContent = firstReply,
+            ToolResults = [new("query_habits", "one", true, water.Id.ToString(), "Water", null, new { id = water.Id })]
+        })).Should().BeTrue();
+        var history = (await fixture.Store.LoadHistoryAsync(fixture.User.Id, fixture.ConversationId)).Value.Messages;
+
+        history.Single(message => message.Role == "assistant").Content.Should().Be(firstReply);
+        CrisisSupportGuard.EnsureResources("Estou aqui com você.", CrisisLocales.Portuguese, history)
+            .Should().Be("Estou aqui com você.");
+        using var book = new Orbit.Application.Chat.References.ReferenceBook((_, _) => Task.FromResult<IReadOnlyList<Orbit.Application.Chat.References.ReferenceRecord>>([new(water.Id, "Water")]));
+        var inner = Substitute.For<IAiIntentService>();
+        AiToolRequest? sent = null;
+        inner.SendWithToolsAsync(Arg.Do<AiToolRequest>(request => sent = request), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+            .Returns(Orbit.Domain.Common.Result.Success(new AiResponse { TextMessage = "Done." }));
+        using var turn = new Orbit.Application.Chat.References.ShortReferenceTurn(book,
+            new(book, (_, _) => Task.FromResult<IReadOnlyList<Orbit.Application.Chat.References.PreviewItemReference>>([])), true, inner);
+        await turn.Model.SendWithToolsAsync(new("Continue", "sys", [], fixture.User.Id, History: history));
+        sent!.History!.Single(message => message.Role == "assistant").ModelContext!.Json
+            .Should().Contain(Orbit.Application.Chat.References.ReferenceCodes.Hex(water.Id)[..8]).And.NotContain(water.Id.ToString());
+    }
+
+    [Fact]
     public async Task History_KeepsOldConversationsWithoutExpiry_CompactsLargeResultsWithRetainedData()
     {
         using var fixture = new Fixture();
@@ -334,8 +363,9 @@ public class ConversationTurnRecorderTests
                 Enumerable.Range(0, 1000).Select(index => new { title = $"habit {index}", due_date = "2026-12-31" }).ToArray())]
         });
         var history = await fixture.Store.LoadHistoryAsync(fixture.User.Id, fixture.ConversationId);
-        var assistant = history.Value.Messages.Single(message => message.Role == "assistant").Content;
-        assistant.Should().Contain("truncated").And.Contain("2026-12-31").And.Contain("has_more");
+        var assistant = history.Value.Messages.Single(message => message.Role == "assistant");
+        assistant.Content.Should().Be("Assistant private reply");
+        assistant.ModelContext!.Json.Should().Contain("truncated").And.Contain("2026-12-31").And.Contain("has_more");
         (await fixture.Db.ConversationTurns.SingleAsync(turn => turn.Role == "assistant")).ToolResultsJson.Length.Should().BeLessThanOrEqualTo(12_002);
     }
 

@@ -9,11 +9,11 @@
 
   <ItemGroup>
     <PackageReference Include="FluentAssertions" Version="8.11.0" />
-    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.15" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.15" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.15" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.16" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.16" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.16" />
     <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="3.53.3" />
-    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
     <PackageReference Include="NSubstitute" Version="6.2.0" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="10.11.1" />
     <PackageReference Include="xunit" Version="2.9.3" />
@@ -50,12 +50,14 @@
     <ProjectReference Include="..\..\src\Orbit.Application\Orbit.Application.csproj" />
     <ProjectReference Include="..\..\src\Orbit.Domain\Orbit.Domain.csproj" />
     <ProjectReference Include="..\..\src\Orbit.Api\Orbit.Api.csproj" />
+    <ProjectReference Include="..\..\bench\Orbit.ChangeListProbe\Orbit.ChangeListProbe.csproj" />
     <ProjectReference Include="..\..\bench\Orbit.RateLimitProof\Orbit.RateLimitProof.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <Compile Include="../Shared/ChatRankingWorkload.cs" Link="Common/ChatRankingWorkload.cs" />
     <Compile Include="../Shared/CommandRepository.cs" Link="Common/CommandRepository.cs" />
+    <Compile Include="../Shared/SameTitleDetailWriters.cs" Link="Common/SameTitleDetailWriters.cs" />
     <Compile Include="../Shared/InMemoryHabitRankingReader.cs" Link="Common/InMemoryHabitRankingReader.cs" />
     <Compile Include="../Shared/GoalToolCommandMediator.cs" Link="Common/GoalToolCommandMediator.cs" />
     <Compile Include="../Shared/HabitToolCommandMediator.cs" Link="Common/HabitToolCommandMediator.cs" />

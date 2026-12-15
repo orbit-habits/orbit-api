@@ -1,61 +1,47 @@
-using System.Linq.Expressions;
 using System.Text.Json;
 using FluentAssertions;
-using MediatR;
 using NSubstitute;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Common;
-using Orbit.Application.Goals.Commands;
-using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
-using Orbit.Domain.Interfaces;
 
 namespace Orbit.Application.Tests.Chat.Tools;
 
-public class LinkHabitsToGoalToolTests
+public class LinkHabitsToGoalToolTests : IDisposable
 {
-    private readonly IGenericRepository<Goal> _goalRepo = Substitute.For<IGenericRepository<Goal>>();
-    private readonly IMediator _mediator = Substitute.For<IMediator>();
+    private readonly ChatToolPipeline _pipeline = new();
     private readonly LinkHabitsToGoalTool _tool;
 
-    private static readonly Guid UserId = Guid.NewGuid();
+    private Guid UserId => _pipeline.User.Id;
     private static readonly DateOnly Today = new(2026, 4, 3);
 
-    public LinkHabitsToGoalToolTests()
-    {
-        _tool = new LinkHabitsToGoalTool(_mediator, _goalRepo);
-        _mediator.Send(Arg.Any<LinkHabitsToGoalCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
-    }
+    public LinkHabitsToGoalToolTests() =>
+        _tool = new LinkHabitsToGoalTool(_pipeline.Mediator, _pipeline.GoalRepository);
+
+    public void Dispose() => _pipeline.Dispose();
 
     [Fact]
     public async Task LinkHabits_ReturnsSuccessAndSaves()
     {
         var goal = Goal.Create(UserId, "Be Healthy", 1, "goal").Value;
         var habit = CreateHabit("Run");
-        SetupGoalFound(goal);
+        _pipeline.Goals.Add(goal);
+        _pipeline.Habits.Add(habit);
 
         var result = await Execute($$$"""{"goal_id": "{{{goal.Id}}}", "habit_ids": ["{{{habit.Id}}}"]}""");
 
         result.Success.Should().BeTrue();
         result.EntityName.Should().Be("Be Healthy");
-        await _mediator.Received(1).Send(
-            Arg.Is<LinkHabitsToGoalCommand>(command => command.GoalId == goal.Id && command.HabitIds.SequenceEqual(new[] { habit.Id })),
-            Arg.Any<CancellationToken>());
+        goal.Habits.Should().ContainSingle().Which.Id.Should().Be(habit.Id);
+        await _pipeline.UnitOfWork.Received().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task GoalNotFound_ReturnsError()
     {
         var goalId = Guid.NewGuid();
-        _goalRepo.FindOneTrackedAsync(
-            Arg.Any<Expression<Func<Goal, bool>>>(),
-            Arg.Any<Func<IQueryable<Goal>, IQueryable<Goal>>?>(),
-            Arg.Any<CancellationToken>()
-        ).Returns((Goal?)null);
-
         var habitId = Guid.NewGuid();
         var result = await Execute($$$"""{"goal_id": "{{{goalId}}}", "habit_ids": ["{{{habitId}}}"]}""");
 
@@ -67,10 +53,7 @@ public class LinkHabitsToGoalToolTests
     public async Task HabitNotFound_ReturnsCommandFailure()
     {
         var goal = Goal.Create(UserId, "Be Healthy", 1, "goal").Value;
-        SetupGoalFound(goal);
-
-        _mediator.Send(Arg.Any<LinkHabitsToGoalCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure(ErrorMessages.HabitNotFound));
+        _pipeline.Goals.Add(goal);
 
         var missingId = Guid.NewGuid();
         var result = await Execute($$$"""{"goal_id": "{{{goal.Id}}}", "habit_ids": ["{{{missingId}}}"]}""");
@@ -119,35 +102,19 @@ public class LinkHabitsToGoalToolTests
         var goal = Goal.Create(UserId, "Be Healthy", 1, "goal").Value;
         var oldHabit = CreateHabit("Walk");
         goal.AddHabit(oldHabit);
-        SetupGoalFound(goal);
-
         var newHabit = CreateHabit("Run");
+        _pipeline.Goals.Add(goal);
+        _pipeline.Habits.AddRange([oldHabit, newHabit]);
 
         var result = await Execute($$$"""{"goal_id": "{{{goal.Id}}}", "habit_ids": ["{{{newHabit.Id}}}"]}""");
 
         result.Success.Should().BeTrue();
-        await _mediator.Received(1).Send(
-            Arg.Is<LinkHabitsToGoalCommand>(command => command.HabitIds.SequenceEqual(new[] { newHabit.Id })),
-            Arg.Any<CancellationToken>());
+        goal.Habits.Select(habit => habit.Id).Should().Equal(newHabit.Id);
     }
 
-    private static Habit CreateHabit(string title)
-    {
-        return Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, title, FrequencyUnit.Day, 1, DueDate: Today)).Value;
-    }
+    private Habit CreateHabit(string title) =>
+        Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, title, FrequencyUnit.Day, 1, DueDate: Today)).Value;
 
-    private void SetupGoalFound(Goal goal)
-    {
-        _goalRepo.FindOneTrackedAsync(
-            Arg.Any<Expression<Func<Goal, bool>>>(),
-            Arg.Any<Func<IQueryable<Goal>, IQueryable<Goal>>?>(),
-            Arg.Any<CancellationToken>()
-        ).Returns(goal);
-    }
-
-    private async Task<ToolResult> Execute(string json)
-    {
-        var args = JsonDocument.Parse(json).RootElement;
-        return await _tool.ExecuteAsync(args, UserId, CancellationToken.None);
-    }
+    private async Task<ToolResult> Execute(string json) =>
+        await _tool.ExecuteAsync(JsonDocument.Parse(json).RootElement, UserId, CancellationToken.None);
 }

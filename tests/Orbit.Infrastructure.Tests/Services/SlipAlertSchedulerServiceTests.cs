@@ -395,12 +395,14 @@ public class SlipAlertSchedulerServiceTests
     {
         var habitId = Guid.NewGuid();
         var weekStart = new DateOnly(2025, 4, 7);
+        var before = DateTime.UtcNow;
 
         var alert = SentSlipAlert.Create(habitId, weekStart);
+        var after = DateTime.UtcNow;
 
         alert.HabitId.Should().Be(habitId);
         alert.WeekStart.Should().Be(weekStart);
-        alert.SentAtUtc.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromSeconds(5));
+        alert.SentAtUtc.Should().BeOnOrAfter(before).And.BeOnOrBefore(after);
     }
 
     [Fact]

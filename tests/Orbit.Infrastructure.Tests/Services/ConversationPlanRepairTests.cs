@@ -38,7 +38,8 @@ public sealed class ConversationPlanRepairTests
         {
             var result = await fixture.Store.LoadHistoryAsync(fixture.User.Id, fixture.ConversationId);
             result.IsSuccess.Should().BeTrue();
-            result.Value.Messages.Select(message => message.Content).Should().Equal(stored.Select(ModelContent));
+            result.Value.Messages.Select(message => message.Content).Should().Equal(stored.Select(row => row.Content));
+            result.Value.Messages.Select(message => message.ModelContext?.Json ?? message.Content).Should().Equal(stored.Select(ModelContent));
         }
         else
         {

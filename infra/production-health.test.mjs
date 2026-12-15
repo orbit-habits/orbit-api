@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { endpoints, pollHealth } from "./workers/production-health.mjs"
+import { pollHealth } from "./workers/production-health.mjs"
 
 test("polls both production probes and emits separate metrics", async () => {
   const requested = []
@@ -10,7 +10,7 @@ test("polls both production probes and emits separate metrics", async () => {
     assert.equal(options.redirect, "manual")
     return new Response("healthy", { status: url.endsWith("/jobs") ? 503 : 200 })
   }, value => metrics.push(JSON.parse(value)), () => 123)
-  assert.deepEqual(requested, endpoints.map(path => `https://api.useorbit.org${path}`))
+  assert.deepEqual(requested, ["https://api.useorbit.org/health", "https://api.useorbit.org/health/jobs"])
   assert.deepEqual(metrics.map(row => [row.Endpoint, row.Healthy]), [["/health", 1], ["/health/jobs", 0]])
   for (const metric of metrics) {
     assert.equal(metric._aws.Timestamp, 123)

@@ -1,3 +1,4 @@
+using Orbit.Application.Chat.References;
 using System.Text.Json;
 using FluentAssertions;
 using FluentAssertions.Execution;
@@ -107,6 +108,7 @@ public partial class ProcessUserChatCommandHandlerTests
         using var context = new HeldWriteTestContext();
         var notification = Notification.Create(UserId, "First", "Body");
         context.Records.Add(notification);
+        OwnRecords(_notificationRepo, record => new ReferenceRecord(record.Id, record.Title), notification);
         original = original.Replace(RecoveryNotificationId, notification.Id.ToString(), StringComparison.Ordinal);
         var name = ((IAiTool)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(toolType)).Name;
         var real = (IPreparedIntentTool)context.Tool(name);
@@ -134,6 +136,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var first = Notification.Create(UserId, "First", "Body");
         var second = Notification.Create(UserId, "Second", "Body");
         context.Records.AddRange([first, second]);
+        OwnRecords(_notificationRepo, record => new ReferenceRecord(record.Id, record.Title), first, second);
         await AssertCertifiedCandidateRefused((IPreparedIntentTool)context.Tool("update_notifications"),
             JsonSerializer.Serialize(new { action = "mark_read", notification_id = first.Id }),
             JsonSerializer.Serialize(new { action = "mark_read", notification_id = second.Id }));
@@ -289,20 +292,18 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Fact]
-    public async Task RecoveryCapability_PartialNotificationWriteHasNoCorrectionEvidence()
+    public async Task RecoveryCapability_FailedNotificationBatchHasNoCorrectionEvidence()
     {
         SetupUserAndPayGate();
         using var context = new HeldWriteTestContext();
         var first = Notification.Create(UserId, "First", "Body");
         var second = Notification.Create(UserId, "Second", "Body");
         context.Records.AddRange([first, second]);
-        var owner = new DeleteNotificationCommandHandler(context.Repository<Notification>(), context.UnitOfWork);
-        context.Mediator.Send(Arg.Any<DeleteNotificationCommand>(), Arg.Any<CancellationToken>()).Returns(async call =>
-        {
-            var command = call.ArgAt<DeleteNotificationCommand>(0);
-            return command.NotificationId == second.Id ? Result.Failure("synthetic_second_item_rejection")
-                : await owner.Handle(command, call.ArgAt<CancellationToken>(1));
-        });
+        OwnRecords(_notificationRepo, record => new ReferenceRecord(record.Id, record.Title), first, second);
+        var lookups = 0;
+        context.Repository<Notification>().FindOneTrackedAsync(Arg.Any<System.Linq.Expressions.Expression<Func<Notification, bool>>>(),
+                Arg.Any<Func<IQueryable<Notification>, IQueryable<Notification>>>(), Arg.Any<CancellationToken>())
+            .Returns(_ => ++lookups == 1 ? first : throw new InvalidOperationException("synthetic_second_item_failure"));
         var tool = context.Tool("delete_notifications");
         var handler = CreateHandler(tool);
         var gateway = InstallCorrectionGateway(tool);
@@ -312,11 +313,11 @@ public partial class ProcessUserChatCommandHandlerTests
 
         var result = await handler.Handle(new ProcessUserChatCommand(UserId, "Delete these notifications."), default);
 
-        first.IsDeleted.Should().BeTrue();
         second.IsDeleted.Should().BeFalse();
         await context.UnitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
         gateway.Requests.Should().ContainSingle();
-        gateway.Responses[0].Should().BeOfType<PreparedToolOperationResponse>();
+        gateway.Responses[0].Should().NotBeOfType<RejectedBeforeDispatchResponse>("the batch failed after its dispatch");
+        gateway.Responses[0].Operation.Status.Should().Be(AgentOperationStatus.Failed);
         result.Value.AiMessage.Should().Be(EnglishToolFailureMessage);
         await _aiIntentService.DidNotReceive().ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
             Arg.Any<IReadOnlyList<AiToolCallResult>>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>());
@@ -483,8 +484,7 @@ public partial class ProcessUserChatCommandHandlerTests
         await AssertCertifiedCandidateRefused((IPreparedIntentTool)context.Tool("manage_account"),
             """{"action":"request_deletion"}""", """{"action":"confirm_deletion","code":"wrong"}""");
 
-        await context.Mediator.DidNotReceive().Send(Arg.Is<CheckChatCommandQuery>(query =>
-            query.Command is Orbit.Application.Auth.Commands.ConfirmAccountDeletionCommand), Arg.Any<CancellationToken>());
+        context.Checks.Should().NotContain(query => query.Command is Orbit.Application.Auth.Commands.ConfirmAccountDeletionCommand);
         context.Commands.Should().BeEmpty();
     }
 
@@ -558,6 +558,7 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         _payGate.CanCreateHabits(UserId, Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
         _unitOfWork.PassThroughTransactions<ToolResult>();
+        _unitOfWork.PassThroughTransactions<AgentExecuteOperationResponse>();
         var registry = new AiToolRegistry([tool, .. otherTools]);
         var catalog = new AgentCatalogService([tool, .. otherTools]);
         var policy = Substitute.For<IAgentPolicyEvaluator>();

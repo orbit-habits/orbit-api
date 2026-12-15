@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Common;
@@ -32,6 +33,28 @@ public partial class ProcessUserChatCommandHandler
 
         /// <summary>The marker that the prompt request and the provider request carry.</summary>
         public abstract bool ChangePlan { get; }
+
+        /// <summary>The path text of the system prompt after the static prompt: the plan instruction of the old path.</summary>
+        public abstract string TurnInstruction(ProcessUserChatCommandHandler handler);
+
+        /// <summary>The system prompt with the terminal write directive that the old path appends.</summary>
+        public abstract string WithTerminalDirective(string systemPrompt);
+
+        /// <summary>The tool declarations of the turn, in name order.</summary>
+        public abstract List<object> TurnDeclarations(ProcessUserChatCommandHandler handler,
+            IReadOnlyList<IAiTool> availableTools, ProcessUserChatCommand request, ChatContext context);
+
+        /// <summary>The round driver that runs the tool calls of one model response.</summary>
+        public abstract Task<ToolRoundResult> ProcessRoundAsync(ProcessUserChatCommandHandler handler, AiResponse response,
+            ProcessUserChatCommand request, ChatContext context, ToolExecutionAccumulator results, int iteration,
+            long totalBudgetTokens, ICallCorrection? correction, string? language, Func<AiStreamEvent, Task>? streamSink,
+            CancellationToken ct);
+
+        /// <summary>Whether a bulk creation beside a read waits for the next round.</summary>
+        public abstract bool DefersCreationBesideRead { get; }
+
+        /// <summary>Whether the turn leaves a part of the request, so it withdraws what it prepared.</summary>
+        public abstract bool LeavesPartOfTheRequest(ProcessUserChatCommandHandler handler, ToolExecutionAccumulator results);
 
         public abstract (string Key, string Locale)? MatchFaq(ProcessUserChatCommand request);
 
@@ -76,7 +99,7 @@ public partial class ProcessUserChatCommandHandler
         public abstract Task<ToolCallOutcome> ExecuteAskAsync(ProcessUserChatCommandHandler handler, AiToolCall call,
             ProcessUserChatCommand request, ToolExecutionAccumulator results, CancellationToken ct);
 
-        public abstract string HabitTargetContext(string accountContext, ChatContext context);
+        public abstract string HabitTargetContext(string accountContext, ProcessUserChatCommand request, ChatContext context);
 
         public abstract string AskContext(string dynamicContext, ProcessUserChatCommand request);
 
@@ -115,6 +138,42 @@ public partial class ProcessUserChatCommandHandler
     {
         public override bool ChangePlan => false;
 
+        public override string TurnInstruction(ProcessUserChatCommandHandler handler) => PlanToolDeclaration.Instruction;
+
+        public override string WithTerminalDirective(string systemPrompt) =>
+            string.Join(Environment.NewLine, systemPrompt, TerminalWriteDirective.Instruction);
+
+        public override List<object> TurnDeclarations(ProcessUserChatCommandHandler handler,
+            IReadOnlyList<IAiTool> availableTools, ProcessUserChatCommand request, ChatContext context)
+        {
+            var declarations = availableTools
+                .OrderBy(tool => tool.Name, StringComparer.Ordinal)
+                .Select(tool => (object)new
+                {
+                    name = tool.Name,
+                    description = ToolDescription(tool),
+                    parameters = ToolSchema(tool, request.ClientContext, UsesComposition(request, context))
+                })
+                .ToList();
+            if (declarations.Count > 0)
+                declarations.Add(PlanToolDeclaration.Declaration);
+            return declarations
+                .OrderBy(declaration => JsonSerializer.SerializeToElement(declaration).GetProperty("name").GetString(), StringComparer.Ordinal)
+                .ToList();
+        }
+
+        public override Task<ToolRoundResult> ProcessRoundAsync(ProcessUserChatCommandHandler handler, AiResponse response,
+            ProcessUserChatCommand request, ChatContext context, ToolExecutionAccumulator results, int iteration,
+            long totalBudgetTokens, ICallCorrection? correction, string? language, Func<AiStreamEvent, Task>? streamSink,
+            CancellationToken ct) =>
+            handler.ProcessToolCallsAsync(response, request, context, results, iteration, totalBudgetTokens, correction,
+                language, streamSink, ct);
+
+        public override bool DefersCreationBesideRead => true;
+
+        public override bool LeavesPartOfTheRequest(ProcessUserChatCommandHandler handler, ToolExecutionAccumulator results) =>
+            handler.LeavesPartOfTheOldRequest(results);
+
         public override (string Key, string Locale)? MatchFaq(ProcessUserChatCommand request) =>
             ChatFaqCache.TryMatchFaqKey(request.Message);
 
@@ -140,7 +199,7 @@ public partial class ProcessUserChatCommandHandler
 
         public override AgentOperationResult ReadSelectionOf(
             AiToolCall call, AgentOperationResult operation, ProcessUserChatCommand request) =>
-            ResolveNamedSelection(call, operation, request.Message);
+            ResolveOfferedSelection(ResolveNamedSelection(call, operation, request.Message), request);
 
         public override void RecordReadSelection(ToolCallOutcome outcome, ToolExecutionAccumulator results)
         {
@@ -197,9 +256,10 @@ public partial class ProcessUserChatCommandHandler
             ProcessUserChatCommand request, ToolExecutionAccumulator results, CancellationToken ct) =>
             handler.ExecuteLegacyAskAsync(call, request, results, ct);
 
-        public override string HabitTargetContext(string accountContext, ChatContext context)
+        public override string HabitTargetContext(string accountContext, ProcessUserChatCommand request, ChatContext context)
         {
-            var habitTargets = Chat.HabitTargetContext.Build(context.PromptHabits, context.UserHabits);
+            var habitTargets = Chat.HabitTargetContext.Build(
+                [.. context.PromptHabits.Where(habit => habit.Id != request.SelectedOffer?.Action.EntityId)], context.UserHabits);
             return habitTargets.HasSharedTargets
                 ? string.Join(Environment.NewLine, accountContext, Chat.HabitTargetContext.Instruction, habitTargets.Context)
                 : accountContext;
@@ -236,6 +296,26 @@ public partial class ProcessUserChatCommandHandler
     private sealed class ChangePlanTurnPolicy : LegacyTurnPolicy
     {
         public override bool ChangePlan => true;
+
+        public override string TurnInstruction(ProcessUserChatCommandHandler handler) =>
+            handler.ChangeListInstruction();
+
+        public override string WithTerminalDirective(string systemPrompt) => systemPrompt;
+
+        public override List<object> TurnDeclarations(ProcessUserChatCommandHandler handler,
+            IReadOnlyList<IAiTool> availableTools, ProcessUserChatCommand request, ChatContext context) =>
+            handler.ChangeListDeclarations(availableTools, request.ClientContext, context, UsesComposition(request, context));
+
+        public override Task<ToolRoundResult> ProcessRoundAsync(ProcessUserChatCommandHandler handler, AiResponse response,
+            ProcessUserChatCommand request, ChatContext context, ToolExecutionAccumulator results, int iteration,
+            long totalBudgetTokens, ICallCorrection? correction, string? language, Func<AiStreamEvent, Task>? streamSink,
+            CancellationToken ct) =>
+            handler.ProcessChangeListRoundAsync(response, request, context, results, iteration, language, streamSink, ct);
+
+        public override bool DefersCreationBesideRead => false;
+
+        public override bool LeavesPartOfTheRequest(ProcessUserChatCommandHandler handler, ToolExecutionAccumulator results) =>
+            results.ChangesNotPrepared && results.AskBlock is null;
 
         public override (string Key, string Locale)? MatchFaq(ProcessUserChatCommand request) => null;
 
@@ -293,25 +373,20 @@ public partial class ProcessUserChatCommandHandler
             ProcessUserChatCommand request, ToolExecutionAccumulator results, CancellationToken ct) =>
             handler.ExecuteChangePlanAskAsync(call, request, results, ct);
 
-        public override string HabitTargetContext(string accountContext, ChatContext context) => accountContext;
+        public override string HabitTargetContext(string accountContext, ProcessUserChatCommand request, ChatContext context) => accountContext;
 
         public override string AskContext(string dynamicContext, ProcessUserChatCommand request) =>
             string.Join(Environment.NewLine, dynamicContext, "Supported ask forms: " + SupportedAskForms(request));
 
         public override string ToolDescription(IAiTool tool) =>
-            tool is AskTool ? AskTool.ChangePlanDescription : ChangePlanToolDescriptions.For(tool, ChatToolDescription(tool));
+            ChangePlanToolDescriptions.For(tool, ChatToolDescription(tool));
 
         public override object ToolSchema(IAiTool tool, AgentClientContext? client, bool composition)
         {
             if (tool is AskTool ask)
                 return DecorateChatToolSchema(ask, ask.GetChangePlanParameterSchema(), client, composition);
             var schema = ChatToolSchema(tool, client, composition);
-            if (tool.Name != "query_habits")
-                return schema;
-            var node = System.Text.Json.Nodes.JsonNode.Parse(System.Text.Json.JsonSerializer.Serialize(schema))!;
-            if (node["properties"]?["for_selection"] is System.Text.Json.Nodes.JsonObject selection)
-                selection["description"] = ChangePlanToolDescriptions.ForSelection;
-            return node;
+            return tool.Name == "revise_pending_changes" ? schema : ChangePlanToolDescriptions.ReadSchema(schema);
         }
 
         public override string? Instruction(string text) => null;

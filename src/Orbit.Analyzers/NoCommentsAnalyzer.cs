@@ -76,9 +76,6 @@ public sealed class NoCommentsAnalyzer : DiagnosticAnalyzer
             return false;
 
         var normalized = path.Replace('\\', '/');
-        return normalized.IndexOf("/Migrations/", StringComparison.OrdinalIgnoreCase) >= 0
-            || normalized.EndsWith(".Designer.cs", StringComparison.OrdinalIgnoreCase)
-            || normalized.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase)
-            || normalized.EndsWith(".generated.cs", StringComparison.OrdinalIgnoreCase);
+        return normalized.IndexOf("/Migrations/", StringComparison.OrdinalIgnoreCase) >= 0;
     }
 }

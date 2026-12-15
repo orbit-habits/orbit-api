@@ -184,20 +184,17 @@ public sealed class AdaptivePlacementTests
         context.Commands.Should().BeEmpty();
         var repeat = await previewer.PreviewAsync(context.UserId, operation, current, clientContext: new(SupportsPendingOperationPlacement: true));
         repeat.Value!.PreviewFingerprint.Should().Be(result.Preview.PreviewFingerprint);
-        context.Mediator.Send(Arg.Any<AppendChecklistItemCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(context.Habit.Id));
-        context.Mediator.Send(Arg.Any<CreateHabitCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(Guid.NewGuid()));
-        context.Mediator.Send(Arg.Any<LinkGoalsToHabitCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
         (await tool.ExecuteAsync(current, context.UserId, default)).Success.Should().BeTrue();
         if (operation != "create_habit")
         {
             if (placement == HabitPlacement.ChecklistItem)
-                await context.Mediator.Received(1).Send(Arg.Is<AppendChecklistItemCommand>(command => command.HabitId == context.Habit.Id && command.Text == "Stretch"), Arg.Any<CancellationToken>());
+                context.Habit.ChecklistItems.Should().ContainSingle(item => item.Text == "Stretch");
             else if (placement == HabitPlacement.NewParent)
-                await context.Mediator.Received(1).Send(Arg.Is<CreateHabitCommand>(command => command.Title == "Stretch" && command.GoalIds!.Single() == context.Goal.Id), Arg.Any<CancellationToken>());
+                context.Added.OfType<Habit>().Should().ContainSingle(habit => habit.Title == "Stretch" && habit.ParentHabitId == null)
+                    .Which.Goals.Should().ContainSingle().Which.Id.Should().Be(context.Goal.Id);
             else
-                context.Commands.Should().ContainSingle(command => command is CreateSubHabitCommand);
+                context.Added.OfType<Habit>().Should().ContainSingle(habit => habit.Title == "Stretch")
+                    .Which.ParentHabitId.Should().Be(context.Habit.Id);
         }
     }
 

@@ -4,9 +4,11 @@ using MediatR;
 using Microsoft.Extensions.Logging;
 using Orbit.Application.Chat.Models;
 using Orbit.Application.Chat.Grounding;
+using Orbit.Application.Chat.References;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Common;
 using Orbit.Application.Goals.Services;
+using Orbit.Application.Habits.Services;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
@@ -38,6 +40,10 @@ public record ProcessUserChatCommand(
 
     [JsonIgnore]
     public PendingOperationConversation? PendingOperationConversation { get; init; }
+
+    /// <summary>The free text and the selected labels of a card answer. The server reads them from the issued block.</summary>
+    [JsonIgnore]
+    public IReadOnlyList<string>? AnswerWords { get; init; }
 }
 
 public record ChatResponse(
@@ -163,7 +169,8 @@ public partial class ProcessUserChatCommandHandler(
     IAppConfigService appConfig,
     IContentModerationService moderation,
     IConversationTurnRecorder? conversationRecorder = null, ReadBlockFactory? readBlocks = null,
-    TimeProvider? timeProvider = null, IConversationOfferStore? offerStore = null) : IRequestHandler<ProcessUserChatCommand, Result<ChatResponse>>
+    TimeProvider? timeProvider = null, IConversationOfferStore? offerStore = null,
+    ChatReferenceDependencies? references = null) : IRequestHandler<ProcessUserChatCommand, Result<ChatResponse>>
 {
     private static class PartKinds
     {
@@ -188,6 +195,7 @@ public partial class ProcessUserChatCommandHandler(
         CancellationToken cancellationToken)
     {
         using var timer = ChatTurnTimer.Begin(timeProvider ?? TimeProvider.System);
+        using var referenceTurn = BeginReferenceTurn(request);
         using var reads = new ChatTurnReadScope(request.UserId,
             await data.UserRepository.GetByIdAsync(request.UserId, cancellationToken));
         ChatEvalTraceCollector? evalTrace = null;
@@ -237,10 +245,21 @@ public partial class ProcessUserChatCommandHandler(
             logger.LogDebug("AI turn timing {Phases} total {TotalMilliseconds} ms",
                 JsonSerializer.Serialize(timing.Phases, ChatStreamEvent.SerializerOptions), timing.TotalMilliseconds);
         }
+        if (response.IsSuccess)
+            response = Result.Success(await SameTitleDetailWriter.WriteAsync(response.Value, request.ClientContext,
+                reads.User?.Language, () => ReadAccountHabitsAsync(request.UserId, cancellationToken)));
         return response.IsSuccess && evalTrace is not null
             ? Result.Success(response.Value with { EvalTrace = evalTrace.Build(timer.Complete()) })
             : response;
     }
+
+    /// <summary>
+    /// Each habit of the account, for the app list order of a same-title group. The turn snapshot serves the read
+    /// until a write of the turn invalidates it.
+    /// </summary>
+    private async Task<AccountHabits> ReadAccountHabitsAsync(Guid userId, CancellationToken ct) =>
+        AccountHabits.Of(ChatTurnReadScope.For(userId)?.Habits
+            ?? await data.HabitRepository.FindAsync(habit => habit.UserId == userId, ct));
 
     private async Task<IReadOnlyList<string>> ResolveTurnFeatureFlagsAsync(Guid userId, CancellationToken ct)
     {
@@ -267,12 +286,12 @@ public partial class ProcessUserChatCommandHandler(
                 data.FeatureFlagService, execution.PendingOperationStore, execution.UserDateService, logger, execution.PendingOperationPreviewer, execution.BlockAnswerTimeout,
                 prepared =>
                 {
-                    recording.UserContent = prepared.Message;
+                    recording.UserContent = prepared.DisplayMessage ?? prepared.Message;
                     recording.ChoiceSelection = prepared.ChoiceSelection;
                     recording.HabitDraft = prepared.HabitDraft;
                     recording.Enabled = !prepared.IsReplay;
                     recording.MessageAllowanceConsumed = prepared.MessageAllowanceConsumed;
-                }, recording.ToolCalls.Add, execution.PendingClarificationStore);
+                }, recording.ToolCalls.Add, execution.PendingClarificationStore, ai.ToolRegistry);
             return await answerService.ExecuteAsync(request, prepared =>
             {
                 if (prepared.ModeratedInput is { } flaggedInput)
@@ -282,7 +301,7 @@ public partial class ProcessUserChatCommandHandler(
                 }
                 return prepared.Crisis != CrisisLocales.None
                     ? HandleCrisisTurnAsync(request with { Message = prepared.Message }, prepared.Crisis, captureMessage: true)
-                    : HandleTurnAsync(request with { Message = prepared.Message }, recording, evalTrace, cancellationToken,
+                    : HandleTurnAsync(request with { Message = prepared.Message, AnswerWords = prepared.AnswerWords }, recording, evalTrace, cancellationToken,
                         prepared.AnsweredAtUtc, choiceContext, prepared.SafetyText);
             }, cancellationToken, (safetyText, token) => ModerateInputAsync(request, token, safetyText, moderationFlags), async (safetyText, token) =>
             {
@@ -500,6 +519,7 @@ public partial class ProcessUserChatCommandHandler(
 
         request = ApplyClientKillFlags(request, context.EnabledFeatureFlags);
         CaptureFollowUpSentEvent(request, context.User);
+        SeedReferences(context);
 
         var userLanguage = context.Language;
         GroundingTurn groundingTurn;
@@ -544,6 +564,7 @@ public partial class ProcessUserChatCommandHandler(
         async Task<Result<ChatResponse>> AnswerWithToolsAsync()
         {
             SeedAnsweredChoice(recording.ChoiceSelection, context.UserHabits, request.UserId, executionResults);
+            SeedSelectedOffer(request, context.UserHabits, executionResults);
             context.Policy.SeedProposedNames(this, request, executionResults);
             var actionsStopwatch = System.Diagnostics.Stopwatch.StartNew();
             var toolLoopResult = await RunToolCallLoopAsync(
@@ -890,7 +911,7 @@ public partial class ProcessUserChatCommandHandler(
     [LoggerMessage(EventId = 20, Level = LogLevel.Debug, Message = "Saving changes to database...")]
     private static partial void LogSavingChanges(ILogger logger);
 
-    [LoggerMessage(EventId = 24, Level = LogLevel.Information, Message = "Tool {Name} requested clarification (operationId={OperationId}, missing={MissingKey})")]
+    [LoggerMessage(EventId = 24, Level = LogLevel.Debug, Message = "Tool {Name} requested clarification (operationId={OperationId}, missing={MissingKey})")]
     private static partial void LogClarificationRequested(ILogger logger, string name, Guid operationId, string missingKey);
 
     [LoggerMessage(EventId = 25, Level = LogLevel.Warning, Message = "Tool {Name} emitted a clarification payload on a Failed/Denied result and it was dropped: {Reason}")]

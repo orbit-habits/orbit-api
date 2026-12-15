@@ -15,10 +15,11 @@ namespace Orbit.Api.Controllers;
 [ApiVersion(1.0)]
 [ApiVersion(2.0)]
 [Route("api/events")]
-public sealed class EventsController(
+public sealed partial class EventsController(
     IAccountEventBus eventBus,
     EventTicketService ticketService,
-    IHostApplicationLifetime hostLifetime) : ControllerBase
+    IHostApplicationLifetime hostLifetime,
+    ILogger<EventsController> logger) : ControllerBase
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(25);
@@ -122,6 +123,7 @@ public sealed class EventsController(
             }
             catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
             {
+                LogEventStreamCanceled(logger);
             }
         }
 
@@ -154,6 +156,9 @@ public sealed class EventsController(
         await Response.WriteAsync($"event: {type}\ndata: {JsonSerializer.Serialize(payload, JsonOptions)}\n\n", cancellationToken);
         await Response.Body.FlushAsync(cancellationToken);
     }
+
+    [LoggerMessage(EventId = 1, Level = LogLevel.Debug, Message = "Account event stream canceled by a disconnect, a closed session, a host stop or its lifetime limit")]
+    private static partial void LogEventStreamCanceled(ILogger logger);
 }
 
 public sealed record EventTicketResponse(string Ticket, DateTime ExpiresAtUtc);
