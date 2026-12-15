@@ -30,8 +30,8 @@ public partial class ProcessUserChatCommandHandler
 
     /// <summary>
     /// One round of the <c>ai_change_plan</c> path. A list with an error holds nothing and returns every error in one
-    /// typed list, and an earlier preview stays. The model gets one repair round; a second failed list ends the turn
-    /// with no preview. A refusal that a repair cannot fix ends it with the explanation of that refusal.
+    /// typed list, and an earlier preview stays. The next list of the turn also holds the changes that had no error. The
+    /// model gets one repair round, and one more when the list only lacks an action; then the turn ends with no preview. A refusal that a repair cannot fix ends it with the explanation of that refusal.
     /// </summary>
     private async Task<ToolRoundResult> ProcessChangeListRoundAsync(AiResponse response, ProcessUserChatCommand request,
         ChatContext context, ToolExecutionAccumulator results, int iteration, string? language,
@@ -41,7 +41,7 @@ public partial class ProcessUserChatCommandHandler
         LogToolCallingIteration(logger, iteration, calls.Count);
         var changeCalls = calls.Where(IsChangeListCall).ToArray();
         var ask = calls.FirstOrDefault(call => call.Name == "ask");
-        var changes = ChangesOf(changeCalls, ask);
+        var changes = WithKeptChanges(ChangesOf(changeCalls, ask), ask, results);
         var askDecision = await DecideRoundAskAsync(ask, request, results, ct);
         var askRecords = AskRecordsOf(askDecision, results.AllHabits);
         var others = calls.Where(call => !changeCalls.Contains(call) && call.Name != "ask")
@@ -68,6 +68,8 @@ public partial class ProcessUserChatCommandHandler
             indexed: SiblingTitleDisambiguator.IndexGroups(context.PromptHabits, habit => context.TodayFacts.DoneTodayIds.Contains(habit.Id)),
             checkedSplits: results.CheckedSplits);
         var errors = compiled.Errors;
+        if (changes.Length > 0)
+            KeepChanges(changes, compiled, results);
         if (!compiled.IsSuccess)
             HoldNothing(writes, outcomes, errors, results);
         else if (changes.Length > 0)
@@ -89,7 +91,8 @@ public partial class ProcessUserChatCommandHandler
         RecordReadOfferIntents(response, request, results);
         results.CapturePreviewDiscussionText(response.TextMessage);
 
-        if (errors.Count > 0 && results.ChangesNotPrepared && results.FailedChangeLists > 1)
+        if (errors.Count > 0 && results.ChangesNotPrepared
+            && results.FailedChangeLists > (errors.All(error => error.Code == ChangeListCompiler.ActionMissing) ? 2 : 1))
             return new ToolRoundResult(new AiResponse());
         if (BulkNoChangesMessage(results, language) is { } noChanges)
             return new ToolRoundResult(new AiResponse { TextMessage = noChanges });
@@ -148,6 +151,38 @@ public partial class ProcessUserChatCommandHandler
     private static ProposedChange[] ChangesOf(IReadOnlyList<AiToolCall> changeCalls, AiToolCall? ask) =>
         [.. changeCalls.SelectMany(ChangeDeclarations.Read)
             .Select(change => ask is null ? change : change with { Actions = null })];
+
+    /// <summary>
+    /// The changes of one response with each kept change of a kind that the response does not send again. The model often
+    /// answers a refused list with the missing change alone, so the server holds the rest of the request. A response that
+    /// drops an action that the refused list lacked declares it once more, so the first drop is an error and the second is
+    /// the decision of the model.
+    /// </summary>
+    private static ProposedChange[] WithKeptChanges(ProposedChange[] changes, AiToolCall? ask, ToolExecutionAccumulator results)
+    {
+        if (changes.Length == 0)
+            return changes;
+        var sent = changes.Select(change => ChangeKinds.KindOf(change.Kind)).ToHashSet(StringComparer.Ordinal);
+        ProposedChange[] whole = [.. changes, .. results.KeptChanges.Where(change => !sent.Contains(ChangeKinds.KindOf(change.Kind)))];
+        if (ask is null && results.OwedActions is { Count: > 0 } owed)
+            whole[0] = whole[0] with { Actions = [.. (whole[0].Actions ?? []).Union(owed, StringComparer.Ordinal)] };
+        return whole;
+    }
+
+    /// <summary>
+    /// Keeps each change of a refused list that has no error of its own for the next list of the turn. A missing action and
+    /// a split check name the list and not the change that carries them. A list that needs too many previews keeps nothing,
+    /// because the model must leave a change out.
+    /// </summary>
+    private static void KeepChanges(IReadOnlyList<ProposedChange> changes, ChangeListOutcome compiled, ToolExecutionAccumulator results)
+    {
+        var failed = compiled.Errors.Where(error => error.Code is not (ChangeListCompiler.ActionMissing or ChangeListCompiler.CheckSplit))
+            .Concat(compiled.Waiting).Select(error => error.Change).ToHashSet(StringComparer.Ordinal);
+        results.KeptChanges = compiled.IsSuccess || compiled.Errors.Any(error => error.Code == ChangeListCompiler.TooManyPreviews)
+            ? [] : [.. changes.Where(change => !failed.Contains(change.Id))];
+        results.OwedActions = results.OwedActions is null
+            ? compiled.Errors.FirstOrDefault(error => error.Code == ChangeListCompiler.ActionMissing)?.Allowed : [];
+    }
 
     /// <summary>
     /// The previews that the earlier change lists of this turn hold, each with the kind of its write, so one request

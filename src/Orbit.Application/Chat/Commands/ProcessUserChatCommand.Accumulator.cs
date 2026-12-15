@@ -59,6 +59,12 @@ public partial class ProcessUserChatCommandHandler
         /// <summary>The turn refused a question as <c>repeated_decision</c>: the person already answered it, so the model owes the change.</summary>
         public bool AskRefusedAsAnswered { get; set; }
 
+        /// <summary>The changes of the last refused list that had no error. The next change list of the turn holds them too.</summary>
+        public IReadOnlyList<ProposedChange> KeptChanges { get; set; } = [];
+
+        /// <summary>The actions that the first incomplete list lacked. Null before that list, and empty after the next list.</summary>
+        public IReadOnlyList<string>? OwedActions { get; set; }
+
         /// <summary>The last change list of the turn failed, so the turn holds no preview of it.</summary>
         public bool ChangesNotPrepared { get; set; }
 

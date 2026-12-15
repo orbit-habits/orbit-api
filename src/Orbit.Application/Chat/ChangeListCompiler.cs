@@ -219,7 +219,7 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
         if (missing.Length > 0)
             yield return new(changes[0].Id, ChangeDeclarations.ActionsArgument, ActionMissing,
                 $"{ChangeDeclarations.ActionsArgument} names {string.Join(", ", missing)}, and this response holds no change call of it. "
-                + "Send the whole change list again with one change call for each named action.");
+                + $"The server keeps the changes that had no error. Send one change call for each missing action now: {string.Join(", ", missing)}.", missing);
     }
 
     /// <summary>
@@ -348,8 +348,8 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
                 $"No preview is held yet. Of the {group.Length} habits titled \"{group[0].Title}\", this list {Part("deletes", deletes)}, {Part("edits", edits)} and "
                 + $"{Part("leaves unchanged", PlacesIn(group, id => !deleted.Contains(id) && !edited.Contains(id)))}. "
                 + "Compare this with every message of the person in this conversation: how many of them the person wants deleted, how many edited, and which places the person named for each. "
-                + "The places that the person keeps are never deleted. When an action is missing, or a count or a place differs, send the corrected whole list, with the change of every action. "
-                + "When everything matches, send the same whole list again. Send the changes now, with no question and no text reply.");
+                + "The places that the person keeps are never deleted. When an action is missing, send its change call; the server keeps the changes of this list. "
+                + "When a count or a place differs, send the corrected change of every action. When everything matches, send the same whole list again. Send the changes now, with no question and no text reply.");
         }
     }
 
