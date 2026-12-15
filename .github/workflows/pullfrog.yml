@@ -34,7 +34,7 @@ jobs:
       # https://github.com/pullfrog/pullfrog/blob/f06b548b3709782e60cb21d47a70bf083c82d783/pinned/entry.ts
       - name: Run agent
         id: claude
-        uses: pullfrog/pullfrog/pinned@f06b548b3709782e60cb21d47a70bf083c82d783 # v0, release 0.1.166
+        uses: pullfrog/pullfrog/pinned@092750b028c2638d9fd92805fcd5d4b37f92fe4a # v0, release 0.1.178
         with:
           prompt: ${{ inputs.prompt }}
           model: anthropic/claude-opus-5-5
