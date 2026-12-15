@@ -65,7 +65,7 @@ public partial class ProcessUserChatCommandHandler
 
     private static string OwedChangeFeedback(ToolExecutionAccumulator results) =>
         results.AskRefusedAsAnswered ? AnsweredAskFeedback
-        : results.FailedChangeLists > 0 ? FailedListFeedback
+        : results.FailedChangeLists > 0 || results.MissingActionReturned ? FailedListFeedback
         : CheckedSplitFeedback;
 
     private const string FailedListFeedback =

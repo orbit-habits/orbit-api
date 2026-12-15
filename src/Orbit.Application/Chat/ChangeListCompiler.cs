@@ -57,6 +57,12 @@ public sealed record ChangeListOutcome(IReadOnlyList<ChangeResult> Results, IRea
 {
     public bool IsSuccess => Errors.Count == 0;
 
+    /// <summary>The changes of an earlier incomplete list of the turn that joined this list (<see cref="KeptChanges"/>).</summary>
+    public IReadOnlyList<ProposedChange> Joined { get; init; } = [];
+
+    /// <summary>The changes that the next list of the turn takes when it leaves them out (<see cref="KeptChanges"/>).</summary>
+    public IReadOnlyList<ProposedChange> Kept { get; init; } = [];
+
     /// <summary>The previews that the list holds: none when the list has an error.</summary>
     public IReadOnlyList<PendingAgentOperation> Previews => IsSuccess ? Prepared(Results) : [];
 
@@ -210,7 +216,7 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     /// holds, so a response that lacks one kind of change never becomes a preview.
     /// </summary>
     private static IEnumerable<ChangeError> MissingActionErrors(IReadOnlyList<ProposedChange> changes,
-        IReadOnlyList<HeldPreview> earlier)
+        IReadOnlyList<HeldPreview> earlier, bool keepsList)
     {
         var held = changes.Select(change => change.Kind).Concat(earlier.Select(preview => preview.Kind)).ToArray();
         var missing = changes.SelectMany(change => change.Actions ?? []).Distinct(StringComparer.Ordinal)
@@ -219,7 +225,8 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
         if (missing.Length > 0)
             yield return new(changes[0].Id, ChangeDeclarations.ActionsArgument, ActionMissing,
                 $"{ChangeDeclarations.ActionsArgument} names {string.Join(", ", missing)}, and this response holds no change call of it. "
-                + "Send the whole change list again with one change call for each named action.");
+                + (keepsList ? "The server keeps the other changes of this response. Send one change call for each missing action now."
+                    : "Send the whole change list again with one change call for each named action."));
     }
 
     /// <summary>
@@ -375,36 +382,44 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     /// model round leaves it out.
     /// <paramref name="earlier"/> reads the previews of the earlier lists of the turn after the writes of this list ran, so a
     /// later list cannot contradict a preview that still waits, and a preview that a write of this list closed is gone.
+    /// <paramref name="kept"/> holds the changes of an earlier incomplete list of the turn. Those that this list leaves out join it.
     /// </summary>
     public async Task<ChangeListOutcome> CompileAsync(Guid userId, IReadOnlyList<ProposedChange> changes, IReadOnlySet<Guid> askRecords,
         Func<IReadOnlyList<AiToolCall>, CancellationToken, Task<IReadOnlyList<ChangeResult>>> dispatch,
         IPendingAgentOperationStore store, CancellationToken ct,
         Action<IReadOnlyList<PendingAgentOperation>>? withdraw = null, IReadOnlyList<ChangeError>? refused = null,
         Func<IReadOnlyList<HeldPreview>>? earlier = null, IReadOnlyList<Habit[]>? indexed = null,
-        HashSet<Guid>? checkedSplits = null)
+        HashSet<Guid>? checkedSplits = null, IReadOnlyList<ProposedChange>? kept = null)
     {
-        changes = WithoutDeletedRecords(WithPlacedRecords(changes, indexed));
+        changes = WithPlacedRecords(changes, indexed);
+        var joined = KeptChanges.LeftOutOf(changes, kept ?? []);
+        changes = WithoutDeletedRecords([.. changes, .. joined]);
         var check = Check(changes, askRecords, refused);
         var results = await dispatch(check.Runnable, ct);
         ChangeError[] errors =
         [
             .. check.Errors,
             .. await SettleAsync(userId, check.Runnable, results, earlier, store, ct),
-            .. MissingActionErrors(changes, earlier?.Invoke() ?? []),
             .. PlaceErrors(changes, results, IndexPlaces(indexed ?? []))
         ];
+        errors = [.. errors, .. MissingActionErrors(changes, earlier?.Invoke() ?? [], errors.Length == 0 && KeptChanges.AllPrepared(changes, results))];
         if (errors.Length == 0 && checkedSplits is not null && check.Waiting.Count == 0)
             errors = [.. SplitErrors(check.Runnable, results, earlier?.Invoke().Where(preview => results.All(result => result.Preview?.Id != preview.Preview.Id)).ToArray() ?? [],
                 indexed ?? [], checkedSplits)];
+        var outcome = new ChangeListOutcome(results, errors, check.Waiting)
+        {
+            Joined = joined,
+            Kept = KeptChanges.After(changes, results, errors, kept ?? [])
+        };
         if (errors.Length == 0)
-            return new(results, [], check.Waiting);
+            return outcome;
         var prepared = ChangeListOutcome.Prepared(results);
         if (withdraw is not null)
             withdraw(prepared);
         else
             foreach (var preview in prepared)
                 Withdraw(userId, preview.Id, store);
-        return new(results, errors, check.Waiting);
+        return outcome;
     }
 
     /// <summary>Withdraws a preview that a failed change list prepared.</summary>

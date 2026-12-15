@@ -31,7 +31,7 @@ public partial class ProcessUserChatCommandHandler
     /// <summary>
     /// One round of the <c>ai_change_plan</c> path. A list with an error holds nothing and returns every error in one
     /// typed list, and an earlier preview stays. The model gets one repair round; a second failed list ends the turn
-    /// with no preview. A refusal that a repair cannot fix ends it with the explanation of that refusal.
+    /// with no preview. The changes of an incomplete list join the next list that leaves them out. A refusal that a repair cannot fix ends it with the explanation of that refusal.
     /// </summary>
     private async Task<ToolRoundResult> ProcessChangeListRoundAsync(AiResponse response, ProcessUserChatCommand request,
         ChatContext context, ToolExecutionAccumulator results, int iteration, string? language,
@@ -66,7 +66,11 @@ public partial class ProcessUserChatCommandHandler
             refused: AskEnabled(request, context) ? UnaskedDuplicates(request, changes, results, askDecision is { WillIssue: true }) : [],
             earlier: () => EarlierPreviewsOfTurn(results),
             indexed: SiblingTitleDisambiguator.IndexGroups(context.PromptHabits, habit => context.TodayFacts.DoneTodayIds.Contains(habit.Id)),
-            checkedSplits: results.CheckedSplits);
+            checkedSplits: results.CheckedSplits,
+            kept: ask is null ? results.KeptChanges : []);
+        changes = [.. changes, .. compiled.Joined];
+        if (ask is null)
+            results.KeptChanges = compiled.Kept;
         var errors = compiled.Errors;
         if (!compiled.IsSuccess)
             HoldNothing(writes, outcomes, errors, results);
@@ -206,14 +210,16 @@ public partial class ProcessUserChatCommandHandler
     /// <summary>
     /// The turn holds nothing of a change list with an error. Each change returns the error list with no card, and the
     /// clarification of a create with a missing field stays for an <c>ask</c>. A list that failed only on a refusal
-    /// (<see cref="IsRefusal"/>) does not mark the turn as not prepared. The one split check of a list is no failure, so it
-    /// leaves the repair round. A limit refusal keeps its operation result.
+    /// (<see cref="IsRefusal"/>) does not mark the turn as not prepared. The one split check of a list, and the first list of
+    /// the turn that only lacks an action, are no failure, so they leave the repair round. A limit refusal keeps its operation result.
     /// </summary>
     private static void HoldNothing(IReadOnlyList<AiToolCall> writes, Dictionary<string, ToolCallOutcome> outcomes,
         IReadOnlyList<ChangeError> errors, ToolExecutionAccumulator results)
     {
-        if (errors.Any(error => error.Code != ChangeListCompiler.CheckSplit))
+        var lacksAction = errors.All(error => error.Code == ChangeListCompiler.ActionMissing);
+        if (lacksAction ? results.MissingActionReturned : errors.Any(error => error.Code != ChangeListCompiler.CheckSplit))
             results.FailedChangeLists++;
+        results.MissingActionReturned |= lacksAction;
         results.ChangesNotPrepared = !errors.All(error => writes.Any(call => call.Id == error.Change
             && outcomes.TryGetValue(call.Id, out var outcome) && IsRefusal(outcome.OperationResult)));
         foreach (var call in writes)
