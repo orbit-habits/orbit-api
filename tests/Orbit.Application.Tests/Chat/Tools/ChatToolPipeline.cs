@@ -18,6 +18,7 @@ using Orbit.Application.Habits.Services;
 using Orbit.Application.Subscriptions.Services;
 using Orbit.Application.Connections;
 using Orbit.Application.FeatureFlags;
+using Orbit.Application.Goals.Services;
 using Orbit.Application.Profile.Queries;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
@@ -44,6 +45,8 @@ internal sealed class ChatToolPipeline : IDisposable
     public IEmailService Email { get; } = Substitute.For<IEmailService>();
     public List<ApiKey> ApiKeys { get; } = [];
     public List<Habit> Habits { get; } = [];
+    public List<HabitLog> HabitLogs { get; } = [];
+    public IGenericRepository<Habit> HabitRepository { get; }
     public List<Goal> Goals { get; } = [];
     public List<Referral> Referrals { get; } = [];
     public IPushNotificationService Push { get; } = Substitute.For<IPushNotificationService>();
@@ -82,7 +85,12 @@ internal sealed class ChatToolPipeline : IDisposable
             .Returns(call => call.Arg<Func<CancellationToken, Task<Result<int>>>>()(call.Arg<CancellationToken>()));
         UnitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<Result<Guid>>>>(), Arg.Any<CancellationToken>())
             .Returns(call => call.Arg<Func<CancellationToken, Task<Result<Guid>>>>()(call.Arg<CancellationToken>()));
+        Run(UnitOfWork, default(bool));
+        Run(UnitOfWork, default((BulkLogResult, Exception?, int)));
+        Run(UnitOfWork, default(IReadOnlyList<GoalCompletionUpdate>));
+        UnitOfWork.ExecuteInSavepointAsync(Arg.Any<Func<CancellationToken, Task<int>>>(), Arg.Any<CancellationToken>()).Returns(c => c.Arg<Func<CancellationToken, Task<int>>>()(c.Arg<CancellationToken>()));
         Users = Repository([User]);
+        HabitRepository = Repository(Habits);
         ChecklistTemplateRepository = Repository(ChecklistTemplates);
         NotificationRepository = Repository(Notifications);
         TagRepository = Repository(Tags);
@@ -130,7 +138,9 @@ internal sealed class ChatToolPipeline : IDisposable
             .AddSingleton<GetCalendarEventsRepositories>()
             .AddSingleton<CalendarAutoSyncDependencies>()
             .AddSingleton<BulkCreateHabitsRepositories>()
-            .AddSingleton(Repository(Habits))
+            .AddSingleton<BulkLogServices>()
+            .AddSingleton<IGoalCompletionService, GoalCompletionService>()
+            .AddSingleton(HabitRepository)
             .AddSingleton(Repository(ApiKeys))
             .AddSingleton(Repository(Referrals))
             .AddSingleton(Options.Create(new FrontendSettings { BaseUrl = "https://useorbit.org" }))
@@ -146,7 +156,7 @@ internal sealed class ChatToolPipeline : IDisposable
             .AddSingleton(Options.Create(Stripe))
             .AddSingleton<IPriceResolver, PriceResolver>()
             .AddSingleton(Repository(UserAchievements))
-            .AddSingleton(Repository(new List<HabitLog>()))
+            .AddSingleton(Repository(HabitLogs))
             .AddSingleton(Repository(Goals))
             .AddSingleton(Repository(new List<XpAwardLog>()))
             .AddSingleton<GamificationRepositories>()
@@ -179,6 +189,7 @@ internal sealed class ChatToolPipeline : IDisposable
     }
 
     public void Dispose() => provider.Dispose();
+    private static void Run<T>(IUnitOfWork work, T? _) => work.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<T>>>(), Arg.Any<CancellationToken>()).Returns(c => c.Arg<Func<CancellationToken, Task<T>>>()(c.Arg<CancellationToken>()));
 
     private static IGenericRepository<T> Repository<T>(List<T> rows) where T : Entity
     {
@@ -199,8 +210,10 @@ internal sealed class ChatToolPipeline : IDisposable
             .Returns(call => rows.RemoveAll(call.Arg<Expression<Func<T, bool>>>().Compile().Invoke));
         repository.FindOneTrackedAsync(Arg.Any<Expression<Func<T, bool>>>(), Arg.Any<Func<IQueryable<T>, IQueryable<T>>?>(), Arg.Any<CancellationToken>())
             .Returns(call => Matching(call.Arg<Expression<Func<T, bool>>>()).SingleOrDefault());
+        repository.AnyAsync(Arg.Any<Expression<Func<T, bool>>>(), Arg.Any<CancellationToken>()).Returns(c => Matching(c.Arg<Expression<Func<T, bool>>>()).Count > 0);
         repository.CountAsync(Arg.Any<Expression<Func<T, bool>>>(), Arg.Any<CancellationToken>())
             .Returns(call => Matching(call.Arg<Expression<Func<T, bool>>>()).Count);
+        repository.TryRefreshRangeAsync(Arg.Any<IReadOnlyCollection<T>>(), Arg.Any<CancellationToken>()).Returns(true);
         return repository;
     }
 }
