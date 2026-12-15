@@ -65,7 +65,7 @@ public partial class ProcessUserChatCommandHandler
                 [.. prepared.Select(preview => preview.Id)]),
             refused: AskEnabled(request, context) ? UnaskedDuplicates(request, changes, results, askDecision is { WillIssue: true }) : [],
             earlier: () => EarlierPreviewsOfTurn(results),
-            indexed: context.PromptHabits);
+            indexed: SiblingTitleDisambiguator.IndexGroups(context.PromptHabits, habit => context.TodayFacts.DoneTodayIds.Contains(habit.Id)));
         var errors = compiled.Errors;
         if (!compiled.IsSuccess)
             HoldNothing(writes, outcomes, errors, results);
