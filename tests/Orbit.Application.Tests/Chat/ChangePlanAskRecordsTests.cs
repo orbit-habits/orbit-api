@@ -7,6 +7,7 @@ using Orbit.Application.Chat.Models;
 using Orbit.Application.Chat.References;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Common;
+using Orbit.Application.Tests.Common;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Models;
@@ -339,6 +340,133 @@ public partial class ProcessUserChatCommandHandlerTests
             [new("user", "Log it."), ConversationTurnRecorder.AssistantHistory(string.Empty, responseJson, context)]);
 
         run.Held.Select(request => request.OperationId).Should().Equal("bulk_log_habits");
+    }
+
+    [Theory]
+    [InlineData("en", "Walk", "Mark the walk as done",
+        """{"form":"question","missing_input":"preference","questions":[{"id":"ok","type":"yesNo","prompt":"Log both Walk habits?"}]}""")]
+    [InlineData("en", "Walk", "Mark the walk as done",
+        """{"form":"question","missing_input":"preference","questions":[{"id":"ok","type":"singleChoice","prompt":"Log both Walk habits?","options":[{"id":"y","label":"Yes"},{"id":"n","label":"No"}]}]}""")]
+    [InlineData("pt-BR", "Caminhada", "Marca a caminhada como feita",
+        """{"form":"question","missing_input":"preference","questions":[{"id":"ok","type":"singleChoice","prompt":"Registrar as duas caminhadas?","options":[{"id":"s","label":"Sim"},{"id":"n","label":"Não"}]}]}""")]
+    [InlineData("en", "Walk", "Mark the walk as done",
+        """{"form":"choice","missing_input":"preference","question":"Log both Walk habits?","options":[{"id":"y","label":"Yes"},{"id":"n","label":"No"}]}""")]
+    [InlineData("pt-BR", "Caminhada", "Marca a caminhada como feita",
+        """{"form":"choice","missing_input":"preference","question":"Registrar as duas caminhadas?","options":[{"id":"s","label":"Sim"},{"id":"n","label":"Não"}]}""")]
+    public async Task ChangePlanAskRecords_AYesOrNoAskBesideAChangeOnBothSameTitleRecordsIsRefusedWithAskNeeded(
+        string language, string title, string message, string askJson)
+    {
+        Habit[] walks = [CreateHabit(title), CreateHabit(title)];
+        var ask = new AiToolCall("ask", "ask", ParseArguments(askJson));
+        var run = await ReplayTurnAsync(message, language, walks, [[ask, LogCall(walks)]]);
+
+        run.Held.Should().BeEmpty();
+        run.Issued.Should().BeEmpty();
+        var round = run.ToolResults.Should().ContainSingle().Subject;
+        round.Single(result => result.Id == "ask").Error.Should().Be("preview_asks_approval");
+        var refused = ErrorsOf(round.Single(result => result.Id == "log")).Should().ContainSingle().Subject;
+        refused.Code.Should().Be(ChangeListCompiler.AskNeeded);
+        refused.Candidates.Should().BeEquivalentTo(walks.Select(walk => walk.Id.ToString()));
+    }
+
+    [Fact]
+    public async Task ChangePlanAskRecords_AnAboutAskInTheNextRoundAfterAYesOrNoAskAndBothChangeIssuesOneCard()
+    {
+        Habit[] walks = [CreateHabit("Walk"), CreateHabit("Walk")];
+        var yesNo = new AiToolCall("ask", "ask", ParseArguments(
+            """{"form":"question","missing_input":"preference","questions":[{"id":"ok","type":"yesNo","prompt":"Log both Walk habits?"}]}"""));
+        var run = await ReplayTurnAsync("Mark the walk as done", "en", walks, [[yesNo, LogCall(walks)], [AboutAsk(walks)]]);
+
+        run.Held.Should().BeEmpty();
+        var round = run.ToolResults.Should().ContainSingle().Subject;
+        round.Single(result => result.Id == "ask").Error.Should().Be("preview_asks_approval");
+        ErrorsOf(round.Single(result => result.Id == "log")).Should().ContainSingle().Which.Code.Should().Be(ChangeListCompiler.AskNeeded);
+        run.Issued.Should().ContainSingle().Subject.ReadDefinition().Options.Select(option => option.Id)
+            .Should().BeEquivalentTo(walks.Select(walk => walk.Id.ToString()));
+    }
+
+    [Theory]
+    [InlineData("ask_invalid_arguments")]
+    [InlineData("unknown_record")]
+    [InlineData("too_many_candidates")]
+    [InlineData("ask_form_unsupported")]
+    public async Task ChangePlanAskRecords_AFailedAskBesideAChangeOnBothSameTitleRecordsRefusesTheChangeWithAskNeeded(string askError)
+    {
+        var count = askError == "too_many_candidates" ? 11 : 2;
+        Habit[] walks = [.. Enumerable.Range(0, count).Select(_ => CreateHabit("Walk"))];
+        var ask = askError switch
+        {
+            "ask_invalid_arguments" => AboutAsk(walks[..1]),
+            "unknown_record" => new AiToolCall("ask", "ask", JsonSerializer.SerializeToElement(new
+            {
+                form = "choice",
+                missing_input = "record_selection",
+                question = "Which one?",
+                about = new[] { walks[0].Id.ToString(), Guid.NewGuid().ToString() }
+            })),
+            "too_many_candidates" => AboutAsk(walks),
+            _ => new AiToolCall("ask", "ask", ParseArguments(
+                """{"form":"pickList","missing_input":"bulk_selection","title":"Walk","action":"log_habits","items":[{"id":"a","label":"Walk","arguments":{"habit_id":"a"}}]}"""))
+        };
+        var run = await ReplayTurnAsync("Mark the walk as done", "en", walks, [[ask, LogCall(walks)]]);
+
+        run.Held.Should().BeEmpty();
+        run.Issued.Should().BeEmpty();
+        var round = run.ToolResults.Should().ContainSingle().Subject;
+        round.Single(result => result.Id == "ask").Error.Should().Be(askError);
+        var refused = ErrorsOf(round.Single(result => result.Id == "log")).Should().ContainSingle().Subject;
+        refused.Code.Should().Be(ChangeListCompiler.AskNeeded);
+        refused.Candidates.Should().BeEquivalentTo(walks.Select(walk => walk.Id.ToString()));
+    }
+
+    [Fact]
+    public async Task ChangePlanAskRecords_WordsForSeveralBesideAYesOrNoAskStillRunTheChange()
+    {
+        Habit[] walks = [CreateHabit("Walk"), CreateHabit("Walk")];
+        var yesNo = new AiToolCall("ask", "ask", ParseArguments(
+            """{"form":"question","missing_input":"preference","questions":[{"id":"ok","type":"yesNo","prompt":"Log both Walk habits?"}]}"""));
+        var run = await ReplayTurnAsync("Mark both Walk habits as done", "en", walks, [[yesNo, LogCall(walks)]]);
+
+        run.Issued.Should().BeEmpty();
+        run.ToolResults.Should().ContainSingle().Which.Single(result => result.Id == "ask").Error.Should().Be("preview_asks_approval");
+        run.Held.Select(request => request.OperationId).Should().Equal("bulk_log_habits");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ChangePlanAskRecords_ACardAnswerAllowsAChangeOnTheChosenRecordWithOrWithoutARepeatedAsk(bool repeatedAsk)
+    {
+        Habit[] walks = [CreateHabit("Walk"), CreateHabit("Walk")];
+        _unitOfWork.PassThroughTransactions<Result<PreparedAiBlockAnswer>>();
+        var block = IssuedAiBlock.Create(UserId, new("choice", "Which walk?",
+            [.. walks.Select((habit, index) => new AiBlockOption(habit.Id.ToString(), habit.Title, $"{index + 1} of 2"))], []));
+        _blockStore.GetAsync(block.Id, UserId, Arg.Any<CancellationToken>()).Returns(block);
+        _blockStore.MarkAnsweredAsync(block.Id, UserId, Arg.Any<DateTime>(), Arg.Any<CancellationToken>())
+            .Returns(call => { block.MarkAnswered(call.ArgAt<DateTime>(2)); return true; });
+        _blockStore.CheckpointAnswerAsync(block.Id, UserId, Arg.Any<DateTime>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true);
+        AiToolCall[] calls = repeatedAsk ? [AboutAsk(walks), LogCall(walks[1..])] : [LogCall(walks[1..])];
+
+        var run = await ReplayTurnAsync("Answer", "en", walks, [calls], blockAnswer: new(block.Id, [walks[1].Id.ToString()]));
+
+        run.Issued.Should().BeEmpty();
+        if (repeatedAsk)
+            run.ToolResults.Should().ContainSingle().Which.Single(result => result.Id == "ask").Error.Should().Be("repeated_decision");
+        run.Held.Select(request => request.OperationId).Should().Equal("bulk_log_habits");
+        HeldRecordIds(run).Should().Equal(walks[1].Id.ToString());
+    }
+
+    [Fact]
+    public async Task ChangePlanAskRecords_AnOrderAnswerAllowsChangesBesideARepeatedAskInOneResponse()
+    {
+        Habit[] water = [.. Enumerable.Range(0, 6).Select(_ => CreateHabit("Water - 710ml"))];
+        var run = await ReplayTurnAsync("the first 4", "en", water,
+            [[AboutAsk(water), DeleteCall(water[4..]), RenameCall(water[..4])]],
+            [new("user", "Delete two of my Water habits."), new("assistant", "Do I delete the last two or the first two? Which ones do you keep?")]);
+
+        run.Issued.Should().BeEmpty();
+        run.ToolResults.Should().ContainSingle().Which.Single(result => result.Id == "ask").Error.Should().Be("repeated_decision");
+        run.Held.Select(request => request.OperationId).Should().BeEquivalentTo("bulk_delete_habits", "bulk_update_habits");
     }
 
     private sealed record ReplayedTurn(List<AgentExecuteOperationRequest> Held, List<IssuedAiBlock> Issued,
