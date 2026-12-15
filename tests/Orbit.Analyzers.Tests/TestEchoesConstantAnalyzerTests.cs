@@ -17,6 +17,7 @@ public sealed class TestEchoesConstantAnalyzerTests
             public const string? Missing = null;
             public static readonly decimal Price = 9.9m;
             public static readonly int[] Steps = new[] { 1 };
+            public static readonly nint Handle = 0;
             public static int Mutable = 100;
             public static int Computed => 100;
         }
@@ -111,6 +112,21 @@ public sealed class TestEchoesConstantAnalyzerTests
                 public void Mutable() => Assert.Equal(100, Limits.Mutable);
 
                 public void Element() => Limits.Steps[0].Should().Be(1);
+            }
+            """;
+
+        return VerifyAnalyzerAsync(source, TestAssembly);
+    }
+
+    [Fact]
+    public Task Allows_A_Static_Readonly_Field_That_Is_Not_String_Or_Numeric()
+    {
+        const string source = """
+            public sealed class NonPrimitiveReadonlyTests
+            {
+                public void ArrayReference() => Limits.Steps.Should().Be(null);
+
+                public void NativeInt() => Limits.Handle.Should().Be(0);
             }
             """;
 

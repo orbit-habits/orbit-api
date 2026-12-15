@@ -21,8 +21,12 @@ public sealed class TestSubstitutesMediatorAnalyzerTests
                 public static T1 For<T1, T2>(params object[] arguments) where T1 : class where T2 : class => null!;
                 public static object For(System.Type[] types, object[] arguments) => null!;
                 public static T ForPartsOf<T>(params object[] arguments) where T : class => null!;
+                public static TInterface ForTypeForwardingTo<TInterface, TClass>(params object[] arguments)
+                    where TInterface : class
+                    where TClass : class, TInterface => null!;
             }
         }
+        public sealed class RealMediator : MediatR.IMediator { }
         public interface IUnitOfWork { }
         public sealed class CreateHabitTool(MediatR.IMediator mediator)
         {
@@ -81,9 +85,14 @@ public sealed class TestSubstitutesMediatorAnalyzerTests
                 Substitute.For<ISender>();
                 Substitute.For<IUnitOfWork>();
                 Substitute.For(new[] { typeof(ISender) }, new object[] { typeof(IMediator) });
+                Substitute.ForTypeForwardingTo<IMediator, RealMediator>();
+                For<IMediator>();
+                ForPartsOf<IMediator>();
             }
 
             private static T GetRequiredService<T>() => default!;
+            private static T For<T>() => default!;
+            private static T ForPartsOf<T>() => default!;
         }
         """, TestAssembly);
 

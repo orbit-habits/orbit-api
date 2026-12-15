@@ -10,10 +10,15 @@ public sealed class TestAssertsRealElapsedTimeAnalyzerTests
     private const string AssertionStubs = """
         namespace Xunit
         {
-            public static class Assert { public static void True(bool condition) { } }
+            public static class Assert
+            {
+                public static void True(bool condition) { }
+                public static void False(bool condition) { }
+            }
             [System.AttributeUsage(System.AttributeTargets.All, AllowMultiple = true)]
             public sealed class TraitAttribute(string name, string value) : System.Attribute { }
         }
+        public static class LocalAssert { public static void True(bool condition) { } }
         public static class AssertionExtensions { public static Assertion<T> Should<T>(this T subject) => new(); }
         public sealed class Assertion<T>
         {
@@ -73,6 +78,8 @@ public sealed class TestAssertsRealElapsedTimeAnalyzerTests
                 timer.Elapsed.Should().BeGreaterThanOrEqualTo(TimeSpan.FromSeconds(2));
                 Assert.True(timer.Elapsed >= TimeSpan.FromSeconds(2));
                 Assert.True(TimeSpan.FromSeconds(2) <= timer.Elapsed);
+                Assert.False(timer.Elapsed < TimeSpan.FromSeconds(8));
+                LocalAssert.True(timer.Elapsed < TimeSpan.FromSeconds(8));
                 var clock = new FakeClock();
                 var start = clock.UtcNow;
                 clock.Advance(TimeSpan.FromSeconds(2));
@@ -90,6 +97,9 @@ public sealed class TestAssertsRealElapsedTimeAnalyzerTests
         using System.Diagnostics;
         using Xunit;
 
+        [AttributeUsage(AttributeTargets.Method)]
+        public sealed class CustomTraitAttribute(string name, string value) : Attribute { }
+
         public sealed class ClockTests
         {
             [Trait("Category", "Performance")]
@@ -97,6 +107,12 @@ public sealed class TestAssertsRealElapsedTimeAnalyzerTests
 
             [Trait("Category", "Slow")]
             public void OtherTrait() => {|ORBIT0007:Stopwatch.StartNew().Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(8))|};
+
+            [Trait("Suite", "Performance")]
+            public void OtherTraitName() => {|ORBIT0007:Stopwatch.StartNew().Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(8))|};
+
+            [CustomTrait("Category", "Performance")]
+            public void NonXunitTrait() => {|ORBIT0007:Stopwatch.StartNew().Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(8))|};
         }
 
         [Trait("Category", "Performance")]
