@@ -102,11 +102,18 @@ jobs:
           POSTGRES_ID: ${{ steps.age.outputs.database_id }}
           STAGING_ACCESS_MARKER: ${{ runner.temp }}/staging-backup-access
         run: bash .github/scripts/postgres-access.sh restore
+      - name: Suspend the staging API before replacing its database
+        id: suspend
+        if: steps.age.outputs.replace == 'true'
+        env:
+          STAGING_RESEED_STEP: Suspend the staging API before replacing its database
+        run: bash infra/staging-api-service.sh suspend
       - name: Replace staging database and refresh its API connection
         id: replace
         if: steps.age.outputs.replace == 'true'
         env:
           STAGING_RESEED_STEP: Replace staging database and refresh its API connection
+          STAGING_APPLY_MARKER: ${{ runner.temp }}/staging-apply-started
         run: |
           terraform -chdir=infra/staging-database plan -input=false \
             -replace=render_postgres.staging \
@@ -125,6 +132,7 @@ jobs:
               ($changes | map({address, actions: .change.actions}) | tojson))
             end
           ' <<< "$plan_json" > /dev/null
+          : > "$STAGING_APPLY_MARKER"
           terraform -chdir=infra/staging-database apply -input=false -auto-approve staging-reseed.tfplan > /dev/null
           database_id="$(terraform -chdir=infra/staging-database output -raw staging_postgres_id)"
           echo "database_id=${database_id}" >> "$GITHUB_OUTPUT"
@@ -167,6 +175,12 @@ jobs:
           POSTGRES_ID: ${{ steps.replace.outputs.database_id }}
           STAGING_ACCESS_MARKER: ${{ runner.temp }}/staging-migration-access
         run: bash .github/scripts/postgres-access.sh restore
+      - name: Resume the staging API before its deploy
+        id: resume
+        if: steps.age.outputs.replace == 'true'
+        env:
+          STAGING_RESEED_STEP: Resume the staging API before its deploy
+        run: bash infra/staging-api-service.sh resume
       - name: Deploy the staging API and wait for that deploy
         if: steps.age.outputs.replace == 'true'
         env:
@@ -216,6 +230,17 @@ jobs:
           done
           echo "Render deploy ${deploy_id} did not become live before the wait expired" >&2
           exit 1
+      - name: Confirm the staging API is live after its deploy
+        if: steps.age.outputs.replace == 'true'
+        env:
+          STAGING_RESEED_STEP: Confirm the staging API is live after its deploy
+        run: bash infra/staging-api-service.sh live
+      - name: Settle the staging API after a failed replacement
+        if: (failure() || cancelled()) && steps.suspend.outputs.requested == 'true' && steps.resume.outputs.resumed != 'true'
+        env:
+          STAGING_RESEED_STEP: Settle the staging API after a failed replacement
+          STAGING_APPLY_MARKER: ${{ runner.temp }}/staging-apply-started
+        run: bash infra/staging-api-service.sh settle
       - name: Allow runner access for the owner seed
         if: steps.age.outputs.replace == 'true'
         env:
