@@ -20,9 +20,6 @@ public class ActiveHabitsSection : IPromptSection
         var indexedHabits = context.ActiveHabits.ToList();
         var children = indexedHabits.ToLookup(habit => habit.ParentHabitId);
         var byId = indexedHabits.ToDictionary(habit => habit.Id);
-        var parents = indexedHabits
-            .Where(h => h.ParentHabitId is null && ShouldIncludeInIndex(h, children, context))
-            .ToList();
         var (total, general, dueToday, overdue) = ComputeHabitCounts(indexedHabits, context);
 
         sb.AppendLine(CultureInfo.InvariantCulture, $"## User's Habits ({total} total, {general} general, {dueToday} due today, {overdue} overdue)");
@@ -55,7 +52,7 @@ public class ActiveHabitsSection : IPromptSection
 
         sb.AppendLine("### Active Habit Index:");
         sb.AppendLine("Completed one-time tasks logged today appear for today's schedule. Other completed parents may preserve the path to active sub-habits. Only non-COMPLETED entries count for duplicate checks.");
-        var orderedParents = HabitAppListOrder.Level(parents).ToList();
+        var orderedParents = SiblingTitleDisambiguator.IndexLevel(children, null, habit => IsDoneToday(habit, context));
         var parentSuffixes = SiblingTitleDisambiguator.ComputeSuffixes(orderedParents);
         foreach (var habit in orderedParents)
         {
@@ -140,29 +137,10 @@ public class ActiveHabitsSection : IPromptSection
             ?? habit.Logs.Any(log => !log.IsDeleted
                 && log.Date == context.UserToday.Value && log.Value > 0 && log.IsSlip != true));
 
-    private static bool ShouldIncludeInIndex(Habit habit, ILookup<Guid?, Habit> children, PromptContext context)
-    {
-        return !habit.IsCompleted
-            || (habit.Schedule is HabitSchedule.OneTime or HabitSchedule.General) && IsDoneToday(habit, context)
-            || HasRelevantDescendant(children, habit.Id, context);
-    }
-
-    private static bool HasRelevantDescendant(ILookup<Guid?, Habit> children, Guid parentId, PromptContext context)
-    {
-        foreach (var child in children[parentId])
-        {
-            if (ShouldIncludeInIndex(child, children, context))
-                return true;
-        }
-
-        return false;
-    }
-
     private static void AppendChildren(StringBuilder sb, ILookup<Guid?, Habit> children, IReadOnlyDictionary<Guid, Habit> byId, Guid parentId, int depth, PromptContext context)
     {
         var indent = new string(' ', depth * 2);
-        var included = HabitAppListOrder.Level(children[parentId]
-            .Where(h => ShouldIncludeInIndex(h, children, context))).ToList();
+        var included = SiblingTitleDisambiguator.IndexLevel(children, parentId, habit => IsDoneToday(habit, context));
         var childSuffixes = SiblingTitleDisambiguator.ComputeSuffixes(included);
         foreach (var child in included)
         {
