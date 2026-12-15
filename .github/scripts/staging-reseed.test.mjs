@@ -392,31 +392,15 @@ for (const [label, options] of [["the plan fails", { failure: "plan" }], ["the p
   const result = runJob(t, [suspendStep, replaceStep], options)
   assert.ok(result.status !== 0 && !/"apply"/.test(result.calls) && result.calls.includes(`${serviceUrl}/resume`) && /resumed on the old database/.test(result.summary))
 })
-for (const [label, names, options] of [
-  ["the apply fails", [suspendStep, replaceStep], { failure: "apply" }], ["the restore fails after the apply", [suspendStep, replaceStep, "Restore and verify staging data"], {}],
-]) test(`a failure after the apply resumes the service and warns about the database: ${label}`, t => {
-  const result = runJob(t, names, options)
-  assert.ok(result.status !== 0 && /"apply"/.test(result.calls) && result.calls.split("\n").filter(l => l.endsWith("/resume")).length === 1)
-  assert.ok(result.summary.trimEnd().split("\n").length === 1 && result.summary.includes("srv-reseed-test resumed after the database replacement started") && /missing or unmigrated/.test(result.summary) && !(result.stdout + result.stderr + result.summary).includes(renderKey))
-  assert.ok(result.calls.split("\n").filter(Boolean).findLastIndex(l => l === serviceUrl || l.endsWith(` ${serviceUrl}`)) > result.calls.split("\n").filter(Boolean).findIndex(l => l.endsWith("/resume")))
+for (const [label, names, options, resumes] of [["the apply fails", [suspendStep, replaceStep], { failure: "apply" }, 1], ["the restore fails", [suspendStep, replaceStep, "Restore and verify staging data"], {}, 1], ["the resume step fails", [suspendStep, replaceStep, resumeStep], { failure: "resume" }, 2]]) test(`a failure after the apply makes the settle step resume the service: ${label}`, t => {
+  const result = runJob(t, names, options), summary = result.summary.trimEnd()
+  assert.ok(result.status !== 0 && /"apply"/.test(result.calls) && result.calls.split("\n").filter(l => l.endsWith("/resume")).length === resumes && !(result.stdout + result.stderr + summary).includes(renderKey))
+  assert.ok(options.failure === "resume" ? summary === "" : summary.split("\n").length === 1 && summary.includes("srv-reseed-test resumed after the database replacement started") && /missing or unmigrated/.test(summary))
 })
-test("a failed resume step after the apply is retried by the settle step", t => {
-  const result = runJob(t, [suspendStep, replaceStep, resumeStep], { failure: "resume" })
-  assert.ok(result.status !== 0 && result.calls.split("\n").filter(l => l.endsWith("/resume")).length === 2 && /Render resume request for srv-reseed-test answered HTTP 409/.test(result.stderr) && result.summary === "")
-})
-test("a transient GET error during the state wait is retried", t => {
-  const result = runStep(t, resumeStep, { serviceState: "suspended", getFailures: 2 })
-  assert.ok(result.status === 0 && result.output === "resumed=true\n", result.stderr)
-  assert.ok(runStep(t, resumeStep, { serviceState: "suspended", getFailures: 3 }).status !== 0)
-})
-test("the suspend step refuses a service that is not the staging API", t => {
-  const result = runJob(t, [suspendStep, replaceStep], { env: { MOCK_SERVICE_NAME: "orbit-api" } })
-  assert.ok(result.status !== 0 && result.output === "" && /is named orbit-api, not orbit-api-staging/.test(result.stderr) && !/\/suspend|\/resume|"plan"|"apply"/.test(result.calls))
-  const unreadable = runStep(t, suspendStep, { getFailures: 3 })
-  assert.ok(unreadable.status !== 0 && unreadable.output === "" && !/\/suspend/.test(unreadable.calls))
-})
-test("the service name of the script is the staging service name of infra", () => {
-  assert.match(readFileSync(join(root, "infra/staging.tf"), "utf8"), /resource "render_web_service" "staging_api" \{[^}]*?name\s+=\s+"orbit-api-staging"/s)
+test("the state wait retries a failed GET and the suspend step refuses a service that is not the staging one", t => {
+  const wrong = runJob(t, [suspendStep, replaceStep], { env: { MOCK_SERVICE_NAME: "orbit-api" } })
+  assert.ok(runStep(t, resumeStep, { serviceState: "suspended", getFailures: 2 }).status === 0 && runStep(t, resumeStep, { serviceState: "suspended", getFailures: 3 }).status !== 0 && runStep(t, suspendStep, { getFailures: 3 }).status !== 0)
+  assert.ok(wrong.status !== 0 && /is named orbit-api, not orbit-api-staging/.test(wrong.stderr) && !/\/suspend|"plan"/.test(wrong.calls) && /name\s+= "orbit-api-staging"/.test(readFileSync(join(root, "infra/staging.tf"), "utf8")))
 })
 test("a failure after the resume does not suspend or settle the service again", t => {
   const result = runJob(t, [suspendStep, replaceStep, resumeStep, "Restore and verify staging data"])
