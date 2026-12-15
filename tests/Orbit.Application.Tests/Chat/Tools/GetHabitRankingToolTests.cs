@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using FluentAssertions;
 using NSubstitute;
@@ -42,9 +43,9 @@ public sealed class GetHabitRankingToolTests : IDisposable
     }
 
     [Theory]
-    [InlineData("rolling_months")]
-    [InlineData("complete_months")]
-    public async Task CalendarWindow_AndNullableOptionalFields_ReachTheDeterministicQuery(string window)
+    [InlineData("rolling_months", "2025-11-01", "2026-05-02")]
+    [InlineData("complete_months", "2025-11-01", "2026-05-01")]
+    public async Task CalendarWindow_AndNullableOptionalFields_ReachTheDeterministicQuery(string window, string from, string toExclusive)
     {
         var user = _pipeline.User.Id;
         _pipeline.HabitRankings.ReadAsync(Arg.Any<HabitRankingDefinition>(), 0, Arg.Any<CancellationToken>())
@@ -68,10 +69,9 @@ public sealed class GetHabitRankingToolTests : IDisposable
 
         tool.IsReadOnly.Should().BeTrue();
         result.Success.Should().BeTrue();
-        var (from, to) = HabitRankingPeriodRange.Resolve(window, 6, new DateOnly(2026, 5, 1));
         var response = result.Payload.Should().BeOfType<HabitRankingResponse>().Subject;
-        response.Query.DateFrom.Should().Be(from);
-        response.Query.DateToExclusive.Should().Be(to);
+        response.Query.DateFrom.Should().Be(DateOnly.Parse(from, CultureInfo.InvariantCulture));
+        response.Query.DateToExclusive.Should().Be(DateOnly.Parse(toExclusive, CultureInfo.InvariantCulture));
         response.Query.HabitIds.Should().BeEmpty();
         await _pipeline.UserDates.Received(1).GetUserTodayAsync(user, Arg.Any<CancellationToken>());
     }
