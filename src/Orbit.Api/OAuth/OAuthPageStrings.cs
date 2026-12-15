@@ -1,3 +1,5 @@
+using Orbit.Application.Common;
+
 namespace Orbit.Api.OAuth;
 
 /// <summary>
@@ -38,6 +40,7 @@ public sealed record OAuthPageStrings(
     string InvalidRequestBody,
     string ConsentCompletedTitle,
     string ConsentCompletedBody,
+    string DisposableEmail,
     OAuthConsentStrings Consent)
 {
     /// <summary>The locale tag the page keeps when the request asks for neither supported language.</summary>
@@ -80,6 +83,7 @@ public sealed record OAuthPageStrings(
         InvalidRequestBody: "Return to your MCP client and try again.",
         ConsentCompletedTitle: "Access allowed",
         ConsentCompletedBody: "Return to Claude or your MCP client to continue.",
+        DisposableEmail: ErrorCopy.Resolve(ErrorCodes.DisposableEmail, isPtBr: false),
         Consent: ConsentCopy(portuguese: false));
 
     private static readonly OAuthPageStrings Portuguese = new(
@@ -116,6 +120,7 @@ public sealed record OAuthPageStrings(
         InvalidRequestBody: "Volte ao seu cliente MCP e tente novamente.",
         ConsentCompletedTitle: "Acesso permitido",
         ConsentCompletedBody: "Volte para o Claude ou seu cliente MCP para continuar.",
+        DisposableEmail: ErrorCopy.Resolve(ErrorCodes.DisposableEmail, isPtBr: true),
         Consent: ConsentCopy(portuguese: true));
 
     private static OAuthConsentStrings ConsentCopy(bool portuguese) => new(

@@ -1050,7 +1050,7 @@ public partial class OAuthControllerTests : IDisposable
     {
         using var cache = new MemoryCache(new MemoryCacheOptions());
         var jobs = Substitute.For<IBackgroundJobClient>();
-        var handler = new SendCodeCommandHandler(ChallengeTestDatabase.For(cache).Store(), ChallengeTestDatabase.Environment(), jobs);
+        var handler = new SendCodeCommandHandler(ChallengeTestDatabase.For(cache).Store(), ChallengeTestDatabase.Environment(), jobs, Substitute.For<IAuthUserStore>());
         _mediator.Send(Arg.Any<SendCodeCommand>(), Arg.Any<CancellationToken>())
             .Returns(call => handler.Handle((SendCodeCommand)call[0], CancellationToken.None));
         var verifier = Substitute.For<ITurnstileVerificationService>();

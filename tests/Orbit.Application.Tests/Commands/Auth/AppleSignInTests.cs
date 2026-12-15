@@ -88,7 +88,7 @@ public partial class AppleSignInTests
     public void Handoff_IsSingleUseBoundToStateAndExpires(string failure)
     {
         var flow = AuthorizationFlow();
-        var handoff = flow.IssueHandoff(new(new(Guid.NewGuid(), "access", "Apple", "apple@example.com"),
+        var handoff = flow.IssueHandoff(new(Result.Success(new LoginResponse(Guid.NewGuid(), "access", "Apple", "apple@example.com")),
             new("client-state", "nonce", "en", null, "https://api.example.com/callback")))!;
         if (failure == "expired") _clock.Now += TimeSpan.FromSeconds(61);
         var first = flow.TakeHandoff(handoff, failure == "wrong-state" ? "attacker-state" : "client-state");

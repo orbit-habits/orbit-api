@@ -36,6 +36,7 @@ public partial class OAuthController(
 {
     private const string InvalidRedirectUriError = "invalid_redirect_uri";
     private const string MissingStateError = "invalid_request";
+    private const string DisposableEmailError = "disposable_email";
     private static readonly string[] SupportedResponseTypes = ["code"];
     private static readonly string[] SupportedGrantTypes = ["authorization_code", "refresh_token"];
     private static readonly string[] SupportedCodeChallengeMethods = ["S256"];
@@ -166,6 +167,7 @@ public partial class OAuthController(
             "unavailable" => language == "pt-BR"
                 ? "O acesso com o Google está indisponível. Use seu e-mail."
                 : "Google sign-in is unavailable. Use email instead.",
+            DisposableEmailError => OAuthPageStrings.For(language).DisposableEmail,
             _ => null
         };
         var botProtection = configuration.GetSection(BotProtectionSettings.SectionName).Get<BotProtectionSettings>()
@@ -325,7 +327,8 @@ public partial class OAuthController(
             code, pending.GoogleCodeVerifier, pending.GoogleRedirectUri, pending.Language,
             PersistGoogleTokens: false), ct);
         if (result.IsFailure)
-            return RedirectToSignInPage(pending, "failed");
+            return RedirectToSignInPage(pending,
+                result.ErrorCode == ErrorCodes.DisposableEmail ? DisposableEmailError : "failed");
 
         var consent = authStore.CreatePendingConsent(new ConsentEntry(result.Value.UserId, pending.CodeChallenge,
             pending.RedirectUri, pending.ClientId, pending.ClientState, pending.Nonce, pending.Language, pending.Scopes,
@@ -341,11 +344,11 @@ public partial class OAuthController(
         StatusCode = StatusCodes.Status400BadRequest
     };
 
-    private static IActionResult RedirectToSignInPage(GoogleAuthorizationRequest pending, string googleError) =>
+    private static RedirectResult RedirectToSignInPage(GoogleAuthorizationRequest pending, string googleError) =>
         RedirectToSignInPage(pending.ClientId, pending.RedirectUri, pending.ClientState,
             pending.CodeChallenge, pending.Nonce, googleError, pending.Scopes);
 
-    private static IActionResult RedirectToSignInPage(string clientId, string redirectUri, string clientState,
+    private static RedirectResult RedirectToSignInPage(string clientId, string redirectUri, string clientState,
         string codeChallenge, string? nonce, string googleError, IReadOnlyList<string>? scopes = null)
     {
         var url = "/oauth/authorize"

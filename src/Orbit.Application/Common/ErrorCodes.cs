@@ -90,6 +90,7 @@ public static class ErrorCodes
     public const string PlayNotificationVerificationFailed = "PLAY_NOTIFICATION_VERIFICATION_FAILED";
     public const string CodeRequestCooldown = "CODE_REQUEST_COOLDOWN";
     public const string GoogleEmailUnavailable = "GOOGLE_EMAIL_UNAVAILABLE";
+    public const string DisposableEmail = "DISPOSABLE_EMAIL";
     public const string TemplateNotFound = "TEMPLATE_NOT_FOUND";
     public const string SuggestionNotFound = "SUGGESTION_NOT_FOUND";
     public const string PushEndpointInvalid = "PUSH_ENDPOINT_INVALID";
