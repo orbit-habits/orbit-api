@@ -20,6 +20,7 @@ using Orbit.Application.Connections;
 using Orbit.Application.FeatureFlags;
 using Orbit.Application.Goals.Services;
 using Orbit.Application.Profile.Queries;
+using Orbit.Application.Referrals.Commands;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
@@ -49,6 +50,7 @@ internal sealed class ChatToolPipeline : IDisposable
     public List<HabitLog> HabitLogs { get; } = [];
     public IGenericRepository<Habit> HabitRepository { get; }
     public List<Goal> Goals { get; } = [];
+    public IGenericRepository<Goal> GoalRepository { get; }
     public List<Referral> Referrals { get; } = [];
     public IPushNotificationService Push { get; } = Substitute.For<IPushNotificationService>();
     public ICalendarEventFetcher Calendar { get; } = Substitute.For<ICalendarEventFetcher>();
@@ -92,10 +94,18 @@ internal sealed class ChatToolPipeline : IDisposable
         Run(UnitOfWork, default(bool));
         Run(UnitOfWork, default((BulkLogResult, Exception?, int)));
         Run(UnitOfWork, default(IReadOnlyList<GoalCompletionUpdate>));
+        Run(UnitOfWork, default(GoalCompletionUpdate?));
+        Run(UnitOfWork, default(Result<LogHabitCommandHandler.PersistedLog>));
+        Run(UnitOfWork, default(Result<LogHabitResponse>));
         UnitOfWork.ExecuteInSavepointAsync(Arg.Any<Func<CancellationToken, Task<int>>>(), Arg.Any<CancellationToken>()).Returns(c => c.Arg<Func<CancellationToken, Task<int>>>()(c.Arg<CancellationToken>()));
         UserList = [User];
         Users = Repository(UserList);
         HabitRepository = Repository(Habits);
+        GoalRepository = Repository(Goals);
+        GoalRepository.ProjectAsync(Arg.Any<Expression<Func<Goal, bool>>>(),
+                Arg.Any<Func<IQueryable<Goal>, IQueryable<GoalStandardCompletionCount>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<Func<IQueryable<Goal>, IQueryable<GoalStandardCompletionCount>>>()(
+                Goals.Where(call.Arg<Expression<Func<Goal, bool>>>().Compile()).AsQueryable()).ToList());
         ChecklistTemplateRepository = Repository(ChecklistTemplates);
         NotificationRepository = Repository(Notifications);
         TagRepository = Repository(Tags);
@@ -164,8 +174,12 @@ internal sealed class ChatToolPipeline : IDisposable
             .AddSingleton<IPriceResolver, PriceResolver>()
             .AddSingleton(Repository(UserAchievements))
             .AddSingleton(Repository(HabitLogs))
-            .AddSingleton(Repository(Goals))
+            .AddSingleton(Repository(new List<SentReminder>()))
+            .AddSingleton(GoalRepository)
             .AddSingleton(Repository(new List<XpAwardLog>()))
+            .AddSingleton<LogHabitRepositories>()
+            .AddSingleton<LogHabitServices>()
+            .AddSingleton<ReferralRepositories>()
             .AddSingleton<GamificationRepositories>()
             .AddSingleton<IXpAwarder, XpAwarder>()
             .AddSingleton<HabitScheduleSnapshotStore>()

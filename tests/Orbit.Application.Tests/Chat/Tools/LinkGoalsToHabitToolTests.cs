@@ -1,28 +1,24 @@
-using System.Linq.Expressions;
 using System.Text.Json;
 using FluentAssertions;
-using MediatR;
 using NSubstitute;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
-using Orbit.Application.Habits.Commands;
-using Orbit.Domain.Common;
-using Orbit.Domain.Entities;
-using Orbit.Domain.Enums;
-using Orbit.Domain.Interfaces;
 using Orbit.Application.Common;
+using Orbit.Domain.Entities;
 
 namespace Orbit.Application.Tests.Chat.Tools;
 
-public class LinkGoalsToHabitToolTests
+public class LinkGoalsToHabitToolTests : IDisposable
 {
-    private readonly IMediator _mediator = Substitute.For<IMediator>();
-    private readonly IGenericRepository<Habit> _habitRepo = Substitute.For<IGenericRepository<Habit>>();
+    private readonly ChatToolPipeline _pipeline = new();
     private readonly LinkGoalsToHabitTool _tool;
 
-    private static readonly Guid UserId = Guid.NewGuid();
+    private Guid UserId => _pipeline.User.Id;
 
-    public LinkGoalsToHabitToolTests() => _tool = new LinkGoalsToHabitTool(_mediator, _habitRepo);
+    public LinkGoalsToHabitToolTests() =>
+        _tool = new LinkGoalsToHabitTool(_pipeline.Mediator, _pipeline.HabitRepository);
+
+    public void Dispose() => _pipeline.Dispose();
 
     [Fact]
     public void Metadata_IsExposed()
@@ -70,48 +66,44 @@ public class LinkGoalsToHabitToolTests
     [Fact]
     public async Task LinkGoals_ForwardsCommand_ReturnsSuccess()
     {
-        LinkGoalsToHabitCommand? captured = null;
-        _mediator.Send(Arg.Any<LinkGoalsToHabitCommand>(), Arg.Any<CancellationToken>())
-            .Returns(callInfo => { captured = callInfo.Arg<LinkGoalsToHabitCommand>(); return Result.Success(); });
         var habit = HabitToolTestFactory.CreateHabit(UserId, "Run 5K");
-        HabitToolTestFactory.SetupHabitFound(_habitRepo, habit);
-        var goalId = Guid.NewGuid();
+        var goal = Goal.Create(UserId, "Race ready", 1, "goal").Value;
+        _pipeline.Habits.Add(habit);
+        _pipeline.Goals.Add(goal);
 
-        var result = await Execute($$"""{"habit_id": "{{habit.Id}}", "goal_ids": ["{{goalId}}"]}""");
+        var result = await Execute($$"""{"habit_id": "{{habit.Id}}", "goal_ids": ["{{goal.Id}}"]}""");
 
         result.Success.Should().BeTrue();
         result.EntityId.Should().Be(habit.Id.ToString());
         result.EntityName.Should().Be("Run 5K");
-        captured!.GoalIds.Should().ContainSingle().Which.Should().Be(goalId);
+        habit.Goals.Should().ContainSingle().Which.Id.Should().Be(goal.Id);
     }
 
     [Fact]
     public async Task EmptyGoalIds_UnlinksAll_ReturnsSuccess()
     {
-        LinkGoalsToHabitCommand? captured = null;
-        _mediator.Send(Arg.Any<LinkGoalsToHabitCommand>(), Arg.Any<CancellationToken>())
-            .Returns(callInfo => { captured = callInfo.Arg<LinkGoalsToHabitCommand>(); return Result.Success(); });
         var habit = HabitToolTestFactory.CreateHabit(UserId, "Run 5K");
-        HabitToolTestFactory.SetupHabitFound(_habitRepo, habit);
+        var goal = Goal.Create(UserId, "Race ready", 1, "goal").Value;
+        habit.AddGoal(goal);
+        _pipeline.Habits.Add(habit);
+        _pipeline.Goals.Add(goal);
 
         var result = await Execute($$"""{"habit_id": "{{habit.Id}}", "goal_ids": []}""");
 
         result.Success.Should().BeTrue();
-        captured!.GoalIds.Should().BeEmpty();
+        habit.Goals.Should().BeEmpty();
     }
 
     [Fact]
     public async Task CommandFails_PropagatesError()
     {
         var habit = HabitToolTestFactory.CreateHabit(UserId, "Run 5K");
-        HabitToolTestFactory.SetupHabitFound(_habitRepo, habit);
-        _mediator.Send(Arg.Any<LinkGoalsToHabitCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure(ErrorMessages.HabitNotFound));
+        _pipeline.Habits.Add(habit);
 
         var result = await Execute($$"""{"habit_id": "{{habit.Id}}", "goal_ids": ["{{Guid.NewGuid()}}"]}""");
 
         result.Success.Should().BeFalse();
-        result.Error.Should().Be(ErrorMessages.HabitNotFound.Message);
+        result.Error.Should().Be(ErrorMessages.GoalNotFound.Message);
         result.EntityName.Should().BeNull();
     }
 
@@ -119,13 +111,17 @@ public class LinkGoalsToHabitToolTests
     public async Task ForeignHabit_LookupRejectsCallerAndDoesNotExposeName()
     {
         var foreign = HabitToolTestFactory.CreateHabit(Guid.NewGuid(), "Private title");
-        HabitToolTestFactory.SetupHabitFound(_habitRepo, foreign);
+        var goal = Goal.Create(foreign.UserId, "Private goal", 1, "goal").Value;
+        foreign.AddGoal(goal);
+        _pipeline.Habits.Add(foreign);
+        _pipeline.Goals.Add(goal);
 
         var result = await Execute($$"""{"habit_id": "{{foreign.Id}}", "goal_ids": []}""");
 
         result.EntityName.Should().BeNull();
         result.Success.Should().BeFalse();
-        await _mediator.DidNotReceive().Send(Arg.Any<LinkGoalsToHabitCommand>(), Arg.Any<CancellationToken>());
+        foreign.Goals.Should().ContainSingle();
+        await _pipeline.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -135,7 +131,7 @@ public class LinkGoalsToHabitToolTests
         var result = await Execute($$"""{"habit_id":"{{id}}","goal_ids":[]}""");
         result.Success.Should().BeFalse();
         result.Error.Should().Be($"Habit {id} not found.");
-        await _mediator.DidNotReceive().Send(Arg.Any<LinkGoalsToHabitCommand>(), Arg.Any<CancellationToken>());
+        await _pipeline.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     private async Task<ToolResult> Execute(string json) =>
