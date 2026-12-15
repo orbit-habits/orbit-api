@@ -46,6 +46,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Email\Templates\**" />
+    <EmbeddedResource Include="Services\disposable_email_blocklist.conf.gz" LogicalName="disposable_email_blocklist.conf.gz" />
     <EmbeddedResource Include="Certificates\AppleRootCA-G3.cer" />
     <EmbeddedResource Include="Certificates\AppleAppAttestationRootCA.pem" />
   </ItemGroup>
