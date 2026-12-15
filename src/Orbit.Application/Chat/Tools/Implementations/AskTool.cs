@@ -203,7 +203,7 @@ public sealed class AskTool(
         {
             ["type"] = "array",
             ["minItems"] = 2,
-            ["description"] = "The IDs of the existing habits that fit equally. The server builds one option for each of them.",
+            ["description"] = "The IDs of the existing habits that a change of an existing habit fits equally. The server builds one option for each of them. Never use it for a request to add a habit with its own name: that request creates the new habit.",
             ["items"] = new JsonObject { ["type"] = "string" }
         };
         forms.Add(new JsonObject
