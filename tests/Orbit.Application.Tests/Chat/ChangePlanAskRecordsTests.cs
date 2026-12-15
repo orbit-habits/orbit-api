@@ -279,6 +279,35 @@ public partial class ProcessUserChatCommandHandlerTests
         run.Issued.Should().ContainSingle("the model can send the question again when it cannot prepare the change");
     }
 
+    /// <summary>
+    /// The image of a cinema ticket names the film, the day and the time, and the person writes "create it for me". A question
+    /// with labels about a value of the new habit, before any change, asks what the preview lets the person edit: the server
+    /// refuses it once, and the model can send it again when the image and the message give no value for a required field.
+    /// The same question in a message with no image is issued (ChangePlanAskFormMapTests).
+    /// </summary>
+    [Theory]
+    [InlineData("pt-BR", "cria pra mim", "habit_setup", """{"form":"choice","missing_input":"habit_setup","question":"Qual título?","options":[{"id":"film","label":"Cara-De-Barro","description":"Recomendado"},{"id":"cinema","label":"Cinesystem Pompéia"}]}""")]
+    [InlineData("en", "create it for me", "preference", """{"form":"question","missing_input":"preference","questions":[{"id":"title","type":"singleChoice","prompt":"Which title?","options":[{"id":"film","label":"Cara-De-Barro","description":"Recommended"},{"id":"cinema","label":"Cinesystem Pompéia"}]}]}""")]
+    public async Task ChangePlanAskRecords_AQuestionAboutANewHabitBeforeAnyChangeIsRefusedOnce(string language, string message,
+        string missingInput, string arguments)
+    {
+        var ask = new AiToolCall("ask", "ask", ParseArguments(arguments));
+        var run = await ReplayTurnAsync(message, language, [], [[ask], [ask]], image: [0x89, 0x50, 0x4E, 0x47]);
+
+        run.ToolResults.Should().ContainSingle(missingInput).Which.Should().ContainSingle().Which.Error.Should().Be("setup_before_change");
+        run.Issued.Should().ContainSingle("the model can send the question again when a required value has no sensible default");
+    }
+
+    [Fact]
+    public async Task ChangePlanAskRecords_ACheckInQuestionIsNotASetupQuestion()
+    {
+        var ask = new AiToolCall("ask", "ask", ParseArguments(
+            """{"form":"choice","missing_input":"check_in","question":"How did today go?","options":[{"id":"good","label":"Good"},{"id":"hard","label":"Hard"}]}"""));
+        var run = await ReplayTurnAsync("check in with me", "en", [], [[ask]], image: [0x89, 0x50, 0x4E, 0x47]);
+
+        run.ToolResults.SelectMany(results => results).Should().NotContain(result => result.Error == "setup_before_change");
+    }
+
     [Fact]
     public async Task ChangePlanAskRecords_ATypedAnswerToACardThatNamesTheTitleInItsOptionsNeedsNoQuestionAgain()
     {
@@ -487,7 +516,7 @@ public partial class ProcessUserChatCommandHandlerTests
 
     /// <summary>One <c>ai_change_plan</c> turn in which the model sends the recorded calls of each round, then text.</summary>
     private async Task<ReplayedTurn> ReplayTurnAsync(string message, string language, Habit[] habits, AiToolCall[][] rounds,
-        List<ChatHistoryMessage>? history = null, AiBlockAnswer? blockAnswer = null, List<string?>? feedbacks = null)
+        List<ChatHistoryMessage>? history = null, AiBlockAnswer? blockAnswer = null, List<string?>? feedbacks = null, byte[]? image = null)
     {
         EnableChangePlan();
         var user = User.Create("Reader", "reader@example.test").Value;
@@ -520,6 +549,7 @@ public partial class ProcessUserChatCommandHandlerTests
             });
 
         var result = await handler.Handle(new ProcessUserChatCommand(UserId, message, History: history, BlockAnswer: blockAnswer,
+            ImageData: image, ImageMimeType: image is null ? null : "image/png",
             ClientContext: new(SupportsParts: true, PartKinds: ["habitList", "choice", "question"],
                 SupportsHabitListCard: true, SupportsDatedHabitListCard: true)), default);
 
