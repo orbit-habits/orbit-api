@@ -1,28 +1,25 @@
 using System.Linq.Expressions;
 using System.Text.Json;
 using FluentAssertions;
-using MediatR;
 using NSubstitute;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
-using Orbit.Application.Habits.Commands;
-using Orbit.Domain.Common;
-using Orbit.Domain.Entities;
-using Orbit.Domain.Enums;
-using Orbit.Domain.Interfaces;
 using Orbit.Application.Common;
+using Orbit.Domain.Entities;
+using Orbit.Domain.ValueObjects;
 
 namespace Orbit.Application.Tests.Chat.Tools;
 
-public class UpdateChecklistToolTests
+public class UpdateChecklistToolTests : IDisposable
 {
-    private readonly IMediator _mediator = Substitute.For<IMediator>();
-    private readonly IGenericRepository<Habit> _habitRepo = Substitute.For<IGenericRepository<Habit>>();
+    private readonly ChatToolPipeline _pipeline = new();
     private readonly UpdateChecklistTool _tool;
 
-    private static readonly Guid UserId = Guid.NewGuid();
+    private Guid UserId => _pipeline.User.Id;
 
-    public UpdateChecklistToolTests() => _tool = new UpdateChecklistTool(_mediator, _habitRepo);
+    public UpdateChecklistToolTests() => _tool = new UpdateChecklistTool(_pipeline.Mediator, _pipeline.HabitRepository);
+
+    public void Dispose() => _pipeline.Dispose();
 
     [Fact]
     public void Metadata_IsExposed()
@@ -71,11 +68,8 @@ public class UpdateChecklistToolTests
     [Fact]
     public async Task ValidItems_ForwardsCommand_ReturnsSuccess()
     {
-        UpdateChecklistCommand? captured = null;
-        _mediator.Send(Arg.Any<UpdateChecklistCommand>(), Arg.Any<CancellationToken>())
-            .Returns(callInfo => { captured = callInfo.Arg<UpdateChecklistCommand>(); return Result.Success(); });
         var habit = HabitToolTestFactory.CreateHabit(UserId, "Morning mobility");
-        HabitToolTestFactory.SetupHabitFound(_habitRepo, habit);
+        _pipeline.Habits.Add(habit);
 
         var result = await Execute(
             $$"""{"habit_id": "{{habit.Id}}", "checklist_items": [{"text": "Warm up", "is_checked": true}, {"text": "Stretch"}]}""");
@@ -83,62 +77,66 @@ public class UpdateChecklistToolTests
         result.Success.Should().BeTrue();
         result.EntityId.Should().Be(habit.Id.ToString());
         result.EntityName.Should().Be("Morning mobility");
-        captured!.ChecklistItems.Should().HaveCount(2);
-        captured.ChecklistItems[0].Text.Should().Be("Warm up");
-        captured.ChecklistItems[0].IsChecked.Should().BeTrue();
+        habit.ChecklistItems.Should().Equal(new ChecklistItem("Warm up", true), new ChecklistItem("Stretch", false));
+        await _pipeline.UnitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task EmptyItems_ClearsChecklist_ReturnsSuccess()
     {
-        UpdateChecklistCommand? captured = null;
-        _mediator.Send(Arg.Any<UpdateChecklistCommand>(), Arg.Any<CancellationToken>())
-            .Returns(callInfo => { captured = callInfo.Arg<UpdateChecklistCommand>(); return Result.Success(); });
         var habit = HabitToolTestFactory.CreateHabit(UserId, "Morning mobility");
-        HabitToolTestFactory.SetupHabitFound(_habitRepo, habit);
+        habit.UpdateChecklist([new("Warm up", false)]);
+        _pipeline.Habits.Add(habit);
 
         var result = await Execute($$"""{"habit_id": "{{habit.Id}}", "checklist_items": []}""");
 
         result.Success.Should().BeTrue();
-        captured!.ChecklistItems.Should().BeEmpty();
+        habit.ChecklistItems.Should().BeEmpty();
+        await _pipeline.UnitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task CommandFails_PropagatesError()
     {
         var habit = HabitToolTestFactory.CreateHabit(UserId, "Morning mobility");
-        HabitToolTestFactory.SetupHabitFound(_habitRepo, habit);
-        _mediator.Send(Arg.Any<UpdateChecklistCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure(ErrorMessages.HabitNotFound));
+        _pipeline.HabitRepository.FindOneTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
+                Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>())
+            .Returns(habit, (Habit?)null);
 
         var result = await Execute($$"""{"habit_id": "{{habit.Id}}", "checklist_items": [{"text": "x"}]}""");
 
         result.Success.Should().BeFalse();
         result.Error.Should().Be(ErrorMessages.HabitNotFound.Message);
         result.EntityName.Should().BeNull();
+        habit.ChecklistItems.Should().BeEmpty();
     }
 
     [Fact]
     public async Task UnresolvableHabit_ReturnsNullEntityName()
     {
-        var result = await Execute($$"""{"habit_id": "{{Guid.NewGuid()}}", "checklist_items": []}""");
+        var id = Guid.NewGuid();
+        var result = await Execute($$"""{"habit_id": "{{id}}", "checklist_items": []}""");
 
         result.Success.Should().BeFalse();
         result.EntityName.Should().BeNull();
-        await _mediator.DidNotReceive().Send(Arg.Any<UpdateChecklistCommand>(), Arg.Any<CancellationToken>());
+        result.Error.Should().Be($"Habit {id} not found.");
+        await _pipeline.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task ForeignHabit_LookupRejectsCallerAndDoesNotExposeName()
     {
         var foreign = HabitToolTestFactory.CreateHabit(Guid.NewGuid(), "Private title");
-        HabitToolTestFactory.SetupHabitFound(_habitRepo, foreign);
+        foreign.UpdateChecklist([new("Keep", false)]);
+        _pipeline.Habits.Add(foreign);
 
         var result = await Execute($$"""{"habit_id": "{{foreign.Id}}", "checklist_items": []}""");
 
         result.EntityName.Should().BeNull();
         result.Success.Should().BeFalse();
-        await _mediator.DidNotReceive().Send(Arg.Any<UpdateChecklistCommand>(), Arg.Any<CancellationToken>());
+        result.Error.Should().Be($"Habit {foreign.Id} not found.");
+        foreign.ChecklistItems.Should().ContainSingle();
+        await _pipeline.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Theory]
@@ -148,13 +146,14 @@ public class UpdateChecklistToolTests
     public async Task Append_InvalidTextCannotDispatch(string text)
     {
         var habit = HabitToolTestFactory.CreateHabit(UserId, "Water");
-        HabitToolTestFactory.SetupHabitFound(_habitRepo, habit);
+        _pipeline.Habits.Add(habit);
         if (text == "overLimit") text = new string('a', AppConstants.MaxChecklistItemTextLength + 1);
 
         var result = await Execute(JsonSerializer.Serialize(new { habit_id = habit.Id, item_to_add = text }));
 
         result.Success.Should().BeFalse();
-        await _mediator.DidNotReceive().Send(Arg.Any<AppendChecklistItemCommand>(), Arg.Any<CancellationToken>());
+        habit.ChecklistItems.Should().BeEmpty();
+        await _pipeline.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -162,17 +161,19 @@ public class UpdateChecklistToolTests
     {
         var habit = HabitToolTestFactory.CreateHabit(UserId, "Water");
         habit.UpdateChecklist(Enumerable.Range(0, AppConstants.MaxChecklistItems)
-            .Select(index => new Orbit.Domain.ValueObjects.ChecklistItem($"Item {index}", index == 0)).ToArray());
-        HabitToolTestFactory.SetupHabitFound(_habitRepo, habit);
+            .Select(index => new ChecklistItem($"Item {index}", index == 0)).ToArray());
+        _pipeline.Habits.Add(habit);
         (await Execute(JsonSerializer.Serialize(new { habit_id = habit.Id, item_to_add = "Get a glass" }))).Success.Should().BeFalse();
 
         var foreign = HabitToolTestFactory.CreateHabit(Guid.NewGuid(), "Private title");
-        HabitToolTestFactory.SetupHabitFound(_habitRepo, foreign);
+        _pipeline.Habits.Add(foreign);
         var result = await Execute(JsonSerializer.Serialize(new { habit_id = foreign.Id, item_to_add = "Get a glass" }));
 
         result.Success.Should().BeFalse();
         result.EntityName.Should().BeNull();
-        await _mediator.DidNotReceive().Send(Arg.Any<AppendChecklistItemCommand>(), Arg.Any<CancellationToken>());
+        result.Error.Should().Be($"Habit {foreign.Id} not found.");
+        foreign.ChecklistItems.Should().BeEmpty();
+        await _pipeline.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Theory]
@@ -184,7 +185,7 @@ public class UpdateChecklistToolTests
         var result = await Execute($$"""{"habit_id":"{{Guid.NewGuid()}}","item_to_add":{{value}}}""");
 
         result.Success.Should().BeFalse();
-        await _mediator.DidNotReceive().Send(Arg.Any<AppendChecklistItemCommand>(), Arg.Any<CancellationToken>());
+        await _pipeline.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Theory]
@@ -195,7 +196,7 @@ public class UpdateChecklistToolTests
     {
         var habit = HabitToolTestFactory.CreateHabit(UserId, "Water");
         habit.UpdateChecklist([new("Get a glass", true), new("Fill the glass", false)]);
-        HabitToolTestFactory.SetupHabitFound(_habitRepo, habit);
+        _pipeline.Habits.Add(habit);
         var items = habit.ChecklistItems.ToArray();
         if (change == "order") Array.Reverse(items);
         else items[0] = new(change == "text" ? "Changed text" : items[0].Text, false);
@@ -207,8 +208,8 @@ public class UpdateChecklistToolTests
 
         (await _tool.CheckArgumentsAsync(args, UserId, default)).IsFailure.Should().BeTrue();
         (await _tool.ExecuteAsync(args, UserId, default)).Success.Should().BeFalse();
-        habit.ChecklistItems.Should().Equal(new Orbit.Domain.ValueObjects.ChecklistItem("Get a glass", true), new("Fill the glass", false));
-        await _mediator.DidNotReceive().Send(Arg.Any<UpdateChecklistCommand>(), Arg.Any<CancellationToken>());
+        habit.ChecklistItems.Should().Equal(new ChecklistItem("Get a glass", true), new("Fill the glass", false));
+        await _pipeline.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     private async Task<ToolResult> Execute(string json) =>

@@ -1,12 +1,8 @@
 using System.Linq.Expressions;
 using System.Text.Json;
-using MediatR;
-using Microsoft.Extensions.Caching.Memory;
-using Orbit.Application.Habits.Commands;
-using Orbit.Application.Habits.Validators;
-using Orbit.Application.Goals.Services;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
@@ -19,12 +15,13 @@ using Orbit.Infrastructure.Persistence;
 
 namespace Orbit.Application.Tests.Chat.Tools;
 
-public class UpdateHabitToolTests
+public class UpdateHabitToolTests : IDisposable
 {
     private readonly IGenericRepository<Habit> _habitRepo = Substitute.For<IGenericRepository<Habit>>();
     private readonly IUserDateService _userDateService = Substitute.For<IUserDateService>();
     private readonly IUnitOfWork _unitOfWork = Substitute.For<IUnitOfWork>();
     private readonly IPayGateService _payGate = Substitute.For<IPayGateService>();
+    private readonly List<ChatToolPipeline> _pipelines = [];
     private readonly UpdateHabitTool _tool;
     private readonly IGenericRepository<SentReminder> _sentReminders = Substitute.For<IGenericRepository<SentReminder>>();
 
@@ -39,6 +36,12 @@ public class UpdateHabitToolTests
         _payGate.CanCreateHabits(UserId, 1, Arg.Any<CancellationToken>())
             .Returns(Result.Success());
         _tool = CreateTool(_habitRepo, _unitOfWork, _payGate);
+    }
+
+    public void Dispose()
+    {
+        foreach (var pipeline in _pipelines)
+            pipeline.Dispose();
     }
 
     [Theory]
@@ -881,17 +884,14 @@ public class UpdateHabitToolTests
 
     private UpdateHabitTool CreateTool(IGenericRepository<Habit> repository, IUnitOfWork unitOfWork, IPayGateService gate)
     {
-        var mediator = Substitute.For<IMediator>();
-        var handler = new UpdateHabitCommandHandler(repository, _sentReminders, Substitute.For<IGenericRepository<Goal>>(),
-            gate, Substitute.For<IGoalCompletionService>(), _userDateService, unitOfWork,
-            new MemoryCache(new MemoryCacheOptions()), Substitute.For<IGenericRepository<Tag>>(), Substitute.For<IAppConfigService>());
-        mediator.Send(Arg.Any<UpdateHabitFieldsCommand>(), Arg.Any<CancellationToken>()).Returns(async call =>
-        {
-            var command = call.Arg<UpdateHabitFieldsCommand>();
-            var validation = await new UpdateHabitFieldsCommandValidator().ValidateAsync(command, call.Arg<CancellationToken>());
-            return validation.IsValid ? await handler.Handle(command, call.Arg<CancellationToken>()) : Result.Failure<string>(validation.ToString());
-        });
-        return new UpdateHabitTool(repository, _userDateService, mediator);
+        var pipeline = new ChatToolPipeline(services => services
+            .AddSingleton(repository)
+            .AddSingleton(_sentReminders)
+            .AddSingleton(gate)
+            .AddSingleton(_userDateService)
+            .AddSingleton(unitOfWork));
+        _pipelines.Add(pipeline);
+        return new UpdateHabitTool(repository, _userDateService, pipeline.Mediator);
     }
 
     private static void ConfigureTransaction(IUnitOfWork unitOfWork)
