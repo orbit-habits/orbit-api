@@ -40,7 +40,8 @@ public partial class ProcessUserChatCommandHandler
         while ((aiResponse.HasToolCalls || RequiresToolFreeRound(aiResponse, request, context, executionResults, corrections)) && !aiResponse.IsTruncated
             && iteration < ChatTurnLimits.MaxToolIterations && !tokenBudgetExceeded)
         {
-            if (!aiResponse.HasToolCalls && TerminalAnswerDirective.TryRead(aiResponse.TextMessage, out var answer))
+            if (!aiResponse.HasToolCalls && !RequiresOwedChange(aiResponse, executionResults, corrections.OwedChange)
+                && TerminalAnswerDirective.TryRead(aiResponse.TextMessage, out var answer))
             {
                 aiResponse = aiResponse with { TextMessage = answer, ConversationContext = null };
                 break;

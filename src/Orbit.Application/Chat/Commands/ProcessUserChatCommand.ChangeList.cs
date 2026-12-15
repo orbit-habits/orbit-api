@@ -65,7 +65,8 @@ public partial class ProcessUserChatCommandHandler
                 [.. prepared.Select(preview => preview.Id)]),
             refused: AskEnabled(request, context) ? UnaskedDuplicates(request, changes, results, askDecision is { WillIssue: true }) : [],
             earlier: () => EarlierPreviewsOfTurn(results),
-            indexed: SiblingTitleDisambiguator.IndexGroups(context.PromptHabits, habit => context.TodayFacts.DoneTodayIds.Contains(habit.Id)));
+            indexed: SiblingTitleDisambiguator.IndexGroups(context.PromptHabits, habit => context.TodayFacts.DoneTodayIds.Contains(habit.Id)),
+            checkedSplits: results.CheckedSplits);
         var errors = compiled.Errors;
         if (!compiled.IsSuccess)
             HoldNothing(writes, outcomes, errors, results);
@@ -205,12 +206,14 @@ public partial class ProcessUserChatCommandHandler
     /// <summary>
     /// The turn holds nothing of a change list with an error. Each change returns the error list with no card, and the
     /// clarification of a create with a missing field stays for an <c>ask</c>. A list that failed only on a refusal
-    /// (<see cref="IsRefusal"/>) does not mark the turn as not prepared. A limit refusal keeps its operation result.
+    /// (<see cref="IsRefusal"/>) does not mark the turn as not prepared. The one split check of a list is no failure, so it
+    /// leaves the repair round. A limit refusal keeps its operation result.
     /// </summary>
     private static void HoldNothing(IReadOnlyList<AiToolCall> writes, Dictionary<string, ToolCallOutcome> outcomes,
         IReadOnlyList<ChangeError> errors, ToolExecutionAccumulator results)
     {
-        results.FailedChangeLists++;
+        if (errors.Any(error => error.Code != ChangeListCompiler.CheckSplit))
+            results.FailedChangeLists++;
         results.ChangesNotPrepared = !errors.All(error => writes.Any(call => call.Id == error.Change
             && outcomes.TryGetValue(call.Id, out var outcome) && IsRefusal(outcome.OperationResult)));
         foreach (var call in writes)

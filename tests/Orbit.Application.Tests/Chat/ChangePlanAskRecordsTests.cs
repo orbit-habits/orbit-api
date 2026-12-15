@@ -115,11 +115,13 @@ public partial class ProcessUserChatCommandHandlerTests
     public async Task ChangePlanAskRecords_ACountOrAWholeSetNeedsNoQuestion()
     {
         var run = await RunShortRequestAsync("Delete the first two Water - 710ml habits.", "en", children => [DeleteCall(children[..2])],
-            changePlan: true);
+            changePlan: true, resend: true);
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
-        run.ToolResults.SelectMany(round => round).Where(result => !result.Success).Should().BeEmpty();
-        run.Held.Select(request => request.OperationId).Should().Equal(["bulk_delete_habits"]);
+        run.ToolResults.SelectMany(round => round).Where(result => !result.Success).SelectMany(ErrorsOf).Should().ContainSingle()
+            .Which.Code.Should().Be(ChangeListCompiler.CheckSplit, "the split is checked once and nothing is asked");
+        run.Result.Value.PendingOperations.Should().ContainSingle().Which.CapabilityId.Should().NotBeNull();
+        run.Held.Select(request => request.OperationId).Should().Equal("bulk_delete_habits", "bulk_delete_habits");
     }
 
     [Fact]
