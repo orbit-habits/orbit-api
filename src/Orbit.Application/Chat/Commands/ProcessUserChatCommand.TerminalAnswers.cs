@@ -17,8 +17,8 @@ public partial class ProcessUserChatCommandHandler
 
     /// <summary>
     /// On the <c>ai_change_plan</c> path, the turn refused a question that the person already answered
-    /// (<c>repeated_decision</c>), and the model ended with no write, no preview and no question. The change is still owed,
-    /// so the turn gives the model one more round, once.
+    /// (<c>repeated_decision</c>) or returned a list once to check its split (<c>check_split</c>), and the model ended with
+    /// no write, no preview and no question. The change is still owed, so the turn gives the model one more round, once.
     /// </summary>
     private static bool RequiresToolFreeRound(AiResponse response, ProcessUserChatCommand request, ChatContext context,
         ToolExecutionAccumulator results, ToolFreeCorrections corrections) =>
@@ -40,7 +40,7 @@ public partial class ProcessUserChatCommandHandler
         if (RequiresChangeAfterAnsweredAsk(response, results, corrections.AnsweredAsk))
         {
             corrections.AnsweredAsk = true;
-            return await RequireChangeAfterAnsweredAskAsync(response, ct);
+            return await RequireChangeAfterAnsweredAskAsync(response, results.AskRefusedAsAnswered ? AnsweredAskFeedback : CheckedSplitFeedback, ct);
         }
         var attempted = corrections.Terminal;
         corrections.Terminal = true;
@@ -49,18 +49,21 @@ public partial class ProcessUserChatCommandHandler
 
     private static bool RequiresChangeAfterAnsweredAsk(AiResponse response, ToolExecutionAccumulator results, bool attempted) =>
         !attempted && !response.HasToolCalls && response.ConversationContext is not null
-        && results.Policy.ChangePlan && results.AskRefusedAsAnswered
+        && results.Policy.ChangePlan && (results.AskRefusedAsAnswered || results.CheckedSplits.Count > 0)
         && results.AskBlock is null && results.PendingSelection is null && results.PendingOperations.Count == 0
         && results.ActionResults.Count == 0 && !results.Previews.Prepared.Any();
 
-    private async Task<ToolRoundResult> RequireChangeAfterAnsweredAskAsync(AiResponse response, CancellationToken ct)
+    private async Task<ToolRoundResult> RequireChangeAfterAnsweredAskAsync(AiResponse response, string feedback, CancellationToken ct)
     {
-        response.ConversationContext!.ResponseValidationFeedback = AnsweredAskFeedback;
+        response.ConversationContext!.ResponseValidationFeedback = feedback;
         var corrected = await Model.ContinueWithToolResultsAsync(response.ConversationContext, [], null, ct);
         if (corrected.IsFailure)
             LogContinueWithToolResultsFailed(logger, corrected.Error);
         return new(corrected.IsSuccess ? corrected.Value : response);
     }
+
+    private const string CheckedSplitFeedback =
+        "The list that check_split returned was not held, and the reply holds no change. Send the whole change list now, with the change of every action that the person asked for. A text reply saves nothing.";
 
     private const string AnsweredAskFeedback =
         "The person already answered the question about these records, and the reply holds no change. Send the change list now for the records that the answer chose. A text reply saves nothing.";

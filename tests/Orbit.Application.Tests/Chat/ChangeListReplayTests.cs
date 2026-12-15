@@ -423,7 +423,8 @@ public partial class ProcessUserChatCommandHandlerTests
         var run = await RunChangeListAsync("en",
             children => ChangeList(null, true, DeleteChange("delete", children[4..]), ExternalChange("plan", "yearly"),
                 ExternalChange("key", "rotate")),
-            _ => [Text("en")],
+            children => [ChangeList(null, true, DeleteChange("delete", children[4..]), ExternalChange("plan", "yearly"),
+                ExternalChange("key", "rotate")), Text("en")],
             arrange: (store, _) =>
             {
                 foreach (var index in Enumerable.Range(0, 3))

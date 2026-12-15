@@ -50,6 +50,9 @@ public partial class ProcessUserChatCommandHandler
         /// <summary>The records that <c>ask_needed</c> refused once in this turn. A second change on them runs.</summary>
         public HashSet<Guid> AskNeededRefused { get; } = [];
 
+        /// <summary>The same-title records whose split <c>check_split</c> returned once in this turn. The next list on them is held.</summary>
+        public HashSet<Guid> CheckedSplits { get; } = [];
+
         /// <summary>This turn refused one question that it already answers. The next question is issued.</summary>
         public bool SettledAskRefused { get; set; }
 

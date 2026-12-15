@@ -112,26 +112,27 @@ public partial class ProcessUserChatCommandHandlerTests
     [InlineData(3, "pt-BR")]
     [InlineData(4, "pt-BR")]
     [InlineData(5, "pt-BR")]
-    public async Task ChangePlan_StagingCardShowsAsTheModelWroteItWithNoServerQuestion(int captureRun, string language)
+    public async Task ChangePlan_StagingCardWithNoRecordIsReturnedOnceAndThenShowsAsTheModelWroteIt(int captureRun, string language)
     {
         EnableChangePlan();
-        var run = await RunSelectionCardAsync(language, ["habitList", "choice", "question"],
-            children => RecordedCard(captureRun, children, language == "pt-BR"));
+        Func<Habit[], object> card = children => RecordedCard(captureRun, children, language == "pt-BR");
+        var run = await RunSelectionCardAsync(language, ["habitList", "choice", "question"], card, card);
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
         ShouldHoldNoServerQuestion(run.Result.Value, run.ToolResults);
         var issued = run.Issued.Should().ContainSingle().Subject.ReadDefinition();
         var recorded = JsonSerializer.SerializeToElement(RecordedCard(captureRun, run.Children, language == "pt-BR"));
         var form = recorded.GetProperty("form").GetString()!;
-        var card = form == AiBlockKinds.Question ? recorded.GetProperty("questions")[0] : recorded;
+        var shown = form == AiBlockKinds.Question ? recorded.GetProperty("questions")[0] : recorded;
         var question = issued.Questions?.Single();
         issued.Form.Should().Be(form);
-        (question?.Prompt ?? issued.Title).Should().Be(card.GetProperty(question is null ? "question" : "prompt").GetString());
+        (question?.Prompt ?? issued.Title).Should().Be(shown.GetProperty(question is null ? "question" : "prompt").GetString());
         (question?.Options?.Select(option => option.Id) ?? issued.Options.Select(option => option.Id)).Should().Equal(
-            card.GetProperty("options").EnumerateArray().Select(option => option.GetProperty("id").GetString()));
+            shown.GetProperty("options").EnumerateArray().Select(option => option.GetProperty("id").GetString()));
         (question?.Type == "multipleChoice" || issued.MultiSelect).Should().Be(
             recorded.TryGetProperty("multiSelect", out var multi) && multi.GetBoolean());
-        run.ToolResults.SelectMany(round => round).Where(result => result.Name == "ask").Should().OnlyContain(result => result.Success);
+        run.ToolResults.SelectMany(round => round).Where(result => result.Name == "ask" && !result.Success)
+            .Select(result => result.Error).Should().Equal(captureRun < 3 ? [] : ["ask_names_no_record"], "the same card sent again is issued");
     }
 
     [Theory]
