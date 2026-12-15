@@ -109,6 +109,8 @@ public partial class AppleSignInTests
         result.Value.Should().NotContain("access").And.NotContain("refresh");
         (await flow.CompleteWebCallbackAsync(query["state"], "code", null, default)).IsFailure.Should().BeTrue();
     }
+    [Fact]
+    public async Task WebCallback_TemporaryEmail_RefusesWithDisposableEmail() { _apple.AuthenticateWebAsync("code", Arg.Any<string>(), "https://api.example.com/callback", Arg.Any<CancellationToken>()).Returns(Identity()); _userStore.RefusesNewAccountAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true); var flow = AuthorizationFlow(); (await flow.CompleteWebCallbackAsync(StateFrom(flow.Start("client-state", "en", null)!), "code", null, default)).ErrorCode.Should().Be(ErrorCodes.DisposableEmail); }
 
     [Fact]
     public async Task Deletion_RevokeOnceAndSkipCompletedJob()

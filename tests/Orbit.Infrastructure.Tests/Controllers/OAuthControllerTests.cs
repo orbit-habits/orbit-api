@@ -457,6 +457,8 @@ public partial class OAuthControllerTests : IDisposable
 
         googleUser!.Language.Should().Be(emailUser!.Language).And.Be("en");
     }
+    [Fact]
+    public async Task GoogleCallback_TemporaryEmail_ReturnsAuthorizePageWithDisposableEmailError() { var (users, exchange) = (Substitute.For<IAuthUserStore>(), Substitute.For<IGoogleAuthorizationCodeService>()); users.RefusesNewAccountAsync("person@mailinator.com", Arg.Any<CancellationToken>()).Returns(true); exchange.ExchangeAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Result.Success(new GoogleCodeIdentity("person@mailinator.com", "Person", "access", "refresh"))); _unitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<Result<LoginResponse>>>>(), Arg.Any<CancellationToken>()).Returns(call => call.Arg<Func<CancellationToken, Task<Result<LoginResponse>>>>()(call.Arg<CancellationToken>())); var (completion, codeHandler) = (new CompleteGoogleSignInCommandHandler(new GoogleSignInFlow(users, _unitOfWork, Substitute.For<IAuthSessionService>(), Substitute.For<ISignupJobDispatcher>(), Substitute.For<IBackgroundJobClient>(), new AccountReactivation(Substitute.For<IGenericRepository<OwedSubscriptionCancellation>>()))), new GoogleCodeAuthCommandHandler(exchange, _mediator)); _mediator.Send(Arg.Any<CompleteGoogleSignInCommand>(), Arg.Any<CancellationToken>()).Returns(call => completion.Handle(call.Arg<CompleteGoogleSignInCommand>(), call.Arg<CancellationToken>())); _mediator.Send(Arg.Any<GoogleCodeAuthCommand>(), Arg.Any<CancellationToken>()).Returns(call => codeHandler.Handle(call.Arg<GoogleCodeAuthCommand>(), call.Arg<CancellationToken>())); ExtractQueryParam(((RedirectResult)await _controller.GoogleCallback(CreatePendingGoogleRequest().GoogleState, "code", null, CancellationToken.None)).Url, "google_error").Should().Be("disposable_email"); }
 
     [Fact]
     public void GetMetadata_ReturnsOkWithEndpoints()
@@ -894,6 +896,7 @@ public partial class OAuthControllerTests : IDisposable
     [InlineData("pt-BR", "failed", "Não foi possível entrar com o Google")]
     [InlineData("en", "unavailable", "Google sign-in is unavailable")]
     [InlineData("pt-BR", "unavailable", "O acesso com o Google está indisponível")]
+    [InlineData("en", "disposable_email", "Orbit does not accept temporary email addresses"), InlineData("pt-BR", "disposable_email", "O Orbit não aceita e-mails temporários")]
     public async Task Authorize_GoogleErrorRendersLocalizedMessageAndEmailPath(
         string language, string error, string message)
     {
