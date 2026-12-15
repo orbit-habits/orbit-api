@@ -25,6 +25,7 @@ export function writeMocks(directory, plans, options = {}) {
   writeFileSync(join(directory, "plans.json"), JSON.stringify(plans))
   for (const path of [callsPath, outputPath, summaryPath]) writeFileSync(path, "")
   writeFileSync(serviceStatePath, options.serviceState ?? "not_suspended")
+  writeFileSync(`${serviceStatePath}.flakes`, String(options.getFailures ?? 0))
   writeFileSync(join(directory, "sleep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 })
   writeFileSync(join(directory, "dotnet"), "#!/usr/bin/env bash\nprintf 'dotnet\\n' >> \"$MOCK_CALLS\"\n", { mode: 0o755 })
   writeFileSync(join(directory, "terraform"), `#!/usr/bin/env node
@@ -57,7 +58,10 @@ case "$url" in
       fi
       : > "$output"; printf '202'
     fi ;;
-  */v1/services/srv-reseed-test) printf '{"id":"srv-reseed-test","name":"orbit-api-staging","suspended":"%s","suspenders":[],"type":"web_service"}' "$(cat "$MOCK_SERVICE_STATE")" ;;
+  */v1/services/srv-reseed-test)
+    flakes="$(cat "$MOCK_SERVICE_STATE.flakes" 2>/dev/null || echo 0)"
+    if ((flakes > 0)); then printf '%s' $((flakes - 1)) > "$MOCK_SERVICE_STATE.flakes"; exit 22; fi
+    printf '{"id":"srv-reseed-test","name":"%s","suspended":"%s","suspenders":[],"type":"web_service"}' "\${MOCK_SERVICE_NAME:-orbit-api-staging}" "$(cat "$MOCK_SERVICE_STATE")" ;;
   */v1/services/srv-reseed-test/deploys)
     if [[ "$method" == "POST" ]]; then printf '%s' '${liveDeploy}' > "$output"; printf '201'; else printf '[%s]' '{"deploy":${liveDeploy}}'; fi ;;
   */v1/services/srv-reseed-test/deploys/dep-reseed-test) printf '%s' '{"id":"dep-reseed-test","status":"live"}' ;;
