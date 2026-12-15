@@ -108,6 +108,9 @@ public sealed class AiLogAtInformationAnalyzerTests
                 [{|ORBIT0011:LoggerMessage(EventId = 8, Level = Microsoft.Extensions.Logging.LogLevel.Information, Message = "MCP qualified")|}]
                 static partial void LogQualifiedAttribute(ILogger logger);
 
+                [{|ORBIT0011:LoggerMessage(message: "MCP named colon", level: LogLevel.Information, eventId: 9)|}]
+                static partial void LogNamedColonAttribute(ILogger logger);
+
                 public void Write(ILogger logger) => {|ORBIT0011:logger.Log(Microsoft.Extensions.Logging.LogLevel.Information, "MCP qualified call")|};
             }
         }
@@ -135,6 +138,9 @@ public sealed class AiLogAtInformationAnalyzerTests
 
                 [LoggerMessage(EventId = 3, Level = LogLevel.Error, Message = "AI failure")]
                 static partial void LogFailure(ILogger logger);
+
+                [LoggerMessage(message: "Debug named colon", level: LogLevel.Debug, eventId: 2)]
+                static partial void LogNamedColonDebug(ILogger logger);
 
                 public void Call(ILogger logger, CustomSink sink)
                 {
@@ -187,7 +193,145 @@ public sealed class AiLogAtInformationAnalyzerTests
         }
         """, "Orbit.Api");
 
-    private static Task VerifyAnalyzerAsync(string source, string assemblyName, string? generatedSource = null)
+    [Fact]
+    public Task Flags_Direct_ILogger_Call_When_LoggerExtensions_Is_Absent() => VerifyCustomCompilationAsync("""
+        namespace Microsoft.Extensions.Logging
+        {
+            public enum LogLevel { Debug = 1, Information = 2 }
+            public interface ILogger
+            {
+                void Log<TState>(LogLevel logLevel, int eventId, TState state, System.Exception? exception, System.Func<TState, System.Exception?, string> formatter);
+            }
+        }
+
+        namespace Orbit.Infrastructure.AI
+        {
+            public sealed class DirectLoggerCaller
+            {
+                public void Write(Microsoft.Extensions.Logging.ILogger logger) =>
+                    {|ORBIT0011:logger.Log<string>(Microsoft.Extensions.Logging.LogLevel.Information, 1, "state", null, (s, _) => s)|};
+            }
+        }
+        """, "Orbit.Infrastructure");
+
+    [Fact]
+    public async Task Ignores_Compilations_Without_A_Constant_LogLevel_Information_Field()
+    {
+        await VerifyCustomCompilationAsync("""
+            namespace Orbit.Infrastructure.AI
+            {
+                public sealed class NoLoggingReference
+                {
+                    public void LogInformation(string message) { }
+                    public void Call() => LogInformation("local");
+                }
+            }
+            """, "Orbit.Infrastructure");
+
+        await VerifyCustomCompilationAsync("""
+            namespace Microsoft.Extensions.Logging
+            {
+                public enum LogLevel { Debug = 1 }
+            }
+
+            namespace Orbit.Infrastructure.AI
+            {
+                public sealed class MissingInformationMember
+                {
+                    public void Call(Microsoft.Extensions.Logging.LogLevel level) { }
+                }
+            }
+            """, "Orbit.Infrastructure");
+
+        await VerifyCustomCompilationAsync("""
+            namespace Microsoft.Extensions.Logging
+            {
+                public sealed class LogLevel
+                {
+                    public static readonly LogLevel Information = new();
+                }
+                public interface ILogger
+                {
+                    void Log(LogLevel logLevel, string message);
+                }
+            }
+
+            namespace Orbit.Infrastructure.AI
+            {
+                public sealed class NonConstantInformationMember
+                {
+                    public void Write(Microsoft.Extensions.Logging.ILogger logger) =>
+                        logger.Log(null, "not information");
+                }
+            }
+            """, "Orbit.Infrastructure");
+    }
+
+    [Fact]
+    public Task Ignores_Generated_And_Migration_Files_In_Ai_Namespaces() => VerifyAnalyzerWithExtraFilesAsync(
+        """
+        using Microsoft.Extensions.Logging;
+
+        namespace Orbit.Infrastructure.AI;
+
+        public sealed partial class GeneratedAiHost
+        {
+            public void Run(ILogger logger) => logger.LogDebug("handwritten");
+        }
+        """,
+        "Orbit.Infrastructure",
+        ("/src/Orbit.Infrastructure/Migrations/20260101000000_AiMigration.cs", """
+            using Microsoft.Extensions.Logging;
+            namespace Orbit.Infrastructure.AI;
+            public sealed class AiMigrationLog
+            {
+                public void Up(ILogger logger) => logger.LogInformation("migration");
+            }
+            """),
+        ("GeneratedAiHost.Designer.cs", """
+            using Microsoft.Extensions.Logging;
+            namespace Orbit.Infrastructure.AI;
+            public sealed partial class GeneratedAiHost
+            {
+                [LoggerMessage(EventId = 10, Level = LogLevel.Information, Message = "designer")]
+                static partial void LogDesigner(ILogger logger);
+                static partial void LogDesigner(ILogger logger) => logger.LogInformation("designer");
+            }
+            """),
+        ("GeneratedAiHost.g.cs", """
+            using Microsoft.Extensions.Logging;
+            namespace Orbit.Infrastructure.AI;
+            public sealed partial class GeneratedAiHost
+            {
+                public void FromG(ILogger logger) => logger.LogInformation("g");
+            }
+            """),
+        ("GeneratedAiHost.g.i.cs", """
+            using Microsoft.Extensions.Logging;
+            namespace Orbit.Infrastructure.AI;
+            public sealed partial class GeneratedAiHost
+            {
+                public void FromGi(ILogger logger) => logger.LogInformation("gi");
+            }
+            """),
+        ("GeneratedAiHost.generated.cs", """
+            using Microsoft.Extensions.Logging;
+            namespace Orbit.Infrastructure.AI;
+            public sealed partial class GeneratedAiHost
+            {
+                public void FromGenerated(ILogger logger) => logger.LogInformation("generated");
+            }
+            """));
+
+    private static Task VerifyAnalyzerAsync(string source, string assemblyName, string? generatedSource = null) =>
+        generatedSource is null
+            ? VerifyAnalyzerWithExtraFilesAsync(source, assemblyName)
+            : VerifyAnalyzerWithExtraFilesAsync(source, assemblyName, ("LoggerMessage.g.cs", generatedSource));
+
+    private static Task VerifyAnalyzerWithExtraFilesAsync(
+        string source,
+        string assemblyName,
+        params (string FilePath, string Content)[] extraFiles)
     {
         var test = new CSharpAnalyzerTest<AiLogAtInformationAnalyzer, DefaultVerifier>
         {
@@ -195,8 +339,19 @@ public sealed class AiLogAtInformationAnalyzerTests
             ReferenceAssemblies = ReferenceAssemblies.Net.Net80,
         };
         test.TestState.Sources.Add(LoggingStubs);
-        if (generatedSource is not null)
-            test.TestState.Sources.Add(("LoggerMessage.g.cs", generatedSource));
+        foreach (var (filePath, content) in extraFiles)
+            test.TestState.Sources.Add((filePath, content));
+        test.SolutionTransforms.Add((solution, projectId) => solution.WithProjectAssemblyName(projectId, assemblyName));
+        return test.RunAsync();
+    }
+
+    private static Task VerifyCustomCompilationAsync(string source, string assemblyName)
+    {
+        var test = new CSharpAnalyzerTest<AiLogAtInformationAnalyzer, DefaultVerifier>
+        {
+            TestCode = source,
+            ReferenceAssemblies = ReferenceAssemblies.Net.Net80,
+        };
         test.SolutionTransforms.Add((solution, projectId) => solution.WithProjectAssemblyName(projectId, assemblyName));
         return test.RunAsync();
     }

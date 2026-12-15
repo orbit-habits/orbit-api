@@ -81,10 +81,9 @@ public sealed class AiLogAtInformationAnalyzer : DiagnosticAnalyzer
 
         for (var i = 0; i < argumentList.Arguments.Count; i++)
         {
-            var arg = argumentList.Arguments[i];
-            if (IsAttributeLevelArgument(ctor, arg, i, logLevelType)
-                && SymbolEqualityComparer.Default.Equals(context.SemanticModel.GetTypeInfo(arg.Expression, context.CancellationToken).Type, logLevelType)
-                && context.SemanticModel.GetConstantValue(arg.Expression, context.CancellationToken) is { HasValue: true } constant
+            var expression = argumentList.Arguments[i].Expression;
+            if (SymbolEqualityComparer.Default.Equals(context.SemanticModel.GetTypeInfo(expression, context.CancellationToken).Type, logLevelType)
+                && context.SemanticModel.GetConstantValue(expression, context.CancellationToken) is { HasValue: true } constant
                 && Equals(constant.Value, infoValue))
             {
                 context.ReportDiagnostic(Diagnostic.Create(Rule, attribute.GetLocation()));
@@ -127,7 +126,7 @@ public sealed class AiLogAtInformationAnalyzer : DiagnosticAnalyzer
 
     private static bool IsAiNamespace(INamespaceSymbol? ns)
     {
-        if (ns is null || ns.IsGlobalNamespace)
+        if (ns is null)
             return false;
 
         var name = ns.ToDisplayString();
@@ -136,18 +135,6 @@ public sealed class AiLogAtInformationAnalyzer : DiagnosticAnalyzer
             || name.StartsWith("Orbit.Application.Chat.", StringComparison.Ordinal)
             || name == "Orbit.Api.Mcp"
             || name.StartsWith("Orbit.Api.Mcp.", StringComparison.Ordinal);
-    }
-
-    private static bool IsAttributeLevelArgument(
-        IMethodSymbol ctor, AttributeArgumentSyntax arg, int index, INamedTypeSymbol logLevelType)
-    {
-        if (arg.NameEquals is { } nameEquals)
-            return nameEquals.Name.Identifier.ValueText == "Level";
-        if (arg.NameColon is { } nameColon)
-            return SymbolEqualityComparer.Default.Equals(
-                ctor.Parameters.FirstOrDefault(p => p.Name == nameColon.Name.Identifier.ValueText)?.Type, logLevelType);
-
-        return index < ctor.Parameters.Length && SymbolEqualityComparer.Default.Equals(ctor.Parameters[index].Type, logLevelType);
     }
 
     private static bool IsGeneratedFile(string path)
