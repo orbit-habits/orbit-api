@@ -1,5 +1,6 @@
-using NSubstitute;
 using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 using Orbit.Api.Middleware;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
@@ -49,7 +50,8 @@ public partial class ChatControllerTests
             .Returns(Result.Success(new ChatResponse("Reply", [])));
         await _controller.ProcessChat("Hello", null, null, default, clientContext: "{\"locale\":\"" + locale + "\"}");
 
-        var resolved = await new RequestLanguageResolver(repository).IsPortugueseAsync(_controller.HttpContext, default);
+        var resolved = await new RequestLanguageResolver(repository, NullLogger<RequestLanguageResolver>.Instance)
+            .IsPortugueseAsync(_controller.HttpContext, default);
 
         resolved.Should().Be(portuguese);
     }

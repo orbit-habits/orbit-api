@@ -362,12 +362,14 @@ public class AccountEventsTests
         var principal = new ClaimsPrincipal(accessValidation.ClaimsIdentity);
         var accessExpiry = principal.FindFirst("exp")!.Value;
 
+        var before = DateTime.UtcNow;
         var (ticket, expiresAtUtc) = service.Create(principal);
+        var after = DateTime.UtcNow;
         var jwt = new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler().ReadJwtToken(ticket);
         jwt.Audiences.Should().ContainSingle().Which.Should().Be(EventTicketService.AudienceFor(settings));
         jwt.Claims.Should().Contain(claim => claim.Type == "orbit_session_id" && claim.Value == sessionId.ToString());
         jwt.Claims.Should().Contain(claim => claim.Type == "orbit_access_exp" && claim.Value == accessExpiry);
-        (expiresAtUtc - DateTime.UtcNow).Should().BeCloseTo(TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(3));
+        expiresAtUtc.Should().BeOnOrAfter(before.AddSeconds(60)).And.BeOnOrBefore(after.AddSeconds(60));
 
         var validator = new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler();
         var apiValidation = new TokenValidationParameters

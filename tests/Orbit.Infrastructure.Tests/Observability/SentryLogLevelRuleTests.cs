@@ -1,15 +1,22 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using Npgsql;
 using Orbit.Api.Extensions;
+using Orbit.Api.Middleware;
 using Orbit.Api.Observability;
+using Orbit.Domain.Entities;
+using Orbit.Domain.Interfaces;
 using Sentry;
 using Sentry.AspNetCore;
 
@@ -199,6 +206,33 @@ public class SentryLogLevelRuleTests
             new JsonException("Unexpected token"), "AI API call failed");
 
         capture.Events.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task RequestLanguageResolverFallback_LogsWarningBreadcrumbAndCreatesZeroSentryEvents()
+    {
+        using var capture = SentryCapture.Start();
+        var userId = Guid.NewGuid();
+        var repository = Substitute.For<IGenericRepository<User>>();
+        repository.GetByIdAsync(userId, Arg.Any<CancellationToken>())
+            .ThrowsAsync(new RetryLimitExceededException(
+                "Maximum retries exceeded.",
+                new NpgsqlException("Failed to connect to 10.0.0.1:5432", new TimeoutException())));
+        var context = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim(ClaimTypes.NameIdentifier, userId.ToString())], "Test"))
+        };
+        context.Request.Headers.AcceptLanguage = "pt-BR";
+        var resolver = new RequestLanguageResolver(
+            repository,
+            capture.LoggerFactory.CreateLogger<RequestLanguageResolver>());
+
+        var isPortuguese = await resolver.IsPortugueseAsync(context, CancellationToken.None);
+
+        isPortuguese.Should().BeTrue();
+        capture.Events.Should().BeEmpty();
+        capture.Breadcrumbs.Should().ContainSingle(b => b.Level == BreadcrumbLevel.Warning);
     }
 
     private sealed class SentryCapture : IDisposable

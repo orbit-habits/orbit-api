@@ -112,7 +112,10 @@ public static class ChangeDeclarations
         "update_goal_progress" => action is "log" or "edit",
         "bulk_skip_habits" => action == "skip",
         "bulk_create_habits" or "duplicate_habit" => action == "create",
+        "get_referral_code" => action is "create" or OtherAction,
         "bulk_delete_habits" => action == "delete",
+        "send_support_request" => action == OtherAction,
+        "update_notifications" => action is "edit" or OtherAction,
         var name when name.StartsWith("create_", StringComparison.Ordinal) => action == "create",
         var name when name.StartsWith("delete_", StringComparison.Ordinal) => action == "delete",
         _ => action == "edit"

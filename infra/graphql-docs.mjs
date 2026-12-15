@@ -1,27 +1,14 @@
 import { Kind, parse, print, visit } from 'graphql'
+import { markdownFences } from '../tools/markdown-fences.mjs'
 
-const fenceOpener = /^((?:[ \t]*(?:>|(?:[-*+]|\d+[.)])(?=[ \t])))*[ \t]*)(`{3,}|~{3,})[ \t]*(?:graphql|gql)\b/i
-const quoteMarkers = /^(?:[ \t]*>[ \t]?)+/
+const graphqlInfo = /^(?:graphql|gql)\b/i
 const logicalOperators = ['AND', 'OR']
 const uncheckedNodes = { FragmentSpread: 'fragment', InlineFragment: 'fragment', FragmentDefinition: 'fragment', Directive: 'directive' }
 
 export function graphqlFences(markdown) {
-  const lines = markdown.split(/\r?\n/)
-  const fences = []
-  for (let index = 0; index < lines.length; index++) {
-    const opener = lines[index].match(fenceOpener)
-    if (!opener) continue
-    const [, prefix, marker] = opener
-    const unquote = line => (prefix.includes('>') ? line.replace(quoteMarkers, '') : line)
-    const closes = line => {
-      const rest = line.replace(/^[ \t>]*/, '').trimEnd()
-      return rest.startsWith(marker) && rest === marker[0].repeat(rest.length)
-    }
-    const fence = { line: index + 1, source: '' }
-    while (++index < lines.length && !closes(lines[index])) fence.source += `${unquote(lines[index])}\n`
-    fences.push(fence)
-  }
-  return fences
+  return markdownFences(markdown)
+    .filter(({ info }) => graphqlInfo.test(info))
+    .map(({ line, source }) => ({ line, source }))
 }
 
 const childFields = node => node.selectionSet?.selections.filter(selection => selection.kind === Kind.FIELD) ?? []

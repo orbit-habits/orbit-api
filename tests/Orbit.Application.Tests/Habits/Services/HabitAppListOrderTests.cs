@@ -40,7 +40,7 @@ public class HabitAppListOrderTests
         var late = Create("Water", null, 9, morning.Id);
         var night = Create("Water", null, 2, evening.Id);
 
-        HabitAppListOrder.Order([night, newerLoose, olderLoose, late, evening, secondNewer, first, secondOlder, morning])
+        HabitAppListOrder.Order(AccountHabits.Of([night, newerLoose, olderLoose, late, evening, secondNewer, first, secondOlder, morning]))
             .Should().Equal(morning, first, secondOlder, secondNewer, late, evening, night, olderLoose, newerLoose);
     }
 
@@ -49,7 +49,7 @@ public class HabitAppListOrderTests
     {
         var (older, newer) = CreateCreationTiePair("Walk", 1, 0, 5);
 
-        HabitAppListOrder.Order([newer, older]).Should().Equal(older, newer);
+        HabitAppListOrder.Order(AccountHabits.Of([newer, older])).Should().Equal(older, newer);
     }
 
     [Fact]
@@ -59,7 +59,7 @@ public class HabitAppListOrderTests
         var b = Create("Walk", 1, 0);
         var expected = new[] { a, b }.OrderBy(habit => habit.Id).ToArray();
 
-        HabitAppListOrder.Order([.. expected.Reverse()]).Should().Equal(expected);
+        HabitAppListOrder.Order(AccountHabits.Of([.. expected.Reverse()])).Should().Equal(expected);
     }
 
     [Fact]
@@ -70,7 +70,7 @@ public class HabitAppListOrderTests
         var grandchild = Create("Grandchild", 3, 2, orphan.Id);
         var root = Create("Root", 2, 3);
 
-        HabitAppListOrder.Order([root, grandchild, orphan]).Should().Equal(orphan, grandchild, root);
+        HabitAppListOrder.Order(AccountHabits.Of([root, grandchild, orphan])).Should().Equal(orphan, grandchild, root);
     }
 
     [Fact]
@@ -80,7 +80,7 @@ public class HabitAppListOrderTests
         var second = Create("Second", 2, 1, first.Id);
         first.SetParentHabitId(second.Id);
 
-        HabitAppListOrder.Order([second, first]).Should().Equal(first, second);
+        HabitAppListOrder.Order(AccountHabits.Of([second, first])).Should().Equal(first, second);
     }
 
     [Fact]
@@ -91,7 +91,7 @@ public class HabitAppListOrderTests
         var duplicate = Habit.FromScheduleSnapshot(HabitScheduleSnapshot.FromHabit(kept), UserId);
         duplicate.SetPosition(0);
 
-        var ordered = HabitAppListOrder.Order([kept, other, duplicate]);
+        var ordered = HabitAppListOrder.Order(AccountHabits.Of([kept, other, duplicate]));
 
         ordered.Should().Equal(other, kept);
         ordered[1].Should().BeSameAs(kept);
@@ -109,7 +109,7 @@ public class HabitAppListOrderTests
 
         HabitAppListOrder.SameTitleGroup(
                 eveningWater,
-                [spacedWater, eveningWater, other, morningWater, evening, morning],
+                AccountHabits.Of([spacedWater, eveningWater, other, morningWater, evening, morning]),
                 HabitNameMatcher.TitleKey)
             .Should().Equal(morningWater, spacedWater, eveningWater);
     }

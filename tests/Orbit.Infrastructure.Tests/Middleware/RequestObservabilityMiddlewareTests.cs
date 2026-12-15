@@ -24,7 +24,9 @@ public class RequestObservabilityMiddlewareTests
         context.Response.Body = new MemoryStream();
         context.RequestServices = new ServiceCollection()
             .AddSingleton<IRequestLanguageResolver>(
-                new RequestLanguageResolver(Substitute.For<IGenericRepository<User>>()))
+                new RequestLanguageResolver(
+                    Substitute.For<IGenericRepository<User>>(),
+                    NullLogger<RequestLanguageResolver>.Instance))
             .BuildServiceProvider();
 
         var correlation = new RequestCorrelationMiddleware(_ => Task.CompletedTask);

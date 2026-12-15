@@ -59,7 +59,9 @@ public class HabitLogRangeContractTests
         context.Response.Body = new MemoryStream();
         using var services = new ServiceCollection()
             .AddSingleton<IRequestLanguageResolver>(
-                new RequestLanguageResolver(Substitute.For<IGenericRepository<User>>()))
+                new RequestLanguageResolver(
+                    Substitute.For<IGenericRepository<User>>(),
+                    NullLogger<RequestLanguageResolver>.Instance))
             .BuildServiceProvider();
         context.RequestServices = services;
         var handler = new ValidationExceptionHandler(NullLogger<ValidationExceptionHandler>.Instance);

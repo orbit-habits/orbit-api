@@ -64,7 +64,9 @@ public sealed class ConversationOfferStoreTests
         services.AddSingleton(store);
         services.AddSingleton<FluentValidation.IValidator<Orbit.Application.Chat.Commands.DismissConversationOffersCommand>, Orbit.Application.Chat.Commands.DismissConversationOffersCommandValidator>();
         services.AddSingleton<Orbit.Api.Middleware.IRequestLanguageResolver>(
-            new Orbit.Api.Middleware.RequestLanguageResolver(Substitute.For<IGenericRepository<User>>()));
+            new Orbit.Api.Middleware.RequestLanguageResolver(
+                Substitute.For<IGenericRepository<User>>(),
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<Orbit.Api.Middleware.RequestLanguageResolver>.Instance));
         services.AddMediatR(configuration =>
         {
             configuration.RegisterServicesFromAssembly(typeof(Orbit.Application.Chat.Commands.DismissConversationOffersCommand).Assembly);

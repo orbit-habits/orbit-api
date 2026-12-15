@@ -94,7 +94,9 @@ public class CheckReferralCompletionCommandHandlerTests : IDisposable
     public async Task Handle_ThreeDistinctDays_GrantsBothPartiesOnceAndQueuesDelivery()
     {
         await QualifyingLogsAsync();
+        var earliestExpiryAtUtc = DateTime.UtcNow.AddDays(AppConstants.ReferralBonusProDays);
         (await RunAsync()).IsSuccess.Should().BeTrue();
+        var latestExpiryAtUtc = DateTime.UtcNow.AddDays(AppConstants.ReferralBonusProDays);
         var referrerExpiry = _referrer.PlanExpiresAt;
         var referredExpiry = _referred.PlanExpiresAt;
         (await RunAsync()).IsSuccess.Should().BeTrue();
@@ -104,7 +106,8 @@ public class CheckReferralCompletionCommandHandlerTests : IDisposable
         _referred.IsPro.Should().BeTrue();
         _referrer.PlanExpiresAt.Should().Be(referrerExpiry);
         _referred.PlanExpiresAt.Should().Be(referredExpiry);
-        _referrer.PlanExpiresAt.Should().BeCloseTo(DateTime.UtcNow.AddDays(AppConstants.ReferralBonusProDays), TimeSpan.FromSeconds(5));
+        _referrer.PlanExpiresAt.Should().BeOnOrAfter(earliestExpiryAtUtc)
+            .And.BeOnOrBefore(latestExpiryAtUtc);
         _jobs.Received(2).Create(Arg.Is<Job>(j => j.Type == typeof(DeliverReferralRewardJob)), Arg.Any<IState>());
         (await _db.Notifications.CountAsync()).Should().Be(0);
         await _work.Received(1).ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task>>(), Arg.Any<CancellationToken>());
@@ -258,6 +261,7 @@ public class CheckReferralCompletionCommandHandlerTests : IDisposable
             await releaseLoser.Task;
             throw new DbUpdateConcurrencyException("winner committed first");
         };
+        var earliestExpiryAtUtc = DateTime.UtcNow.AddDays(7);
         var loser = RunAsync();
         await reachedSave.Task.WaitAsync(TimeSpan.FromSeconds(10));
         try
@@ -269,8 +273,10 @@ public class CheckReferralCompletionCommandHandlerTests : IDisposable
             releaseLoser.TrySetResult();
         }
         (await loser).IsSuccess.Should().BeTrue();
+        var latestExpiryAtUtc = DateTime.UtcNow.AddDays(7);
         var expiry = (await _db.Users.AsNoTracking().SingleAsync(u => u.Id == _referred.Id)).PlanExpiresAt;
-        expiry.Should().BeCloseTo(DateTime.UtcNow.AddDays(7), TimeSpan.FromSeconds(5));
+        expiry.Should().BeOnOrAfter(earliestExpiryAtUtc)
+            .And.BeOnOrBefore(latestExpiryAtUtc);
         _beforeSaveAsync = null;
         await RunAsync();
         (await _db.Users.AsNoTracking().SingleAsync(u => u.Id == _referred.Id)).PlanExpiresAt.Should().Be(expiry);

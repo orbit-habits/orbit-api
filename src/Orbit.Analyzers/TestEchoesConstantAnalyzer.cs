@@ -81,7 +81,7 @@ public sealed class TestEchoesConstantAnalyzer : DiagnosticAnalyzer
         CancellationToken cancellationToken)
     {
         var arguments = invocation.ArgumentList.Arguments;
-        if (xunitAssertType is null || arguments.Count < 2)
+        if (arguments.Count < 2)
             return false;
 
         if (semanticModel.GetSymbolInfo(invocation, cancellationToken).Symbol is not IMethodSymbol { Name: "Equal" } method
