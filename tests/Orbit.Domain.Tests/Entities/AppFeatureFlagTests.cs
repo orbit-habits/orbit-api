@@ -19,10 +19,12 @@ public class AppFeatureFlagTests
     public void AccountTarget_GuardsIdentityAndSetsTimestamp()
     {
         var userId = Guid.NewGuid();
+        var before = DateTime.UtcNow;
         var account = AppFeatureFlagAccount.Create("astra_eval_trace", userId);
+        var after = DateTime.UtcNow;
         account.FlagKey.Should().Be("astra_eval_trace");
         account.UserId.Should().Be(userId);
-        account.CreatedAtUtc.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromSeconds(5));
+        account.CreatedAtUtc.Should().BeOnOrAfter(before).And.BeOnOrBefore(after);
         Action create = () => AppFeatureFlagAccount.Create("astra_eval_trace", Guid.Empty);
         create.Should().Throw<ArgumentException>();
     }
@@ -37,13 +39,15 @@ public class AppFeatureFlagTests
     [Fact]
     public void Create_AllParameters_SetsProperties()
     {
+        var before = DateTime.UtcNow;
         var flag = AppFeatureFlag.Create("ai_chat", true, "Pro", "Enable AI chat feature");
+        var after = DateTime.UtcNow;
 
         flag.Key.Should().Be("ai_chat");
         flag.Enabled.Should().BeTrue();
         flag.PlanRequirement.Should().Be("Pro");
         flag.Description.Should().Be("Enable AI chat feature");
-        flag.UpdatedAtUtc.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromSeconds(5));
+        flag.UpdatedAtUtc.Should().BeOnOrAfter(before).And.BeOnOrBefore(after);
     }
 
     [Fact]

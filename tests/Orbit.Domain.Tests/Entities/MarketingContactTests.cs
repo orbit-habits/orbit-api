@@ -8,12 +8,14 @@ public class MarketingContactTests
     [Fact]
     public void ConfirmWaitlist_NormalizesAndGuardsFields()
     {
+        var before = DateTime.UtcNow;
         var contact = MarketingContact.ConfirmWaitlist(" Person@Example.com ", "pt-BR");
+        var after = DateTime.UtcNow;
 
         contact.Email.Should().Be("person@example.com");
         contact.Language.Should().Be("pt-BR");
         contact.Source.Should().Be("waitlist");
-        contact.ConfirmedAtUtc.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromSeconds(5));
+        contact.ConfirmedAtUtc.Should().BeOnOrAfter(before).And.BeOnOrBefore(after);
         FluentActions.Invoking(() => MarketingContact.ConfirmWaitlist("invalid", "en"))
             .Should().Throw<ArgumentException>();
         FluentActions.Invoking(() => MarketingContact.ConfirmWaitlist("person@example.com", "fr"))
