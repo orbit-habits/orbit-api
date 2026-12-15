@@ -53,6 +53,9 @@ public partial class ProcessUserChatCommandHandler
         /// <summary>The refused <c>ask</c> calls of this turn, keyed by refusal code and sorted target record ids.</summary>
         public AskRefusalLedger AskRefusals { get; } = new();
 
+        /// <summary>The same-title records whose split <c>check_split</c> returned once in this turn. The next list on them is held.</summary>
+        public HashSet<Guid> CheckedSplits { get; } = [];
+
         /// <summary>The last change list of the turn failed, so the turn holds no preview of it.</summary>
         public bool ChangesNotPrepared { get; set; }
 

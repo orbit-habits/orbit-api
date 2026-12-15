@@ -114,12 +114,13 @@ public sealed class ChangePlanRepeatedAskTests : IDisposable
         var water = Enumerable.Range(0, 6).Select(_ => AddHabit("Water - 710ml")).ToArray();
         var yesNo = Call("ask", "ask-approval", new { form = "question", missing_input = "preference", questions = new[] { new { id = "ok", type = "yesNo", prompt = "Quer que eu exclua?" } } });
 
-        var run = await ReplayAsync("sim, os 2 últimos", "pt-BR", [[yesNo], [AboutAsk(water[4..])], [DeleteCall(water[4..])]],
+        var run = await ReplayAsync("sim, os 2 últimos", "pt-BR", [[yesNo], [AboutAsk(water[4..])], [DeleteCall(water[4..])], [DeleteCall(water[4..])]],
             history: [new("user", "Delete two of my Water habits."), new("assistant", "Você quer excluir os 2 últimos?")]);
 
         run.Issued.Should().BeEmpty();
         run.ToolResults[0].Should().ContainSingle().Which.Error.Should().Be("preview_asks_approval");
         run.ToolResults[1].Should().ContainSingle().Which.Error.Should().Be("repeated_decision");
+        ErrorsOf(run.ToolResults[2].Should().ContainSingle().Subject).Should().ContainSingle().Which.Code.Should().Be(ChangeListCompiler.CheckSplit);
         run.Response.PendingOperations.Should().ContainSingle();
     }
 

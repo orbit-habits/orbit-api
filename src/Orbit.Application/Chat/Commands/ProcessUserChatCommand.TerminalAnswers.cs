@@ -17,50 +17,62 @@ public partial class ProcessUserChatCommandHandler
 
     /// <summary>
     /// On the <c>ai_change_plan</c> path, the turn refused a question that the person already answered
-    /// (<c>repeated_decision</c>), and the model ended with no write, no preview and no question. The change is still owed,
-    /// so the turn gives the model one more round, once.
+    /// (<c>repeated_decision</c>), returned a list once to check its split (<c>check_split</c>) or returned the errors of a
+    /// failed list, and the model ended with no write, no preview and no question. The change is still owed, so the turn gives
+    /// the model one more round, once. A complete answer (<see cref="TerminalAnswerDirective"/>) does not settle that change.
     /// </summary>
     private static bool RequiresToolFreeRound(AiResponse response, ProcessUserChatCommand request, ChatContext context,
         ToolExecutionAccumulator results, ToolFreeCorrections corrections) =>
         RequiresTerminalAnswer(response, request, context, results)
-        || RequiresChangeAfterAnsweredAsk(response, results, corrections.AnsweredAsk);
+        || RequiresOwedChange(response, results, corrections.OwedChange);
 
     /// <summary>The corrections that a tool-free reply got in one turn. Each runs once.</summary>
     private sealed class ToolFreeCorrections
     {
         public bool Terminal { get; set; }
 
-        public bool AnsweredAsk { get; set; }
+        public bool OwedChange { get; set; }
     }
 
     private async Task<ToolRoundResult> CorrectToolFreeAnswerAsync(AiResponse response, ProcessUserChatCommand request,
         ChatContext context, ToolExecutionAccumulator results, ToolFreeCorrections corrections, int iteration,
         long budgetTokens, CancellationToken ct)
     {
-        if (RequiresChangeAfterAnsweredAsk(response, results, corrections.AnsweredAsk))
+        if (RequiresOwedChange(response, results, corrections.OwedChange))
         {
-            corrections.AnsweredAsk = true;
-            return await RequireChangeAfterAnsweredAskAsync(response, ct);
+            corrections.OwedChange = true;
+            return await RequireOwedChangeAsync(response, OwedChangeFeedback(results), ct);
         }
         var attempted = corrections.Terminal;
         corrections.Terminal = true;
         return await CorrectTerminalAnswerAsync(response, request, context, results, attempted, iteration, budgetTokens, ct);
     }
 
-    private static bool RequiresChangeAfterAnsweredAsk(AiResponse response, ToolExecutionAccumulator results, bool attempted) =>
+    private static bool RequiresOwedChange(AiResponse response, ToolExecutionAccumulator results, bool attempted) =>
         !attempted && !response.HasToolCalls && response.ConversationContext is not null
-        && results.Policy.ChangePlan && results.AskRefusals.HasAnsweredRefusal
+        && results.Policy.ChangePlan && (results.AskRefusals.HasAnsweredRefusal || results.CheckedSplits.Count > 0 || results.ChangesNotPrepared)
         && results.AskBlock is null && results.PendingSelection is null && results.PendingOperations.Count == 0
         && results.ActionResults.Count == 0 && !results.Previews.Prepared.Any();
 
-    private async Task<ToolRoundResult> RequireChangeAfterAnsweredAskAsync(AiResponse response, CancellationToken ct)
+    private async Task<ToolRoundResult> RequireOwedChangeAsync(AiResponse response, string feedback, CancellationToken ct)
     {
-        response.ConversationContext!.ResponseValidationFeedback = AnsweredAskFeedback;
+        response.ConversationContext!.ResponseValidationFeedback = feedback;
         var corrected = await Model.ContinueWithToolResultsAsync(response.ConversationContext, [], null, ct);
         if (corrected.IsFailure)
             LogContinueWithToolResultsFailed(logger, corrected.Error);
         return new(corrected.IsSuccess ? corrected.Value : response);
     }
+
+    private static string OwedChangeFeedback(ToolExecutionAccumulator results) =>
+        results.AskRefusals.HasAnsweredRefusal ? AnsweredAskFeedback
+        : results.FailedChangeLists > 0 ? FailedListFeedback
+        : CheckedSplitFeedback;
+
+    private const string FailedListFeedback =
+        "The change list returned errors and was not held, and the reply holds no change. Correct each error and send the whole change list now, with the change of every action that the person asked for and with the complete ID of each record. A text reply saves nothing.";
+
+    private const string CheckedSplitFeedback =
+        "The list that check_split returned was not held, and the reply holds no change. Send the whole change list now, with the change of every action that the person asked for. A text reply saves nothing.";
 
     private const string AnsweredAskFeedback =
         "The person already answered the question about these records, and the reply holds no change. Send the change list now for the records that the answer chose. A text reply saves nothing.";

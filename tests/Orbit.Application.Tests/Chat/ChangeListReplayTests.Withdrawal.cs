@@ -52,12 +52,13 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         var run = await RunChangeListAsync(language,
             children => ChangeList(null, false, DeleteChange("delete", children[4..])),
-            children => [ChangeList(null, true, RenameChange("rename", [children[0].Id, OneCharacterOff(children[1].Id), children[2].Id, children[3].Id])),
+            children => [ChangeList(null, false, DeleteChange("delete", children[4..])),
+                ChangeList(null, true, RenameChange("rename", [children[0].Id, OneCharacterOff(children[1].Id), children[2].Id, children[3].Id])),
                 ChangeList(null, true, RenameChange("rename", children[..4].Select(child => (object)child.Id))), Text(language)]);
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
-        run.ToolResults.Should().HaveCount(2, "the first list continues, the second list fails, and the repair ends the turn");
-        run.ToolResults[1].Where(result => !result.Success).SelectMany(ErrorsOf).Distinct()
+        run.ToolResults.Should().HaveCount(3, "the split is checked, the same list continues, the next list fails, and the repair ends the turn");
+        run.ToolResults[2].Where(result => !result.Success).SelectMany(ErrorsOf).Distinct()
             .Should().ContainSingle("the error list names only the change of the failed list").Which.Change.Should().Be("rename");
         var preview = run.Result.Value.PendingOperations.Should().ContainSingle().Subject;
         preview.CapabilityId.Should().Be(AccountChangeSet.CapabilityId);

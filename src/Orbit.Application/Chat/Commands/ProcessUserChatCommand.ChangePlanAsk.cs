@@ -264,7 +264,8 @@ public partial class ProcessUserChatCommandHandler
     /// <summary>
     /// The refusal, once for each distinct question, of a question that the turn already answers. A yes or no question asks
     /// for the approval that the preview asks for. A question about records after the person answered the last question by
-    /// the order of those records asks that decision again. The same question sent again is issued. Both replies are recorded in
+    /// the order of those records asks that decision again. A card that offers no habit of a set that the message splits
+    /// settles nothing. The same question sent again is issued. Both replies are recorded in
     /// https://github.com/thomasluizon/orbit-tickets/issues/2668
     /// </summary>
     private static (string Code, string Detail)? SettledAskRefusal(AiBlockDefinition definition, JsonElement args,
@@ -279,10 +280,31 @@ public partial class ProcessUserChatCommandHandler
             && HabitSetRequestScope.NamesMembersByOrder(request.Message, record.Title))
             refusal = (AskRefusalLedger.RepeatedDecision,
                 "The person answered your last question and named the records by their order. Prepare the change from that answer. Send this question again only when the answer does not settle the records.");
+        else if (AskNamesNoRecordOfTheSplitSet(definition, args, request, results))
+            refusal = ("ask_names_no_record",
+                "The message splits the habits of one title into groups, and no option of this card selects one of those habits. When the message or the conversation tells which habits each action takes, write the change of each action now. Otherwise ask with form choice and about set to the IDs of those habits, and name the action in the question.");
         if (refusal is not { } candidate)
             return null;
         var key = AskRefusalKey.Create(candidate.Code, targetIds);
         return results.AskRefusals.TryRefuse(key, targetIds) ? candidate : null;
+    }
+
+    /// <summary>
+    /// The message names several habits of one title by count, and the card offers none of them, so no answer to it can tell
+    /// which habits the change takes. A question about a missing field of a draft stays.
+    /// </summary>
+    private static bool AskNamesNoRecordOfTheSplitSet(AiBlockDefinition definition, JsonElement args,
+        ProcessUserChatCommand request, ToolExecutionAccumulator results)
+    {
+        if (request.BlockAnswer is not null || definition.Form is not (AiBlockKinds.Choice or AiBlockKinds.Question)
+            || JsonArgumentParser.GetOptionalString(args, "draft_call_id") is not null)
+            return false;
+        var targets = AskTargets(definition).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return results.AllHabits.Where(habit => habit.UserId == request.UserId)
+            .GroupBy(habit => HabitNameMatcher.TitleKey(habit.Title))
+            .Any(group => group.Count() > 2 && HabitNameMatcher.MentionsTitle(request.Message, group.First().Title)
+                && HabitSetRequestScope.NamesSeveralMembers(request.Message, group.First().Title)
+                && !group.Any(habit => targets.Contains(habit.Id.ToString())));
     }
 
     private static bool AsksYesOrNo(AiBlockDefinition definition) => definition.Form switch
