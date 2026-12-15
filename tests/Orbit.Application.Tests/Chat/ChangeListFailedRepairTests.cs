@@ -1,4 +1,6 @@
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
+using NSubstitute;
 using Orbit.Application.Chat;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Models;
@@ -42,6 +44,24 @@ public partial class ProcessUserChatCommandHandlerTests
 
         ShouldHoldTheWholeSplit(run);
     }
+
+    /// <summary>
+    /// A list that holds nothing logs its request id and the change, the argument and the code of each error, and no
+    /// record id or title. On staging a failed list left no trace of its errors in the log (thomasluizon/orbit-tickets#2782).
+    /// </summary>
+    [Fact]
+    public async Task ChangeListFailedRepair_AListThatHoldsNothingLogsItsErrorCodes()
+    {
+        _logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        var run = await RunChangeListAsync("en", FailedSplit, _ => [AnswerToContinue(), AnswerToContinue()]);
+
+        var logged = LoggedState(ChangeListNotPreparedEventId).Should().ContainSingle().Subject;
+        logged["Iteration"].Should().Be(1);
+        logged["Errors"].Should().Be("rename::unknown_reference:bulk_update_habits:habit");
+        logged["Errors"]!.ToString().Should().NotContain(run.Children[0].Id.ToString()[9..]).And.NotContain("Water");
+    }
+
+    private const int ChangeListNotPreparedEventId = 33;
 
     [Fact]
     public async Task ChangeListFailedRepair_TheExtraRoundRunsOnce()
