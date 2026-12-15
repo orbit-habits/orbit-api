@@ -687,7 +687,7 @@ public sealed class ChecklistPlatformToolTests : IDisposable
     [Fact]
     public async Task ManageApiKeysTool_CreatesKey()
     {
-        var expiresAt = DateTime.UtcNow.AddDays(30);
+        var expiresAt = new DateTime(2099, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         var tool = new ManageApiKeysTool(app.Mediator);
 
         var result = await tool.ExecuteAsync(
@@ -708,7 +708,7 @@ public sealed class ChecklistPlatformToolTests : IDisposable
         saved.Name.Should().Be("Claude");
         saved.IsReadOnly.Should().BeTrue();
         saved.Scopes.Should().Equal("read_habits");
-        saved.ExpiresAtUtc.Should().BeCloseTo(expiresAt, TimeSpan.FromSeconds(1));
+        saved.ExpiresAtUtc.Should().Be(expiresAt);
         result.EntityId.Should().Be(saved.Id.ToString());
         result.EntityName.Should().Be("Claude");
         await app.UnitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
