@@ -60,10 +60,11 @@ public sealed class HabitAppListOrderScheduleTests
         page.IsSuccess.Should().BeTrue(page.Error);
         var listed = page.Value.Items.SelectMany(item => new[] { item.Id }.Concat(item.Children.SelectMany(Flatten))).ToArray();
         var account = await habits.FindAsync(habit => habit.UserId == user.Id);
+        var accountHabits = AccountHabits.Of(account);
         listed.Should().HaveCount(12).And.OnlyHaveUniqueItems();
-        HabitAppListOrder.Order(account).Select(habit => habit.Id).Should().Equal(listed);
+        HabitAppListOrder.Order(accountHabits).Select(habit => habit.Id).Should().Equal(listed);
         listed.Last().Should().Be(noPosition.Id, "a habit with no position comes last on its level");
-        var places = new SameTitlePlaces(account);
+        var places = new SameTitlePlaces(accountHabits);
         var waters = listed.Where(id => account.Single(habit => habit.Id == id).Title == "Water").ToArray();
         waters.Should().HaveCount(9);
         foreach (var (id, index) in waters.Select((id, index) => (id, index)))

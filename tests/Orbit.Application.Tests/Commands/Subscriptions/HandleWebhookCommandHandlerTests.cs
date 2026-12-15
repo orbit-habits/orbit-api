@@ -55,7 +55,7 @@ public class HandleWebhookCommandHandlerTests
         var user = User.Create("Alex", "payload@example.com").Value;
         user.SetStripeSubscription("sub_test", DateTime.UtcNow.AddDays(1));
         _userRepo.FindOneTrackedIgnoringFiltersAsync(Arg.Any<Expression<Func<User, bool>>>(), Arg.Any<CancellationToken>()).Returns(user);
-        var periodEnd = DateTime.UtcNow.AddYears(1);
+        var periodEnd = new DateTime(2099, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         var invoice = new Invoice
         {
             Id = "in_test",
@@ -67,7 +67,7 @@ public class HandleWebhookCommandHandlerTests
                 {
                     Parent = new InvoiceLineItemParent { Type = "subscription_item_details", SubscriptionItemDetails = new InvoiceLineItemParentSubscriptionItemDetails
                     { Subscription = "sub_test", Proration = false } },
-                    Period = new InvoiceLineItemPeriod { Start = DateTime.UtcNow, End = periodEnd },
+                    Period = new InvoiceLineItemPeriod { Start = new DateTime(2098, 1, 1, 0, 0, 0, DateTimeKind.Utc), End = periodEnd },
                     Pricing = new InvoiceLineItemPricing { Type = "price_details", PriceDetails = new InvoiceLineItemPricingPriceDetails
                     { Price = new Price { Id = "price_yearly", Recurring = new PriceRecurring { Interval = "year", IntervalCount = 1 } } } }
                 }]
@@ -76,7 +76,7 @@ public class HandleWebhookCommandHandlerTests
         var (json, signature) = BuildSignedEvent("invoice.paid", System.Text.Json.JsonSerializer.Serialize(invoice));
         (await _handler.Handle(new(System.Text.Encoding.UTF8.GetBytes(json), signature), default)).IsSuccess.Should().BeTrue();
         user.SubscriptionInterval.Should().Be(SubscriptionInterval.Yearly);
-        user.SubscriptionExpiresAtUtc.Should().BeCloseTo(periodEnd, TimeSpan.FromSeconds(1));
+        user.SubscriptionExpiresAtUtc.Should().Be(periodEnd);
         await _subscriptionService.DidNotReceiveWithAnyArgs().GetAsync(default!, default, default, default);
     }
 
@@ -740,12 +740,15 @@ public class HandleWebhookCommandHandlerTests
 
         var (json, signature) = BuildSignedEvent("checkout.session.completed", BuildCheckoutSessionJson(
             UserId.ToString(), "sub_year", "cus_test"));
+        var earliestPlanExpiresAtUtc = DateTime.UtcNow.AddYears(1);
 
         await _handler.Handle(new HandleWebhookCommand(System.Text.Encoding.UTF8.GetBytes(json), signature), CancellationToken.None);
 
+        var latestPlanExpiresAtUtc = DateTime.UtcNow.AddYears(1);
         user.SubscriptionInterval.Should().Be(Orbit.Domain.Enums.SubscriptionInterval.Yearly);
         user.PlanExpiresAt.Should().NotBeNull();
-        user.PlanExpiresAt!.Value.Should().BeCloseTo(DateTime.UtcNow.AddYears(1), TimeSpan.FromMinutes(1));
+        user.PlanExpiresAt!.Value.Should().BeOnOrAfter(earliestPlanExpiresAtUtc)
+            .And.BeOnOrBefore(latestPlanExpiresAtUtc);
     }
 
     [Fact]
@@ -940,12 +943,15 @@ public class HandleWebhookCommandHandlerTests
 
         var (json, signature) = BuildSignedEvent("checkout.session.completed", BuildCheckoutSessionJson(
             UserId.ToString(), "sub_noitems", "cus_test"));
+        var earliestPlanExpiresAtUtc = DateTime.UtcNow.AddMonths(1);
 
         await _handler.Handle(new HandleWebhookCommand(System.Text.Encoding.UTF8.GetBytes(json), signature), CancellationToken.None);
 
+        var latestPlanExpiresAtUtc = DateTime.UtcNow.AddMonths(1);
         user.SubscriptionInterval.Should().Be(Orbit.Domain.Enums.SubscriptionInterval.Monthly);
         user.PlanExpiresAt.Should().NotBeNull();
-        user.PlanExpiresAt!.Value.Should().BeCloseTo(DateTime.UtcNow.AddMonths(1), TimeSpan.FromMinutes(1));
+        user.PlanExpiresAt!.Value.Should().BeOnOrAfter(earliestPlanExpiresAtUtc)
+            .And.BeOnOrBefore(latestPlanExpiresAtUtc);
     }
 
     [Fact]
@@ -957,7 +963,7 @@ public class HandleWebhookCommandHandlerTests
             Arg.Any<CancellationToken>())
             .Returns(user);
 
-        var periodEnd = DateTime.UtcNow.AddDays(7);
+        var periodEnd = new DateTime(2099, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         _subscriptionService.GetAsync("sub_weekly", Arg.Any<SubscriptionGetOptions>(),
             Arg.Any<RequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(CreateSubscriptionWithInterval("sub_weekly", "week", periodEnd));
@@ -968,7 +974,7 @@ public class HandleWebhookCommandHandlerTests
         await _handler.Handle(new HandleWebhookCommand(System.Text.Encoding.UTF8.GetBytes(json), signature), CancellationToken.None);
 
         user.SubscriptionInterval.Should().Be(Orbit.Domain.Enums.SubscriptionInterval.Monthly);
-        user.PlanExpiresAt!.Value.Should().BeCloseTo(periodEnd, TimeSpan.FromMinutes(1));
+        user.PlanExpiresAt.Should().Be(periodEnd);
     }
 
     [Fact]

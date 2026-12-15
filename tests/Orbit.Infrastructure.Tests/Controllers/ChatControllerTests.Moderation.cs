@@ -42,7 +42,7 @@ public partial class ChatControllerTests
         var actionContext = new ActionContext(_controller.HttpContext, new RouteData(), new ActionDescriptor());
         var context = new ResultExecutingContext(actionContext, [], result, _controller);
 
-        await new LocalizedErrorResultFilter(new RequestLanguageResolver(users))
+        await new LocalizedErrorResultFilter(new RequestLanguageResolver(users, NullLogger<RequestLanguageResolver>.Instance))
             .OnResultExecutionAsync(context, () => Task.FromResult(
                 new ResultExecutedContext(context, context.Filters, context.Result, _controller)));
 
@@ -68,7 +68,7 @@ public partial class ChatControllerTests
         var users = PrepareModeratedChatHandler(profileLanguage, false);
         _controller.Request.Headers.AcceptLanguage = acceptLanguage;
         using var services = new ServiceCollection()
-            .AddSingleton<IRequestLanguageResolver>(new RequestLanguageResolver(users))
+            .AddSingleton<IRequestLanguageResolver>(new RequestLanguageResolver(users, NullLogger<RequestLanguageResolver>.Instance))
             .BuildServiceProvider();
         _controller.HttpContext.RequestServices = services;
         using var body = new MemoryStream();
@@ -141,7 +141,7 @@ public partial class ChatControllerTests
     {
         var users = PrepareModeratedChatHandler(language, crisis);
         using var services = new ServiceCollection()
-            .AddSingleton<IRequestLanguageResolver>(new RequestLanguageResolver(users))
+            .AddSingleton<IRequestLanguageResolver>(new RequestLanguageResolver(users, NullLogger<RequestLanguageResolver>.Instance))
             .BuildServiceProvider();
         _controller.HttpContext.RequestServices = services;
         _controller.Request.Headers.AcceptLanguage = language == "pt-BR" ? "*" : "pt-BR";

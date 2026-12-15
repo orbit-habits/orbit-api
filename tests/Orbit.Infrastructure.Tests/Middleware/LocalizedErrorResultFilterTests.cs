@@ -5,14 +5,19 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Abstractions;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
+using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using Orbit.Api.Extensions;
 using Orbit.Api.Middleware;
+using Orbit.Application.Chat;
 using Orbit.Application.Common;
 using Orbit.Application.Habits.Commands;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
-using NSubstitute;
 
 namespace Orbit.Infrastructure.Tests.Middleware;
 
@@ -56,7 +61,7 @@ public partial class LocalizedErrorResultFilterTests
 
         var context = ContextFor(result, acceptLanguage, principal);
 
-        await new LocalizedErrorResultFilter(new RequestLanguageResolver(repository))
+        await new LocalizedErrorResultFilter(new RequestLanguageResolver(repository, NullLogger<RequestLanguageResolver>.Instance))
             .OnResultExecutionAsync(context, () => Task.FromResult(new ResultExecutedContext(
                 context, context.Filters, context.Result, controller: null!)));
 
@@ -250,5 +255,40 @@ public partial class LocalizedErrorResultFilterTests
         var context = await RunContext(original, acceptLanguage: null);
 
         context.Result.Should().BeSameAs(original);
+    }
+
+    [Theory]
+    [InlineData("pt-BR", true)]
+    [InlineData(null, false)]
+    public async Task TransientStoredLanguageReadFailure_KeepsStatusAndCodeAndUsesAcceptLanguage(
+        string? acceptLanguage,
+        bool expectPortuguese)
+    {
+        var userId = Guid.NewGuid();
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, userId.ToString())],
+            authenticationType: "Test"));
+        var repository = Substitute.For<IGenericRepository<User>>();
+        repository.GetByIdAsync(userId, Arg.Any<CancellationToken>())
+            .ThrowsAsync(new RetryLimitExceededException(
+                "Maximum retries exceeded.",
+                new NpgsqlException("Failed to connect to 10.0.0.1:5432", new TimeoutException("Timeout during connection attempt"))));
+
+        var context = ContextFor(
+            Result.Failure(ConversationErrors.NotFound).ToErrorResult(StatusCodes.Status404NotFound),
+            acceptLanguage,
+            principal);
+
+        await new LocalizedErrorResultFilter(new RequestLanguageResolver(repository, NullLogger<RequestLanguageResolver>.Instance))
+            .OnResultExecutionAsync(context, () => Task.FromResult(new ResultExecutedContext(
+                context, context.Filters, context.Result, controller: null!)));
+
+        var objectResult = context.Result.Should().BeOfType<ObjectResult>().Subject;
+        objectResult.StatusCode.Should().Be(StatusCodes.Status404NotFound);
+        var body = objectResult.Value.Should().BeOfType<ErrorResponse>().Subject;
+        body.ErrorCode.Should().Be(ConversationErrors.NotFoundCode);
+        body.Error.Should().Be(expectPortuguese
+            ? "Esta conversa não está mais disponível."
+            : "This conversation is no longer available.");
     }
 }

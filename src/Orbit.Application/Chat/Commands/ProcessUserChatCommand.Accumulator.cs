@@ -42,8 +42,8 @@ public partial class ProcessUserChatCommandHandler
         public int FailedChangeLists { get; set; }
 
         /// <summary>
-        /// The records (with their hierarchy) that an executed <c>ask</c> of this turn named, other than a yes or no
-        /// question refused as <c>preview_asks_approval</c>.
+        /// The records (with their hierarchy) that an issued <c>ask</c> of this turn named. A question refused as
+        /// <c>preview_asks_approval</c>, or an <c>ask</c> that failed before it issued a card, does not count.
         /// </summary>
         public HashSet<Guid> AskedRecords { get; } = [];
 

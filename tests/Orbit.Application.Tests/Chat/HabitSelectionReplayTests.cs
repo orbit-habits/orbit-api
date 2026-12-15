@@ -757,7 +757,7 @@ public partial class ProcessUserChatCommandHandlerTests
     public async Task SelectionReplay_RefusedUnreadDuplicateWriteCoversNoPartOfASplit(string message, string language)
     {
         var habits = Enumerable.Range(0, 6).Select(_ => CreateHabit("Water")).ToArray();
-        var ordered = HabitAppListOrder.Order(habits).ToArray();
+        var ordered = HabitAppListOrder.Order(AccountHabits.Of(habits)).ToArray();
         var read = new AiToolCall("query_habits", "lookup", JsonSerializer.SerializeToElement(new
         {
             for_selection = true,

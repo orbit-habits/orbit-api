@@ -21,7 +21,7 @@ public class AuthSessionServiceRevokeAllTests
         var dbName = NewDbName();
         var target = Guid.NewGuid();
         var other = Guid.NewGuid();
-        var alreadyRevokedAt = DateTime.UtcNow.AddDays(-3);
+        var alreadyRevokedAt = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
         var targetActiveA = UserSession.Create(target, Hash("target-a"), DateTime.UtcNow.AddDays(90)).Value;
         var targetActiveB = UserSession.Create(target, Hash("target-b"), null).Value;
@@ -46,7 +46,7 @@ public class AuthSessionServiceRevokeAllTests
 
         sessions.Single(s => s.Id == targetActiveA.Id).RevokedAtUtc.Should().NotBeNull();
         sessions.Single(s => s.Id == targetActiveB.Id).RevokedAtUtc.Should().NotBeNull();
-        sessions.Single(s => s.Id == targetRevoked.Id).RevokedAtUtc.Should().BeCloseTo(alreadyRevokedAt, TimeSpan.FromSeconds(1));
+        sessions.Single(s => s.Id == targetRevoked.Id).RevokedAtUtc.Should().Be(alreadyRevokedAt);
         sessions.Single(s => s.Id == otherActive.Id).RevokedAtUtc.Should().BeNull();
     }
 

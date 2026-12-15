@@ -14,6 +14,12 @@ python3 .github/scripts/openapi_artifacts.py freshness
 
 The API controller tests belong to `Orbit.Infrastructure.Tests`. There is no separate API test project. Contract generation does not start a listening application server.
 
+## Guard tests
+
+A guard test scans the `src/` tree and lives in a `Guards` folder of its test project.
+
+- `tests/Orbit.Application.Tests/Guards/CardLabelTitleMatchGuardTests.cs` fails on a full-title match against text that can hold a shortened card label. Person text joins its allow list with a reason. Card text uses `CardLabel.Mentions`.
+
 ## Request cache and cost evidence
 
 `AiInputBudgetTests.Cache.cs` captures the real SDK request through a local HTTP transport. It checks that the system bytes and the tool bytes stay identical between requests and that the tool-loop input only grows at the end. `AiInputBudgetTests.LiveCache.cs` does the same for a four-turn sequence.

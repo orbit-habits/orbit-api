@@ -10,18 +10,23 @@ using Orbit.Domain.Common;
 
 namespace Orbit.Application.Tests.Chat.Tools;
 
-public class CreateSubHabitToolTests
+public class CreateSubHabitToolTests : IDisposable
 {
-    private readonly IMediator _mediator = Substitute.For<IMediator>();
+    private readonly ChatToolPipeline _pipeline = new();
     private readonly CreateSubHabitTool _tool;
+    private readonly Orbit.Domain.Entities.Habit _parent;
 
-    private static readonly Guid UserId = Guid.NewGuid();
-    private static readonly Guid ParentId = Guid.NewGuid();
+    private Guid UserId => _pipeline.User.Id;
+    private Guid ParentId => _parent.Id;
 
     public CreateSubHabitToolTests()
     {
-        _tool = new CreateSubHabitTool(_mediator);
+        _parent = Orbit.Domain.Entities.Habit.Create(new Orbit.Domain.Entities.HabitCreateParams(HabitSchedule.Recurring, UserId, "Routine", FrequencyUnit.Day, 1, new DateOnly(2026, 5, 1))).Value;
+        _pipeline.Habits.Add(_parent);
+        _tool = new CreateSubHabitTool(_pipeline.Mediator);
     }
+    public void Dispose() => _pipeline.Dispose();
+    private Orbit.Domain.Entities.Habit SingleChild() => _pipeline.Habits.Single(habit => habit.ParentHabitId == ParentId);
 
     [Theory]
     [InlineData("123")]
@@ -32,7 +37,7 @@ public class CreateSubHabitToolTests
         var result = await Execute($$"""{"parent_habit_id":"{{ParentId}}","title":"Child","tag_ids":{{ids}}}""");
         result.Success.Should().BeFalse();
         result.Error.Should().Contain("tag_ids");
-        await _mediator.DidNotReceive().Send(Arg.Any<CreateSubHabitCommand>(), Arg.Any<CancellationToken>());
+        await _pipeline.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Theory]
@@ -43,7 +48,7 @@ public class CreateSubHabitToolTests
         var result = await Execute($$"""{"parent_habit_id":"{{ParentId}}","title":"Child","relative_reminders":{{reminders}}}""");
         result.Success.Should().BeFalse();
         result.Error.Should().Contain("relative_reminders");
-        await _mediator.DidNotReceive().Send(Arg.Any<CreateSubHabitCommand>(), Arg.Any<CancellationToken>());
+        await _pipeline.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Theory]
@@ -52,17 +57,15 @@ public class CreateSubHabitToolTests
     [InlineData("tag_ids", "[\"11111111-1111-1111-1111-111111111111\"]")]
     public async Task ChildFields_AreForwardedToCommand(string field, string value)
     {
-        CreateSubHabitCommand? captured = null;
-        _mediator.Send(Arg.Any<CreateSubHabitCommand>(), Arg.Any<CancellationToken>())
-            .Returns(call => { captured = call.Arg<CreateSubHabitCommand>(); return Result.Success(Guid.NewGuid()); });
+        if (field == "tag_ids") { var tag = Orbit.Domain.Entities.Tag.Create(UserId, "Health", "#7c3aed").Value; _pipeline.Tags.Add(tag); value = $"[\"{tag.Id}\"]"; }
         var result = await Execute($$"""{"parent_habit_id":"{{ParentId}}","title":"Book","frequency_unit":"Day","{{field}}":{{value}}}""");
         result.Success.Should().BeTrue();
-        captured.Should().NotBeNull();
+        var child = SingleChild();
         switch (field)
         {
-            case "end_date": captured!.Options!.EndDate.Should().Be(new DateOnly(2026, 12, 31)); break;
-            case "checklist_items": captured!.Options!.ChecklistItems.Should().ContainSingle(); break;
-            case "tag_ids": captured!.TagIds.Should().ContainSingle(); break;
+            case "end_date": child.EndDate.Should().Be(new DateOnly(2026, 12, 31)); break;
+            case "checklist_items": child.ChecklistItems.Should().ContainSingle(); break;
+            case "tag_ids": child.Tags.Should().ContainSingle(); break;
         }
     }
 
@@ -74,65 +77,54 @@ public class CreateSubHabitToolTests
         JsonSerializer.SerializeToElement(_tool.GetParameterSchema()).GetProperty("properties")
             .GetProperty("frequency_unit").GetProperty("enum").EnumerateArray().Select(value => value.GetString())
             .Should().Contain("OneTime");
-        _mediator.Send(Arg.Any<CreateSubHabitCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success(Guid.NewGuid()));
         var result = await Execute(JsonSerializer.Serialize(new { parent_habit_id = ParentId, title = "Book", frequency_unit = frequency }));
         result.Success.Should().BeTrue();
-        await _mediator.Received(1).Send(Arg.Is<CreateSubHabitCommand>(c => !c.InheritParentFrequency), Arg.Any<CancellationToken>());
+        SingleChild().Schedule.Should().Be(HabitSchedule.OneTime);
     }
 
     [Theory]
     [MemberData(nameof(OptionalParameterCases.Fields), typeof(CreateSubHabitTool), "", MemberType = typeof(OptionalParameterCases))]
     public async Task ModelOptionalNull_DispatchesLikeAbsent(string field)
     {
-        var commands = new List<CreateSubHabitCommand>();
-        _mediator.Send(Arg.Any<CreateSubHabitCommand>(), Arg.Any<CancellationToken>())
-            .Returns(call => { commands.Add(call.Arg<CreateSubHabitCommand>()); return Result.Success(Guid.NewGuid()); });
         var body = new Dictionary<string, object?> { ["parent_habit_id"] = ParentId, ["title"] = "Book" };
         var absent = OptionalToolArguments.OmitOptionalNulls(JsonSerializer.SerializeToElement(body), _tool.GetParameterSchema());
         (await _tool.ExecuteAsync(absent, UserId, default)).Success.Should().BeTrue();
         body[field] = null;
         var withNull = OptionalToolArguments.OmitOptionalNulls(JsonSerializer.SerializeToElement(body), _tool.GetParameterSchema());
         (await _tool.ExecuteAsync(withNull, UserId, default)).Success.Should().BeTrue();
-        commands.Should().HaveCount(2);
-        commands[1].Should().BeEquivalentTo(commands[0]);
-        commands[1].InheritParentFrequency.Should().BeTrue();
+        var children = _pipeline.Habits.Where(h => h.ParentHabitId == ParentId).ToList();
+        children.Should().HaveCount(2);
+        children[1].Should().BeEquivalentTo(children[0], opts => opts.ComparingByMembers<Orbit.Domain.Entities.Habit>().Excluding(h => h.Id).Excluding(h => h.Position).Excluding(h => h.CreatedAtUtc).Excluding(h => h.UpdatedAtUtc));
+        children[1].FrequencyUnit.Should().Be(FrequencyUnit.Day);
     }
 
     [Fact]
     public async Task RelativeReminders_AreForwardedToCommand()
     {
-        _mediator.Send(Arg.Any<CreateSubHabitCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success(Guid.NewGuid()));
         var result = await Execute($$"""{"parent_habit_id":"{{ParentId}}","title":"Book","due_time":"09:00","relative_reminders":[{"minutes_before":30}]}""");
         result.Success.Should().BeTrue();
-        await _mediator.Received(1).Send(Arg.Is<CreateSubHabitCommand>(c => c.Options != null
-            && c.Options.RelativeReminders != null && c.Options.RelativeReminders.Count == 1
-            && c.Options.RelativeReminders[0].MinutesBefore == 30), Arg.Any<CancellationToken>());
+        SingleChild().RelativeReminders.Should().ContainSingle(r => r.MinutesBefore == 30);
     }
 
     [Fact]
     public async Task SuccessfulCreation_ReturnsSuccessWithId()
     {
-        var newId = Guid.NewGuid();
-        _mediator.Send(Arg.Any<CreateSubHabitCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(newId));
-
         var result = await Execute($$$"""{"parent_habit_id": "{{{ParentId}}}", "title": "Floss"}""");
 
         result.Success.Should().BeTrue();
-        result.EntityId.Should().Be(newId.ToString());
+        result.EntityId.Should().Be(SingleChild().Id.ToString());
         result.EntityName.Should().Be("Floss");
     }
 
     [Fact]
     public async Task ParentNotFound_ReturnsError()
     {
-        _mediator.Send(Arg.Any<CreateSubHabitCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<Guid>("Parent habit not found."));
+        _pipeline.Habits.Clear();
 
         var result = await Execute($$$"""{"parent_habit_id": "{{{ParentId}}}", "title": "Floss"}""");
 
         result.Success.Should().BeFalse();
-        result.Error.Should().Contain("not found");
+        result.ErrorCode.Should().Be(Orbit.Application.Common.ErrorMessages.ParentHabitNotFound.Code);
     }
 
     [Fact]
@@ -156,10 +148,6 @@ public class CreateSubHabitToolTests
     [Fact]
     public async Task WithSchedule_SendsCommandWithSchedule()
     {
-        var newId = Guid.NewGuid();
-        _mediator.Send(Arg.Any<CreateSubHabitCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(newId));
-
         var result = await Execute($$$"""
         {
             "parent_habit_id": "{{{ParentId}}}",
@@ -171,20 +159,12 @@ public class CreateSubHabitToolTests
         """);
 
         result.Success.Should().BeTrue();
-        await _mediator.Received(1).Send(
-            Arg.Is<CreateSubHabitCommand>(cmd =>
-                cmd.Title == "Floss" &&
-                cmd.FrequencyUnit == Domain.Enums.FrequencyUnit.Day &&
-                cmd.FrequencyQuantity == 1),
-            Arg.Any<CancellationToken>());
+        SingleChild().Should().Match<Orbit.Domain.Entities.Habit>(cmd => cmd.Title == "Floss" && cmd.FrequencyUnit == FrequencyUnit.Day && cmd.FrequencyQuantity == 1);
     }
 
     [Fact]
     public async Task WithIntervalOverride_SendsExplicitInterval()
     {
-        _mediator.Send(Arg.Any<CreateSubHabitCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(Guid.NewGuid()));
-
         var result = await Execute($$$"""
         {
             "parent_habit_id": "{{{ParentId}}}",
@@ -196,36 +176,21 @@ public class CreateSubHabitToolTests
         """);
 
         result.Success.Should().BeTrue();
-        await _mediator.Received(1).Send(
-            Arg.Is<CreateSubHabitCommand>(cmd =>
-                cmd.FrequencyUnit == Domain.Enums.FrequencyUnit.Week &&
-                cmd.FrequencyQuantity == 1 &&
-                cmd.IntervalWeeks == 1),
-            Arg.Any<CancellationToken>());
+        SingleChild().Should().Match<Orbit.Domain.Entities.Habit>(cmd => cmd.FrequencyUnit == FrequencyUnit.Week && cmd.FrequencyQuantity == 1 && cmd.IntervalWeeks == 1);
     }
 
     [Fact]
     public async Task WithEmoji_SendsCommandWithEmoji()
     {
-        var newId = Guid.NewGuid();
-        _mediator.Send(Arg.Any<CreateSubHabitCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(newId));
-
         var result = await Execute($$$"""{"parent_habit_id": "{{{ParentId}}}", "title": "Floss", "emoji": "🦷"}""");
 
         result.Success.Should().BeTrue();
-        await _mediator.Received(1).Send(
-            Arg.Is<CreateSubHabitCommand>(cmd => cmd.Title == "Floss" && cmd.Emoji == "🦷"),
-            Arg.Any<CancellationToken>());
+        SingleChild().Should().Match<Orbit.Domain.Entities.Habit>(cmd => cmd.Title == "Floss" && cmd.Emoji == "🦷");
     }
 
     [Fact]
     public async Task WithBooleanFlags_ParsesCorrectly()
     {
-        var newId = Guid.NewGuid();
-        _mediator.Send(Arg.Any<CreateSubHabitCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(newId));
-
         var result = await Execute($$$"""
         {
             "parent_habit_id": "{{{ParentId}}}",
@@ -236,10 +201,7 @@ public class CreateSubHabitToolTests
         """);
 
         result.Success.Should().BeTrue();
-        await _mediator.Received(1).Send(
-            Arg.Is<CreateSubHabitCommand>(cmd =>
-                cmd.IsBadHabit == true),
-            Arg.Any<CancellationToken>());
+        SingleChild().IsBadHabit.Should().BeTrue();
     }
 
     [Fact]
@@ -254,9 +216,6 @@ public class CreateSubHabitToolTests
     [Fact]
     public async Task DueTimedSubHabit_WithScheduledReminders_PassesClockTimeToDomain()
     {
-        _mediator.Send(Arg.Any<CreateSubHabitCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(Guid.NewGuid()));
-
         var result = await Execute($$$"""
         {
             "parent_habit_id": "{{{ParentId}}}",
@@ -270,47 +229,29 @@ public class CreateSubHabitToolTests
         """);
 
         result.Success.Should().BeTrue();
-        await _mediator.Received(1).Send(
-            Arg.Is<CreateSubHabitCommand>(cmd =>
-                cmd.Options != null &&
-                cmd.Options.ScheduledReminders != null &&
-                cmd.Options.ScheduledReminders.Any(r => r.When == ScheduledReminderWhen.SameDay && r.Time == new TimeOnly(7, 30))),
-            Arg.Any<CancellationToken>());
+        SingleChild().RelativeReminders.Should().ContainSingle(r => r.When == ScheduledReminderWhen.SameDay && r.Time == new TimeOnly(7, 30));
     }
 
     [Fact]
     public async Task DueTimedSubHabit_WithDayBeforeScheduledReminder_PassesClockTimeToDomain()
     {
-        _mediator.Send(Arg.Any<CreateSubHabitCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(Guid.NewGuid()));
-
         var result = await Execute($$$"""
         {
             "parent_habit_id": "{{{ParentId}}}",
             "title": "Warm up",
             "due_time": "08:00",
             "reminder_enabled": true,
-            "scheduled_reminders": [
-                {"when": "day_before", "time": "20:00"}
-            ]
+            "scheduled_reminders": [{"when": "day_before", "time": "20:00"}]
         }
         """);
 
         result.Success.Should().BeTrue();
-        await _mediator.Received(1).Send(
-            Arg.Is<CreateSubHabitCommand>(cmd =>
-                cmd.Options != null &&
-                cmd.Options.ScheduledReminders != null &&
-                cmd.Options.ScheduledReminders.Any(r => r.When == ScheduledReminderWhen.DayBefore && r.Time == new TimeOnly(20, 0))),
-            Arg.Any<CancellationToken>());
+        SingleChild().RelativeReminders.Should().ContainSingle(r => r.When == ScheduledReminderWhen.DayBefore && r.Time == new TimeOnly(20, 0));
     }
 
     [Fact]
     public async Task NoDueTimeSubHabit_KeepsScheduledReminderStore()
     {
-        _mediator.Send(Arg.Any<CreateSubHabitCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(Guid.NewGuid()));
-
         var result = await Execute($$$"""
         {
             "parent_habit_id": "{{{ParentId}}}",
@@ -324,12 +265,7 @@ public class CreateSubHabitToolTests
         """);
 
         result.Success.Should().BeTrue();
-        await _mediator.Received(1).Send(
-            Arg.Is<CreateSubHabitCommand>(cmd =>
-                cmd.Options != null &&
-                cmd.Options.ScheduledReminders != null &&
-                cmd.Options.ScheduledReminders.Count == 2),
-            Arg.Any<CancellationToken>());
+        SingleChild().ScheduledReminders.Should().HaveCount(2);
     }
 
     private async Task<ToolResult> Execute(string json)

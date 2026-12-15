@@ -210,7 +210,7 @@ public class ActiveHabitsSectionTests
     }
 
     [Fact]
-    public async Task QueryHabits_SearchPage_NumbersRepeatedChildrenInTheAppListOrder()
+    public async Task QueryHabits_SearchPage_GivesSameTitleChildrenOfTwoParentsNoPlace_LikeTheIndex()
     {
         using var factory = new SqliteOrbitDbContextFactory();
         var user = User.Create("Reader", "search-place@example.test").Value;
@@ -232,14 +232,14 @@ public class ActiveHabitsSectionTests
 
         var read = (await tool.ExecuteAsync(JsonDocument.Parse("{\"search\":\"Water\"}").RootElement, user.Id, default)).EntityName!.Split('\n');
 
-        read.Should().Contain(line => line.Contains(underFirst.Id.ToString()) && line.Contains("(1 of 2)"));
-        read.Should().Contain(line => line.Contains(underSecond.Id.ToString()) && line.Contains("(2 of 2)"));
+        read.Should().Contain(line => line.Contains(underFirst.Id.ToString()) && !line.Contains(" of 2)"));
+        read.Should().Contain(line => line.Contains(underSecond.Id.ToString()) && !line.Contains(" of 2)"));
     }
 
     [Theory]
     [InlineData("{\"search\":\"710ml\"}", false)]
     [InlineData("{\"is_bad_habit\":true}", true)]
-    public async Task QueryHabits_FilterThatDropsTheParents_KeepsTheAppListPlaces(string arguments, bool checksRowOrder)
+    public async Task QueryHabits_FilterThatDropsTheParents_KeepsTheAppListOrderAndPrintsNoPlace(string arguments, bool checksRowOrder)
     {
         using var factory = new SqliteOrbitDbContextFactory();
         var user = User.Create("Reader", "dropped-parents@example.test").Value;
@@ -267,8 +267,8 @@ public class ActiveHabitsSectionTests
 
         var morningLine = Array.FindIndex(read, line => line.Contains(morningWater.Id.ToString()));
         var eveningLine = Array.FindIndex(read, line => line.Contains(eveningWater.Id.ToString()));
-        read[morningLine].Should().Contain("(1 of 2)");
-        read[eveningLine].Should().Contain("(2 of 2)");
+        read[morningLine].Should().NotContain(" of 2)");
+        read[eveningLine].Should().NotContain(" of 2)");
         if (checksRowOrder)
             morningLine.Should().BeLessThan(eveningLine);
     }

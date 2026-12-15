@@ -10,6 +10,7 @@ public class ClosedMonthRecapTests
     public void Create_CompleteCalendarMonthAndJsonObject_Succeeds()
     {
         var userId = Guid.NewGuid();
+        var before = DateTime.UtcNow;
 
         var result = ClosedMonthRecap.Create(
             userId,
@@ -17,12 +18,13 @@ public class ClosedMonthRecapTests
             new DateOnly(2026, 2, 28),
             "{\"period\":\"month\"}");
 
+        var after = DateTime.UtcNow;
         result.IsSuccess.Should().BeTrue();
         result.Value.UserId.Should().Be(userId);
         result.Value.DateFrom.Should().Be(new DateOnly(2026, 2, 1));
         result.Value.DateTo.Should().Be(new DateOnly(2026, 2, 28));
         result.Value.ResponseJson.Should().Be("{\"period\":\"month\"}");
-        result.Value.CreatedAtUtc.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromSeconds(2));
+        result.Value.CreatedAtUtc.Should().BeOnOrAfter(before).And.BeOnOrBefore(after);
     }
 
     [Fact]

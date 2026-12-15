@@ -24,33 +24,29 @@ public class CapabilityParityToolTests
     [InlineData(true, true)]
     public async Task UpdateChecklistTemplate_DispatchesPartialUpdate(bool rename, bool replaceItems)
     {
-        var userId = Guid.NewGuid();
-        var templateId = Guid.NewGuid();
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<UpdateChecklistTemplateCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
-        var result = await new UpdateChecklistTemplateTool(mediator).ExecuteAsync(
+        using var pipeline = new ChatToolPipeline();
+        var template = ChecklistTemplate.Create(pipeline.User.Id, "Morning", ["Water"]).Value;
+        pipeline.ChecklistTemplates.Add(template);
+        var result = await new UpdateChecklistTemplateTool(pipeline.Mediator).ExecuteAsync(
             JsonSerializer.SerializeToElement(new
             {
-                template_id = templateId,
+                template_id = template.Id,
                 name = rename ? "Evening" : null,
                 items = replaceItems ? new[] { "Read" } : null
-            }), userId, default);
+            }), pipeline.User.Id, default);
         result.Success.Should().BeTrue(result.Error);
-        await mediator.Received().Send(Arg.Is<UpdateChecklistTemplateCommand>(c => c.UserId == userId
-            && c.TemplateId == templateId && c.Name == (rename ? "Evening" : null)
-            && (replaceItems ? c.Items!.SequenceEqual(new[] { "Read" }) : c.Items == null)), Arg.Any<CancellationToken>());
+        template.Name.Should().Be(rename ? "Evening" : "Morning");
+        template.Items.Should().Equal(replaceItems ? ["Read"] : ["Water"]);
     }
 
     [Fact]
     public async Task SetName_DispatchesExistingCommand()
     {
-        var userId = Guid.NewGuid();
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<SetNameCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
-        var result = await new UpdateProfilePreferencesTool(mediator).ExecuteAsync(
-            JsonSerializer.SerializeToElement(new { action = "set_name", name = "Alex" }), userId, default);
+        using var pipeline = new ChatToolPipeline();
+        var result = await new UpdateProfilePreferencesTool(pipeline.Mediator).ExecuteAsync(
+            JsonSerializer.SerializeToElement(new { action = "set_name", name = "Jordan" }), pipeline.User.Id, default);
         result.Success.Should().BeTrue(result.Error);
-        await mediator.Received().Send(Arg.Is<SetNameCommand>(c => c.UserId == userId && c.Name == "Alex"), Arg.Any<CancellationToken>());
+        pipeline.User.Name.Should().Be("Jordan");
     }
 
     [Theory]
@@ -58,14 +54,13 @@ public class CapabilityParityToolTests
     [InlineData(true)]
     public async Task SetSelectedCalendars_DispatchesSelectionIncludingReset(bool reset)
     {
-        var userId = Guid.NewGuid();
+        using var pipeline = new ChatToolPipeline();
+        pipeline.User.SetSelectedCalendars(["seed@example.com"]);
         string[] ids = reset ? [] : ["primary", "work@example.com"];
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<SetSelectedCalendarsCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
-        var result = await new ManageCalendarSyncTool(mediator).ExecuteAsync(
-            JsonSerializer.SerializeToElement(new { action = "set_selected_calendars", calendar_ids = ids }), userId, default);
+        var result = await new ManageCalendarSyncTool(pipeline.Mediator).ExecuteAsync(
+            JsonSerializer.SerializeToElement(new { action = "set_selected_calendars", calendar_ids = ids }), pipeline.User.Id, default);
         result.Success.Should().BeTrue(result.Error);
-        await mediator.Received().Send(Arg.Is<SetSelectedCalendarsCommand>(c => c.UserId == userId && c.CalendarIds.SequenceEqual(ids)), Arg.Any<CancellationToken>());
+        (pipeline.User.GetSelectedCalendarIds() ?? []).Should().Equal(ids);
     }
     [Theory]
     [InlineData("update_checklist_template")]
@@ -73,23 +68,19 @@ public class CapabilityParityToolTests
     [InlineData("manage_calendar_sync")]
     public async Task ArgumentCheck_ValidatesWithoutDispatchingWrite(string operation)
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<CheckChatCommandQuery>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
-        IAiTool tool = operation switch
-        {
-            "update_checklist_template" => new UpdateChecklistTemplateTool(mediator),
-            "update_profile_preferences" => new UpdateProfilePreferencesTool(mediator),
-            _ => new ManageCalendarSyncTool(mediator)
-        };
+        using var context = new HeldWriteTestContext();
+        var template = ChecklistTemplate.Create(context.UserId, "Morning", ["Water"]).Value;
+        context.Records.Add(template);
         var args = operation switch
         {
-            "update_checklist_template" => JsonSerializer.SerializeToElement(new { template_id = Guid.NewGuid(), name = "Evening" }),
+            "update_checklist_template" => JsonSerializer.SerializeToElement(new { template_id = template.Id, name = "Evening" }),
             "update_profile_preferences" => JsonSerializer.SerializeToElement(new { action = "set_name", name = "Alex" }),
             _ => JsonSerializer.SerializeToElement(new { action = "set_selected_calendars", calendar_ids = Array.Empty<string>() })
         };
-        var result = await ((IArgumentCheckTool)tool).CheckArgumentsAsync(args, Guid.NewGuid(), default);
+        var result = await ((IArgumentCheckTool)context.Tool(operation)).CheckArgumentsAsync(args, context.UserId, default);
         result.IsSuccess.Should().BeTrue(result.Error);
-        mediator.ReceivedCalls().Should().ContainSingle().Which.GetArguments()[0].Should().BeOfType<CheckChatCommandQuery>();
+        context.Checks.Should().ContainSingle();
+        context.Commands.Should().BeEmpty();
     }
 
     [Theory]
@@ -141,31 +132,31 @@ public class CapabilityParityToolTests
     {
         var values = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(json)!;
         values["action"] = JsonSerializer.SerializeToElement("set_selected_calendars");
-        var mediator = Substitute.For<IMediator>();
-        var result = await new ManageCalendarSyncTool(mediator).ExecuteAsync(JsonSerializer.SerializeToElement(values), Guid.NewGuid(), default);
+        using var pipeline = new ChatToolPipeline();
+        var result = await new ManageCalendarSyncTool(pipeline.Mediator).ExecuteAsync(JsonSerializer.SerializeToElement(values), pipeline.User.Id, default);
         result.Success.Should().BeFalse();
-        mediator.ReceivedCalls().Should().BeEmpty();
+        await pipeline.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task Overview_ExposesSelectedAndUnselectedCalendars()
     {
-        var mediator = Substitute.For<IMediator>();
+        using var pipeline = new ChatToolPipeline();
+        pipeline.User.GrantLifetimePro();
+        pipeline.User.SetSelectedCalendars(["primary"]);
         var calendars = new List<UserCalendarItem>
         {
             new("primary", "Personal", "owner", true, null, true),
             new("work", "Work", "owner", false, null, false)
         };
-        mediator.Send(Arg.Any<GetUserCalendarsQuery>(), Arg.Any<CancellationToken>()).Returns(Result.Success(calendars));
-        mediator.Send(Arg.Any<GetCalendarAutoSyncStateQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new CalendarAutoSyncStateResponse(false, Orbit.Domain.Enums.GoogleCalendarAutoSyncStatus.Idle,
-                null, true, ["primary"], "explicit")));
-        var result = await new GetCalendarOverviewTool(mediator).ExecuteAsync(JsonSerializer.SerializeToElement(new
+        pipeline.Calendar.ListCalendarsAsync(default!, default).ReturnsForAnyArgs(
+            calendars.Select(c => new Orbit.Application.Calendar.Services.CalendarListItem(c.Id, c.Name, c.AccessRole, c.Primary, c.BackgroundColor, c.IsSynced)).ToList());
+        var result = await new GetCalendarOverviewTool(pipeline.Mediator).ExecuteAsync(JsonSerializer.SerializeToElement(new
         {
             include_events = false,
             include_auto_sync_state = false,
             include_suggestions = false
-        }), Guid.NewGuid(), default);
+        }), pipeline.User.Id, default);
         result.Success.Should().BeTrue();
         result.Payload.Should().BeOfType<CalendarOverviewPayload>().Which.Calendars.Should().Equal(calendars);
     }

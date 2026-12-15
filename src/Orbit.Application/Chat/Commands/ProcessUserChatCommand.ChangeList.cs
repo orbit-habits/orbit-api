@@ -42,8 +42,8 @@ public partial class ProcessUserChatCommandHandler
         var changeCalls = calls.Where(IsChangeListCall).ToArray();
         var ask = calls.FirstOrDefault(call => call.Name == "ask");
         var changes = ChangesOf(changeCalls, ask);
-        var askRecords = ask is null ? new HashSet<Guid>()
-            : WithHierarchy(ChangeListCompiler.RecordIds(AskTool.ExecutionArguments(ask.Args)).ToHashSet(), results.AllHabits);
+        var askDecision = await DecideRoundAskAsync(ask, request, results, ct);
+        var askRecords = AskRecordsOf(askDecision, results.AllHabits);
         var others = calls.Where(call => !changeCalls.Contains(call) && call.Name != "ask")
             .OrderBy(call => ai.ToolRegistry.GetTool(call.Name)?.Order ?? int.MaxValue);
         AiToolCall[] writes = [];
@@ -65,7 +65,7 @@ public partial class ProcessUserChatCommandHandler
                 [.. prepared.Select(preview => preview.Id)]),
             refused: AskEnabled(request, context) ? UnaskedDuplicates(request, changes, askRecords, results) : [],
             earlier: () => EarlierPreviewsOfTurn(results),
-            indexed: context.PromptHabits);
+            indexed: SiblingTitleDisambiguator.IndexGroups(context.PromptHabits, habit => context.TodayFacts.DoneTodayIds.Contains(habit.Id)));
         var errors = compiled.Errors;
         if (!compiled.IsSuccess)
             HoldNothing(writes, outcomes, errors, results);
@@ -74,15 +74,7 @@ public partial class ProcessUserChatCommandHandler
             results.ChangesNotPrepared = false;
             await BuildChangePlanAsync(request, results, changeCalls, changes, compiled.Results);
         }
-        if (ask is not null)
-        {
-            var asked = NormalizeExecutionArguments(ask with { Args = AskTool.ExecutionArguments(ask.Args) });
-            ordered.Add(asked);
-            outcomes[asked.Id] = errors.Count > 0
-                ? TypedChangeOutcome(new ProposedChange(asked.Id, asked.Name, asked.Args), ChangeListCompiler.NotPrepared,
-                    new { error = ChangeListCompiler.NotPrepared, errors })
-                : RememberAskedRecords(askRecords, await ExecuteAskCallAsync(asked, request, results, ct), results);
-        }
+        await RecordRoundAskAsync(askDecision, errors, ordered, outcomes, request, results, ct);
         foreach (var waiting in compiled.Waiting)
             outcomes[waiting.Change] = TypedChangeOutcome(changes.First(change => change.Id == waiting.Change), waiting.Code,
                 new { error = waiting.Code, errors = new[] { waiting } });
@@ -121,12 +113,41 @@ public partial class ProcessUserChatCommandHandler
             continued.ErrorCode ?? ErrorMessages.AiUnavailable.Code, continued.Error));
     }
 
+    private static HashSet<Guid> AskRecordsOf(ChangePlanAskDecision? decision, IReadOnlyList<Orbit.Domain.Entities.Habit> habits) =>
+        decision is { WillIssue: true }
+            ? WithHierarchy(ChangeListCompiler.RecordIds(decision.Call.Args).ToHashSet(), habits)
+            : [];
+
     private static ToolCallOutcome RememberAskedRecords(IReadOnlySet<Guid> askRecords, ToolCallOutcome outcome,
         ToolExecutionAccumulator results)
     {
-        if (outcome.FailureKey != AskRefusalLedger.PreviewAsksApproval)
+        if (outcome.ToolResult.Success)
             results.AskedRecords.UnionWith(askRecords);
         return outcome;
+    }
+
+    private async Task RecordRoundAskAsync(ChangePlanAskDecision? decision, IReadOnlyList<ChangeError> errors,
+        List<AiToolCall> ordered, Dictionary<string, ToolCallOutcome> outcomes, ProcessUserChatCommand request,
+        ToolExecutionAccumulator results, CancellationToken ct)
+    {
+        if (decision is null)
+            return;
+        ordered.Add(decision.Call);
+        if (decision.Refusal is { } refusal)
+        {
+            outcomes[decision.Call.Id] = refusal;
+            return;
+        }
+        if (errors.Count > 0)
+        {
+            outcomes[decision.Call.Id] = TypedChangeOutcome(
+                new ProposedChange(decision.Call.Id, decision.Call.Name, decision.Call.Args),
+                ChangeListCompiler.NotPrepared, new { error = ChangeListCompiler.NotPrepared, errors });
+            return;
+        }
+        using var phase = ChatTurnTimer.Measure(ChatPhase.ToolCall);
+        outcomes[decision.Call.Id] = RememberAskedRecords(AskRecordsOf(decision, results.AllHabits),
+            await IssueChangePlanAskAsync(decision, request, results, ct), results);
     }
 
     /// <summary>

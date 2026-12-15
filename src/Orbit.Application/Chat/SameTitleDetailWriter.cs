@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Orbit.Application.Chat.Commands;
 using Orbit.Application.Chat.Models;
 using Orbit.Application.Common;
+using Orbit.Application.Habits.Services;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
@@ -25,7 +26,7 @@ public sealed class SameTitleDetailWriter(IGenericRepository<Habit> habits, IGen
         WriteAsync(response, client, language, () => LoadAsync(userId, cancellationToken));
 
     internal static async Task<ChatResponse> WriteAsync(ChatResponse response, AgentClientContext? client,
-        string? language, Func<Task<IReadOnlyList<Habit>>> loadHabits)
+        string? language, Func<Task<AccountHabits>> loadHabits)
     {
         if (response.PendingOperations is not { } previews || !previews.Any(HasRecord)) return response;
         var view = new ClientView(new SameTitlePlaces(await loadHabits()), client, language);
@@ -81,8 +82,8 @@ public sealed class SameTitleDetailWriter(IGenericRepository<Habit> habits, IGen
         };
     }
 
-    private Task<IReadOnlyList<Habit>> LoadAsync(Guid userId, CancellationToken cancellationToken) =>
-        habits.FindAsync(habit => habit.UserId == userId, cancellationToken);
+    private async Task<AccountHabits> LoadAsync(Guid userId, CancellationToken cancellationToken) =>
+        AccountHabits.Of(await habits.FindAsync(habit => habit.UserId == userId, cancellationToken));
 
     private sealed record ClientView(SameTitlePlaces Places, AgentClientContext? Client, string? Language)
     {
