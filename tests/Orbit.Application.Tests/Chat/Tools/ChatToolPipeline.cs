@@ -31,6 +31,7 @@ internal sealed class ChatToolPipeline : IDisposable
     private readonly ServiceProvider provider;
 
     public User User { get; } = User.Create("Alex", "alex@example.com").Value;
+    public List<User> UserList { get; }
     public IUnitOfWork UnitOfWork { get; } = Substitute.For<IUnitOfWork>();
     public IUserDateService UserDates { get; } = Substitute.For<IUserDateService>();
     public IGenericRepository<User> Users { get; }
@@ -60,6 +61,9 @@ internal sealed class ChatToolPipeline : IDisposable
     public IBillingService Billing { get; } = Substitute.For<IBillingService>();
     public IFeatureFlagService FeatureFlags { get; } = Substitute.For<IFeatureFlagService>();
     public IUserStreakService Streaks { get; } = Substitute.For<IUserStreakService>();
+    public ISummaryService Summaries { get; } = Substitute.For<ISummaryService>();
+    public IRetrospectiveService Retrospectives { get; } = Substitute.For<IRetrospectiveService>();
+    public IHabitRankingReader HabitRankings { get; } = Substitute.For<IHabitRankingReader>();
     public StripeSettings Stripe { get; } = new()
     {
         MonthlyPriceIdUsd = "price_monthly_usd",
@@ -89,7 +93,8 @@ internal sealed class ChatToolPipeline : IDisposable
         Run(UnitOfWork, default((BulkLogResult, Exception?, int)));
         Run(UnitOfWork, default(IReadOnlyList<GoalCompletionUpdate>));
         UnitOfWork.ExecuteInSavepointAsync(Arg.Any<Func<CancellationToken, Task<int>>>(), Arg.Any<CancellationToken>()).Returns(c => c.Arg<Func<CancellationToken, Task<int>>>()(c.Arg<CancellationToken>()));
-        Users = Repository([User]);
+        UserList = [User];
+        Users = Repository(UserList);
         HabitRepository = Repository(Habits);
         ChecklistTemplateRepository = Repository(ChecklistTemplates);
         NotificationRepository = Repository(Notifications);
@@ -104,8 +109,10 @@ internal sealed class ChatToolPipeline : IDisposable
         inbox.ReadAsync(User.Id, Arg.Any<CancellationToken>())
             .Returns(_ => new NotificationInboxAggregate(Notifications.Count(row => !row.IsRead), Notifications.Count, "r1"));
         UserDates.GetUserTodayAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(new DateOnly(2026, 5, 1));
+        UserDates.GetUserTimeZoneAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(TimeZoneInfo.Utc);
 
         AppConfig.GetAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(call => call.ArgAt<int>(1));
+        AppConfig.GetAsync(Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(call => call.ArgAt<bool>(1));
 
         var flagManagement = Substitute.For<IFeatureFlagManagementService>();
         flagManagement.ManageAsync(default!, default)
@@ -174,11 +181,13 @@ internal sealed class ChatToolPipeline : IDisposable
             .AddSingleton(AppConfig)
             .AddSingleton(Substitute.For<IHabitLogReader>())
             .AddSingleton(Substitute.For<IHabitSummaryLogReader>())
-            .AddSingleton(Substitute.For<ISummaryService>())
+            .AddSingleton(Summaries)
             .AddSingleton(Substitute.For<IHabitScheduleLogReader>())
             .AddSingleton(Substitute.For<IHabitSchedulePageLoader>())
             .AddSingleton(Substitute.For<IRepeatReminderReader>())
-            .AddSingleton(Substitute.For<IRetrospectiveService>())
+            .AddSingleton(Retrospectives)
+            .AddSingleton(HabitRankings)
+            .AddSingleton(Substitute.For<IHabitRankingTokenService>())
             .AddSingleton(Streaks)
             .AddSingleton(Substitute.For<IIdempotencyContext>())
             .AddSingleton(Substitute.For<IIdempotencyStore>())

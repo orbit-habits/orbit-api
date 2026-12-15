@@ -1,5 +1,4 @@
 using FluentAssertions;
-using MediatR;
 using NSubstitute;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Goals.Services;
@@ -8,8 +7,12 @@ using Orbit.Domain.Interfaces;
 
 namespace Orbit.Application.Tests.Chat.Tools;
 
-public class GoalReadGuidanceTests
+public sealed class GoalReadGuidanceTests : IDisposable
 {
+    private readonly ChatToolPipeline _pipeline = new();
+
+    public void Dispose() => _pipeline.Dispose();
+
     [Fact]
     public void QueryGoals_AnswersGoalProgressCompletely()
     {
@@ -23,7 +26,7 @@ public class GoalReadGuidanceTests
     [Fact]
     public void HabitMetrics_RequiresAHabitIdAndDoesNotReportGoalProgress()
     {
-        var tool = new GetHabitMetricsTool(Substitute.For<IMediator>());
+        var tool = new GetHabitMetricsTool(_pipeline.Mediator);
 
         tool.Description.Should().Contain("This tool reads habit logs and does not report goal progress; use query_goals for goal progress.");
         tool.Description.Should().Contain("habit_id is a habit ID from the habit index; a goal ID is never a habit_id.");
@@ -32,7 +35,7 @@ public class GoalReadGuidanceTests
     [Fact]
     public void Profile_ReadsOnlyRequestedAccountSettings()
     {
-        new GetProfileTool(Substitute.For<IMediator>()).Description.Should()
+        new GetProfileTool(_pipeline.Mediator).Description.Should()
             .Contain("Use only for profile, plan or settings requests; this tool reports no goal or habit progress.");
     }
 
@@ -41,7 +44,7 @@ public class GoalReadGuidanceTests
     [InlineData(true)]
     public void HabitAnalyticsAndCalendar_ReadLogsWithoutGoalProgress(bool month)
     {
-        var mediator = Substitute.For<IMediator>();
+        var mediator = _pipeline.Mediator;
         const string instruction = "This tool reads habit logs and does not report goal progress; use query_goals for goal progress.";
 
         var description = month ? new GetHabitMonthTool(mediator).Description : new GetPeriodAnalyticsTool(mediator).Description;
