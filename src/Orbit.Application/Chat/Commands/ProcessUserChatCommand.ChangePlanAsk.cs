@@ -292,6 +292,8 @@ public partial class ProcessUserChatCommandHandler
     /// A question with labels about a value of a new habit (missing_input habit_setup or preference) in a message with an image,
     /// before any change of the turn and before a create returned missing_field. The image holds the values, and the options name
     /// no record, so the question asks what the preview lets the person edit. A message with no image keeps its question.
+    /// habit_setup is always about a new habit. preference labels any input that only the person can give, so it counts only
+    /// when the message names no existing habit and no read of the account ran in the turn.
     /// </summary>
     private static bool AsksSetupBeforeAnyChange(AiBlockDefinition definition, JsonElement args,
         ProcessUserChatCommand request, ToolExecutionAccumulator results)
@@ -301,6 +303,9 @@ public partial class ProcessUserChatCommandHandler
             || JsonArgumentParser.GetOptionalString(args, "draft_call_id") is not null
             || JsonArgumentParser.GetOptionalString(args, "missing_input") is not ("habit_setup" or "preference")
             || results.Previews.Prepared.Any())
+            return false;
+        if (JsonArgumentParser.GetOptionalString(args, "missing_input") == "preference" && (results.HasSuccessfulAccountRead
+            || results.AllHabits.Any(habit => habit.UserId == request.UserId && HabitNameMatcher.MentionsTitle(request.Message, habit.Title))))
             return false;
         var targets = AskTargets(definition).ToHashSet(StringComparer.OrdinalIgnoreCase);
         return !results.AllHabits.Any(habit => targets.Contains(habit.Id.ToString()));

@@ -298,6 +298,22 @@ public partial class ProcessUserChatCommandHandlerTests
         run.Issued.Should().ContainSingle("the model can send the question again when a required value has no sensible default");
     }
 
+    /// <summary>
+    /// On this path, preference labels any input that only the person can give. A preference question about an existing habit
+    /// that the message names is no question about a new habit, so an image beside it does not refuse it.
+    /// </summary>
+    [Fact]
+    public async Task ChangePlanAskRecords_APreferenceQuestionAboutAnExistingHabitWithAnImageIsIssued()
+    {
+        Habit[] gym = [CreateHabit("Gym")];
+        var ask = new AiToolCall("ask", "ask", ParseArguments(
+            """{"form":"choice","missing_input":"preference","question":"Which evening suits the Gym habit?","options":[{"id":"tue","label":"Tuesday 19:00"},{"id":"thu","label":"Thursday 19:00"}]}"""));
+        var run = await ReplayTurnAsync("move my Gym habit to a free evening of this week", "en", gym, [[ask]], image: [0x89, 0x50, 0x4E, 0x47]);
+
+        run.ToolResults.SelectMany(results => results).Should().NotContain(result => result.Error == "setup_before_change");
+        run.Issued.Should().ContainSingle();
+    }
+
     [Fact]
     public async Task ChangePlanAskRecords_ACheckInQuestionIsNotASetupQuestion()
     {
