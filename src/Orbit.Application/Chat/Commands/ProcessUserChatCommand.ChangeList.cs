@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using Orbit.Application.Chat.Models;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Common;
@@ -73,7 +74,10 @@ public partial class ProcessUserChatCommandHandler
             results.KeptChanges = compiled.Kept;
         var errors = compiled.Errors;
         if (!compiled.IsSuccess)
+        {
             HoldNothing(writes, outcomes, errors, results);
+            LogChangeListNotPrepared(logger, iteration, request.CorrelationId ?? string.Empty, ErrorCodesOf(errors));
+        }
         else if (changes.Length > 0)
         {
             results.ChangesNotPrepared = false;
@@ -117,6 +121,16 @@ public partial class ProcessUserChatCommandHandler
         return new ToolRoundResult(response, ProviderError: new AppError(
             continued.ErrorCode ?? ErrorMessages.AiUnavailable.Code, continued.Error));
     }
+
+    /// <summary>
+    /// The change, the argument and the code of each error, with no message: a message can hold a record id or a title.
+    /// </summary>
+    private static string ErrorCodesOf(IReadOnlyList<ChangeError> errors) =>
+        string.Join(", ", errors.Select(error => $"{error.Change}:{error.Path}:{error.Code}"));
+
+    [LoggerMessage(EventId = 33, Level = LogLevel.Warning,
+        Message = "Change list of round {Iteration} of request {RequestId} held nothing: {Errors}")]
+    private static partial void LogChangeListNotPrepared(ILogger logger, int iteration, string requestId, string errors);
 
     private static HashSet<Guid> AskRecordsOf(ChangePlanAskDecision? decision, IReadOnlyList<Orbit.Domain.Entities.Habit> habits) =>
         decision is { WillIssue: true }
