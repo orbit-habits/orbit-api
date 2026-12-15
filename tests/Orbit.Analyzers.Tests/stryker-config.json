@@ -1,0 +1,39 @@
+{
+  "stryker-config": {
+    "project": "Orbit.Analyzers.csproj",
+    "mutate": [
+      "**/*Analyzer.cs"
+    ],
+    "mutation-level": "Basic",
+    "ignore-mutations": [
+      "arithmetic",
+      "assignment",
+      "bitwise",
+      "block",
+      "boolean",
+      "checked",
+      "collectionexpression",
+      "conditional",
+      "equality",
+      "initializer",
+      "linq",
+      "math",
+      "nullcoalescing",
+      "regex",
+      "statement",
+      "string",
+      "stringmethod",
+      "unary",
+      "update"
+    ],
+    "reporters": [
+      "cleartexttree"
+    ],
+    "break-on-initial-test-failure": true,
+    "thresholds": {
+      "high": 100,
+      "low": 100,
+      "break": 100
+    }
+  }
+}
