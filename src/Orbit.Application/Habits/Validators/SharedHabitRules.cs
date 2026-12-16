@@ -53,6 +53,8 @@ public static class SharedHabitRules
     {
         rule.Must(items => items is null || items.All(i => i.Text.Length <= AppConstants.MaxChecklistItemTextLength))
             .WithCopy(ValidationErrorCodes.ChecklistItemLength);
+        rule.Must(items => items is null || items.Count <= AppConstants.MaxChecklistItems)
+            .WithCopy(ValidationErrorCodes.ChecklistItemLimit);
     }
 
     public static void AddFrequencyQuantityRules<T>(IRuleBuilderOptions<T, int?> rule)
@@ -211,6 +213,15 @@ public static class SharedHabitRules
                 && (!r.MinutesBefore.HasValue || r.MinutesBefore.Value is >= -1439 and <= AppConstants.MaxReminderMinutesBefore)
                 && (!r.When.HasValue || Enum.IsDefined(r.When.Value)))))
             .WithCopy(ValidationErrorCodes.RelativeRemindersValid);
+    }
+
+    public static void AddTagIdsRules<T>(
+        AbstractValidator<T> validator,
+        System.Linq.Expressions.Expression<Func<T, IReadOnlyList<Guid>?>> expression)
+    {
+        validator.RuleFor(expression)
+            .Must(ids => ids is null || ids.Distinct().Count() <= AppConstants.MaxTagsPerHabit)
+            .WithCopy(ValidationErrorCodes.HabitTagLimit);
     }
 
     public static void AddGoalIdsRules<T>(

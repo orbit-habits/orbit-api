@@ -48,6 +48,7 @@ public static class ValidationErrorCodes
     public const string HabitIdRequired = "VALIDATION_HABIT_ID_REQUIRED";
     public const string GoalIdRequired = "VALIDATION_GOAL_ID_REQUIRED";
     public const string BulkItemsRequired = "VALIDATION_BULK_ITEMS_REQUIRED";
+    public const string BulkTagItemsLimit = "VALIDATION_BULK_TAG_ITEMS_LIMIT";
     public const string BulkGoalLimit = "VALIDATION_BULK_GOAL_LIMIT";
     public const string BulkFilterRequired = "VALIDATION_BULK_FILTER_REQUIRED";
     public const string BulkChangesRequired = "VALIDATION_BULK_CHANGES_REQUIRED";
