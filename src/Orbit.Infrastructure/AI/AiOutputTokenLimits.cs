@@ -6,12 +6,6 @@ namespace Orbit.Infrastructure.AI;
 /// </summary>
 internal static class AiOutputTokenLimits
 {
-    /// <summary>
-    /// The most output that a spend reservation counts. A bulk write can use more, and its settlement charges the real
-    /// usage, so a larger cap does not take messages from the allowance of a person who sends short ones.
-    /// </summary>
-    internal const int MaxReserved = 4096;
-
     internal static int ForPurpose(string purpose) => purpose switch
     {
         "chat" => 20_480,

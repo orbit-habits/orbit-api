@@ -46,6 +46,9 @@ public class CreateGoalTool(IMediator mediator) : IAiTool, IArgumentCheckTool, I
 
     private async Task<ToolResult> PrepareAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
+        args = SameSettingsEntries.Expand(Name, args);
+        if (SameSettingsEntries.Refusal(Name, args) is { } refusal)
+            return new ToolResult(false, Error: refusal);
         if (GoalBulkToolItems.HasItems(args))
             return await GoalBulkToolItems.RunAsync(mediator, Name, args, userId, checkOnly, ct);
 

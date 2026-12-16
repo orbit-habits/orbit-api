@@ -67,7 +67,7 @@ internal static class GoalBulkToolItems
     {
         if (SingleFormKeys(tool).Any(key => args.TryGetProperty(key, out var value) && value.ValueKind != JsonValueKind.Null))
             return new ToolResult(false, Error: "Send either the single goal arguments or items, never both.");
-        var items = SameSettingsEntries.Expand(tool, args).GetProperty("items");
+        var items = args.GetProperty("items");
         if (items.ValueKind != JsonValueKind.Array || items.GetArrayLength() == 0)
             return new ToolResult(false, Error: "items must be a non-empty array.");
         if (items.GetArrayLength() > AppConstants.MaxBulkOperationSize)

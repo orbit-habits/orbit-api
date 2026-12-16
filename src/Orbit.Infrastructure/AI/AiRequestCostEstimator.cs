@@ -25,7 +25,7 @@ public sealed class AiRequestCostEstimator(MemoryCache cache, IOptions<AiSetting
             throw new InvalidOperationException("AI output must have a positive token limit.");
         var inputTokens = EstimateInputTokens(request.RootElement);
         var inputRate = Math.Max(price.InputPerMillionUsd, price.CacheWritePerMillionUsd ?? price.InputPerMillionUsd);
-        return Task.FromResult(checked((long)decimal.Ceiling(inputTokens * inputRate + Math.Min(outputTokens, AiOutputTokenLimits.MaxReserved) * price.OutputPerMillionUsd)));
+        return Task.FromResult(checked((long)decimal.Ceiling(inputTokens * inputRate + outputTokens * price.OutputPerMillionUsd)));
     }
 
     internal long EstimateInputTokens(JsonElement request)

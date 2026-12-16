@@ -65,6 +65,8 @@ public partial class BulkCreateHabitsTool(
     private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
         args = PrepareArguments(args);
+        if (SameSettingsEntries.Refusal(Name, args) is { } refusal)
+            return new ToolResult(false, Error: refusal);
         if (!args.TryGetProperty(ToolArgumentNames.Habits, out var habitsEl) || habitsEl.ValueKind != JsonValueKind.Array)
             return new ToolResult(false, Error: "habits is required and must be an array.");
 
