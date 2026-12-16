@@ -107,6 +107,12 @@ public partial class HabitsController
     public record BulkLogHabitItem(Guid HabitId, DateOnly? Date = null);
     public record BulkLogHabitsRequest(IReadOnlyList<BulkLogHabitItem> Items);
 
+    public record BulkUnlogHabitItem(Guid HabitId, DateOnly? Date = null);
+    public record BulkUnlogHabitsRequest(IReadOnlyList<BulkUnlogHabitItem> Items);
+
+    public record BulkUndoSkipHabitItem(Guid HabitId, Guid SkipId);
+    public record BulkUndoSkipHabitsRequest(IReadOnlyList<BulkUndoSkipHabitItem> Items);
+
     public record BulkSkipHabitItem(Guid HabitId, DateOnly? Date = null);
     public record BulkSkipHabitsRequest(IReadOnlyList<BulkSkipHabitItem> Items);
 
