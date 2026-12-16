@@ -66,10 +66,12 @@ public sealed class BulkRevokeApiKeysCommandTests : IDisposable
         var repository = Substitute.For<IGenericRepository<ApiKey>>();
         repository.FindTrackedAsync(Arg.Any<Expression<Func<ApiKey, bool>>>(), Arg.Any<CancellationToken>())
             .Returns(call => keys.Where(call.Arg<Expression<Func<ApiKey, bool>>>().Compile()).ToList());
-        var payGate = Substitute.For<IPayGateService>();
-        payGate.CanManageApiKeys(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
         var config = Substitute.For<IAppConfigService>();
         config.GetAsync(AppConfigKeys.RequireApiKeyCreationStepUp, false, Arg.Any<CancellationToken>()).Returns(true);
+        var users = Substitute.For<IGenericRepository<User>>();
+        users.GetByIdAsync(UserId, Arg.Any<CancellationToken>()).Returns(app.User);
+        var payGate = new PayGateService(Substitute.For<IGenericRepository<Habit>>(), users, config,
+            Substitute.For<IUserDateService>(), Substitute.For<IFeatureFlagService>());
         var cache = new MemoryCache(new MemoryCacheOptions());
         var challenges = new EmailChallengeService(ChallengeTestDatabase.For(cache).Store(TimeProvider.System));
         var unit = Substitute.For<IUnitOfWork>();

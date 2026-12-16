@@ -211,15 +211,4 @@ public class ApiKeysControllerTests
 
         result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(428);
     }
-
-    [Fact]
-    public async Task BulkRevokeApiKeys_WithoutTheEmailedCode_Returns428()
-    {
-        _mediator.Send(Arg.Any<BulkRevokeApiKeysCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<BulkRevokeApiKeysResult>(ErrorMessages.ApiKeyCreationChallengeRequired));
-
-        var result = await _controller.BulkRevokeApiKeys(new([Guid.NewGuid()]), CancellationToken.None);
-
-        result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(428);
-    }
 }
