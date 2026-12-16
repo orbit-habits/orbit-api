@@ -416,4 +416,33 @@ public class CreateHabitCommandValidatorTests
         var result = _validator.TestValidate(command);
         result.ShouldHaveValidationErrorFor(x => x.Options != null ? x.Options.ReminderTimes : null);
     }
+
+    [Theory]
+    [InlineData(5, true)]
+    [InlineData(6, false)]
+    public void Validate_TagIds_AreLimitedToFivePerHabit(int count, bool valid)
+    {
+        var command = ValidCommand() with { TagIds = Enumerable.Range(0, count).Select(_ => Guid.NewGuid()).ToList() };
+
+        var result = _validator.TestValidate(command);
+
+        result.IsValid.Should().Be(valid);
+        if (!valid)
+            result.Errors.Single().ErrorCode.Should().Be(ValidationErrorCodes.HabitTagLimit);
+    }
+
+    [Theory]
+    [InlineData(50, true)]
+    [InlineData(51, false)]
+    public void Validate_ChecklistItems_AreLimitedToFifty(int count, bool valid)
+    {
+        var items = Enumerable.Range(0, count).Select(index => new ChecklistItem($"Step {index}", false)).ToList();
+        var command = ValidCommand() with { Options = new HabitCommandOptions(ChecklistItems: items) };
+
+        var result = _validator.TestValidate(command);
+
+        result.IsValid.Should().Be(valid);
+        if (!valid)
+            result.Errors.Single().ErrorCode.Should().Be(ValidationErrorCodes.ChecklistItemLimit);
+    }
 }

@@ -23,7 +23,7 @@ public class ProvisionEvalAccountCommandHandler(
         return unitOfWork.ExecuteInTransactionAsync(async transactionToken =>
         {
             var findResult = await AuthUserProvisioning.FindOrCreateUserAsync(
-                userStore, email, email.Split('@')[0], "en", transactionToken);
+                userStore, email, email.Split('@')[0], "en", transactionToken, allowDisposableEmail: true);
             if (findResult.IsFailure)
                 return findResult.PropagateError<LoginResponse>();
 

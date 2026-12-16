@@ -1,7 +1,5 @@
 using System.Text.Json;
 using FluentAssertions;
-using MediatR;
-using NSubstitute;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
 
@@ -28,7 +26,8 @@ public sealed class OptionalToolArgumentsTests
     [Fact]
     public void ModelNulls_LeaveRequiredAndUnknownArgumentsForRuntimeValidation()
     {
-        var schema = new BulkUpdateHabitsTool(Substitute.For<IMediator>()).GetParameterSchema();
+        using var pipeline = new ChatToolPipeline();
+        var schema = new BulkUpdateHabitsTool(pipeline.Mediator).GetParameterSchema();
         var args = JsonSerializer.Deserialize<JsonElement>("""
             {"filter":{"all":true,"tag":null,"unknown":null},"updates":{"title":null,"unknown":null},"unknown":null}
             """);

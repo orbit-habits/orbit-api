@@ -212,81 +212,78 @@ public sealed partial class BulkUpdateHabitEmojisTool(
         var inputs = habits
             .Select(habit => new HabitEmojiInferenceInput(habit.Id, habit.Title, habit.Description))
             .ToList();
-        var appliedCount = 0;
-        var unchangedCount = 0;
+        var inferred = new Dictionary<Guid, string>();
+        var writeIds = new HashSet<Guid>();
         var stopped = false;
         foreach (var chunk in inputs.Chunk(InferenceChunkSize))
         {
-            IReadOnlyDictionary<Guid, string>? inferred = null;
             var inferenceInputs = chunk.Where(input => !overrides.ContainsKey(input.HabitId)).ToArray();
             if (inferFromTitle && inferenceInputs.Length > 0)
             {
-                var inferenceResult = await inferenceService.InferAsync(
-                    userId,
-                    inferenceInputs,
-                    ct);
+                var inferenceResult = await inferenceService.InferAsync(userId, inferenceInputs, ct);
                 if (inferenceResult.IsFailure)
                 {
-                    LogInferenceStopped(logger, appliedCount, habits.Count, inferenceResult.Error);
+                    LogInferenceStopped(logger, writeIds.Count, habits.Count, inferenceResult.Error);
                     stopped = true;
                     break;
                 }
-                inferred = inferenceResult.Value;
+                foreach (var (habitId, inferredEmoji) in inferenceResult.Value)
+                    inferred[habitId] = inferredEmoji;
             }
+            writeIds.UnionWith(chunk.Select(input => input.HabitId));
+        }
 
-            try
+        var appliedCount = 0;
+        var unchangedCount = 0;
+        try
+        {
+            appliedCount = await unitOfWork.ExecuteInTransactionAsync(async transactionToken =>
             {
-                var chunkIds = chunk.Select(input => input.HabitId).ToHashSet();
-                var chunkUnchanged = 0;
-                var chunkApplied = await unitOfWork.ExecuteInTransactionAsync(async transactionToken =>
+                var trackedHabits = await habitRepository.FindTrackedAsync(
+                    habit => habit.UserId == userId && writeIds.Contains(habit.Id),
+                    query => query,
+                    transactionToken);
+                var attemptApplied = 0;
+                unchangedCount = 0;
+                foreach (var habit in trackedHabits)
                 {
-                    var trackedHabits = await habitRepository.FindTrackedAsync(
-                        habit => habit.UserId == userId && chunkIds.Contains(habit.Id),
-                        query => query,
-                        transactionToken);
-                    var attemptApplied = 0;
-                    chunkUnchanged = 0;
-                    foreach (var habit in trackedHabits)
+                    string? emoji;
+                    if (overrides.TryGetValue(habit.Id, out var overrideEmoji))
                     {
-                        string? emoji;
-                        if (overrides.TryGetValue(habit.Id, out var overrideEmoji))
-                        {
-                            emoji = overrideEmoji;
-                        }
-                        else if (inferFromTitle)
-                        {
-                            if (!inferred!.TryGetValue(habit.Id, out emoji) || !IsSingleEmojiGrapheme(emoji))
-                                continue;
-                        }
-                        else
-                        {
-                            emoji = requestedEmoji;
-                        }
-
-                        if (string.Equals(habit.Emoji, emoji, StringComparison.Ordinal))
-                        {
-                            chunkUnchanged++;
+                        emoji = overrideEmoji;
+                    }
+                    else if (inferFromTitle)
+                    {
+                        if (!inferred.TryGetValue(habit.Id, out emoji) || !IsSingleEmojiGrapheme(emoji))
                             continue;
-                        }
-                        if (ApplyEmoji(habit, emoji).IsSuccess)
-                            attemptApplied++;
+                    }
+                    else
+                    {
+                        emoji = requestedEmoji;
                     }
 
-                    if (attemptApplied > 0)
-                        await unitOfWork.SaveChangesAsync(transactionToken);
+                    if (string.Equals(habit.Emoji, emoji, StringComparison.Ordinal))
+                    {
+                        unchangedCount++;
+                        continue;
+                    }
+                    if (ApplyEmoji(habit, emoji).IsSuccess)
+                        attemptApplied++;
+                }
 
-                    return attemptApplied;
-                }, ct);
-                appliedCount += chunkApplied;
-                unchangedCount += chunkUnchanged;
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException)
-            {
-                unitOfWork.DiscardChanges();
-                LogChunkFailed(logger, appliedCount, habits.Count, exception);
-                stopped = true;
-                break;
-            }
+                if (attemptApplied > 0)
+                    await unitOfWork.SaveChangesAsync(transactionToken);
+
+                return attemptApplied;
+            }, ct);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            unitOfWork.DiscardChanges();
+            LogWriteFailed(logger, habits.Count, exception);
+            appliedCount = 0;
+            unchangedCount = 0;
+            stopped = true;
         }
 
         var totalMatched = habits.Count;
@@ -355,8 +352,8 @@ public sealed partial class BulkUpdateHabitEmojisTool(
     [LoggerMessage(EventId = 1, Level = LogLevel.Warning, Message = "Bulk emoji inference stopped after {AppliedCount} of {TotalMatched} matches: {Reason}")]
     private static partial void LogInferenceStopped(ILogger logger, int appliedCount, int totalMatched, string reason);
 
-    [LoggerMessage(EventId = 2, Level = LogLevel.Warning, Message = "Bulk emoji update chunk failed after {AppliedCount} of {TotalMatched} matches")]
-    private static partial void LogChunkFailed(ILogger logger, int appliedCount, int totalMatched, Exception ex);
+    [LoggerMessage(EventId = 2, Level = LogLevel.Warning, Message = "Bulk emoji update write failed for {TotalMatched} matches")]
+    private static partial void LogWriteFailed(ILogger logger, int totalMatched, Exception ex);
 
     internal static bool IsSingleEmojiGrapheme(string? value)
     {

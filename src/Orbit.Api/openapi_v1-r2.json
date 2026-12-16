@@ -16928,7 +16928,8 @@
               }
             }
           }
-        }
+        },
+        "deprecated": true
       }
     },
     "/api/Tags": {
@@ -27926,6 +27927,12 @@
               {
                 "$ref": "#/components/schemas/ReadBlockMetadata"
               }
+            ]
+          },
+          "habitTitle": {
+            "type": [
+              "null",
+              "string"
             ]
           }
         }

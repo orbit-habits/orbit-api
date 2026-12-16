@@ -5,6 +5,7 @@ using Orbit.Application.Auth.Services;
 using Orbit.Application.Auth.Jobs;
 using Orbit.Application.Common;
 using Orbit.Domain.Common;
+using Orbit.Domain.Interfaces;
 
 namespace Orbit.Application.Auth.Commands;
 
@@ -14,11 +15,14 @@ public record SendCodeCommand(string Email, string Language = "en")
 public class SendCodeCommandHandler(
     IEmailChallengeStore challenges,
     IHostEnvironment environment,
-    IBackgroundJobClient backgroundJobClient) : IRequestHandler<SendCodeCommand, Result>
+    IBackgroundJobClient backgroundJobClient,
+    IAuthUserStore userStore) : IRequestHandler<SendCodeCommand, Result>
 {
     public async Task<Result> Handle(SendCodeCommand request, CancellationToken cancellationToken)
     {
         var email = request.Email.Trim().ToLowerInvariant();
+        if (await userStore.RefusesNewAccountAsync(email, cancellationToken))
+            return Result.Failure(ErrorMessages.DisposableEmail);
         var fixedCode = (environment.IsProduction() ? ProductionSignInCode.For(email) : null)
             ?? (environment.IsDevelopment() || environment.IsStaging() ? TestAccounts.CodeFor(email) : null);
         var issued = await challenges.IssueAsync(EmailChallengeOperation.SignIn,

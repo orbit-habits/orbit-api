@@ -56,9 +56,9 @@ Render provider v1.9.1 always sends `MaintenanceMode` in the web service update 
 
 ## Staging API image source
 
-`render_web_service.staging_api` declares the public image `ghcr.io/<GHCR_OWNER>/orbit-api` with `staging_api_digest` as its first digest. Terraform ignores later digest changes, so `.github/workflows/release.yml` owns the releases. The package is public, so the service needs no registry credential. A plan targeted to this service must show no change. Switch an image source through the Render API, never through Terraform.
+`render_web_service.staging_api` declares the public image `ghcr.io/<GHCR_OWNER>/orbit-api` seeded by `staging_api_digest`. Terraform ignores later digests; `.github/workflows/release.yml` owns releases. The public package needs no registry credential. A targeted plan must show no change. Switch an image source through the Render API, never Terraform.
 
-Before each deploy, both API release jobs read `imagePath` of the service. When it names `orbit-api` of another owner, the job sets the pushed image with [`PATCH /v1/services/{serviceId}`](https://api-docs.render.com/reference/update-service). GHCR [creates a new package as private](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility), and GitHub has no REST endpoint for the visibility, so make a new package public in the package settings. Before each Render request, `render_require_public_image` of `.github/scripts/render-release.sh` pulls the image anonymously and stops the job with the package name when the pull fails.
+Before each deploy, both API release jobs read `imagePath`. When it names `orbit-api` of another owner, the job sets the pushed image with [`PATCH /v1/services/{serviceId}`](https://api-docs.render.com/reference/update-service). GHCR [creates a new package as private](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility), and GitHub has no REST endpoint for visibility, so set a new package to public in package settings. Before each Render request, `render_require_public_image` in `.github/scripts/render-release.sh` pulls anonymously and stops with the package name and the GHCR token refusal (`UNAUTHORIZED`) when the pull fails.
 
 The staging job of **Actions > Release API** uses the `staging` environment secret `RENDER_API_KEY` and the repository variable `RENDER_STAGING_SERVICE_ID`.
 
@@ -143,7 +143,7 @@ Run `terraform -chdir=infra init -backend=false -input=false`, then `npm test --
 
 ## API release admission
 
-Release API needs completed successful runs of `API Tests` (`.github/workflows/test.yml`) and `Guards` (`.github/workflows/guards.yml`). Each run must come from a `push` or `workflow_dispatch` event on `main`, at exactly the selected SHA. A pull request run, a run for another branch, and a run for another SHA do not qualify. When a qualifying run is still queued or in progress, admission waits for it, up to 30 minutes, and it fails at once for a run that ended without success. A commit that a bot merged can have no push CI. In that case, confirm that `main` still points to the commit and dispatch both workflows:
+Release API needs completed successful runs of `API Tests` (`.github/workflows/test.yml`) and `Guards` (`.github/workflows/guards.yml`). Each run must come from a `push` or `workflow_dispatch` event on `main`, at the selected SHA. Other events, branches, and SHAs do not qualify. Admission reruns a cancelled run once, waits up to 55 minutes for a queued or active run, and fails at once on other failures. A bot merge can start no push CI; while `main` still points to that commit, dispatch both workflows:
 
 ```sh
 gh workflow run test.yml --ref main --repo orbit-habits/orbit-api

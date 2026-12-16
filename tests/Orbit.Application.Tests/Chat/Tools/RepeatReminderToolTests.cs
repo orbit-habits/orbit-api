@@ -1,11 +1,7 @@
 using System.Text.Json;
 using FluentAssertions;
-using MediatR;
-using NSubstitute;
 using Orbit.Application.Chat.Tools.Implementations;
-using Orbit.Application.Habits.Commands;
-using Orbit.Domain.Common;
-using Orbit.Domain.Interfaces;
+using Orbit.Domain.Enums;
 
 namespace Orbit.Application.Tests.Chat.Tools;
 
@@ -31,9 +27,8 @@ public sealed class RepeatReminderToolTests
     [Fact]
     public async Task CreateHabit_ForwardsRepeatFromModelArgumentsToTheAppCommand()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<CreateHabitCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success(Guid.NewGuid()));
-        var tool = new CreateHabitTool(Substitute.For<IUserDateService>(), mediator);
+        using var pipeline = new ChatToolPipeline();
+        var tool = new CreateHabitTool(pipeline.UserDates, pipeline.Mediator);
         var args = JsonSerializer.SerializeToElement(new
         {
             title = "Drink water",
@@ -41,18 +36,18 @@ public sealed class RepeatReminderToolTests
             frequency_quantity = 1,
             repeat_reminder = new { interval_minutes = 30 }
         });
-        (await tool.ExecuteAsync(args, Guid.NewGuid(), default)).Success.Should().BeTrue();
-        await mediator.Received(1).Send(Arg.Is<CreateHabitCommand>(c => c.Options != null
-            && c.Options.ReminderEnabled && c.Options.RepeatReminder != null
-            && c.Options.RepeatReminder.IntervalMinutes == 30), Arg.Any<CancellationToken>());
+        (await tool.ExecuteAsync(args, pipeline.User.Id, default)).Success.Should().BeTrue();
+        var created = pipeline.Habits.Should().ContainSingle().Subject;
+        created.ReminderEnabled.Should().BeTrue();
+        created.RepeatReminder.Should().NotBeNull();
+        created.RepeatReminder!.IntervalMinutes.Should().Be(30);
     }
 
     [Fact]
     public async Task GeneralRepeat_DoesNotAskForAnUnneededHabitFrequency()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<CreateHabitCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success(Guid.NewGuid()));
-        var tool = new CreateHabitTool(Substitute.For<IUserDateService>(), mediator);
+        using var pipeline = new ChatToolPipeline();
+        var tool = new CreateHabitTool(pipeline.UserDates, pipeline.Mediator);
         var args = JsonSerializer.SerializeToElement(new
         {
             title = "Water habit",
@@ -60,17 +55,17 @@ public sealed class RepeatReminderToolTests
             repeat_reminder = new { interval_minutes = 30 }
         });
         tool.NeedsClarification(args).Should().BeFalse();
-        (await tool.ExecuteAsync(args, Guid.NewGuid(), default)).Success.Should().BeTrue();
-        await mediator.Received(1).Send(Arg.Is<CreateHabitCommand>(c => c.IsGeneral && c.Options != null
-            && c.Options.RepeatReminder != null && c.Options.RepeatReminder.IntervalMinutes == 30), Arg.Any<CancellationToken>());
+        (await tool.ExecuteAsync(args, pipeline.User.Id, default)).Success.Should().BeTrue();
+        var created = pipeline.Habits.Should().ContainSingle().Subject;
+        created.Schedule.Should().Be(HabitSchedule.General);
+        created.RepeatReminder.Should().NotBeNull();
+        created.RepeatReminder!.IntervalMinutes.Should().Be(30);
     }
 
     [Fact]
     public async Task BulkCreate_ForwardsTheRepeatSettingsForEveryHabit()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<BulkCreateHabitsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new BulkCreateResult([])));
+        using var pipeline = new ChatToolPipeline();
         var args = JsonSerializer.SerializeToElement(new
         {
             habits = new[]
@@ -79,9 +74,9 @@ public sealed class RepeatReminderToolTests
                 new { title = "Take medicine", is_general = true, repeat_reminder = new { interval_minutes = 480 } }
             }
         });
-        (await new BulkCreateHabitsTool(mediator).ExecuteAsync(args, Guid.NewGuid(), default)).Success.Should().BeTrue();
-        await mediator.Received(1).Send(Arg.Is<BulkCreateHabitsCommand>(c => c.Habits.Count == 2
-            && c.Habits.All(h => h.ReminderEnabled && h.RepeatReminder != null)), Arg.Any<CancellationToken>());
+        (await new BulkCreateHabitsTool(pipeline.Mediator).ExecuteAsync(args, pipeline.User.Id, default)).Success.Should().BeTrue();
+        pipeline.Habits.Select(h => (h.ReminderEnabled, h.RepeatReminder?.IntervalMinutes))
+            .Should().Equal((true, 30), (true, 480));
     }
 
     [Theory]

@@ -20,6 +20,7 @@ using Orbit.Application.Connections;
 using Orbit.Application.FeatureFlags;
 using Orbit.Application.Goals.Services;
 using Orbit.Application.Profile.Queries;
+using Orbit.Application.Referrals.Commands;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
@@ -31,6 +32,7 @@ internal sealed class ChatToolPipeline : IDisposable
     private readonly ServiceProvider provider;
 
     public User User { get; } = User.Create("Alex", "alex@example.com").Value;
+    public List<User> UserList { get; }
     public IUnitOfWork UnitOfWork { get; } = Substitute.For<IUnitOfWork>();
     public IUserDateService UserDates { get; } = Substitute.For<IUserDateService>();
     public IGenericRepository<User> Users { get; }
@@ -46,8 +48,11 @@ internal sealed class ChatToolPipeline : IDisposable
     public List<ApiKey> ApiKeys { get; } = [];
     public List<Habit> Habits { get; } = [];
     public List<HabitLog> HabitLogs { get; } = [];
+    public List<HabitSkipUndo> SkipUndos { get; } = [];
+    public IHabitSkipUndoWriter SkipUndoWriter { get; } = Substitute.For<IHabitSkipUndoWriter>();
     public IGenericRepository<Habit> HabitRepository { get; }
     public List<Goal> Goals { get; } = [];
+    public IGenericRepository<Goal> GoalRepository { get; }
     public List<Referral> Referrals { get; } = [];
     public IPushNotificationService Push { get; } = Substitute.For<IPushNotificationService>();
     public ICalendarEventFetcher Calendar { get; } = Substitute.For<ICalendarEventFetcher>();
@@ -60,6 +65,9 @@ internal sealed class ChatToolPipeline : IDisposable
     public IBillingService Billing { get; } = Substitute.For<IBillingService>();
     public IFeatureFlagService FeatureFlags { get; } = Substitute.For<IFeatureFlagService>();
     public IUserStreakService Streaks { get; } = Substitute.For<IUserStreakService>();
+    public ISummaryService Summaries { get; } = Substitute.For<ISummaryService>();
+    public IRetrospectiveService Retrospectives { get; } = Substitute.For<IRetrospectiveService>();
+    public IHabitRankingReader HabitRankings { get; } = Substitute.For<IHabitRankingReader>();
     public StripeSettings Stripe { get; } = new()
     {
         MonthlyPriceIdUsd = "price_monthly_usd",
@@ -88,9 +96,25 @@ internal sealed class ChatToolPipeline : IDisposable
         Run(UnitOfWork, default(bool));
         Run(UnitOfWork, default((BulkLogResult, Exception?, int)));
         Run(UnitOfWork, default(IReadOnlyList<GoalCompletionUpdate>));
+        Run(UnitOfWork, default(GoalCompletionUpdate?));
+        Run(UnitOfWork, default(Result<LogHabitCommandHandler.PersistedLog>));
+        Run(UnitOfWork, default(Result<LogHabitResponse>));
+        Run(UnitOfWork, default(Result<SkipHabitResponse>));
+        Run(UnitOfWork, default(Result<string>));
         UnitOfWork.ExecuteInSavepointAsync(Arg.Any<Func<CancellationToken, Task<int>>>(), Arg.Any<CancellationToken>()).Returns(c => c.Arg<Func<CancellationToken, Task<int>>>()(c.Arg<CancellationToken>()));
-        Users = Repository([User]);
+        UserList = [User];
+        Users = Repository(UserList);
         HabitRepository = Repository(Habits);
+        var habitLogs = Repository(HabitLogs);
+        habitLogs.ProjectAsync(Arg.Any<Expression<Func<HabitLog, bool>>>(),
+                Arg.Any<Func<IQueryable<HabitLog>, IQueryable<SkipUndoLogState.LogState>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<Func<IQueryable<HabitLog>, IQueryable<SkipUndoLogState.LogState>>>()(
+                HabitLogs.Where(call.Arg<Expression<Func<HabitLog, bool>>>().Compile()).AsQueryable()).ToList());
+        GoalRepository = Repository(Goals);
+        GoalRepository.ProjectAsync(Arg.Any<Expression<Func<Goal, bool>>>(),
+                Arg.Any<Func<IQueryable<Goal>, IQueryable<GoalStandardCompletionCount>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<Func<IQueryable<Goal>, IQueryable<GoalStandardCompletionCount>>>()(
+                Goals.Where(call.Arg<Expression<Func<Goal, bool>>>().Compile()).AsQueryable()).ToList());
         ChecklistTemplateRepository = Repository(ChecklistTemplates);
         NotificationRepository = Repository(Notifications);
         TagRepository = Repository(Tags);
@@ -104,8 +128,10 @@ internal sealed class ChatToolPipeline : IDisposable
         inbox.ReadAsync(User.Id, Arg.Any<CancellationToken>())
             .Returns(_ => new NotificationInboxAggregate(Notifications.Count(row => !row.IsRead), Notifications.Count, "r1"));
         UserDates.GetUserTodayAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(new DateOnly(2026, 5, 1));
+        UserDates.GetUserTimeZoneAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(TimeZoneInfo.Utc);
 
         AppConfig.GetAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(call => call.ArgAt<int>(1));
+        AppConfig.GetAsync(Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(call => call.ArgAt<bool>(1));
 
         var flagManagement = Substitute.For<IFeatureFlagManagementService>();
         flagManagement.ManageAsync(default!, default)
@@ -138,6 +164,8 @@ internal sealed class ChatToolPipeline : IDisposable
             .AddSingleton<GetCalendarEventsRepositories>()
             .AddSingleton<CalendarAutoSyncDependencies>()
             .AddSingleton<BulkCreateHabitsRepositories>()
+            .AddSingleton<CreateHabitRepositories>()
+            .AddSingleton<SkipHabitRepositories>()
             .AddSingleton<BulkLogServices>()
             .AddSingleton<IGoalCompletionService, GoalCompletionService>()
             .AddSingleton(HabitRepository)
@@ -156,9 +184,15 @@ internal sealed class ChatToolPipeline : IDisposable
             .AddSingleton(Options.Create(Stripe))
             .AddSingleton<IPriceResolver, PriceResolver>()
             .AddSingleton(Repository(UserAchievements))
-            .AddSingleton(Repository(HabitLogs))
-            .AddSingleton(Repository(Goals))
+            .AddSingleton(habitLogs)
+            .AddSingleton(Repository(SkipUndos))
+            .AddSingleton(SkipUndoWriter)
+            .AddSingleton(Repository(new List<SentReminder>()))
+            .AddSingleton(GoalRepository)
             .AddSingleton(Repository(new List<XpAwardLog>()))
+            .AddSingleton<LogHabitRepositories>()
+            .AddSingleton<LogHabitServices>()
+            .AddSingleton<ReferralRepositories>()
             .AddSingleton<GamificationRepositories>()
             .AddSingleton<IXpAwarder, XpAwarder>()
             .AddSingleton<HabitScheduleSnapshotStore>()
@@ -174,11 +208,13 @@ internal sealed class ChatToolPipeline : IDisposable
             .AddSingleton(AppConfig)
             .AddSingleton(Substitute.For<IHabitLogReader>())
             .AddSingleton(Substitute.For<IHabitSummaryLogReader>())
-            .AddSingleton(Substitute.For<ISummaryService>())
+            .AddSingleton(Summaries)
             .AddSingleton(Substitute.For<IHabitScheduleLogReader>())
             .AddSingleton(Substitute.For<IHabitSchedulePageLoader>())
             .AddSingleton(Substitute.For<IRepeatReminderReader>())
-            .AddSingleton(Substitute.For<IRetrospectiveService>())
+            .AddSingleton(Retrospectives)
+            .AddSingleton(HabitRankings)
+            .AddSingleton(Substitute.For<IHabitRankingTokenService>())
             .AddSingleton(Streaks)
             .AddSingleton(Substitute.For<IIdempotencyContext>())
             .AddSingleton(Substitute.For<IIdempotencyStore>())
@@ -213,6 +249,7 @@ internal sealed class ChatToolPipeline : IDisposable
         repository.AnyAsync(Arg.Any<Expression<Func<T, bool>>>(), Arg.Any<CancellationToken>()).Returns(c => Matching(c.Arg<Expression<Func<T, bool>>>()).Count > 0);
         repository.CountAsync(Arg.Any<Expression<Func<T, bool>>>(), Arg.Any<CancellationToken>())
             .Returns(call => Matching(call.Arg<Expression<Func<T, bool>>>()).Count);
+        repository.TryRefreshAsync(Arg.Any<T>(), Arg.Any<CancellationToken>()).Returns(true);
         repository.TryRefreshRangeAsync(Arg.Any<IReadOnlyCollection<T>>(), Arg.Any<CancellationToken>()).Returns(true);
         return repository;
     }

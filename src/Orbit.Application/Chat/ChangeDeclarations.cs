@@ -121,6 +121,10 @@ public static class ChangeDeclarations
         _ => action == "edit"
     };
 
+    /// <summary>True when the two change kinds are changes of one action.</summary>
+    public static bool SharesAction(string kind, string other) =>
+        Actions.Any(action => HoldsAction(kind, action) && HoldsAction(other, action));
+
     /// <summary>True when <paramref name="call"/> is a call of a change kind.</summary>
     public static bool IsChangeCall(AiToolCall call, AiToolRegistry registry) =>
         registry.GetTool(call.Name) is { } tool && ChangeKinds.IsKind(tool);

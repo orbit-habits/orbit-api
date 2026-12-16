@@ -1,22 +1,21 @@
 using System.Text.Json;
 using FluentAssertions;
-using MediatR;
 using NSubstitute;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
-using Orbit.Application.Habits.Commands;
-using Orbit.Domain.Common;
+using Orbit.Application.Common;
 
 namespace Orbit.Application.Tests.Chat.Tools;
 
-public class ReorderHabitsToolTests
+public class ReorderHabitsToolTests : IDisposable
 {
-    private readonly IMediator _mediator = Substitute.For<IMediator>();
+    private readonly ChatToolPipeline _pipeline = new();
     private readonly ReorderHabitsTool _tool;
+    private Guid UserId => _pipeline.User.Id;
 
-    private static readonly Guid UserId = Guid.NewGuid();
+    public ReorderHabitsToolTests() => _tool = new ReorderHabitsTool(_pipeline.Mediator);
 
-    public ReorderHabitsToolTests() => _tool = new ReorderHabitsTool(_mediator);
+    public void Dispose() => _pipeline.Dispose();
 
     [Fact]
     public void Metadata_IsExposed()
@@ -64,32 +63,31 @@ public class ReorderHabitsToolTests
     [Fact]
     public async Task ValidPositions_ForwardsCommand_ReturnsSuccess()
     {
-        ReorderHabitsCommand? captured = null;
-        _mediator.Send(Arg.Any<ReorderHabitsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(callInfo => { captured = callInfo.Arg<ReorderHabitsCommand>(); return Result.Success(); });
-        var first = Guid.NewGuid();
-        var second = Guid.NewGuid();
+        var first = HabitToolTestFactory.CreateHabit(UserId, "First");
+        var second = HabitToolTestFactory.CreateHabit(UserId, "Second");
+        _pipeline.Habits.AddRange([first, second]);
 
         var result = await Execute(
-            $$"""{"positions": [{"habit_id": "{{first}}", "position": 0}, {"habit_id": "{{second}}", "position": 1}]}""");
+            $$"""{"positions": [{"habit_id": "{{first.Id}}", "position": 1}, {"habit_id": "{{second.Id}}", "position": 0}]}""");
 
         result.Success.Should().BeTrue();
         result.EntityName.Should().Be("2 habits");
-        captured!.Positions.Should().HaveCount(2);
-        captured.Positions[1].HabitId.Should().Be(second);
-        captured.Positions[1].Position.Should().Be(1);
+        second.Position.Should().Be(0);
+        first.Position.Should().Be(1);
+        await _pipeline.UnitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task CommandFails_PropagatesError()
     {
-        _mediator.Send(Arg.Any<ReorderHabitsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure("Some habits do not belong to you."));
+        var foreign = HabitToolTestFactory.CreateHabit(Guid.NewGuid(), "Foreign");
+        _pipeline.Habits.Add(foreign);
 
-        var result = await Execute($$"""{"positions": [{"habit_id": "{{Guid.NewGuid()}}", "position": 0}]}""");
+        var result = await Execute($$"""{"positions": [{"habit_id": "{{foreign.Id}}", "position": 0}]}""");
 
         result.Success.Should().BeFalse();
-        result.Error.Should().Be("Some habits do not belong to you.");
+        result.Error.Should().Be(ErrorMessages.HabitNotFound.Message);
+        await _pipeline.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     private async Task<ToolResult> Execute(string json) =>

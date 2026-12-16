@@ -1,114 +1,94 @@
 using System.Text.Json;
 using FluentAssertions;
-using MediatR;
 using NSubstitute;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
+using Orbit.Application.Common;
 using Orbit.Application.Habits.Queries;
 using Orbit.Domain.Common;
+using Orbit.Domain.Entities;
+using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
 
 namespace Orbit.Application.Tests.Chat.Tools;
 
-public class GetRetrospectiveToolTests
+public class GetRetrospectiveToolTests : IDisposable
 {
-    private readonly IMediator _mediator = Substitute.For<IMediator>();
-    private readonly IUserDateService _userDateService = Substitute.For<IUserDateService>();
+    private readonly ChatToolPipeline _pipeline = new();
+    private IUserDateService _userDateService => _pipeline.UserDates;
     private readonly GetRetrospectiveTool _tool;
 
-    private static readonly Guid UserId = Guid.NewGuid();
+    private Guid UserId => _pipeline.User.Id;
     private static readonly DateOnly Today = new(2026, 6, 4);
 
     public GetRetrospectiveToolTests()
     {
-        _tool = new GetRetrospectiveTool(_mediator, _userDateService);
+        _tool = new GetRetrospectiveTool(_pipeline.Mediator, _userDateService);
         _userDateService.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(Today);
         _userDateService.GetUserWeekStartDayAsync(UserId, Arg.Any<CancellationToken>()).Returns(1);
+        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, "Read", FrequencyUnit.Day, 1, Today)).Value;
+        habit.Log(Today);
+        _pipeline.Habits.Add(habit);
+        _pipeline.Retrospectives.GenerateRetrospectiveAsync(Arg.Any<List<Habit>>(), Arg.Any<DateOnly>(),
+            Arg.Any<DateOnly>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>(), Arg.Any<int>())
+            .Returns(Result.Success(new RetrospectiveNarrative("Last week you kept a 5-day streak.", "", "", "")));
     }
+
+    public void Dispose() => _pipeline.Dispose();
 
     [Fact]
     public async Task Success_ReturnsPayload()
     {
-        var response = CreateResponse("week", "Last week you kept a 5-day streak.");
-        _mediator.Send(Arg.Any<GetRetrospectiveQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(response));
-
         var result = await Execute("{}");
 
         result.Success.Should().BeTrue();
-        result.Payload.Should().Be(response);
-        result.Payload.Should().BeOfType<RetrospectiveResponse>();
+        result.Payload.Should().BeOfType<RetrospectiveResponse>()
+            .Which.Narrative.Highlights.Should().Be("Last week you kept a 5-day streak.");
     }
 
     [Fact]
     public async Task PayGateFailure_PropagatesError()
     {
-        _mediator.Send(Arg.Any<GetRetrospectiveQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.PayGateFailure<RetrospectiveResponse>("Upgrade to yearly Pro to use the retrospective."));
+        _pipeline.User.StartTrial(DateTime.UtcNow.AddDays(-1));
 
         var result = await Execute("{}");
 
         result.Success.Should().BeFalse();
-        result.Error.Should().Contain("yearly Pro");
+        result.Error.Should().Be(ErrorMessages.ProFeature.Message);
     }
 
     [Fact]
     public async Task MonthPeriod_DerivesThirtyDayRange()
     {
-        _mediator.Send(Arg.Any<GetRetrospectiveQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(CreateResponse("month", "ok")));
+        var response = (await Execute("""{"period": "month"}""")).Payload.Should().BeOfType<RetrospectiveResponse>().Subject;
 
-        await Execute("""{"period": "month"}""");
-
-        await _mediator.Received(1).Send(
-            Arg.Is<GetRetrospectiveQuery>(q =>
-                q.UserId == UserId &&
-                q.Period == "month" &&
-                q.DateTo.DayNumber - q.DateFrom.DayNumber + 1 == 30 &&
-                q.DateTo == Today),
-            Arg.Any<CancellationToken>());
+        response.Period.Should().Be("month");
+        (response.DateTo!.Value.DayNumber - response.DateFrom!.Value.DayNumber + 1).Should().Be(30);
+        response.DateTo.Should().Be(Today);
     }
 
     [Fact]
     public async Task NoPeriod_DefaultsToWeek_AnchoredOnMondayStart()
     {
-        _mediator.Send(Arg.Any<GetRetrospectiveQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(CreateResponse("week", "ok")));
+        var response = (await Execute("{}")).Payload.Should().BeOfType<RetrospectiveResponse>().Subject;
 
-        await Execute("{}");
-
-        await _mediator.Received(1).Send(
-            Arg.Is<GetRetrospectiveQuery>(q =>
-                q.Period == "week" &&
-                q.DateFrom == new DateOnly(2026, 6, 1) &&
-                q.DateTo == Today),
-            Arg.Any<CancellationToken>());
+        response.Period.Should().Be("week");
+        response.DateFrom.Should().Be(new DateOnly(2026, 6, 1));
+        response.DateTo.Should().Be(Today);
     }
 
     [Fact]
     public async Task WeekPeriod_SundayStartUser_AnchorsOnSunday()
     {
         _userDateService.GetUserWeekStartDayAsync(UserId, Arg.Any<CancellationToken>()).Returns(0);
-        _mediator.Send(Arg.Any<GetRetrospectiveQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(CreateResponse("week", "ok")));
 
-        await Execute("""{"period": "week"}""");
+        var response = (await Execute("""{"period": "week"}""")).Payload.Should().BeOfType<RetrospectiveResponse>().Subject;
 
-        await _mediator.Received(1).Send(
-            Arg.Is<GetRetrospectiveQuery>(q =>
-                q.Period == "week" &&
-                q.DateFrom == new DateOnly(2026, 5, 31) &&
-                q.DateTo == Today),
-            Arg.Any<CancellationToken>());
+        response.Period.Should().Be("week");
+        response.DateFrom.Should().Be(new DateOnly(2026, 5, 31));
+        response.DateTo.Should().Be(Today);
     }
-
-    private static RetrospectiveResponse CreateResponse(string period, string highlights) =>
-        new(
-            period,
-            new RetrospectiveMetrics(0, 0, 0, 0, 0, 0, 0, 0, new int[7], [], []),
-            new RetrospectiveNarrative(highlights, "", "", ""),
-            FromCache: false);
 
     private async Task<ToolResult> Execute(string json)
     {

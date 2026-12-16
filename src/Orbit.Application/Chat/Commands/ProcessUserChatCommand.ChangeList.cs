@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using Orbit.Application.Chat.Models;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Common;
@@ -31,7 +32,7 @@ public partial class ProcessUserChatCommandHandler
     /// <summary>
     /// One round of the <c>ai_change_plan</c> path. A list with an error holds nothing and returns every error in one
     /// typed list, and an earlier preview stays. The model gets one repair round; a second failed list ends the turn
-    /// with no preview. A refusal that a repair cannot fix ends it with the explanation of that refusal.
+    /// with no preview. The changes of an incomplete list join the next list that leaves them out. A refusal that a repair cannot fix ends it with the explanation of that refusal.
     /// </summary>
     private async Task<ToolRoundResult> ProcessChangeListRoundAsync(AiResponse response, ProcessUserChatCommand request,
         ChatContext context, ToolExecutionAccumulator results, int iteration, string? language,
@@ -66,10 +67,17 @@ public partial class ProcessUserChatCommandHandler
             refused: AskEnabled(request, context) ? UnaskedDuplicates(request, changes, askRecords, results) : [],
             earlier: () => EarlierPreviewsOfTurn(results),
             indexed: SiblingTitleDisambiguator.IndexGroups(context.PromptHabits, habit => context.TodayFacts.DoneTodayIds.Contains(habit.Id)),
-            checkedSplits: results.CheckedSplits);
+            checkedSplits: results.CheckedSplits,
+            kept: ask is null ? results.KeptChanges : []);
+        changes = [.. changes, .. compiled.Joined];
+        if (ask is null)
+            results.KeptChanges = compiled.Kept;
         var errors = compiled.Errors;
         if (!compiled.IsSuccess)
+        {
             HoldNothing(writes, outcomes, errors, results);
+            LogChangeListNotPrepared(logger, iteration, request.CorrelationId ?? string.Empty, ErrorCodesOf(errors));
+        }
         else if (changes.Length > 0)
         {
             results.ChangesNotPrepared = false;
@@ -113,6 +121,16 @@ public partial class ProcessUserChatCommandHandler
         return new ToolRoundResult(response, ProviderError: new AppError(
             continued.ErrorCode ?? ErrorMessages.AiUnavailable.Code, continued.Error));
     }
+
+    /// <summary>
+    /// The change, the argument and the code of each error, with no message: a message can hold a record id or a title.
+    /// </summary>
+    private static string ErrorCodesOf(IReadOnlyList<ChangeError> errors) =>
+        string.Join(", ", errors.Select(error => $"{error.Change}:{error.Path}:{error.Code}"));
+
+    [LoggerMessage(EventId = 33, Level = LogLevel.Warning,
+        Message = "Change list of round {Iteration} of request {RequestId} held nothing: {Errors}")]
+    private static partial void LogChangeListNotPrepared(ILogger logger, int iteration, string requestId, string errors);
 
     private static HashSet<Guid> AskRecordsOf(ChangePlanAskDecision? decision, IReadOnlyList<Orbit.Domain.Entities.Habit> habits) =>
         decision is { WillIssue: true }
@@ -215,14 +233,16 @@ public partial class ProcessUserChatCommandHandler
     /// <summary>
     /// The turn holds nothing of a change list with an error. Each change returns the error list with no card, and the
     /// clarification of a create with a missing field stays for an <c>ask</c>. A list that failed only on a refusal
-    /// (<see cref="IsRefusal"/>) does not mark the turn as not prepared. The one split check of a list is no failure, so it
-    /// leaves the repair round. A limit refusal keeps its operation result.
+    /// (<see cref="IsRefusal"/>) does not mark the turn as not prepared. The one split check of a list, and the first list of
+    /// the turn that only lacks an action, are no failure, so they leave the repair round. A limit refusal keeps its operation result.
     /// </summary>
     private static void HoldNothing(IReadOnlyList<AiToolCall> writes, Dictionary<string, ToolCallOutcome> outcomes,
         IReadOnlyList<ChangeError> errors, ToolExecutionAccumulator results)
     {
-        if (errors.Any(error => error.Code != ChangeListCompiler.CheckSplit))
+        var lacksAction = errors.All(error => error.Code == ChangeListCompiler.ActionMissing);
+        if (lacksAction ? results.MissingActionReturned : errors.Any(error => error.Code != ChangeListCompiler.CheckSplit))
             results.FailedChangeLists++;
+        results.MissingActionReturned |= lacksAction;
         results.ChangesNotPrepared = !errors.All(error => writes.Any(call => call.Id == error.Change
             && outcomes.TryGetValue(call.Id, out var outcome) && IsRefusal(outcome.OperationResult)));
         foreach (var call in writes)

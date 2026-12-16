@@ -96,6 +96,7 @@ public static partial class ServiceCollectionExtensions
         builder.Services.Configure<WaitlistSettings>(
             builder.Configuration.GetSection(WaitlistSettings.SectionName));
         AddBotProtection(builder, httpTimeout);
+        AddDisposableEmailDomains(builder, httpTimeout);
         AddOnboardingServices(builder);
         builder.Services.Configure<MarketingSettings>(
             builder.Configuration.GetSection(MarketingSettings.SectionName));
@@ -104,6 +105,19 @@ public static partial class ServiceCollectionExtensions
         builder.Services.AddScoped<IMarketingContactsService, DatabaseMarketingContactsService>();
         builder.Services.AddScoped<Orbit.Application.Marketing.Jobs.ILegacyMarketingBroadcastPageStore,
             Orbit.Infrastructure.Persistence.LegacyMarketingBroadcastPageStore>();
+    }
+
+    private static void AddDisposableEmailDomains(WebApplicationBuilder builder, TimeSpan httpTimeout)
+    {
+        builder.Services.AddHttpClient(DisposableEmailDomainList.HttpClientName, client =>
+        {
+            client.Timeout = httpTimeout;
+            client.MaxResponseContentBufferSize = 5 * 1024 * 1024;
+        });
+        builder.Services.AddSingleton<DisposableEmailDomainList>();
+        builder.Services.AddSingleton<IDisposableEmailDomains>(sp => sp.GetRequiredService<DisposableEmailDomainList>());
+        if (!BuildTimeDocumentGeneration.IsActive)
+            builder.Services.AddHostedService(sp => sp.GetRequiredService<DisposableEmailDomainList>());
     }
 
     internal static void AddBotProtection(WebApplicationBuilder builder, TimeSpan httpTimeout)

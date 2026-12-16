@@ -203,7 +203,7 @@ public sealed class AskTool(
         {
             ["type"] = "array",
             ["minItems"] = 2,
-            ["description"] = "The IDs of the existing habits that fit equally. The server builds one option for each of them.",
+            ["description"] = "The IDs of the existing habits that a change fits equally. The server builds one option for each of them. A request to add a habit with its own name creates the new habit, so never ask which existing habit it means. Ask only when the new habit goes under a parent, and two or more existing habits fit that parent.",
             ["items"] = new JsonObject { ["type"] = "string" }
         };
         forms.Add(new JsonObject

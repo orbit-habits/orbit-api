@@ -22,7 +22,7 @@ public class AuthUserStoreTests
     {
         using var database = new SqliteOrbitDbContextFactory();
         var context = database.Context;
-        var store = new AuthUserStore(context);
+        var store = new AuthUserStore(context, Substitute.For<IDisposableEmailDomains>());
         var original = await store.UpsertAsync(Candidate("Original", "pt-BR"), CancellationToken.None);
         await context.SaveChangesAsync();
         DateTime? rewardedAt = hasLegacyReward ? new DateTime(2026, 4, 3, 15, 0, 0, DateTimeKind.Utc) : null;
@@ -50,7 +50,7 @@ public class AuthUserStoreTests
         var commands = new CommandRecorder();
         using var database = new SqliteOrbitDbContextFactory(commands);
         var context = database.Context;
-        var store = new AuthUserStore(context);
+        var store = new AuthUserStore(context, Substitute.For<IDisposableEmailDomains>());
         var candidate = Candidate("New", "pt-BR");
         commands.Sql.Clear();
 
@@ -86,7 +86,7 @@ public class AuthUserStoreTests
         using var database = new SqliteOrbitDbContextFactory(commands);
         commands.Sql.Clear();
 
-        await new AuthUserStore(database.Context).UpsertAsync(Candidate("New", "pt-BR"), CancellationToken.None);
+        await new AuthUserStore(database.Context, Substitute.For<IDisposableEmailDomains>()).UpsertAsync(Candidate("New", "pt-BR"), CancellationToken.None);
 
         var entity = database.Context.Model.FindEntityType(typeof(User))!;
         var table = StoreObjectIdentifier.Table(entity.GetTableName()!, entity.GetSchema());
@@ -156,7 +156,7 @@ public class AuthUserStoreTests
         var commands = new CommandRecorder();
         using var database = new SqliteOrbitDbContextFactory(commands);
         var context = database.Context;
-        var store = new AuthUserStore(context);
+        var store = new AuthUserStore(context, Substitute.For<IDisposableEmailDomains>());
         if (retainLegacyColumn)
             await context.Database.ExecuteSqlRawAsync("ALTER TABLE \"Users\" ADD COLUMN \"Handle\" TEXT NULL");
         var original = await store.UpsertAsync(Candidate("Original", "pt-BR"), CancellationToken.None);
@@ -218,7 +218,7 @@ public class AuthUserStoreTests
         await context.SaveChangesAsync();
         context.ChangeTracker.Clear();
 
-        var user = await new AuthUserStore(context).UpsertAsync(Candidate("Replacement", "en"), CancellationToken.None);
+        var user = await new AuthUserStore(context, Substitute.For<IDisposableEmailDomains>()).UpsertAsync(Candidate("Replacement", "en"), CancellationToken.None);
 
         user.Should().BeEquivalentTo(original);
         context.Entry(user).Property(u => u.Email).IsModified.Should().BeTrue();

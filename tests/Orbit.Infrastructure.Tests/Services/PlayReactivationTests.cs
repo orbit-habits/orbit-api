@@ -349,7 +349,7 @@ public class PlayReactivationTests
         var sessions = Substitute.For<IAuthSessionService>();
         sessions.CreateSessionAsync(Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(new SessionTokens("access", "refresh")));
-        var users = new AuthUserStore(context);
+        var users = new AuthUserStore(context, Substitute.For<IDisposableEmailDomains>());
         var reactivation = new AccountReactivation(new GenericRepository<OwedSubscriptionCancellation>(context));
         var dispatcher = new SignupJobDispatcher(_jobs, new HttpContextAccessor(), NullLogger<SignupJobDispatcher>.Instance);
         using var cache = new MemoryCache(new MemoryCacheOptions());

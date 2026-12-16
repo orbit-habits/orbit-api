@@ -19,6 +19,7 @@ public static partial class ErrorCopy
         (ErrorCodes.GoogleRedirectUriNotAllowed, "Google sign-in redirect URI is not allowed", "O endereço de retorno do acesso com o Google não é permitido."),
         (ErrorCodes.GoogleCodeExchangeFailed, "Could not exchange Google sign-in code", "Não foi possível trocar o código de acesso do Google."),
         (ErrorCodes.GoogleEmailUnavailable, "Google did not share an email address. Allow email access and try again.", "O Google não compartilhou um e-mail. Permita o acesso ao e-mail e tente de novo."),
+        (ErrorCodes.DisposableEmail, "Orbit does not accept temporary email addresses. Use a permanent one.", "O Orbit não aceita e-mails temporários. Use um e-mail permanente."),
         (ErrorCodes.InvalidUnsubscribeToken, "That unsubscribe link expired. Use the link in a newer email.", "Esse link para cancelar inscrição expirou. Use o link de um e-mail mais recente."),
         (ErrorCodes.InvalidWaitlistConfirmation, "That confirmation link expired. Join the list again to get a new one.", "Esse link de confirmação expirou. Entre na lista de novo para receber outro."),
         (ErrorCodes.UpgradeRequired, "This version of Orbit is no longer supported. Update the app to continue.", "Esta versão do Orbit não é mais suportada. Atualize o aplicativo para continuar."),

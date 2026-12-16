@@ -1,9 +1,11 @@
 using System.Linq.Expressions;
 using System.Text.Json;
 using FluentAssertions;
+using FluentValidation;
 using MediatR;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
+using Orbit.Application.Behaviors;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Common;
@@ -19,7 +21,8 @@ public sealed class SetProactiveAiToolTests
     [Fact]
     public void Schema_RequiresBooleanEnabled()
     {
-        var tool = new SetProactiveAiTool(Substitute.For<IMediator>());
+        using var services = Services(Substitute.For<IGenericRepository<User>>(), Substitute.For<IUnitOfWork>());
+        var tool = new SetProactiveAiTool(services.GetRequiredService<IMediator>());
         var schema = JsonSerializer.SerializeToElement(tool.GetParameterSchema());
 
         schema.GetProperty("properties").GetProperty("enabled").GetProperty("type")
@@ -88,8 +91,10 @@ public sealed class SetProactiveAiToolTests
     [InlineData("{\"enabled\":0}")]
     public async Task InvalidEnabled_IsRejectedWithoutDispatch(string json)
     {
-        var mediator = Substitute.For<IMediator>();
-        var tool = new SetProactiveAiTool(mediator);
+        var repository = Substitute.For<IGenericRepository<User>>();
+        var unitOfWork = Substitute.For<IUnitOfWork>();
+        using var services = Services(repository, unitOfWork);
+        var tool = new SetProactiveAiTool(services.GetRequiredService<IMediator>());
         var arguments = JsonSerializer.Deserialize<JsonElement>(json);
 
         var result = await tool.ExecuteAsync(arguments, Guid.NewGuid(), CancellationToken.None);
@@ -97,7 +102,8 @@ public sealed class SetProactiveAiToolTests
 
         result.Success.Should().BeFalse();
         check.IsFailure.Should().BeTrue();
-        mediator.ReceivedCalls().Should().BeEmpty();
+        repository.ReceivedCalls().Should().BeEmpty();
+        unitOfWork.ReceivedCalls().Should().BeEmpty();
     }
 
     [Theory]
@@ -150,7 +156,15 @@ public sealed class SetProactiveAiToolTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddMediatR(configuration =>
-            configuration.RegisterServicesFromAssemblyContaining<SetProactiveAiEnabledCommand>());
+        {
+            configuration.RegisterServicesFromAssemblyContaining<SetProactiveAiEnabledCommand>();
+            configuration.AddOpenBehavior(typeof(ConcurrencyRetryBehavior<,>));
+            configuration.AddOpenBehavior(typeof(ValidationBehavior<,>));
+            configuration.AddOpenBehavior(typeof(IdempotencyBehavior<,>));
+        });
+        services.AddValidatorsFromAssemblyContaining<SetProactiveAiEnabledCommand>();
+        services.AddSingleton(Substitute.For<IIdempotencyContext>());
+        services.AddSingleton(Substitute.For<IIdempotencyStore>());
         services.AddSingleton(repository);
         services.AddSingleton(unitOfWork);
         services.AddSingleton<IPayGateService>(new PayGateService(

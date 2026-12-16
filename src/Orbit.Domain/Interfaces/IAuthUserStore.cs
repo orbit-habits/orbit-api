@@ -10,4 +10,10 @@ namespace Orbit.Domain.Interfaces;
 public interface IAuthUserStore
 {
     Task<User> UpsertAsync(User candidate, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Whether this lower-case address is on a temporary domain and has no account, deactivated accounts
+    /// included. Reads the database only for a listed domain.
+    /// </summary>
+    Task<bool> RefusesNewAccountAsync(string email, CancellationToken cancellationToken);
 }
