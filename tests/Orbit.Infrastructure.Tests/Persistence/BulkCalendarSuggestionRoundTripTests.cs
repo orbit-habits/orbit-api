@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using NSubstitute;
 using Orbit.Application.Calendar.Commands;
+using Orbit.Application.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
 using Orbit.Infrastructure.Configuration;
@@ -33,6 +34,7 @@ public class BulkCalendarSuggestionRoundTripTests
         using var factory = new SqliteOrbitDbContextFactory(counter, saves);
         var db = factory.Context;
         var user = User.Create("Caller", "caller@example.com").Value;
+        user.StartTrial(DateTime.UtcNow.AddDays(7));
         var other = User.Create("Other", "other@example.com").Value;
         db.Users.AddRange(user, other);
         var mine = Enumerable.Range(0, count).Select(i =>
@@ -42,8 +44,8 @@ public class BulkCalendarSuggestionRoundTripTests
         db.GoogleCalendarSyncSuggestions.Add(foreign);
         await db.SaveChangesAsync();
         db.ChangeTracker.Clear();
-        var payGate = Substitute.For<IPayGateService>();
-        payGate.CanManageCalendar(user.Id, Arg.Any<CancellationToken>()).Returns(Orbit.Domain.Common.Result.Success());
+        var payGate = new PayGateService(new GenericRepository<Habit>(db), new GenericRepository<User>(db), Substitute.For<IAppConfigService>(),
+            Substitute.For<IUserDateService>(), Substitute.For<IFeatureFlagService>());
         var handler = new DismissCalendarSuggestionsCommandHandler(new GenericRepository<GoogleCalendarSyncSuggestion>(db), payGate,
             new UnitOfWork(db, new DatabaseConnectionSettings()));
         counter.Reset();
