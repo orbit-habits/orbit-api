@@ -138,7 +138,7 @@ public class UpdateTagTool(IMediator mediator) : IAiTool, IArgumentCheckTool, IT
 
         var tagIdValue = JsonArgumentParser.GetOptionalString(args, "tag_id");
         if (!Guid.TryParse(tagIdValue, out var tagId))
-            return new ToolResult(false, Error: "tag_id is required and must be a valid GUID.");
+            return new ToolResult(false, Error: BulkTagArguments.TagIdError);
 
         var name = JsonArgumentParser.GetOptionalString(args, "name");
         var color = JsonArgumentParser.GetOptionalString(args, "color");
@@ -198,7 +198,7 @@ public class DeleteTagTool(IMediator mediator) : IAiTool, IArgumentCheckTool, IT
 
         var tagIdValue = JsonArgumentParser.GetOptionalString(args, "tag_id");
         if (!Guid.TryParse(tagIdValue, out var tagId))
-            return new ToolResult(false, Error: "tag_id is required and must be a valid GUID.");
+            return new ToolResult(false, Error: BulkTagArguments.TagIdError);
 
         var command = new DeleteTagCommand(userId, tagId);
         if (checkOnly)
@@ -266,6 +266,7 @@ public class RestoreTagsTool(IMediator mediator) : IAiTool, IArgumentCheckTool, 
 internal static class BulkTagArguments
 {
     public const string Items = "items";
+    public const string TagIdError = "A tag_id is the id that list_tags returns for a tag, never its name. Read the tags with list_tags, then send one call with items that holds every tag.";
     public const string MixedError = "Provide either items or the single-tag arguments, never both.";
 
     public static bool HasItems(JsonElement args) =>
@@ -312,7 +313,7 @@ internal static class BulkTagArguments
         foreach (var element in elements)
         {
             if (!Guid.TryParse(JsonArgumentParser.GetOptionalString(element, "tag_id"), out var id))
-                return (null, "Each item requires a valid tag_id.");
+                return (null, BulkTagArguments.TagIdError);
             ids.Add(id);
         }
         return (ids, null);

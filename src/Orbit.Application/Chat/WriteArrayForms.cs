@@ -138,6 +138,39 @@ public static class WriteArrayForms
         return new WriteMerge(joinedCalls, absorbed, refused);
     }
 
+    /// <summary>
+    /// The call without the records that a held call of its kind already holds: the same record, the same other arguments and
+    /// the same values. Each such record counts one time. An undone completion with no date is the one of <paramref name="today"/>.
+    /// A record that a held call holds with other values stays, because that is another change. The result is <c>null</c> when
+    /// no record is left, and the call itself when it is not listable.
+    /// </summary>
+    public static AiToolCall? WithoutHeld(AiToolCall call, IReadOnlyList<AiToolCall> held, string today)
+    {
+        if (Of(call.Name) is not { Shape: not ArrayShape.Created } form || Read(call, form) is not { } parsed)
+            return call;
+        var same = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var other in held)
+            if (Of(other.Name) is { Shape: not ArrayShape.Created } otherForm && otherForm.Target == form.Target
+                && Read(other, otherForm) is { } kept && JsonNode.DeepEquals(kept.Shared, parsed.Shared))
+                same.UnionWith(kept.Entries.Select(entry => Identity(form, entry, today)));
+        var fresh = parsed.Entries.Where(entry => !same.Contains(Identity(form, entry, today))).ToList();
+        if (fresh.Count == parsed.Entries.Count)
+            return call;
+        return fresh.Count == 0 ? null : call with { Name = form.Target, Args = Arguments(new Group(parsed.Shared, fresh, [call]), form) };
+    }
+
+    /// <summary>The record and the values of an entry as text, whatever the order of its fields.</summary>
+    private static string Identity(ArrayForm form, JsonNode entry, string today)
+    {
+        if (entry is not JsonObject item)
+            return entry.ToJsonString();
+        var fields = item.ToDictionary(property => property.Key, property => property.Value);
+        if (form.Target == "unlog_habit" && !fields.ContainsKey("date"))
+            fields["date"] = JsonValue.Create(today);
+        return string.Join(',', fields.OrderBy(field => field.Key, StringComparer.Ordinal)
+            .Select(field => $"{field.Key}:{field.Value?.ToJsonString()}"));
+    }
+
     /// <summary>The calls of one kind with equal shared arguments, and the records of all of them.</summary>
     private sealed record Group(JsonObject Shared, List<JsonNode> Entries, List<AiToolCall> Calls)
     {

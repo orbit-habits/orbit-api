@@ -507,7 +507,7 @@ public partial class ProcessUserChatCommandHandler
         PrepareHabitProposals(resolvedWrites, request, executionResults, language);
         await RejectInvalidRestartPlansAsync(resolvedWrites, request.UserId, executionResults,
             readOnlyOutcomes.Select(outcome => outcome.ToolResult), outcomesByCallId, cancellationToken);
-        var bulkRedirects = JoinSameKindCalls(writeCalls, resolvedWrites, outcomesByCallId, executionResults);
+        var bulkRedirects = await JoinSameKindCallsAsync(writeCalls, resolvedWrites, outcomesByCallId, executionResults, request.UserId, cancellationToken);
 
         foreach (var call in writeCalls)
         {
@@ -635,8 +635,9 @@ public partial class ProcessUserChatCommandHandler
     /// Joins the write calls of one kind into one array call, then returns the calls that cannot join: each gets a typed error that
     /// names the array form. The guard counts the calls of earlier rounds too, so a second call of a kind never runs beside the first.
     /// </summary>
-    private Dictionary<string, WriteRefusal> JoinSameKindCalls(IReadOnlyList<AiToolCall> writeCalls,
-        Dictionary<string, AiToolCall?> resolvedWrites, Dictionary<string, ToolCallOutcome> outcomes, ToolExecutionAccumulator results)
+    private async Task<Dictionary<string, WriteRefusal>> JoinSameKindCallsAsync(IReadOnlyList<AiToolCall> writeCalls,
+        Dictionary<string, AiToolCall?> resolvedWrites, Dictionary<string, ToolCallOutcome> outcomes, ToolExecutionAccumulator results,
+        Guid userId, CancellationToken ct)
     {
         var merge = WriteArrayForms.Merge([.. writeCalls.Where(call => !outcomes.ContainsKey(call.Id))
             .Select(call => resolvedWrites[call.Id]).OfType<AiToolCall>()], name => ai.ToolRegistry.GetTool(name) is not null);
@@ -647,6 +648,7 @@ public partial class ProcessUserChatCommandHandler
             resolvedWrites[id] = null;
             results.MergedCallIds.Add(id);
         }
+        await DropHeldRecordsAsync(writeCalls, resolvedWrites, outcomes, merge.Refused, results, userId, ct);
         results.CappedKinds.UnionWith(merge.Refused.Values.Where(refusal => refusal.Code == WriteArrayForms.TooManyItems).Select(refusal => refusal.Target));
         var refusals = new Dictionary<string, WriteRefusal>(merge.Refused, StringComparer.Ordinal);
         var remaining = writeCalls.Where(call => !outcomes.ContainsKey(call.Id) && !refusals.ContainsKey(call.Id))
@@ -654,6 +656,29 @@ public partial class ProcessUserChatCommandHandler
         foreach (var (id, target) in BulkToolRepeatGuard.FindRedirects(remaining, results.PreviousWriteCalls, results.CappedKinds))
             refusals[id] = new WriteRefusal(WriteArrayForms.CannotJoin, target, WriteArrayForms.Of(target)!.Field);
         return refusals;
+    }
+
+    /// <summary>
+    /// Takes out of each call the records that a preview of this turn already holds with the same values, so a record that two
+    /// rounds name counts one time in the one approval. A call with nothing left is answered as merged into the held preview.
+    /// </summary>
+    private async Task DropHeldRecordsAsync(IReadOnlyList<AiToolCall> writeCalls, Dictionary<string, AiToolCall?> resolvedWrites,
+        Dictionary<string, ToolCallOutcome> outcomes, IReadOnlyDictionary<string, WriteRefusal> refused,
+        ToolExecutionAccumulator results, Guid userId, CancellationToken ct)
+    {
+        var held = results.Previews.Prepared.Select(pending => execution.PendingOperationStore.GetExecution(userId, pending.Id))
+            .OfType<PendingAgentOperationExecution>().Select(stored => new AiToolCall(stored.OperationId, string.Empty, stored.Arguments)).ToArray();
+        if (held.Length == 0)
+            return;
+        var today = (await execution.UserDateService.GetUserTodayAsync(userId, ct)).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        foreach (var call in writeCalls.Where(call => !outcomes.ContainsKey(call.Id) && !refused.ContainsKey(call.Id)))
+        {
+            if (resolvedWrites[call.Id] is not { } resolved)
+                continue;
+            resolvedWrites[call.Id] = WriteArrayForms.WithoutHeld(resolved, held, today);
+            if (resolvedWrites[call.Id] is null)
+                results.MergedCallIds.Add(call.Id);
+        }
     }
 
     private static ToolCallOutcome RepeatedWriteKindOutcome(AiToolCall call, WriteRefusal refusal, TurnPolicy policy)

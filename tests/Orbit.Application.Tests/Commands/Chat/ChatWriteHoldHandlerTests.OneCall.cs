@@ -160,7 +160,9 @@ public sealed partial class ChatWriteHoldHandlerTests
             new CreateGoalTool(mediator),
             new DeleteGoalTool(mediator),
             new CreateTagTool(mediator),
-            new UpdateChecklistTool(mediator, pipeline.HabitRepository)
+            new UpdateChecklistTool(mediator, pipeline.HabitRepository),
+            new ListTagsTool(mediator),
+            new DeleteTagTool(mediator)
         ]);
         var catalog = new AgentCatalogService(registry.GetAll());
         var previewer = new PendingOperationChangePreviewer(pipeline.HabitRepository, pipeline.GoalRepository, pipeline.TagRepository,

@@ -37,7 +37,20 @@ internal static partial class HabitSetRequestScope
     internal static bool NamesEveryItem(string message)
     {
         var text = ScopeText(message, string.Empty);
-        return EverySetWord().IsMatch(text) || CountedPrefixSet().IsMatch(text) && !PartialCount().IsMatch(text);
+        return EverySetWord().IsMatch(text) || (CountedPrefixSet().IsMatch(text) || CountedRange(text)) && !PartialCount().IsMatch(text);
+    }
+
+    /// <summary>
+    /// The message counts its records and names them as a numbered range, such as "my 80 habits from Bulk 01 to Bulk 80":
+    /// the count is the size of the range.
+    /// </summary>
+    private static bool CountedRange(string text)
+    {
+        var ranges = NumberedRange().Matches(text);
+        var counts = CountWord().Matches(NumberedRange().Replace(text, Break)).Select(match => match.Value).ToHashSet(StringComparer.Ordinal);
+        return ranges.Any(range => int.TryParse(range.Groups["from"].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var from)
+            && int.TryParse(range.Groups["to"].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var to)
+            && to > from && counts.Contains((to - from + 1).ToString(CultureInfo.InvariantCulture)));
     }
 
     /// <summary>
@@ -111,6 +124,12 @@ internal static partial class HabitSetRequestScope
 
     [GeneratedRegex(@"\b(?:[2-9]|[1-9]\d+)\b.*\b" + StartsWith + @"\b", RegexOptions.CultureInvariant)]
     private static partial Regex CountedPrefixSet();
+
+    [GeneratedRegex(@"\b(?<prefix>[a-z]+(?: [a-z]+)*) (?<from>\d+) (?:ate|until|through|to|a) \k<prefix> (?<to>\d+)\b", RegexOptions.CultureInvariant)]
+    private static partial Regex NumberedRange();
+
+    [GeneratedRegex(@"\b(?:[2-9]|[1-9]\d+)\b", RegexOptions.CultureInvariant)]
+    private static partial Regex CountWord();
 
     [GeneratedRegex(@"\b" + Quantity + @"\s+(?:of|d[aeo]s?|dess[ae]s)\b", RegexOptions.CultureInvariant)]
     private static partial Regex PartialCount();

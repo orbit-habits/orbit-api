@@ -16,6 +16,9 @@ public partial class ProcessUserChatCommandHandler
     private const int MaxChoiceRecords = 4;
     private const int MaxQuestionRecords = 10;
 
+    /// <summary>The questions of one turn that <c>items_already_named</c> refuses, so a model that asks again still gets the refusal.</summary>
+    private const int MaxNamedItemsRefusals = 3;
+
     private sealed record ChangePlanAskDecision(AiToolCall Call, AiBlockDefinition? Definition, User? User, ToolCallOutcome? Refusal)
     {
         public bool WillIssue => Definition is not null;
@@ -291,6 +294,12 @@ public partial class ProcessUserChatCommandHandler
     private static (string Code, string Detail)? SettledAskRefusal(AiBlockDefinition definition, JsonElement args,
         ProcessUserChatCommand request, ToolExecutionAccumulator results)
     {
+        if (results.NamedItemsRefusals < MaxNamedItemsRefusals && AsksWhichOfTheNamedItems(definition, args, request))
+        {
+            results.NamedItemsRefusals++;
+            return ("items_already_named",
+                "The request already names every item of this action, and the preview asks the person to approve. The habit index may show only some of them: read the rest with the lookup tool, or use a filter. Make the one write call for all of them now. Send this question again only when the request does not say which items.");
+        }
         if (results.SettledAskRefused)
             return null;
         (string, string)? refusal = null;
@@ -303,9 +312,6 @@ public partial class ProcessUserChatCommandHandler
             && HabitSetRequestScope.NamesMembersByOrder(request.Message, record.Title))
             refusal = ("repeated_decision",
                 "The person answered your last question and named the records by their order. Prepare the change from that answer. Send this question again only when the answer does not settle the records.");
-        else if (AsksWhichOfTheNamedItems(definition, args, request))
-            refusal = ("items_already_named",
-                "The request already names every item of this action, and the preview asks the person to approve. Make the one write call for all of them now. Read the records first when the habit index does not hold them all. Send this question again only when the request does not say which items.");
         else if (AsksSetupBeforeAnyChange(definition, args, request, results))
             refusal = ("setup_before_change",
                 "The image and the message hold the values of the new habit: write its create change from them now, and the preview lets the person edit every value. Send this question again only when the image and the message give no value for a required field.");

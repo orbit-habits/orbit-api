@@ -62,6 +62,9 @@ public partial class ProcessUserChatCommandHandler
         /// <summary>This turn refused one question that it already answers. The next question is issued.</summary>
         public bool SettledAskRefused { get; set; }
 
+        /// <summary>The questions of this turn that <c>items_already_named</c> refused.</summary>
+        public int NamedItemsRefusals { get; set; }
+
         /// <summary>True after the turn refused a change list that left out habits that the message counts and names.</summary>
         public bool MissingRecordsRefused { get; set; }
 
