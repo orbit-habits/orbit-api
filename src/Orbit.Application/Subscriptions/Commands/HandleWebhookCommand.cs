@@ -70,7 +70,8 @@ public partial class HandleWebhookCommandHandler(
             switch (stripeEvent.Type)
             {
                 case "checkout.session.completed":
-                    saved = await HandleCheckoutSessionCompleted(stripeEvent, cancellationToken);
+                case "checkout.session.async_payment_succeeded":
+                    saved = await HandleCheckoutSession(stripeEvent, cancellationToken);
                     break;
 
                 case "invoice.paid":
@@ -117,7 +118,7 @@ public partial class HandleWebhookCommandHandler(
         return await subscriptionService.GetAsync(id, cancellationToken: deadline.Token);
     }
 
-    private async Task<bool> HandleCheckoutSessionCompleted(Event stripeEvent, CancellationToken ct)
+    private async Task<bool> HandleCheckoutSession(Event stripeEvent, CancellationToken ct)
     {
         var session = stripeEvent.Data.Object as Session;
         LogCheckoutSession(logger, session?.Id, session?.SubscriptionId ?? session?.Subscription?.Id,
@@ -130,7 +131,13 @@ public partial class HandleWebhookCommandHandler(
         {
             LogCheckoutUserIdExtractionFailed(logger);
             throw new InvalidOperationException(
-                $"checkout.session.completed missing or invalid userId metadata (session: {session?.Id ?? "null"}).");
+                $"{stripeEvent.Type} missing or invalid userId metadata (session: {session?.Id ?? "null"}).");
+        }
+
+        if (session.PaymentStatus != "paid")
+        {
+            LogCheckoutAwaitingPayment(logger, session.Id, session.PaymentStatus);
+            return false;
         }
 
         var user = await userRepository.FindOneTrackedIgnoringFiltersAsync(u => u.Id == uid, ct);
@@ -139,6 +146,12 @@ public partial class HandleWebhookCommandHandler(
         if (user is null || subscriptionId is null)
             return false;
 
+        return await GrantCheckoutSubscriptionAsync(user, session, subscriptionId, stripeEvent.Created, ct);
+    }
+
+    private async Task<bool> GrantCheckoutSubscriptionAsync(
+        User user, Session session, string subscriptionId, DateTime eventCreatedAtUtc, CancellationToken ct)
+    {
         var customerId = session.CustomerId ?? session.Customer?.Id;
         if (!CanLinkCheckoutCustomer(user, customerId))
             return false;
@@ -148,16 +161,16 @@ public partial class HandleWebhookCommandHandler(
         var periodEnd = GetPeriodEnd(subscription, interval);
 
         user.SetStripeCustomerId(customerId ?? "");
-        user.SetStripeSubscription(subscriptionId, periodEnd, interval, stripeEvent.Created);
+        user.SetStripeSubscription(subscriptionId, periodEnd, interval, eventCreatedAtUtc);
 
         if (!string.IsNullOrEmpty(user.ReferralCouponId))
         {
-            LogClearingReferralCoupon(logger, user.ReferralCouponId, uid);
+            LogClearingReferralCoupon(logger, user.ReferralCouponId, user.Id);
             user.SetReferralCoupon(null);
         }
 
         await unitOfWork.SaveChangesAsync(ct);
-        LogUserUpgradedToPro(logger, uid, periodEnd);
+        LogUserUpgradedToPro(logger, user.Id, periodEnd);
         AnalyticsCapture.SafeCaptureUserEvent(productAnalytics, logger, user, "subscription_started");
         return true;
     }
@@ -258,7 +271,7 @@ public partial class HandleWebhookCommandHandler(
             user.CancelStripeSubscription(
                 GetCanceledSubscriptionLapseReason(subscription), stripeEvent.Created);
         }
-        else if (subscription.Status == "unpaid")
+        else if (subscription.Status is "unpaid" or "incomplete_expired")
         {
             user.CancelStripeSubscription(
                 SubscriptionLapseReason.PaymentFailed, stripeEvent.Created);
@@ -363,6 +376,9 @@ public partial class HandleWebhookCommandHandler(
 
     [LoggerMessage(EventId = 16, Level = LogLevel.Information, Message = "Discarding already-processed Stripe event {EventId}")]
     private static partial void LogDuplicateEvent(ILogger logger, string eventId);
+
+    [LoggerMessage(EventId = 17, Level = LogLevel.Information, Message = "Checkout session {Id} grants nothing, payment status={PaymentStatus}")]
+    private static partial void LogCheckoutAwaitingPayment(ILogger logger, string? id, string? paymentStatus);
 
     private static SubscriptionInterval GetSubscriptionInterval(Subscription subscription)
     {
