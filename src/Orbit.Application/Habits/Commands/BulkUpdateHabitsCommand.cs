@@ -69,10 +69,35 @@ public sealed record BulkHabitChanges(
         || HasMonthDays;
 }
 
+/// <summary>One habit of a per-habit bulk update, with its own changes.</summary>
+public sealed record BulkHabitItemChanges(Guid HabitId, BulkHabitChanges Changes);
+
+public enum BulkHabitItemStatus { Success, NotFound, Invalid }
+
+/// <summary>The result of one item of a per-habit bulk update. <paramref name="Index"/> is the position in the request.</summary>
+public sealed record BulkHabitItemResult(
+    int Index,
+    Guid HabitId,
+    BulkHabitItemStatus Status,
+    string? Error = null,
+    string? ErrorCode = null);
+
+/// <summary>
+/// A bulk update. The filter form applies <paramref name="Changes"/> to every match. The per-habit form carries
+/// <paramref name="Items"/>: one query by id, one save. <paramref name="RequireAll"/> refuses it, with no write, when any item fails.
+/// </summary>
 public sealed record BulkUpdateHabitsCommand(
     Guid UserId,
     BulkHabitFilter Filter,
-    BulkHabitChanges Changes) : IRequest<Result<BulkHabitMutationResult>>;
+    BulkHabitChanges Changes,
+    IReadOnlyList<BulkHabitItemChanges>? Items = null,
+    bool RequireAll = false) : IRequest<Result<BulkHabitMutationResult>>
+{
+    public static BulkUpdateHabitsCommand ForItems(Guid userId, IReadOnlyList<BulkHabitItemChanges> items,
+        bool requireAll = false) =>
+        new(userId, new BulkHabitFilter(false, items.Select(item => item.HabitId).ToList(), IncludeCompleted: true),
+            new BulkHabitChanges(), items, requireAll);
+}
 
 /// <summary>
 /// The counts of a bulk habit write. <paramref name="UnchangedCount"/> counts the matched habits that already had the
@@ -83,7 +108,8 @@ public sealed record BulkHabitMutationResult(
     int TotalMatched,
     int SkippedCount,
     bool Partial,
-    int UnchangedCount = 0);
+    int UnchangedCount = 0,
+    IReadOnlyList<BulkHabitItemResult>? Items = null);
 
 public sealed partial class BulkUpdateHabitsCommandHandler(
     IGenericRepository<Habit> habitRepository,
@@ -99,6 +125,9 @@ public sealed partial class BulkUpdateHabitsCommandHandler(
         BulkUpdateHabitsCommand request,
         CancellationToken cancellationToken)
     {
+        if (request.Items is not null)
+            return await HandleItemsAsync(request, cancellationToken);
+
         var selectedHabits = await BulkHabitSelection.LoadAsync(
             habitRepository,
             request.UserId,
@@ -159,6 +188,15 @@ public sealed partial class BulkUpdateHabitsCommandHandler(
     internal static async Task<Result> CheckArgumentsAsync(BulkUpdateHabitsCommand request,
         IGenericRepository<Habit> repository, IUserDateService dates, CancellationToken ct)
     {
+        if (request.Items is not null)
+        {
+            var plan = await PlanItemsAsync(request.UserId, request.Items, await dates.GetUserTodayAsync(request.UserId, ct),
+                repository, dates, forWrite: false, ct);
+            return request.RequireAll && plan.Failed.Count > 0
+                ? Result.Failure(plan.Failed[0].Error!, plan.Failed[0].ErrorCode)
+                : Result.Success();
+        }
+
         var habits = await BulkHabitSelection.LoadAsync(repository, request.UserId, request.Filter, ct);
         var ownership = OwnershipValidation.AllResolved(request.Filter.HabitIds, habits, h => h.Id, ErrorMessages.HabitNotFound);
         if (ownership.IsFailure)
@@ -171,6 +209,116 @@ public sealed partial class BulkUpdateHabitsCommandHandler(
         if (failed is not null)
             return failed.PropagateError();
         return await ValidateUpdatesAsync(request.UserId, updates.Select(item => (item.Habit, item.Update.Value)).ToList(), repository, ct);
+    }
+
+    private sealed record ItemsPlan(IReadOnlyList<(int Index, Habit Habit, HabitUpdateParams Update)> Valid,
+        IReadOnlyList<BulkHabitItemResult> Failed);
+
+    private async Task<Result<BulkHabitMutationResult>> HandleItemsAsync(
+        BulkUpdateHabitsCommand request,
+        CancellationToken cancellationToken)
+    {
+        var items = request.Items!;
+        var today = await userDateService.GetUserTodayAsync(request.UserId, cancellationToken);
+        var results = new List<BulkHabitItemResult>();
+        var applied = await HabitCeilingLock.ExecuteAsync(
+            unitOfWork,
+            request.UserId,
+            async transactionToken =>
+            {
+                results.Clear();
+                var plan = await PlanItemsAsync(request.UserId, items, today, habitRepository, userDateService, forWrite: true, transactionToken);
+                results.AddRange(plan.Failed);
+                if (request.RequireAll && plan.Failed.Count > 0)
+                    return Result.Failure<int>(plan.Failed[0].Error!, plan.Failed[0].ErrorCode);
+                var gated = await CheckGatesAsync(request.UserId,
+                    plan.Valid.Select(item => (item.Habit, item.Update)).ToList(), transactionToken);
+                if (gated.IsFailure)
+                    return gated.PropagateError<int>();
+                foreach (var (index, habit, update) in plan.Valid)
+                {
+                    habit.Update(update);
+                    results.Add(new BulkHabitItemResult(index, habit.Id, BulkHabitItemStatus.Success));
+                }
+                if (plan.Valid.Count > 0)
+                    await unitOfWork.SaveChangesAsync(transactionToken);
+                return Result.Success(plan.Valid.Count);
+            },
+            cancellationToken);
+        if (applied.IsFailure)
+            return applied.PropagateError<BulkHabitMutationResult>();
+
+        if (applied.Value > 0)
+            await CacheInvalidationHelper.InvalidateUserAiCachesAsync(cache, request.UserId, today);
+        var skipped = items.Count - applied.Value;
+        return Result.Success(new BulkHabitMutationResult(applied.Value, items.Count, skipped, skipped > 0,
+            Items: results.OrderBy(result => result.Index).ToList()));
+    }
+
+    /// <summary>One query by id loads every habit, then each item resolves in memory. A check tracks no entity.</summary>
+    private static async Task<ItemsPlan> PlanItemsAsync(Guid userId, IReadOnlyList<BulkHabitItemChanges> items,
+        DateOnly today, IGenericRepository<Habit> repository, IUserDateService dates, bool forWrite,
+        CancellationToken cancellationToken)
+    {
+        var ids = items.Select(item => item.HabitId).Distinct().ToArray();
+        var habits = forWrite
+            ? await repository.FindTrackedAsync(habit => habit.UserId == userId && ids.Contains(habit.Id),
+                query => query, cancellationToken)
+            : await repository.FindAsync(habit => habit.UserId == userId && ids.Contains(habit.Id),
+                query => query, cancellationToken);
+        if (forWrite)
+            await repository.ReloadRangeAsync(habits.ToArray(), cancellationToken);
+        var byId = habits.ToDictionary(habit => habit.Id);
+        var failed = new List<BulkHabitItemResult>();
+        var resolved = new List<(int Index, Habit Habit, HabitUpdateParams Update)>();
+        for (var index = 0; index < items.Count; index++)
+        {
+            if (!byId.TryGetValue(items[index].HabitId, out var habit))
+            {
+                failed.Add(new BulkHabitItemResult(index, items[index].HabitId, BulkHabitItemStatus.NotFound,
+                    ErrorMessages.HabitNotFound.Message, ErrorMessages.HabitNotFound.Code));
+                continue;
+            }
+            var update = HabitUpdateValidation.ResolveUpdate(habit, items[index].Changes, today);
+            if (update.IsFailure)
+                failed.Add(Invalid(index, habit.Id, update));
+            else
+                resolved.Add((index, habit, update.Value));
+        }
+
+        var prepared = forWrite
+            ? await PrepareReanchorsAsync(userId, resolved.Select(item => (item.Habit, item.Update)).ToList(),
+                today, repository, dates, cancellationToken)
+            : resolved.Select(item => (item.Habit, item.Update)).ToList();
+        resolved = resolved.Select((item, position) => (item.Index, item.Habit, prepared[position].Update)).ToList();
+        var related = await LoadRelatedAsync(userId, prepared, repository, cancellationToken);
+        var valid = new List<(int Index, Habit Habit, HabitUpdateParams Update)>();
+        foreach (var item in resolved)
+        {
+            var validation = await ValidateUpdateAsync(userId, item.Habit, item.Update, repository, related, cancellationToken);
+            if (validation.IsFailure)
+                failed.Add(Invalid(item.Index, item.Habit.Id, validation));
+            else
+                valid.Add(item);
+        }
+        return new ItemsPlan(valid, failed);
+    }
+
+    private static BulkHabitItemResult Invalid(int index, Guid habitId, Result failure) =>
+        new(index, habitId, BulkHabitItemStatus.Invalid, failure.Error, failure.ErrorCode);
+
+    private async Task<Result> CheckGatesAsync(Guid userId,
+        IReadOnlyList<(Habit Habit, HabitUpdateParams Update)> updates, CancellationToken cancellationToken)
+    {
+        if (updates.Any(item => item.Update.SlipAlertEnabled == true && !item.Habit.SlipAlertEnabled))
+        {
+            var slipGate = await payGate.CanUseSlipAlerts(userId, cancellationToken);
+            if (slipGate.IsFailure)
+                return slipGate;
+        }
+
+        var liveRootEntries = updates.Count(item => HabitLiveRootEntry.FromUpdate(item.Habit, item.Update));
+        return liveRootEntries > 0 ? await payGate.CanCreateHabits(userId, liveRootEntries, cancellationToken) : Result.Success();
     }
 
     [LoggerMessage(EventId = 1, Level = LogLevel.Warning, Message = "Bulk habit update chunk failed after {AppliedCount} of {TotalMatched} matches")]
@@ -195,26 +343,16 @@ public sealed partial class BulkUpdateHabitsCommandHandler(
         if (failed is not null)
             return failed.PropagateError<int>();
         var updates = await PrepareReanchorsAsync(userId,
-            resolved.Select(item => (item.Habit, Update: item.Update.Value)).ToList(), today, cancellationToken);
+            resolved.Select(item => (item.Habit, Update: item.Update.Value)).ToList(), today, habitRepository,
+            userDateService, cancellationToken);
 
         var validation = await ValidateUpdatesAsync(userId, updates, habitRepository, cancellationToken);
         if (validation.IsFailure)
             return validation.PropagateError<int>();
 
-        if (updates.Any(item => item.Update.SlipAlertEnabled == true && !item.Habit.SlipAlertEnabled))
-        {
-            var slipGate = await payGate.CanUseSlipAlerts(userId, cancellationToken);
-            if (slipGate.IsFailure)
-                return slipGate.PropagateError<int>();
-        }
-
-        var liveRootEntries = updates.Count(item => HabitLiveRootEntry.FromUpdate(item.Habit, item.Update));
-        if (liveRootEntries > 0)
-        {
-            var allowance = await payGate.CanCreateHabits(userId, liveRootEntries, cancellationToken);
-            if (allowance.IsFailure)
-                return allowance.PropagateError<int>();
-        }
+        var gated = await CheckGatesAsync(userId, updates, cancellationToken);
+        if (gated.IsFailure)
+            return gated.PropagateError<int>();
 
         foreach (var item in updates)
             item.Habit.Update(item.Update);
@@ -229,8 +367,9 @@ public sealed partial class BulkUpdateHabitsCommandHandler(
     /// A reanchored schedule skips dates already logged from the account date onward and uses the account week start,
     /// so those logs and that setting load only for the habits whose update reanchors.
     /// </summary>
-    private async Task<List<(Habit Habit, HabitUpdateParams Update)>> PrepareReanchorsAsync(Guid userId,
-        List<(Habit Habit, HabitUpdateParams Update)> updates, DateOnly today, CancellationToken cancellationToken)
+    private static async Task<List<(Habit Habit, HabitUpdateParams Update)>> PrepareReanchorsAsync(Guid userId,
+        List<(Habit Habit, HabitUpdateParams Update)> updates, DateOnly today, IGenericRepository<Habit> habitRepository,
+        IUserDateService userDateService, CancellationToken cancellationToken)
     {
         var reanchorIds = updates.Where(item => item.Habit.RequiresScheduleReanchor(item.Update))
             .Select(item => item.Habit.Id).ToArray();
@@ -251,20 +390,27 @@ public sealed partial class BulkUpdateHabitsCommandHandler(
         IReadOnlyList<(Habit Habit, HabitUpdateParams Update)> updates, IGenericRepository<Habit> repository,
         CancellationToken ct)
     {
-        var related = updates.Any(item => item.Update.Schedule != item.Habit.Schedule || item.Update.ResetCompletion)
-            ? await HabitUpdateValidation.LoadRelatedAsync(updates.Select(item => item.Habit).ToList(), userId, repository, ct)
-            : [];
+        var related = await LoadRelatedAsync(userId, updates, repository, ct);
         foreach (var (habit, update) in updates)
         {
-            var validation = await HabitUpdateValidation.ValidateAsync(userId, habit, update, repository, ct, related);
-            if (validation.IsFailure)
-                return validation;
-            validation = habit.ValidateUpdate(update);
+            var validation = await ValidateUpdateAsync(userId, habit, update, repository, related, ct);
             if (validation.IsFailure)
                 return validation;
         }
         return Result.Success();
     }
 
+    private static async Task<IReadOnlyList<Habit>> LoadRelatedAsync(Guid userId,
+        IReadOnlyList<(Habit Habit, HabitUpdateParams Update)> updates, IGenericRepository<Habit> repository,
+        CancellationToken ct) =>
+        updates.Any(item => item.Update.Schedule != item.Habit.Schedule || item.Update.ResetCompletion)
+            ? await HabitUpdateValidation.LoadRelatedAsync(updates.Select(item => item.Habit).ToList(), userId, repository, ct)
+            : [];
 
+    private static async Task<Result> ValidateUpdateAsync(Guid userId, Habit habit, HabitUpdateParams update,
+        IGenericRepository<Habit> repository, IReadOnlyList<Habit> related, CancellationToken ct)
+    {
+        var validation = await HabitUpdateValidation.ValidateAsync(userId, habit, update, repository, ct, related);
+        return validation.IsFailure ? validation : habit.ValidateUpdate(update);
+    }
 }

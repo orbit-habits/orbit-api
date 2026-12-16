@@ -1,6 +1,8 @@
 using static Orbit.Application.Chat.Tools.ToolArgumentNames;
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using Orbit.Application.Common;
 using Orbit.Application.Habits.Commands;
 using Orbit.Domain.Enums;
 
@@ -35,6 +37,35 @@ internal static class BulkHabitToolArguments
             items.Add((id, date));
         }
         return (items, null);
+    }
+
+    /// <summary>
+    /// Adds the per-habit <c>items</c> form beside the filter form. Each item takes the same <c>updates</c> object, and a
+    /// call holds one of the two forms.
+    /// </summary>
+    public static JsonObject WithItems(object filterFormSchema)
+    {
+        var schema = JsonSerializer.SerializeToNode(filterFormSchema)!.AsObject();
+        var properties = schema["properties"]!.AsObject();
+        properties["items"] = new JsonObject
+        {
+            ["type"] = JsonSchemaTypes.Array,
+            ["description"] = "Per-habit form: one entry for each habit, each with its own updates. Use it, and omit filter and updates, when habits differ.",
+            ["minItems"] = 1,
+            ["maxItems"] = AppConstants.MaxBulkOperationSize,
+            ["items"] = new JsonObject
+            {
+                ["type"] = JsonSchemaTypes.Object,
+                ["properties"] = new JsonObject
+                {
+                    ["habit_id"] = new JsonObject { ["type"] = JsonSchemaTypes.String },
+                    ["updates"] = properties["updates"]!.DeepClone()
+                },
+                ["required"] = new JsonArray("habit_id", "updates")
+            }
+        };
+        schema.Remove("required");
+        return schema;
     }
 
     public static (BulkHabitFilter? Filter, string? Error) ParseRequiredFilter(JsonElement args)

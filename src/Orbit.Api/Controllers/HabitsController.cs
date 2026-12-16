@@ -526,6 +526,28 @@ public partial class HabitsController(IMediator mediator, ILogger<HabitsControll
         return result.ToPayGateAwareResult(v => Ok(v));
     }
 
+    [HttpPut("bulk")]
+    [ProducesResponseType<BulkHabitMutationResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> BulkUpdate(
+        [FromBody] BulkUpdateHabitsRequest request,
+        CancellationToken cancellationToken)
+    {
+        var (items, error) = BulkHabitItemParser.Parse(System.Text.Json.JsonSerializer.SerializeToElement(
+            (request.Items ?? []).Select(item => new
+            {
+                habit_id = item.HabitId,
+                updates = item.Updates.ValueKind == System.Text.Json.JsonValueKind.Object ? (object)item.Updates : new { }
+            })));
+        if (items is null)
+            return Orbit.Domain.Common.Result.Failure(error!).ToErrorResult();
+
+        var result = await mediator.Send(
+            BulkUpdateHabitsCommand.ForItems(HttpContext.GetUserId(), items, request.RequireAll), cancellationToken);
+        return result.ToPayGateAwareResult(v => Ok(v));
+    }
+
     [HttpPost("bulk/log")]
     [ProducesResponseType<BulkLogResult>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]

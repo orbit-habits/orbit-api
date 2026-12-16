@@ -140,7 +140,7 @@ public sealed partial class PendingOperationChangePreviewer
         if (root.ContainsKey(ProactiveProposal.Argument)) return false;
         var itemSchema = schema.GetProperty("properties").GetProperty(Updates);
         if (!await ExpandBulkOfferUpdatesAsync(root, preparation.UserId, ct)) return false;
-        if (root["revised_items"] is JsonArray revised)
+        if (BulkItemsArgument.Get("bulk_update_habits", root) is { } revised)
             foreach (var item in revised.OfType<JsonObject>())
             {
                 if (item[Updates] is not JsonObject values) return false;
@@ -151,13 +151,13 @@ public sealed partial class PendingOperationChangePreviewer
 
     private async Task<bool> ExpandBulkOfferUpdatesAsync(JsonObject root, Guid userId, CancellationToken ct)
     {
-        if (root["revised_items"] is JsonArray || root[Updates] is not JsonObject updates
+        if (BulkItemsArgument.Get("bulk_update_habits", root) is not null || root[Updates] is not JsonObject updates
             || !updates.ContainsKey(ProactiveProposal.Argument)) return true;
         var (filter, error) = BulkHabitToolArguments.ParseRequiredFilter(JsonSerializer.SerializeToElement(root));
         if (error is not null || filter is null) return false;
         var selected = await BulkHabitSelection.LoadAsync(habitRepository, userId, filter, ct);
-        root["revised_items"] = new JsonArray(selected.Select(habit => (JsonNode)new JsonObject
-        { [HabitId] = habit.Id.ToString(), [Updates] = updates.DeepClone() }).ToArray());
+        BulkItemsArgument.Set("bulk_update_habits", root, new JsonArray(selected.Select(habit => (JsonNode)new JsonObject
+        { [HabitId] = habit.Id.ToString(), [Updates] = updates.DeepClone() }).ToArray()));
         updates.Remove(ProactiveProposal.Argument);
         return true;
     }

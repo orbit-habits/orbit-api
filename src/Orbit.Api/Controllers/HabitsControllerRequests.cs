@@ -104,6 +104,10 @@ public partial class HabitsController
 
     public record BulkDeleteHabitsRequest(IReadOnlyList<Guid> HabitIds);
 
+    /// <summary>One habit with its own changes. <c>Updates</c> holds the same fields as the <c>updates</c> of the AI tool, such as title, due_date and clear_fields.</summary>
+    public record BulkUpdateHabitItem(Guid HabitId, System.Text.Json.JsonElement Updates);
+    public record BulkUpdateHabitsRequest(IReadOnlyList<BulkUpdateHabitItem> Items, bool RequireAll = false);
+
     public record BulkLogHabitItem(Guid HabitId, DateOnly? Date = null);
     public record BulkLogHabitsRequest(IReadOnlyList<BulkLogHabitItem> Items);
 

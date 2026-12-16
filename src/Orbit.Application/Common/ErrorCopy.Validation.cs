@@ -57,6 +57,8 @@ public static partial class ErrorCopy
         (ValidationErrorCodes.BulkTagItemsLimit, $"Cannot change more than {AppConstants.MaxBulkOperationSize} tags at once", $"Não é possível alterar mais de {AppConstants.MaxBulkOperationSize} tags de uma vez"),
         (ValidationErrorCodes.BulkFilterRequired, "A bulk habit filter is required.", "Um filtro de hábitos é obrigatório."),
         (ValidationErrorCodes.BulkChangesRequired, "At least one habit change is required.", "Pelo menos uma alteração de hábito é obrigatória."),
+        (ValidationErrorCodes.BulkUpdateLimit, $"Cannot update more than {AppConstants.MaxBulkOperationSize} habits at once", $"Não é possível atualizar mais de {AppConstants.MaxBulkOperationSize} hábitos de uma vez"),
+        (ValidationErrorCodes.BulkItemsUnique, "Each habit can appear only once in the items", "Cada hábito pode aparecer só uma vez nos itens"),
         (ValidationErrorCodes.RecurringQuantityPositive, "A recurring frequency requires a positive frequency quantity.", "Uma frequência recorrente precisa de uma quantidade positiva."),
         (ValidationErrorCodes.SubHabitLimit, $"Add up to {AppConstants.MaxSubHabits} sub-habits", $"Adicione até {AppConstants.MaxSubHabits} sub-hábitos"),
         (ValidationErrorCodes.SubHabitTitleRequired, "Give the sub-habit a title", "Dê um título ao sub-hábito"),

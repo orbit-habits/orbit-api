@@ -57,7 +57,8 @@ public class McpGatewayErrorTests
             .Select(parameter => parameter.ParameterType == typeof(McpExecutorBridge) ? (object)bridge
                 : Substitute.For([parameter.ParameterType], [])).ToArray())!;
         var arguments = family.GetMethod(method)!.GetParameters()
-            .Where(parameter => !parameter.HasDefaultValue && parameter.ParameterType != typeof(System.Security.Claims.ClaimsPrincipal))
+            .Where(parameter => (!parameter.HasDefaultValue || method is nameof(HabitTools.BulkUpdateHabits) or nameof(HabitTools.BulkRescheduleHabits) && parameter.Name is "filterJson" or "updatesJson" or "dueDate")
+                && parameter.ParameterType != typeof(System.Security.Claims.ClaimsPrincipal))
             .ToDictionary(parameter => parameter.Name!, RequiredArgument);
 
         var result = await McpInputSafetyTests.Invoke(target, method, arguments);

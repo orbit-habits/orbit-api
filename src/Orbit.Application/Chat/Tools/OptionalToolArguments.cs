@@ -43,9 +43,10 @@ public static class OptionalToolArguments
     {
         if (node["updates"] is JsonObject updates)
             TranslateNullClears(updates, fields);
-        if (node["revised_items"] is JsonArray items)
+        if (BulkItemsArgument.Get("bulk_update_habits", node) is { } items)
             foreach (var item in items.OfType<JsonObject>())
-                TranslateNullClears(item, fields);
+                if (item["updates"] is JsonObject itemUpdates)
+                    TranslateNullClears(itemUpdates, fields);
     }
 
     private static void TranslateEmojiNullClear(JsonObject node)

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using MediatR;
+using Orbit.Application.Common;
 using Orbit.Application.Habits.Commands;
 
 namespace Orbit.Application.Chat.Tools.Implementations;
@@ -11,7 +12,7 @@ public sealed class BulkRescheduleHabitsTool(IMediator mediator) : IAiTool, IArg
 
     public string Description =>
         "Propose rescheduling in one editable approval preview. Use filter and due_date for a shared date, "
-        + "or revised_items for individual dates, omitting filter and due_date. "
+        + "or items for individual dates, omitting filter and due_date. "
         + RestartPlanInstructions.English;
 
     public object GetParameterSchema() => new
@@ -26,11 +27,12 @@ public sealed class BulkRescheduleHabitsTool(IMediator mediator) : IAiTool, IArg
             },
             filter = BulkHabitToolArguments.FilterSchema(),
             due_date = new { type = JsonSchemaTypes.String, description = "New due date in YYYY-MM-DD format." },
-            revised_items = new
+            items = new
             {
                 type = JsonSchemaTypes.Array,
                 description = "Complete plan with one entry per habit, including habits kept today. Overrides the shared filter and date.",
                 minItems = 1,
+                maxItems = AppConstants.MaxBulkOperationSize,
                 items = new
                 {
                     type = JsonSchemaTypes.Object,
@@ -62,9 +64,9 @@ public sealed class BulkRescheduleHabitsTool(IMediator mediator) : IAiTool, IArg
 
     private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
-        if (args.TryGetProperty("revised_items", out var revisedItems))
-            return await BulkUpdateHabitsTool.ExecuteRevisedAsync(mediator,
-                revisedItems, userId, "Rescheduled", ct, checkOnly, requireAll: true);
+        if (BulkItemsArgument.TryGet(Name, args, out var items))
+            return await BulkUpdateHabitsTool.ExecuteItemsAsync(mediator,
+                items, userId, "Rescheduled", ct, checkOnly, requireAll: true);
 
         var (filter, filterError) = BulkHabitToolArguments.ParseRequiredFilter(args);
         if (filterError is not null)

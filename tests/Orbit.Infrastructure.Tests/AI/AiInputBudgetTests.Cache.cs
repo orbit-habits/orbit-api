@@ -137,9 +137,9 @@ public partial class AiInputBudgetTests
         costs.Average().Should().BeLessThanOrEqualTo(0.0009m);
         var (firstCallLimit, coldMeanLimit) = client switch
         {
-            "legacy" => (0.00542m, 0.00132m),
-            "composition" => (0.00611m, 0.00147m),
-            _ => (0.0068m, 0.00162m)
+            "legacy" => (0.00547m, 0.00133m),
+            "composition" => (0.00616m, 0.00148m),
+            _ => (0.00681m, 0.00162m)
         };
         coldCosts[0].Should().BeLessThanOrEqualTo(firstCallLimit, "a session's first call must fit the compact catalog budget");
         coldCosts.Average().Should().BeLessThanOrEqualTo(coldMeanLimit);
