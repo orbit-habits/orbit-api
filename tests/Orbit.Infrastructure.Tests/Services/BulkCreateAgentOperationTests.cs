@@ -96,7 +96,8 @@ public sealed partial class BulkCreateAgentOperationTests : IDisposable
             .AddSingleton(new BulkCreateHabitsRepositories(
                 new GenericRepository<Habit>(context),
                 new GenericRepository<GoogleCalendarSyncSuggestion>(context),
-                new GenericRepository<Tag>(context)))
+                new GenericRepository<Tag>(context),
+                new GenericRepository<Goal>(context)))
             .AddSingleton(_payGate)
             .AddSingleton(dates)
             .AddSingleton(config)

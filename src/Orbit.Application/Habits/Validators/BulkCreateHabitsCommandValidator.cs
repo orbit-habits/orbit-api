@@ -61,6 +61,9 @@ internal sealed class BulkHabitItemValidator : AbstractValidator<BulkHabitItem>
         SharedHabitRules.AddMonthDaysRangeRules(RuleFor(h => h.MonthDays), allowEmpty: false);
         SharedHabitRules.AddRelativeReminderRules(RuleFor(h => h.RelativeReminders));
 
+        SharedHabitRules.AddTagIdsRules(this, h => h.TagIds);
+        SharedHabitRules.AddGoalIdsRules(this, h => h.GoalIds);
+
         RuleFor(h => h.Tags)
             .Must(tags => tags!.Count <= AppConstants.MaxTagsPerHabit)
             .WithCopy(ValidationErrorCodes.BulkTagLimit)

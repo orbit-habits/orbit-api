@@ -1,3 +1,4 @@
+using Orbit.Domain.Entities;
 using FluentAssertions;
 using NSubstitute;
 using Orbit.Application.Habits.Commands;
@@ -38,7 +39,7 @@ public class BulkReminderArgumentValidationTests
                 new("Invalid later child", null, null, null, ReminderTimes: offsets)
             ])]);
 
-        var result = await BulkCreateHabitsCommandHandler.CheckArgumentsAsync(command, dates, Config(), CancellationToken.None);
+        var result = await BulkCreateHabitsCommandHandler.CheckArgumentsAsync(command, Repositories(), dates, Config(), CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
         result.ErrorCode.Should().Be(code);
@@ -61,7 +62,7 @@ public class BulkReminderArgumentValidationTests
                     RelativeReminders: [new(-1439), new(-1), new(10080)])
             ])]);
 
-        var result = await BulkCreateHabitsCommandHandler.CheckArgumentsAsync(command, dates, Config(), CancellationToken.None);
+        var result = await BulkCreateHabitsCommandHandler.CheckArgumentsAsync(command, Repositories(), dates, Config(), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
     }
@@ -89,10 +90,14 @@ public class BulkReminderArgumentValidationTests
         var command = new BulkCreateHabitsCommand(userId,
             [new("Root", null, null, null, SubHabits: [new("First child", null, null, null), child])]);
 
-        var result = await BulkCreateHabitsCommandHandler.CheckArgumentsAsync(command, dates, Config(), CancellationToken.None);
+        var result = await BulkCreateHabitsCommandHandler.CheckArgumentsAsync(command, Repositories(), dates, Config(), CancellationToken.None);
 
         result.IsSuccess.Should().Be(valid);
         if (!valid)
             result.ErrorCode.Should().Be(relative ? "INVALID_RELATIVE_REMINDERS" : "VALIDATION_SCHEDULED_REMINDER_WHEN");
     }
+
+    private static BulkCreateHabitsRepositories Repositories() => new(
+        Substitute.For<IGenericRepository<Habit>>(), Substitute.For<IGenericRepository<GoogleCalendarSyncSuggestion>>(),
+        Substitute.For<IGenericRepository<Tag>>(), Substitute.For<IGenericRepository<Goal>>());
 }

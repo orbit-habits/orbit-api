@@ -41,6 +41,7 @@ public static class ValidationErrorCodes
     public const string GoalHabitLimit = "VALIDATION_GOAL_HABIT_LIMIT";
     public const string BulkHabitsRequired = "VALIDATION_BULK_HABITS_REQUIRED";
     public const string BulkCreateLimit = "VALIDATION_BULK_CREATE_LIMIT";
+    public const string BulkCreateNodeLimit = "VALIDATION_BULK_CREATE_NODE_LIMIT";
     public const string FrequencyQuantityRequired = "VALIDATION_FREQUENCY_QUANTITY_REQUIRED";
     public const string BulkTagLimit = "VALIDATION_BULK_TAG_LIMIT";
     public const string BulkHabitIdsRequired = "VALIDATION_BULK_HABIT_IDS_REQUIRED";

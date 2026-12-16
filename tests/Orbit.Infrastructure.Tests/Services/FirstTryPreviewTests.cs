@@ -106,7 +106,7 @@ public sealed partial class FirstTryPreviewTests : IDisposable
             .AddSingleton(Substitute.For<Orbit.Application.Goals.Services.IGoalCompletionService>())
             .AddSingleton(Substitute.For<IGamificationService>())
             .AddSingleton<CreateHabitRepositories>()
-            .AddSingleton(new BulkCreateHabitsRepositories(habits, new GenericRepository<GoogleCalendarSyncSuggestion>(context), tags))
+            .AddSingleton(new BulkCreateHabitsRepositories(habits, new GenericRepository<GoogleCalendarSyncSuggestion>(context), tags, new GenericRepository<Goal>(context)))
             .AddSingleton(payGate)
             .AddSingleton(dates)
             .AddSingleton(config)
