@@ -28,6 +28,7 @@ public static partial class ErrorCopy
         (ValidationErrorCodes.AudioSizeLimit, $"Audio exceeds the maximum size of {AppConstants.MaxAudioBytes / (1024 * 1024)}MB.", $"O áudio excede o tamanho máximo de {AppConstants.MaxAudioBytes / (1024 * 1024)}MB."),
         (ValidationErrorCodes.AudioFormat, "Audio format '{0}' is not supported.", "O formato de áudio '{0}' não é suportado."),
         (ValidationErrorCodes.TemplateItemLimit, $"Add up to {AppConstants.MaxChecklistItems} checklist items", $"Adicione até {AppConstants.MaxChecklistItems} itens ao checklist"),
+        (ValidationErrorCodes.BulkTemplateLimit, $"Change up to {AppConstants.MaxBulkOperationSize} checklist templates in one call", $"Altere até {AppConstants.MaxBulkOperationSize} modelos de checklist em uma chamada"),
         (ValidationErrorCodes.TemplateItemRequired, "Write the checklist item", "Escreva o item do checklist"),
         (ValidationErrorCodes.TemplateItemLength, $"Shorten the checklist item to {AppConstants.MaxChecklistItemTextLength} characters or fewer", $"Encurte o item do checklist para até {AppConstants.MaxChecklistItemTextLength} caracteres"),
         (ValidationErrorCodes.PeriodSupported, "Period must be one of: week, month, quarter, semester, year.", "O período deve ser um destes: week, month, quarter, semester, year."),

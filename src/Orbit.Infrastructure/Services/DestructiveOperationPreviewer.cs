@@ -31,7 +31,7 @@ public sealed class DestructiveOperationPreviewer(OrbitDbContext dbContext) : ID
                     ReadTagIds(arguments), tag => tag.Name,
                     tag => new { tag.Name, tag.Color, tag.UpdatedAtUtc, tag.IsDeleted }, cancellationToken),
                 "delete_checklist_template" => LoadAsync(dbContext.ChecklistTemplates, userId, operationId,
-                    ReadIds(arguments, "template_id"), template => template.Name,
+                    ReadTemplateIds(arguments), template => template.Name,
                     template => new { template.Name, template.UpdatedAtUtc, template.IsDeleted }, cancellationToken),
                 "delete_notifications" => LoadNotificationsAsync(userId, operationId, arguments, cancellationToken),
                 "manage_calendar_sync" => LoadCalendarAsync(userId, operationId, arguments, cancellationToken),
@@ -158,6 +158,21 @@ public sealed class DestructiveOperationPreviewer(OrbitDbContext dbContext) : ID
                 || !Guid.TryParse(value.GetString(), out var id))
                 return [];
             ids.Add(id);
+        }
+        return ids.Distinct().ToList();
+    }
+
+    private static IReadOnlyList<Guid>? ReadTemplateIds(JsonElement arguments)
+    {
+        if (!arguments.TryGetProperty("templates", out var templates) || templates.ValueKind != JsonValueKind.Array)
+            return ReadIds(arguments, "template_id");
+        var ids = new List<Guid>();
+        foreach (var template in templates.EnumerateArray())
+        {
+            var listed = template.ValueKind == JsonValueKind.Object ? ReadIds(template, "template_id") : [];
+            if (listed is not { Count: 1 })
+                return [];
+            ids.Add(listed[0]);
         }
         return ids.Distinct().ToList();
     }

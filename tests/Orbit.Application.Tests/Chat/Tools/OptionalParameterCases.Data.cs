@@ -26,7 +26,7 @@ public static partial class OptionalParameterCases
                 "slip_alert_enabled", "relative_reminders", "repeat_reminder", "is_bad_habit", "is_flexible", "reminder_enabled",
                 "reminder_times", "checklist_items", "scheduled_reminders"
             ],
-            [(typeof(CreateChecklistTemplateTool), "")] = [],
+            [(typeof(CreateChecklistTemplateTool), "")] = ["name", "items", "templates"],
             [(typeof(CreateGoalTool), "")] =
             [
                 "description", "target_value", "unit", "deadline", "goal_type", "habit_ids"
@@ -37,7 +37,7 @@ public static partial class OptionalParameterCases
             ["description", "emoji", "frequency_unit", "frequency_quantity", "interval_weeks", "days", "month_days", "due_date", "end_date", "due_time", "due_end_time", "is_bad_habit", "is_general", "is_flexible", "checklist_items", "start_date", "placement", "reminder_enabled", "reminder_times", "scheduled_reminders", "relative_reminders", "repeat_reminder", "slip_alert_enabled", "tag_names", "habit_id", "tag_ids", "goal_ids", "parent_habit_id", "sub_habits"],
             [(typeof(CreateSubHabitTool), "")] =
             ["description", "emoji", "frequency_unit", "frequency_quantity", "interval_weeks", "days", "month_days", "due_date", "end_date", "due_time", "due_end_time", "is_bad_habit", "is_general", "is_flexible", "checklist_items", "start_date", "placement", "reminder_enabled", "reminder_times", "scheduled_reminders", "relative_reminders", "repeat_reminder", "slip_alert_enabled", "tag_names", "habit_id", "tag_ids", "goal_ids", "sub_habits"],
-            [(typeof(DeleteChecklistTemplateTool), "")] = [],
+            [(typeof(DeleteChecklistTemplateTool), "")] = ["template_id", "templates"],
             [(typeof(DeleteNotificationsTool), "")] = ["notification_id", "notification_ids"],
             [(typeof(GetApiKeysTool), "")] = [],
             [(typeof(GetCalendarOverviewTool), "")] =
@@ -65,7 +65,7 @@ public static partial class OptionalParameterCases
             ],
             [(typeof(SendSupportRequestTool), "")] = [],
             [(typeof(SetProactiveAiTool), "")] = [],
-            [(typeof(UpdateChecklistTemplateTool), "")] = ["name", "items"],
+            [(typeof(UpdateChecklistTemplateTool), "")] = ["template_id", "name", "items", "templates"],
             [(typeof(UpdateHabitTool), "")] =
             [
                 "clear_fields", "start_date", "parent_habit_id", "clear_parent", "tag_ids", "goal_ids", "title", "description", "emoji", "frequency_unit", "frequency_quantity",

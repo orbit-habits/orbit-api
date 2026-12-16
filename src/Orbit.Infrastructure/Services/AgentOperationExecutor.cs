@@ -570,7 +570,9 @@ public partial class AgentOperationExecutor(
         return operationId switch
         {
             "bulk_reschedule_habits" => BulkItemsArgument.TryGet(operationId, arguments, out _),
-            "update_checklist" or "update_checklist_template" or "assign_tags" => true,
+            "update_checklist_template" => !(arguments.TryGetProperty("templates", out var templates)
+                && templates.ValueKind != JsonValueKind.Null),
+            "update_checklist" or "assign_tags" => true,
             "update_profile_preferences" => action == "set_name",
             "manage_calendar_sync" => action == "set_selected_calendars",
             _ => false

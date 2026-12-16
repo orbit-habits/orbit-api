@@ -22,6 +22,7 @@ public static class ValidationErrorCodes
     public const string AudioSizeLimit = "VALIDATION_AUDIO_SIZE_LIMIT";
     public const string AudioFormat = "VALIDATION_AUDIO_FORMAT";
     public const string TemplateItemLimit = "VALIDATION_TEMPLATE_ITEM_LIMIT";
+    public const string BulkTemplateLimit = "VALIDATION_BULK_TEMPLATE_LIMIT";
     public const string TemplateItemRequired = "VALIDATION_TEMPLATE_ITEM_REQUIRED";
     public const string TemplateItemLength = "VALIDATION_TEMPLATE_ITEM_LENGTH";
     public const string PeriodSupported = "VALIDATION_PERIOD_SUPPORTED";
