@@ -33,6 +33,14 @@ internal sealed class BulkTagScene : IDisposable
         return tags;
     }
 
+    /// <summary>Gives SQLite the production rule: a name is unique among live tags only.</summary>
+    public async Task UseLiveOnlyNameIndex()
+    {
+        await Db.Database.ExecuteSqlRawAsync("DROP INDEX IF EXISTS \"IX_Tags_UserId_Name\"");
+        await Db.Database.ExecuteSqlRawAsync(
+            "CREATE UNIQUE INDEX \"IX_Tags_UserId_Name\" ON \"Tags\" (\"UserId\", \"Name\") WHERE \"IsDeleted\" = 0");
+    }
+
     public void Begin()
     {
         Db.ChangeTracker.Clear();

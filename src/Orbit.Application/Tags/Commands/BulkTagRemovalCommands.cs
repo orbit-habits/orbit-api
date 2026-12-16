@@ -1,5 +1,4 @@
 using MediatR;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Orbit.Application.Behaviors;
 using Orbit.Application.Common;
@@ -19,7 +18,6 @@ public record BulkRestoreTagsCommand(
 
 public class BulkDeleteTagsCommandHandler(
     IGenericRepository<Tag> tagRepository,
-    IGenericRepository<Habit> habitRepository,
     IUnitOfWork unitOfWork,
     IMemoryCache cache) : IRequestHandler<BulkDeleteTagsCommand, Result<BulkTagResult>>
 {
@@ -29,17 +27,6 @@ public class BulkDeleteTagsCommandHandler(
         var tags = (await tagRepository.FindTrackedAsync(
                 t => ids.Contains(t.Id) && t.UserId == request.UserId, cancellationToken))
             .ToDictionary(t => t.Id);
-
-        if (tags.Count > 0)
-        {
-            var habits = await habitRepository.FindTrackedAsync(
-                h => h.UserId == request.UserId && h.Tags.Any(t => ids.Contains(t.Id)),
-                query => query.Include(h => h.Tags),
-                cancellationToken);
-            foreach (var habit in habits)
-                foreach (var tag in habit.Tags.Where(t => tags.ContainsKey(t.Id)).ToList())
-                    habit.RemoveTag(tag);
-        }
 
         var results = new List<BulkTagItemResult>();
         for (var i = 0; i < request.TagIds.Count; i++)
@@ -77,8 +64,14 @@ public class BulkRestoreTagsCommandHandler(
                 t => ids.Contains(t.Id) && t.UserId == request.UserId, cancellationToken))
             .Where(t => t.IsDeleted)
             .ToDictionary(t => t.Id);
+        var taken = tags.Count == 0
+            ? []
+            : (await tagRepository.FindAsync(t => t.UserId == request.UserId, cancellationToken))
+                .Select(t => t.Name)
+                .ToHashSet(StringComparer.Ordinal);
 
         var results = new List<BulkTagItemResult>();
+        var restored = 0;
         for (var i = 0; i < request.TagIds.Count; i++)
         {
             var id = request.TagIds[i];
@@ -88,11 +81,18 @@ public class BulkRestoreTagsCommandHandler(
                 continue;
             }
 
+            if (!taken.Add(tag.Name))
+            {
+                results.Add(new BulkTagItemResult(i, BulkTagStatus.Invalid, id, ErrorMessages.DuplicateTagName.Code));
+                continue;
+            }
+
             tag.Restore();
+            restored++;
             results.Add(new BulkTagItemResult(i, BulkTagStatus.Success, id));
         }
 
-        if (tags.Count > 0)
+        if (restored > 0)
         {
             await unitOfWork.SaveChangesAsync(cancellationToken);
             await CacheInvalidationHelper.InvalidateReferenceCacheAsync(cache, request.UserId, ReferenceCacheKeys.Tags(request.UserId));
