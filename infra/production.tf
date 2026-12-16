@@ -73,6 +73,11 @@ resource "render_web_service" "production_web" {
   }
 }
 
+locals {
+  # The public PostHog project key. Each visitor receives it in the page, so it is not a secret.
+  landing_posthog_key = "phc_tgxaDeWTFcQVWLsEV7f7xJSYmwTxczpC9qpdwx69deMZ"
+}
+
 resource "render_static_site" "landing" {
   environment_id = render_project.orbit.environments["Production"].id
   name           = "orbit-landing"
@@ -85,6 +90,7 @@ resource "render_static_site" "landing" {
 
   env_vars = {
     PUBLIC_TURNSTILE_SITE_KEY = { value = cloudflare_turnstile_widget.orbit.sitekey }
+    PUBLIC_POSTHOG_KEY        = { value = local.landing_posthog_key }
   }
 
   headers = [
