@@ -77,5 +77,6 @@ public class CreateHabitCommandValidator : AbstractValidator<CreateHabitCommand>
         SharedHabitRules.AddRelativeReminderRules(RuleFor(x => x.Options != null ? x.Options.RelativeReminders : null));
 
         SharedHabitRules.AddGoalIdsRules(this, x => x.GoalIds);
+        SharedHabitRules.AddTagIdsRules(this, x => x.TagIds);
     }
 }
