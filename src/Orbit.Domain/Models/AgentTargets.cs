@@ -29,8 +29,8 @@ public static class AgentTargets
     public static IReadOnlyList<AgentTargetResource> Resources { get; } =
         [Habit, Tag, Goal, Notification, Template, ApiKey, CalendarSuggestion];
 
-    /// <summary>The fields whose objects hold more target fields: positions, habits, sub-habits and a filter.</summary>
-    private static readonly string[] Containers = ["positions", "habits", "sub_habits", "filter"];
+    /// <summary>The fields whose objects hold more target fields: positions, habits, sub-habits, items and a filter.</summary>
+    private static readonly string[] Containers = ["positions", "habits", "sub_habits", "filter", "items"];
 
     public static bool IsTargetField(string name) => ResourceOf(name) is not null;
 

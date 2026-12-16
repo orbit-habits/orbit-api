@@ -859,17 +859,38 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
         }
     }
 
-    [McpServerTool(Name = "move_habit_parent"), Description("Move a habit under a different parent, or promote it to top-level by passing null parentId.")]
+    private sealed record MoveParentItemDto(string HabitId, string? ParentId = null);
+
+    [McpServerTool(Name = "move_habit_parent"), Description("Move a habit under a different parent, or promote it to top-level by passing null parentId. To move many habits, pass itemsJson (at most 100) and no habitId.")]
     public async Task<CallToolResult> MoveHabitParent(
         ClaimsPrincipal user,
-        [Description("The habit ID to move (GUID)")] string habitId,
+        [Description("The habit ID to move (GUID). Omit when itemsJson is provided.")] string? habitId = null,
         [Description("New parent habit ID (GUID), or omit/null to make top-level")] string? parentId = null,
+        [Description("JSON array of at most 100 objects with 'habitId' (GUID) and 'parentId' (GUID, or null to make top-level). Moves every habit in one call. Use instead of habitId and parentId.")] string? itemsJson = null,
         CancellationToken cancellationToken = default)
     {
         try
         {
-            _ = McpInputParser.ParseGuid(habitId, "habitId");
+            if (!string.IsNullOrWhiteSpace(itemsJson))
+            {
+                if (habitId is not null || parentId is not null)
+                    return McpToolHelpers.Error("Pass either habitId with parentId, or itemsJson, never both.");
+                var items = McpToolHelpers.DeserializeJson<List<MoveParentItemDto>>(itemsJson);
+                foreach (var item in items)
+                {
+                    _ = McpInputParser.ParseGuid(item.HabitId, "habitId");
+                    _ = McpInputParser.ParseOptionalGuid(item.ParentId, "parentId");
+                }
+                var bulk = await executorBridge.ExecuteAsync(user, "move_habit_parent",
+                    new { items = items.Select(item => new { habit_id = item.HabitId, parent_id = item.ParentId }) },
+                    confirmationToken: null, cancellationToken);
+                return FormatBulkMutationResult(bulk);
+            }
+
             _ = McpInputParser.ParseOptionalGuid(parentId, "parentId");
+            if (habitId is null)
+                return McpToolHelpers.Error("Pass habitId, or itemsJson to move many habits.");
+            _ = McpInputParser.ParseGuid(habitId, "habitId");
             var result = await executorBridge.ExecuteAsync(user, "move_habit_parent", new { habit_id = habitId, parent_id = parentId }, confirmationToken: null, cancellationToken);
             if (!result.Succeeded)
                 return McpToolHelpers.Error(result.Message);
