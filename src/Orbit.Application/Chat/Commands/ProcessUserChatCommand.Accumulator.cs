@@ -88,6 +88,9 @@ public partial class ProcessUserChatCommandHandler
         public HashSet<string> PreviewedCalls { get; } = new(StringComparer.Ordinal);
         public HashSet<string> MergedCallIds { get; } = new(StringComparer.Ordinal);
         public List<AiToolCall> PreviousWriteCalls { get; } = [];
+
+        /// <summary>The kinds that went over <see cref="ChatTurnLimits.MaxItemsPerKind"/>: the model sends the rest in a second call.</summary>
+        public HashSet<string> CappedKinds { get; } = new(StringComparer.Ordinal);
         internal List<CorrectionOccurrence> CorrectionOccurrences { get; } = [];
 
         /// <summary>

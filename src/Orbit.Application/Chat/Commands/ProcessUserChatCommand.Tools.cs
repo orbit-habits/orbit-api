@@ -472,7 +472,6 @@ public partial class ProcessUserChatCommandHandler
         executionResults.RequiresCreationProposal |= deferredCreations.Length > 0;
         writeCalls.RemoveAll(call => deferredCreations.Contains(call));
         await LoadMutationContextAsync(request, executionResults, writeCalls.Count > 0, cancellationToken);
-        var bulkRedirects = BulkToolRepeatGuard.FindRedirects(writeCalls, executionResults.PreviousWriteCalls);
         var resolvedWrites = writeCalls.ToDictionary(call => call.Id,
             call => ResolveSuggestedHabitCall(call, executionResults));
 
@@ -504,10 +503,10 @@ public partial class ProcessUserChatCommandHandler
 
         var selectionScope = executionResults.Policy.RejectHeldSelections(request, writeCalls, resolvedWrites, executionResults, outcomesByCallId);
         await CoalesceLogCallsAsync(writeCalls, resolvedWrites, request.UserId, executionResults, cancellationToken);
-        CoalesceTagCalls(resolvedWrites, executionResults);
         PrepareHabitProposals(resolvedWrites, request, executionResults, language);
         await RejectInvalidRestartPlansAsync(resolvedWrites, request.UserId, executionResults,
             readOnlyOutcomes.Select(outcome => outcome.ToolResult), outcomesByCallId, cancellationToken);
+        var bulkRedirects = JoinSameKindCalls(writeCalls, resolvedWrites, outcomesByCallId, executionResults);
 
         foreach (var call in writeCalls)
         {
@@ -516,9 +515,9 @@ public partial class ProcessUserChatCommandHandler
             var resolved = resolvedWrites[call.Id];
             if (executionResults.Policy.HoldsUnansweredSelection(call, resolved, executionResults, selectionScope, outcomesByCallId))
                 continue;
-            if (bulkRedirects.TryGetValue(call.Id, out var bulkTool))
+            if (bulkRedirects.TryGetValue(call.Id, out var refusal))
             {
-                outcomesByCallId[call.Id] = RepeatedSingleEntityToolOutcome(call, bulkTool, executionResults.Policy);
+                outcomesByCallId[call.Id] = RepeatedWriteKindOutcome(call, refusal, executionResults.Policy);
                 continue;
             }
             if (resolved is null || !executionResults.PreviewedCalls.Add(
@@ -631,12 +630,39 @@ public partial class ProcessUserChatCommandHandler
             ChatTurnReadScope.For(userId)?.InvalidateHabits();
     }
 
-    private static ToolCallOutcome RepeatedSingleEntityToolOutcome(AiToolCall call, string bulkTool, TurnPolicy policy)
+    /// <summary>
+    /// Joins the write calls of one kind into one array call, then returns the calls that cannot join: each gets a typed error that
+    /// names the array form. The guard counts the calls of earlier rounds too, so a second call of a kind never runs beside the first.
+    /// </summary>
+    private Dictionary<string, WriteRefusal> JoinSameKindCalls(IReadOnlyList<AiToolCall> writeCalls,
+        Dictionary<string, AiToolCall?> resolvedWrites, Dictionary<string, ToolCallOutcome> outcomes, ToolExecutionAccumulator results)
     {
-        var error = $"Repeated {call.Name} calls were blocked. Use one {bulkTool} call for the full matching set.";
-        return policy.FailedOutcome(call, "repeated_single_entity", error,
-            new ActionResult(ToolNameToPascalCase(call.Name), ActionStatus.Failed, Error: error).WithToolResultMessage(call, key: "repeatedSingleEntity", parameters: new(ToolName: call.Name, BulkTool: bulkTool)),
-            new Dictionary<string, object?> { ["bulk_tool"] = bulkTool });
+        var merge = WriteArrayForms.Merge([.. writeCalls.Where(call => !outcomes.ContainsKey(call.Id))
+            .Select(call => resolvedWrites[call.Id]).OfType<AiToolCall>()], name => ai.ToolRegistry.GetTool(name) is not null);
+        foreach (var (id, joined) in merge.Joined)
+            resolvedWrites[id] = joined;
+        foreach (var id in merge.Absorbed)
+        {
+            resolvedWrites[id] = null;
+            results.MergedCallIds.Add(id);
+        }
+        results.CappedKinds.UnionWith(merge.Refused.Values.Where(refusal => refusal.Code == WriteArrayForms.TooManyItems).Select(refusal => refusal.Target));
+        var refusals = new Dictionary<string, WriteRefusal>(merge.Refused, StringComparer.Ordinal);
+        var remaining = writeCalls.Where(call => !outcomes.ContainsKey(call.Id) && !refusals.ContainsKey(call.Id))
+            .Select(call => resolvedWrites[call.Id]).OfType<AiToolCall>().ToArray();
+        foreach (var (id, target) in BulkToolRepeatGuard.FindRedirects(remaining, results.PreviousWriteCalls, results.CappedKinds))
+            refusals[id] = new WriteRefusal(WriteArrayForms.CannotJoin, target, WriteArrayForms.Of(target)!.Field);
+        return refusals;
+    }
+
+    private static ToolCallOutcome RepeatedWriteKindOutcome(AiToolCall call, WriteRefusal refusal, TurnPolicy policy)
+    {
+        var error = refusal.Code == WriteArrayForms.TooManyItems
+            ? $"One {refusal.Target} call holds at most {ChatTurnLimits.MaxItemsPerKind} records in {refusal.Field}. Send the rest in a second {refusal.Target} call."
+            : $"A second {call.Name} call cannot join the first call of its kind. Send one {refusal.Target} call with every record in {refusal.Field}.";
+        return policy.FailedOutcome(call, refusal.Code, error,
+            new ActionResult(ToolNameToPascalCase(call.Name), ActionStatus.Failed, Error: error).WithToolResultMessage(call, key: "repeatedSingleEntity", parameters: new(ToolName: call.Name, BulkTool: refusal.Target)),
+            new Dictionary<string, object?> { ["array_form"] = refusal.Target, ["field"] = refusal.Field, ["max_items"] = ChatTurnLimits.MaxItemsPerKind });
     }
 
     private async Task<ToolCallOutcome> ExecuteReadOnlyToolCallOnIsolatedScopeAsync(

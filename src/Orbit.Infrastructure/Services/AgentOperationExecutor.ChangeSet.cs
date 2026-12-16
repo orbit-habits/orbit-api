@@ -83,6 +83,9 @@ public partial class AgentOperationExecutor
         IReadOnlyList<OperationExecutionContext> members, CancellationToken ct)
     {
         var results = new List<AgentOperationResult>();
+        members = JoinMembersOfOneKind(members);
+        if (members.Count > toolRegistry.GetAll().Count(tool => !tool.IsReadOnly))
+            return new ToolResult(false, Error: "change_set_too_large");
         foreach (var member in members)
         {
             var result = await ExecutePolicyAndToolAsync(member, toolRegistry.GetTool(member.Operation.Id), new OperationPolicyState(), ct,
@@ -96,6 +99,23 @@ public partial class AgentOperationExecutor
         if (lostReservation)
             throw new InvalidOperationException("An approved account change lost its reservation.");
         return new ToolResult(true, Payload: results);
+    }
+
+    /// <summary>
+    /// Runs at most one member for each kind that can join: the members of one array tool become one member with the records of all.
+    /// A member that cannot join stays apart, so an old held change set with single calls still runs.
+    /// </summary>
+    internal static IReadOnlyList<OperationExecutionContext> JoinMembersOfOneKind(IReadOnlyList<OperationExecutionContext> members)
+    {
+        var calls = members.Select((member, index) => new AiToolCall(member.Operation.Id, index.ToString(System.Globalization.CultureInfo.InvariantCulture), member.Arguments))
+            .Where(call => WriteArrayForms.Of(call.Name)?.Target == call.Name).ToArray();
+        var merge = WriteArrayForms.Merge(calls);
+        if (merge.Joined.Count == 0) return members;
+        return [.. members.Select((member, index) => (member, id: index.ToString(System.Globalization.CultureInfo.InvariantCulture)))
+            .Where(pair => !merge.Absorbed.Contains(pair.id))
+            .Select(pair => merge.Joined.TryGetValue(pair.id, out var joined)
+                ? pair.member with { Arguments = joined.Args, Request = pair.member.Request with { Arguments = joined.Args } }
+                : pair.member)];
     }
 
     private static bool IsPartialMutation(object? result)
