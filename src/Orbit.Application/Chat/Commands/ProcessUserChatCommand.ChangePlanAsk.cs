@@ -278,11 +278,37 @@ public partial class ProcessUserChatCommandHandler
             && HabitSetRequestScope.NamesMembersByOrder(request.Message, record.Title))
             refusal = ("repeated_decision",
                 "The person answered your last question and named the records by their order. Prepare the change from that answer. Send this question again only when the answer does not settle the records.");
+        else if (AsksSetupBeforeAnyChange(definition, args, request, results))
+            refusal = ("setup_before_change",
+                "The image and the message hold the values of the new habit: write its create change from them now, and the preview lets the person edit every value. Send this question again only when the image and the message give no value for a required field.");
         else if (AskNamesNoRecordOfTheSplitSet(definition, args, request, results))
             refusal = ("ask_names_no_record",
                 "The message splits the habits of one title into groups, and no option of this card selects one of those habits. When the message or the conversation tells which habits each action takes, write the change of each action now. Otherwise ask with form choice and about set to the IDs of those habits, and name the action in the question.");
         results.SettledAskRefused = refusal is not null;
         return refusal;
+    }
+
+    /// <summary>
+    /// A question with labels about a value of a new habit (missing_input habit_setup or preference) in a message with an image,
+    /// before any change of the turn and before a create returned missing_field. The image holds the values, and the options name
+    /// no record, so the question asks what the preview lets the person edit. A message with no image keeps its question.
+    /// habit_setup is always about a new habit. preference labels any input that only the person can give, so it counts only
+    /// when the message names no existing habit and no read of the account ran in the turn.
+    /// </summary>
+    private static bool AsksSetupBeforeAnyChange(AiBlockDefinition definition, JsonElement args,
+        ProcessUserChatCommand request, ToolExecutionAccumulator results)
+    {
+        if (request.ImageData is not { Length: > 0 } || request.BlockAnswer is not null
+            || definition.Form is not (AiBlockKinds.Choice or AiBlockKinds.Question)
+            || JsonArgumentParser.GetOptionalString(args, "draft_call_id") is not null
+            || JsonArgumentParser.GetOptionalString(args, "missing_input") is not ("habit_setup" or "preference")
+            || results.Previews.Prepared.Any())
+            return false;
+        if (JsonArgumentParser.GetOptionalString(args, "missing_input") == "preference" && (results.HasSuccessfulAccountRead
+            || results.AllHabits.Any(habit => habit.UserId == request.UserId && HabitNameMatcher.MentionsTitle(request.Message, habit.Title))))
+            return false;
+        var targets = AskTargets(definition).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return !results.AllHabits.Any(habit => targets.Contains(habit.Id.ToString()));
     }
 
     /// <summary>
