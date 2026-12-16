@@ -780,7 +780,7 @@ public partial class AgentOperationExecutor(
         public AgentPolicyDecision? Decision { get; set; }
     }
 
-    private sealed record OperationExecutionContext(
+    internal sealed record OperationExecutionContext(
         AgentExecuteOperationRequest Request,
         AgentOperation Operation,
         AgentCapability Capability,
