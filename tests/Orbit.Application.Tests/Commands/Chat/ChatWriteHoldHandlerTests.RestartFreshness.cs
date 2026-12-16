@@ -318,8 +318,11 @@ public sealed partial class ChatWriteHoldHandlerTests
         capture.GetProperty("toolCalls").EnumerateArray().Select((call, index) =>
         {
             var arguments = JsonNode.Parse(call.GetProperty("arguments").GetRawText())!.AsObject();
-            if (arguments["revised_items"] is JsonArray items)
+            if (arguments["revised_items"] is JsonArray)
             {
+                var items = (JsonArray)arguments["revised_items"]!;
+                arguments.Remove("revised_items");
+                arguments["items"] = items;
                 arguments["restart_plan"] = true;
                 for (var item = 0; item < items.Count; item++)
                     items[item]!["habit_id"] = habits[item].Id.ToString();

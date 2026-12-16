@@ -2,6 +2,7 @@ using FluentAssertions;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using Orbit.Application.Common;
 using Orbit.Application.Goals.Services;
 using Orbit.Application.Habits.Commands;
 using Orbit.Domain.Entities;
@@ -95,7 +96,11 @@ public class BulkHabitRoundTripTests
         }
         else
         {
-            var handler = new BulkUpdateHabitsCommandHandler(repository, dates, Substitute.For<IPayGateService>(), unit,
+            var configs = Substitute.For<IAppConfigService>();
+            configs.GetAsync(AppConfigKeys.FreeMaxHabits, AppConstants.DefaultFreeMaxHabits, Arg.Any<CancellationToken>()).Returns(1000);
+            var payGate = new PayGateService(repository, new GenericRepository<User>(db), configs, dates,
+                Substitute.For<IFeatureFlagService>());
+            var handler = new BulkUpdateHabitsCommandHandler(repository, dates, payGate, unit,
                 cache, NullLogger<BulkUpdateHabitsCommandHandler>.Instance);
             var command = operation == "update-items"
                 ? BulkUpdateHabitsCommand.ForItems(user.Id, habits.Select((h, index) =>
