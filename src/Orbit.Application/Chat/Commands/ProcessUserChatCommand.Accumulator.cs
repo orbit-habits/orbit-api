@@ -62,6 +62,9 @@ public partial class ProcessUserChatCommandHandler
         /// <summary>This turn refused one question that it already answers. The next question is issued.</summary>
         public bool SettledAskRefused { get; set; }
 
+        /// <summary>The log calls that name only habits that are already logged on their date, so they hold no preview.</summary>
+        public HashSet<string> AlreadyLoggedCallIds { get; } = new(StringComparer.Ordinal);
+
         /// <summary>The questions of this turn that <c>items_already_named</c> refused.</summary>
         public int NamedItemsRefusals { get; set; }
 

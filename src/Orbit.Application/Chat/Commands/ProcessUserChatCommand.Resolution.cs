@@ -368,16 +368,19 @@ public partial class ProcessUserChatCommandHandler
     private static ToolCallOutcome ResolvedWithoutWrite(AiToolCall call, ToolExecutionAccumulator results, string? language)
     {
         var merged = results.MergedCallIds.Contains(call.Id);
+        var alreadyLogged = results.AlreadyLoggedCallIds.Contains(call.Id);
         var error = results.InvalidCalls.GetValueOrDefault(call.Id);
         return new ToolCallOutcome(new AiToolCallResult(call.Name, call.Id, error is null, null, null,
             error, new
             {
-                status = merged ? "merged_into_preview" : "no_new_preview",
+                status = alreadyLogged ? "already_logged" : merged ? "merged_into_preview" : "no_new_preview",
                 unresolved_names = results.MissingHabitNames.ToArray(),
                 ambiguous_names = results.AmbiguousHabitNames,
                 existing_duplicates = results.ExistingDuplicateNames.ToArray(),
                 pending_duplicates = results.PendingDuplicateNames.ToArray(),
-                instruction = results.Policy.Instruction(merged
+                instruction = results.Policy.Instruction(alreadyLogged
+                    ? "These habits are already logged on that date, so this call changes nothing and holds no preview. Do not log them again."
+                    : merged
                     ? "This call was merged into the held preview for this intent. Do not repeat the call or prepare another preview. Nothing changes until approval."
                     : error is not null
                         ? "These arguments were rejected before dispatch and produced no preview. Correct the validation error using the person's request, preserve all other requested actions and fields, then call the write tool again. Do not claim anything was saved."

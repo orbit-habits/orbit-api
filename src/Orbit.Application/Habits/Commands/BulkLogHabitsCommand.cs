@@ -137,6 +137,12 @@ public partial class BulkLogHabitsCommandHandler(
         return Result.Success(attempt.Result);
     }
 
+    /// <summary>The habit already has the log of the date, so a log of that date changes nothing.</summary>
+    internal static bool IsLoggedOn(Habit habit, DateOnly date) =>
+        habit.Schedule != HabitSchedule.Flexible
+        && (habit.Schedule != HabitSchedule.General || habit.IsCompleted)
+        && habit.Logs.Any(l => l.Date == date && !l.IsDeleted && (!habit.IsBadHabit || l.Value > 0));
+
     private async Task<BulkLogItemResult> ProcessLogItem(
         int index, Guid habitId, DateOnly targetDate, DateOnly today, int weekStartDay,
         Dictionary<Guid, Habit> habitMap,
@@ -155,9 +161,7 @@ public partial class BulkLogHabitsCommandHandler(
             return new BulkLogItemResult(Index: index, Status: BulkItemStatus.Failed, HabitId: habitId,
                 Error: ErrorMessages.HabitNotFound.Message, ErrorCode: ErrorMessages.HabitNotFound.Code);
 
-        if (habit.Schedule != HabitSchedule.Flexible
-            && (habit.Schedule != HabitSchedule.General || habit.IsCompleted)
-            && habit.Logs.Any(l => l.Date == targetDate && !l.IsDeleted && (!habit.IsBadHabit || l.Value > 0)))
+        if (IsLoggedOn(habit, targetDate))
             return new BulkLogItemResult(Index: index, Status: BulkItemStatus.Success, HabitId: habitId);
 
         if (habit.Schedule is HabitSchedule.Recurring or HabitSchedule.Flexible
