@@ -42,13 +42,17 @@ public partial class ProcessUserChatCommandHandler
         public int FailedChangeLists { get; set; }
 
         /// <summary>
-        /// A round of this turn issued an <c>ask</c> card or had an <c>ask</c> refused as <c>repeated_decision</c>. A question
-        /// refused as <c>preview_asks_approval</c>, or an <c>ask</c> that failed before it issued a card, does not count.
+        /// The records (with their hierarchy) that an issued <c>ask</c> of this turn named, or that a <c>repeated_decision</c>
+        /// refusal named. A question refused as <c>preview_asks_approval</c>, or an <c>ask</c> that failed before it issued a
+        /// card, does not count.
         /// </summary>
-        public bool AskCalled { get; set; }
+        public HashSet<Guid> AskedRecords { get; } = [];
 
         /// <summary>The records that <c>ask_needed</c> refused once in this turn. A second change on them runs.</summary>
         public HashSet<Guid> AskNeededRefused { get; } = [];
+
+        /// <summary>The refused <c>ask</c> calls of this turn, keyed by refusal code and sorted target record ids.</summary>
+        public AskRefusalLedger AskRefusals { get; } = new();
 
         /// <summary>The same-title records whose split <c>check_split</c> returned once in this turn. The next list on them is held.</summary>
         public HashSet<Guid> CheckedSplits { get; } = [];
@@ -58,12 +62,6 @@ public partial class ProcessUserChatCommandHandler
 
         /// <summary>The turn returned a change list once because it only lacked an action. The next one is a failed list.</summary>
         public bool MissingActionReturned { get; set; }
-
-        /// <summary>This turn refused one question that it already answers. The next question is issued.</summary>
-        public bool SettledAskRefused { get; set; }
-
-        /// <summary>The turn refused a question as <c>repeated_decision</c>: the person already answered it, so the model owes the change.</summary>
-        public bool AskRefusedAsAnswered { get; set; }
 
         /// <summary>The last change list of the turn failed, so the turn holds no preview of it.</summary>
         public bool ChangesNotPrepared { get; set; }
