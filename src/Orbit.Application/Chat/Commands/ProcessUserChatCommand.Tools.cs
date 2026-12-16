@@ -473,7 +473,8 @@ public partial class ProcessUserChatCommandHandler
         writeCalls.RemoveAll(call => deferredCreations.Contains(call));
         await LoadMutationContextAsync(request, executionResults, writeCalls.Count > 0, cancellationToken);
         var resolvedWrites = writeCalls.ToDictionary(call => call.Id,
-            call => ResolveSuggestedHabitCall(call, executionResults));
+            call => ResolveSuggestedHabitCall(call, executionResults) is { } resolved
+                ? SharedParentItems.Expand(resolved, executionResults.AllHabits, request.UserId) : null);
 
         var excessReads = readOnlyCalls.Skip(ChatTurnLimits.MaxReadCallsPerRound).ToArray();
         readOnlyCalls = readOnlyCalls.Take(ChatTurnLimits.MaxReadCallsPerRound).ToList();

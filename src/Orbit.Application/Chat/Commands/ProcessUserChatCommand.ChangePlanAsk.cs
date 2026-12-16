@@ -114,7 +114,9 @@ public partial class ProcessUserChatCommandHandler
         var cardIds = LastAssistantOptionIds(request.History);
         var account = AccountHabits.Of(results.AllHabits);
         var owned = account.Habits.Where(habit => habit.UserId == request.UserId).ToDictionary(habit => habit.Id);
-        var refused = new List<ChangeError>();
+        var refused = new List<ChangeError>(MissingNamedRecords(request, changes, owned, results));
+        if (refused.Count > 0)
+            return refused;
         foreach (var change in changes)
         {
             var named = NamedRecords(change.Arguments, owned);
@@ -142,16 +144,39 @@ public partial class ProcessUserChatCommandHandler
     }
 
     /// <summary>
-    /// The records that a change names: each habit id of its arguments, or, when it names none, each record whose title the
-    /// <c>search</c> of its filter matches, because the filter selects those records when the change runs.
+    /// The refusal, once for each turn, of a list that holds only some of the habits that the message counts and names. The
+    /// habit index shows part of a large account, so a model that writes from it leaves the other habits out.
+    /// </summary>
+    private static IReadOnlyList<ChangeError> MissingNamedRecords(ProcessUserChatCommand request,
+        IReadOnlyList<ProposedChange> changes, IReadOnlyDictionary<Guid, Habit> owned, ToolExecutionAccumulator results)
+    {
+        if (results.MissingRecordsRefused || request.BlockAnswer is not null)
+            return [];
+        var set = HabitSetRequestScope.CountedSet(request.Message, [.. owned.Values]).Select(habit => habit.Id).ToHashSet();
+        var partial = changes.Where(change => NamedRecords(change.Arguments, owned).Overlaps(set)).ToArray();
+        var held = partial.Concat(results.KeptChanges).SelectMany(change => NamedRecords(change.Arguments, owned)).ToHashSet();
+        var missing = set.Except(held).Select(id => id.ToString()).ToArray();
+        if (partial.Length == 0 || missing.Length == 0)
+            return [];
+        results.MissingRecordsRefused = true;
+        return [.. partial.Select(change => new ChangeError(change.Id, "arguments", ChangeListCompiler.RecordsMissing,
+            $"The message names {set.Count} habits and this response leaves out {missing.Length} of them, the candidates. Send one change that holds all of them. Send this change again only when the message excludes the candidates.",
+            Candidates: missing))];
+    }
+
+    /// <summary>
+    /// The records that a change names: each habit id of its arguments, and, when it names none but the shared destination,
+    /// each record whose title the <c>search</c> of its filter matches, because the filter selects those records when the change runs.
     /// </summary>
     private static HashSet<Guid> NamedRecords(JsonElement arguments, IReadOnlyDictionary<Guid, Habit> owned)
     {
         var named = ChangeListCompiler.RecordIds(arguments).Where(owned.ContainsKey).ToHashSet();
-        if (named.Count > 0 || arguments.ValueKind != JsonValueKind.Object
+        var destination = Guid.TryParse(StringProperty(arguments, SharedParentItems.Parent), out var parent) ? parent : (Guid?)null;
+        if (named.Any(id => id != destination) || arguments.ValueKind != JsonValueKind.Object
             || !arguments.TryGetProperty("filter", out var filter) || StringProperty(filter, "search") is not { Length: > 0 } search)
             return named;
-        return [.. owned.Values.Where(habit => HabitNameMatcher.Matches(habit.Title, search)).Select(habit => habit.Id)];
+        named.UnionWith(owned.Values.Where(habit => HabitNameMatcher.Matches(habit.Title, search)).Select(habit => habit.Id));
+        return named;
     }
 
     /// <summary>
@@ -278,6 +303,9 @@ public partial class ProcessUserChatCommandHandler
             && HabitSetRequestScope.NamesMembersByOrder(request.Message, record.Title))
             refusal = ("repeated_decision",
                 "The person answered your last question and named the records by their order. Prepare the change from that answer. Send this question again only when the answer does not settle the records.");
+        else if (AsksWhichOfTheNamedItems(definition, args, request))
+            refusal = ("items_already_named",
+                "The request already names every item of this action, and the preview asks the person to approve. Make the one write call for all of them now. Read the records first when the habit index does not hold them all. Send this question again only when the request does not say which items.");
         else if (AsksSetupBeforeAnyChange(definition, args, request, results))
             refusal = ("setup_before_change",
                 "The image and the message hold the values of the new habit: write its create change from them now, and the preview lets the person edit every value. Send this question again only when the image and the message give no value for a required field.");
@@ -286,6 +314,22 @@ public partial class ProcessUserChatCommandHandler
                 "The message splits the habits of one title into groups, and no option of this card selects one of those habits. When the message or the conversation tells which habits each action takes, write the change of each action now. Otherwise ask with form choice and about set to the IDs of those habits, and name the action in the question.");
         results.SettledAskRefused = refusal is not null;
         return refusal;
+    }
+
+    /// <summary>
+    /// A bulk selection question although nothing is left to select: the message names the whole set, or it holds the name
+    /// of every new habit that the pickList offers to create. The preview is the one confirmation. A pickList to log or skip
+    /// habits stays, because its items are the choice itself.
+    /// </summary>
+    private static bool AsksWhichOfTheNamedItems(AiBlockDefinition definition, JsonElement args, ProcessUserChatCommand request)
+    {
+        if (request.BlockAnswer is not null || definition.Action is "log_habits" or "skip_habits"
+            || JsonArgumentParser.GetOptionalString(args, "missing_input") != "bulk_selection")
+            return false;
+        var created = definition.Action == "create_habits" ? definition.Items.Select(item => item.Label).ToArray() : [];
+        return HabitSetRequestScope.NamesEveryItem(request.Message)
+            || created.Length > 1 && created.Distinct(StringComparer.OrdinalIgnoreCase).Count() == created.Length
+                && created.All(label => HabitNameMatcher.MentionsTitle(request.Message, label));
     }
 
     /// <summary>
