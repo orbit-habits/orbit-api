@@ -108,6 +108,10 @@ public static class DomainErrors
 
     public static readonly AppError TargetValueInvalid = new("TARGET_VALUE_INVALID", "Target value must be greater than 0.");
     public static readonly AppError UnitRequired = new("UNIT_REQUIRED", "Unit is required.");
+    public static readonly AppError GoalTitleTooLong = new("GOAL_TITLE_TOO_LONG", "Goal title must not exceed 200 characters.");
+    public static readonly AppError GoalUnitTooLong = new("GOAL_UNIT_TOO_LONG", "Goal unit must not exceed 50 characters.");
+    public static readonly AppError GoalDescriptionTooLong = new("GOAL_DESCRIPTION_TOO_LONG", "Goal description must not exceed 500 characters.");
+    public static readonly AppError GoalTypeInvalid = new("GOAL_TYPE_INVALID", "Goal type is not valid.");
     public static readonly AppError GoalNotActive = new("GOAL_NOT_ACTIVE", "Cannot update progress on a non-active goal.");
     public static readonly AppError ProgressValueNegative = new("PROGRESS_NEGATIVE", "Progress value cannot be negative.");
     public static readonly AppError GoalProgressDerived = new("GOAL_PROGRESS_DERIVED", "Progress is derived from habit logs and cannot be updated manually.");
