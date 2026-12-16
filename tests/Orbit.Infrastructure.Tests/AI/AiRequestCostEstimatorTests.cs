@@ -23,7 +23,7 @@ public sealed class AiRequestCostEstimatorTests(ITestOutputHelper output)
     };
 
     [Fact]
-    public async Task RealRequests_ReserveAtLeastProviderInputAndMaximumOutput()
+    public async Task RealRequests_ReserveAtLeastProviderInputAndAnOrdinaryAnswer()
     {
         using var cache = new MemoryCache(new MemoryCacheOptions { SizeLimit = 32 });
         var estimator = new AiRequestCostEstimator(cache, Options.Create(Settings));
@@ -41,7 +41,7 @@ public sealed class AiRequestCostEstimatorTests(ITestOutputHelper output)
             estimatedTokens.Should().BeGreaterThanOrEqualTo(providerTokens, Path.GetFileName(file));
             var reserved = await estimator.EstimateMicroDollarsAsync(request.GetRawText(), default);
             reserved.Should().BeGreaterThanOrEqualTo((long)decimal.Ceiling(providerTokens * 0.125m
-                + request.GetProperty("max_output_tokens").GetInt32() * 0.5m));
+                + AiOutputTokenLimits.MaxReserved * 0.5m));
             reserved.Should().BeLessThan(20_000, "a fresh free allowance must still admit each fixture");
             (await estimator.EstimateMicroDollarsAsync(request.GetRawText(), default)).Should().Be(reserved);
             output.WriteLine($"{Path.GetFileName(file)}: provider {providerTokens} input tokens, local bound {estimatedTokens}, reservation {reserved} microdollars");
@@ -76,10 +76,10 @@ public sealed class AiRequestCostEstimatorTests(ITestOutputHelper output)
     }
 
     [Theory]
-    [InlineData(128)]
-    [InlineData(2048)]
-    [InlineData(8192)]
-    public async Task Reservation_UsesTheRequestedOutputLimit(int limit)
+    [InlineData(128, 128)]
+    [InlineData(2048, 2048)]
+    [InlineData(20_480, AiOutputTokenLimits.MaxReserved)]
+    public async Task Reservation_UsesTheRequestedOutputLimitUpToAnOrdinaryAnswer(int limit, int reserved)
     {
         using var cache = new MemoryCache(new MemoryCacheOptions());
         var estimator = new AiRequestCostEstimator(cache, Options.Create(Settings));
@@ -92,7 +92,7 @@ public sealed class AiRequestCostEstimatorTests(ITestOutputHelper output)
             input = Array.Empty<object>()
         }), default);
 
-        reservation.Should().BeInRange(baseline + (limit - 2) / 2 - 2, baseline + (limit - 2) / 2 + 2);
+        reservation.Should().BeInRange(baseline + (reserved - 2) / 2 - 2, baseline + (reserved - 2) / 2 + 2);
     }
 
     [Theory]

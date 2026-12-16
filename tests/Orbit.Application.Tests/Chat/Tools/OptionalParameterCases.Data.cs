@@ -29,7 +29,7 @@ public static partial class OptionalParameterCases
             [(typeof(CreateChecklistTemplateTool), "")] = ["name", "items", "templates"],
             [(typeof(CreateGoalTool), "")] =
             [
-                "title", "description", "target_value", "unit", "deadline", "goal_type", "habit_ids", "items"
+                "title", "description", "target_value", "unit", "deadline", "goal_type", "habit_ids", "items", "same_settings"
             ],
             [(typeof(CreateHabitTool), "")] =
             ["description", "emoji", "frequency_unit", "frequency_quantity", "interval_weeks", "days", "month_days", "due_date", "end_date", "due_time", "due_end_time", "is_bad_habit", "is_general", "is_flexible", "checklist_items", "start_date", "placement", "reminder_enabled", "reminder_times", "scheduled_reminders", "relative_reminders", "repeat_reminder", "slip_alert_enabled", "tag_names", "habit_id", "tag_ids", "goal_ids", "parent_habit_id", "sub_habits"],

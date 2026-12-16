@@ -23,6 +23,7 @@ internal static class HabitItemsArgument
     public static object Schema(IReadOnlyDictionary<string, object> itemProperties, params string[] itemRequired) => new
     {
         type = JsonSchemaTypes.Array,
+        description = "Many habits: one entry for each, with no other field beside items.",
         maxItems = AppConstants.MaxBulkOperationSize,
         items = new
         {

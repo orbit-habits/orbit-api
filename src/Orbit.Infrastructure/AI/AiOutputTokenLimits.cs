@@ -1,14 +1,21 @@
 namespace Orbit.Infrastructure.AI;
 
 /// <summary>
-/// Caps include reasoning. Chat retains more than 2,048 tokens beyond the largest captured
-/// bulk-create payload (1,189 o200k_base tokens). Bounded auxiliary responses use smaller caps.
+/// Caps include reasoning. The chat cap holds one write call of 100 records with more than 2,048 tokens left over.
+/// Bounded auxiliary responses use smaller caps.
 /// </summary>
 internal static class AiOutputTokenLimits
 {
+    /// <summary>
+    /// The most output that a spend reservation counts. A bulk write can use more, and its settlement charges the real
+    /// usage, so a larger cap does not take messages from the allowance of a person who sends short ones.
+    /// </summary>
+    internal const int MaxReserved = 4096;
+
     internal static int ForPurpose(string purpose) => purpose switch
     {
-        "chat" or "habit_drafts" => 4096,
+        "chat" => 20_480,
+        "habit_drafts" => 4096,
         "offer_selection" or "tag_suggestion" or "habit_emoji_inference" => 1024,
         "proactive_item" or "slip_alert" => 512,
         "habit_interpret_date" => 128,

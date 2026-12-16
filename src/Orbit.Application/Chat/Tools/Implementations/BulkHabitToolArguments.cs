@@ -47,10 +47,15 @@ internal static class BulkHabitToolArguments
     {
         var schema = JsonSerializer.SerializeToNode(filterFormSchema)!.AsObject();
         var properties = schema["properties"]!.AsObject();
+        var itemUpdates = properties["updates"]!.DeepClone().AsObject();
+        itemUpdates["description"] = "Fields to apply to this habit. They are the fields of updates.";
+        itemUpdates[ToolSchemaReferences.Sparse] = true;
+        foreach (var (_, field) in itemUpdates["properties"]!.AsObject())
+            field!.AsObject().Remove("description");
         var itemProperties = new JsonObject
         {
             ["habit_id"] = new JsonObject { ["type"] = JsonSchemaTypes.String },
-            ["updates"] = properties["updates"]!.DeepClone()
+            ["updates"] = itemUpdates
         };
         if (withLinks)
         {
@@ -70,12 +75,13 @@ internal static class BulkHabitToolArguments
         properties["items"] = new JsonObject
         {
             ["type"] = JsonSchemaTypes.Array,
-            ["description"] = "Per-habit form: one entry for each habit, each with its own updates. Use it, and omit filter and updates, when habits differ.",
+            ["description"] = "Per-habit form, only when the habits get different values: one entry for each habit, with its own updates, and no filter or updates beside it. When every habit gets the same change, use filter and updates instead.",
             ["minItems"] = 1,
             ["maxItems"] = AppConstants.MaxBulkOperationSize,
             ["items"] = new JsonObject
             {
                 ["type"] = JsonSchemaTypes.Object,
+                [ToolSchemaReferences.Sparse] = true,
                 ["properties"] = itemProperties,
                 ["required"] = new JsonArray("habit_id", "updates")
             }

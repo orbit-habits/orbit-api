@@ -34,7 +34,8 @@ public partial class BulkCreateHabitsTool(
                 type = JsonSchemaTypes.Array,
                 description = "The complete set of habits to create.",
                 items = HabitItemSchema(Orbit.Application.Common.AppConstants.MaxHabitDepth)
-            }
+            },
+            same_settings = SameSettingsEntries.Schema(Name)
         },
         required = new[] { "habits" }
     };

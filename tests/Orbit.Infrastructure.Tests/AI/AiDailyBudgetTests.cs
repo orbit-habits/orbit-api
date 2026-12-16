@@ -723,7 +723,7 @@ public partial class AiDailyBudgetTests(ITestOutputHelper output)
                 var price = AiRequestCostEstimator.GetPrice(options.Value, request.RootElement.GetProperty("model").GetString()!);
                 var inputRate = Math.Max(price.InputPerMillionUsd, price.CacheWritePerMillionUsd ?? price.InputPerMillionUsd);
                 return checked((long)decimal.Ceiling(Handler.InputTokens * inputRate
-                    + request.RootElement.GetProperty("max_output_tokens").GetInt32() * price.OutputPerMillionUsd));
+                    + Math.Min(request.RootElement.GetProperty("max_output_tokens").GetInt32(), AiOutputTokenLimits.MaxReserved) * price.OutputPerMillionUsd));
             });
             Budget = new AiDailyBudget(_provider.GetRequiredService<IServiceScopeFactory>());
             Estimator = useLocalEstimator ? new AiRequestCostEstimator(_estimateCache, options) : estimates;
@@ -780,7 +780,7 @@ public partial class AiDailyBudgetTests(ITestOutputHelper output)
             Completions++;
             if (Fail && !ReportFailedUsage)
                 return Response(request, FailureStatus, "{}");
-            var response = ResponsesTestData.Response("{\"value\":\"ok\"}", InputTokens, FullToolLoops ? body.RootElement.GetProperty("max_output_tokens").GetInt32() : 500,
+            var response = ResponsesTestData.Response("{\"value\":\"ok\"}", InputTokens, FullToolLoops ? AiOutputTokenLimits.MaxReserved : 500,
                 FullToolLoops || Completions == 1 ? 0 : 17_350);
             response.Model = model;
             response.Usage.InputTokenDetails.CacheWriteTokenCount = FullToolLoops ? InputTokens : Completions == 1 ? 17_350 : 0;

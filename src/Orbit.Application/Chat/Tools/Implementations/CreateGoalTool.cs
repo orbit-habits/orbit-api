@@ -32,7 +32,8 @@ public class CreateGoalTool(IMediator mediator) : IAiTool, IArgumentCheckTool, I
                 description = "Optional IDs of habits to link to the new goal",
                 items = new { type = JsonSchemaTypes.String }
             },
-            items = GoalBulkToolItems.Schema("create_goal")
+            items = GoalBulkToolItems.Schema("create_goal"),
+            same_settings = SameSettingsEntries.Schema("create_goal")
         },
         required = Array.Empty<string>()
     };

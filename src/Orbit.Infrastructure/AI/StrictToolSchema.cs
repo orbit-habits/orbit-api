@@ -22,6 +22,7 @@ internal static class StrictToolSchema
 
     private static void Normalize(JsonObject schema, bool optional = false)
     {
+        SparseToolObject.Collect(schema);
         var nullable = schema.Remove("nullable", out var marker) && marker?.GetValue<bool>() == true;
         foreach (var keyword in schema.Select(property => property.Key).Where(key => !SupportedKeywords.Contains(key)).ToArray())
             schema.Remove(keyword);

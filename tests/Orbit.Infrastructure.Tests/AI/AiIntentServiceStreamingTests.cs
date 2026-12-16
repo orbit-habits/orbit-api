@@ -132,7 +132,7 @@ public partial class AiIntentServiceStreamingTests
         JsonSerializer.Serialize(metadata).Should().NotContain("private");
 
         var options = (CreateResponseOptions)first.Value.ConversationContext!.Options!;
-        options.MaxOutputTokenCount.Should().Be(4096);
+        options.MaxOutputTokenCount.Should().Be(AiOutputTokenLimits.ForPurpose("chat"));
         options.ReasoningOptions.ReasoningEffortLevel.Should().Be(ResponseReasoningEffortLevel.Low);
         options.ToolChoice.Should().BeNull();
         options.Tools.OfType<FunctionTool>().Select(tool => tool.FunctionName).Should().Equal(toolName);
@@ -593,7 +593,7 @@ public partial class AiIntentServiceStreamingTests
         var properties = logger.WarningProperties.Should().ContainSingle(entry => entry.EventId == 8).Subject.Properties;
         properties.Should().ContainKey("OutputTokens").WhoseValue.Should().Be(4096);
         properties.Should().ContainKey("ReasoningTokens").WhoseValue.Should().Be(8100);
-        properties.Should().ContainKey("MaxOutputTokens").WhoseValue.Should().Be(4096);
+        properties.Should().ContainKey("MaxOutputTokens").WhoseValue.Should().Be(AiOutputTokenLimits.ForPurpose("chat"));
         properties.Should().ContainKey("Model").WhoseValue.Should().Be("gpt-6-luna");
         properties.Should().ContainKey("OutputItems");
         using var items = JsonDocument.Parse((string)properties["OutputItems"]!);

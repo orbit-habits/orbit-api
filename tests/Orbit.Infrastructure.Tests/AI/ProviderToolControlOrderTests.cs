@@ -15,6 +15,7 @@ using Orbit.Application.Chat.Models;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Common;
+using Orbit.Infrastructure.AI;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
@@ -162,6 +163,7 @@ public sealed partial class ProviderToolControlOrderTests(ITestOutputHelper outp
             var wireProperties = wire.GetProperty("properties");
             var expected = properties.EnumerateObject().Where(property => !Controls.Contains(property.Name)
                 && wireProperties.TryGetProperty(property.Name, out _)).Select(property => property.Name);
+            if (source.TryGetProperty(ToolSchemaReferences.Sparse, out _)) expected = expected.Append(SparseToolObject.Field);
             wireProperties.EnumerateObject().Select(property => property.Name).Where(name => !Controls.Contains(name))
                 .Should().Equal(expected, path);
             foreach (var property in properties.EnumerateObject())

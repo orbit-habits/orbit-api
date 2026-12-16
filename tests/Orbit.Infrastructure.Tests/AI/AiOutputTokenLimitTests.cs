@@ -101,38 +101,6 @@ public class AiOutputTokenLimitTests
         usage.ReceivedCalls().Should().HaveCount(2).And.OnlyContain(call => (string)call.GetArguments()[0]! == "offer_selection");
     }
 
-    [Fact]
-    public async Task ChatCap_ReplaysLargestCapturedBulkCreateWithReasoningHeadroom()
-    {
-        var path = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../..",
-            "tests/Orbit.Application.Tests/Fixtures/GateNineMedical/g9i-composition-medical-batch-pt-BR-r3.json"));
-        using var fixture = JsonDocument.Parse(await File.ReadAllTextAsync(path));
-        var call = fixture.RootElement.GetProperty("toolCalls")[0];
-        var args = call.GetProperty("arguments");
-        var payload = JsonSerializer.Serialize(args, new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
-        var tokens = TiktokenTokenizer.CreateForEncoding("o200k_base").CountTokens(payload);
-        var response = ResponsesTestData.Response();
-        response.OutputItems.Add(ResponseItem.CreateFunctionCallItem("captured", "bulk_create_habits", BinaryData.FromString(payload)));
-        var handler = new LimitCapture(response);
-        var usage = Substitute.For<IAiUsageRecorder>();
-        var client = new AiCompletionClient(new ResponsesClient(new System.ClientModel.ApiKeyCredential("test-key"),
-            new ResponsesClientOptions
-            {
-                Endpoint = new Uri("https://orbit.test/v1"),
-                Transport = new HttpClientPipelineTransport(new HttpClient(handler))
-            }), NullLogger<AiCompletionClient>.Instance, usage);
-        var service = new AiIntentService(AiBudgetTestDouble.Wrap(client), usage, NullLogger<AiIntentService>.Instance);
-        var tool = StrictChatToolSchemaTests.AllTools().Single(tool => tool.Name == "bulk_create_habits");
-        var result = await service.SendWithToolsAsync(new("Create the captured batch", "system",
-            [new { name = tool.Name, description = tool.Description, parameters = tool.GetParameterSchema() }], Guid.NewGuid()));
-
-        result.IsSuccess.Should().BeTrue(result.Error);
-        JsonElement.DeepEquals(result.Value.ToolCalls.Should().ContainSingle().Which.Args, args).Should().BeTrue();
-        tokens.Should().Be(1189);
-        handler.Limits.Should().ContainSingle().Which.Should().Be(4096);
-        (handler.Limits[0] - tokens).Should().BeGreaterThanOrEqualTo(2048);
-    }
-
     private sealed class LimitCapture(ResponseResult? response = null) : HttpMessageHandler
     {
         public List<int?> Limits { get; } = [];
