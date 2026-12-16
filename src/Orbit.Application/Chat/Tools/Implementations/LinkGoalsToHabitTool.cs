@@ -15,21 +15,29 @@ public class LinkGoalsToHabitTool(
     public string Description =>
         "Replace a habit's goal links. Pass the full desired goal list.";
 
-    public object GetParameterSchema() => new
+    public object GetParameterSchema()
     {
-        type = JsonSchemaTypes.Object,
-        properties = new
+        var habitId = new { type = JsonSchemaTypes.String };
+        var goalIds = new
         {
-            habit_id = new { type = JsonSchemaTypes.String },
-            goal_ids = new
+            type = JsonSchemaTypes.Array,
+            description = "IDs of goals to link to the habit. Replaces all existing links.",
+            items = new { type = JsonSchemaTypes.String }
+        };
+        return new
+        {
+            type = JsonSchemaTypes.Object,
+            properties = new
             {
-                type = JsonSchemaTypes.Array,
-                description = "IDs of goals to link to the habit. Replaces all existing links.",
-                items = new { type = JsonSchemaTypes.String }
-            }
-        },
-        required = new[] { "habit_id", "goal_ids" }
-    };
+                habit_id = habitId,
+                goal_ids = goalIds,
+                items = HabitItemsArgument.Schema(
+                    new Dictionary<string, object> { ["habit_id"] = habitId, ["goal_ids"] = new { type = JsonSchemaTypes.Array, items = goalIds.items } },
+                    "habit_id", "goal_ids")
+            },
+            required = Array.Empty<string>()
+        };
+    }
 
     public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
         ExecuteCoreAsync(args, userId, ct, checkOnly: false);
@@ -39,6 +47,9 @@ public class LinkGoalsToHabitTool(
 
     private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
+        if (HabitItemsArgument.Has(args))
+            return await ExecuteItemsAsync(args, userId, ct, checkOnly);
+
         if (!args.TryGetProperty("habit_id", out var habitIdEl) ||
             !Guid.TryParse(habitIdEl.GetString(), out var habitId))
             return new ToolResult(false, Error: "habit_id is required and must be a valid GUID.");
@@ -62,5 +73,27 @@ public class LinkGoalsToHabitTool(
             return ToolResult.FromFailure(result);
 
         return new ToolResult(true, EntityId: habitId.ToString(), EntityName: habit.Title);
+    }
+
+    private async Task<ToolResult> ExecuteItemsAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
+    {
+        var (items, error) = HabitItemsArgument.Read(args, uniqueHabits: true, "habit_id", "goal_ids");
+        if (items is null)
+            return new ToolResult(false, Error: error);
+
+        var targets = new List<BulkLinkGoalsItem>();
+        foreach (var item in items)
+        {
+            var goalIds = JsonArgumentParser.ParseGuidArray(item.Element, "goal_ids");
+            if (goalIds is null)
+                return new ToolResult(false, Error: "Each item needs a goal_ids array.");
+            targets.Add(new BulkLinkGoalsItem(item.HabitId, goalIds));
+        }
+
+        var command = new BulkLinkGoalsToHabitsCommand(userId, targets);
+        return checkOnly
+            ? await ChatToolArgumentCheck.CheckCommandAsync(mediator, command, ct)
+            : await BulkItemsToolResult.ExecuteAsync<BulkLinkGoalsToHabitsCommand, BulkLinkGoalsResult>(
+                mediator, command, result => result.Results, "Linked goals to", ct);
     }
 }

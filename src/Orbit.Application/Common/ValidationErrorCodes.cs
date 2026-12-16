@@ -113,4 +113,7 @@ public static class ValidationErrorCodes
     public const string BulkUndoSkipLimit = "VALIDATION_BULK_UNDO_SKIP_LIMIT";
     public const string BulkNotificationIdsRequired = "VALIDATION_BULK_NOTIFICATION_IDS_REQUIRED";
     public const string BulkNotificationLimit = "VALIDATION_BULK_NOTIFICATION_LIMIT";
+    public const string BulkDuplicateLimit = "VALIDATION_BULK_DUPLICATE_LIMIT";
+    public const string BulkChecklistLimit = "VALIDATION_BULK_CHECKLIST_LIMIT";
+    public const string BulkLinkGoalsLimit = "VALIDATION_BULK_LINK_GOALS_LIMIT";
 }

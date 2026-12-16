@@ -98,7 +98,10 @@ internal static class ToolResultMessages
     private static readonly Dictionary<string, string> BulkItemKeys = new()
     {
         ["unlog_habit"] = "unloggedHabits",
-        ["undo_skip_habit"] = "undidSkipHabits"
+        ["undo_skip_habit"] = "undidSkipHabits",
+        ["duplicate_habit"] = "duplicatedHabits",
+        ["update_checklist"] = "updatedChecklists",
+        ["link_goals_to_habit"] = "linkedGoals"
     };
 
     private static (string, ToolResultMessageParams) Bulk(string key, object? payload)

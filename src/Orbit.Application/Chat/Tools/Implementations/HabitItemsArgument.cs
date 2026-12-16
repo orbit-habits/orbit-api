@@ -32,7 +32,14 @@ internal static class HabitItemsArgument
         }
     };
 
-    public static (IReadOnlyList<HabitItem>? Items, string? Error) Read(JsonElement args, params string[] singleFields)
+    public static (IReadOnlyList<HabitItem>? Items, string? Error) Read(JsonElement args, params string[] singleFields) =>
+        Read(args, uniqueHabits: false, singleFields);
+
+    /// <summary>
+    /// Reads the items. When <paramref name="uniqueHabits"/> is set, a habit that repeats refuses the whole call,
+    /// because two items with different values for one habit cannot both apply.
+    /// </summary>
+    public static (IReadOnlyList<HabitItem>? Items, string? Error) Read(JsonElement args, bool uniqueHabits, params string[] singleFields)
     {
         if (singleFields.Any(field => args.TryGetProperty(field, out _)))
             return (null, $"Send either {string.Join(" and ", singleFields)}, or items, never both.");
@@ -42,10 +49,13 @@ internal static class HabitItemsArgument
             return (null, $"Send at most {AppConstants.MaxBulkOperationSize} items in one call.");
 
         var read = new List<HabitItem>();
+        var seen = new HashSet<Guid>();
         foreach (var item in items.EnumerateArray())
         {
             if (item.ValueKind != JsonValueKind.Object || !TryGuid(item, "habit_id", out var habitId))
                 return (null, "Each item needs a valid habit_id.");
+            if (uniqueHabits && !seen.Add(habitId))
+                return (null, $"Each habit_id may appear once in items. {habitId} repeats.");
             read.Add(new HabitItem(habitId, item));
         }
         return (read, null);
