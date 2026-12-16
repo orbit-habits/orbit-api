@@ -27927,6 +27927,12 @@
                 "$ref": "#/components/schemas/ReadBlockMetadata"
               }
             ]
+          },
+          "habitTitle": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
