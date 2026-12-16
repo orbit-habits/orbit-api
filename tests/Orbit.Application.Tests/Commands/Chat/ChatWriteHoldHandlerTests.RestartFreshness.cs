@@ -112,7 +112,7 @@ public sealed partial class ChatWriteHoldHandlerTests
         var habits = await SetupFreshRestartAsync(capture);
         var calls = FreshRestartCalls(capture, habits);
         var arguments = JsonNode.Parse(calls[1].Args.GetRawText())!.AsObject();
-        var items = arguments["revised_items"]!.AsArray();
+        var items = arguments["items"]!.AsArray();
         var extra = RestartHabit("Future appointment", FreshRestartToday.AddDays(10));
         _dbContext.Habits.Add(extra);
         await _dbContext.SaveChangesAsync();
@@ -179,7 +179,7 @@ public sealed partial class ChatWriteHoldHandlerTests
                 Args = JsonSerializer.SerializeToElement(new
                 {
                     restart_plan = false,
-                    revised_items = new[] { new { habit_id = habits[0].Id, updates = new { due_date = "2026-11-20" } } },
+                    items = new[] { new { habit_id = habits[0].Id, updates = new { due_date = "2026-11-20" } } },
                     orbit_write_complete = false
                 })
             };
@@ -255,7 +255,7 @@ public sealed partial class ChatWriteHoldHandlerTests
         var calls = FreshRestartCalls(capture, habits);
         var added = RestartHabit("New due habit", FreshRestartToday);
         var corrected = JsonNode.Parse(calls[1].Args.GetRawText())!.AsObject();
-        corrected["revised_items"]!.AsArray().Add(JsonSerializer.SerializeToNode(new
+        corrected["items"]!.AsArray().Add(JsonSerializer.SerializeToNode(new
         {
             habit_id = added.Id,
             updates = new { due_date = "2026-10-31" }

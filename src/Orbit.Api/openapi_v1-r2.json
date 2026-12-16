@@ -22237,6 +22237,12 @@
               "null",
               "string"
             ]
+          },
+          "field": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -23114,6 +23120,39 @@
           },
           "updates": {
             "$ref": "#/components/schemas/JsonElement"
+          },
+          "tagIds": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "goalIds": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "parentHabitId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "clearParent": {
+            "type": [
+              "null",
+              "boolean"
+            ]
           }
         }
       },

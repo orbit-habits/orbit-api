@@ -97,7 +97,8 @@ public partial class ProcessUserChatCommandHandler
     /// The writes that the turn prepared, in any round, carry a write that a guard of the handler turned down: a write of
     /// the same operation in its single or bulk form prepared, and together these writes hold each target id of the
     /// refused write in their targets or prepared previews (<see cref="CarriesCreatedTitles"/> for a creation). The guard
-    /// asked for other arguments, so the change may differ. An earlier write carries a refused repeat of itself.
+    /// asked for other arguments, so the change may differ. An earlier write carries a refused repeat of itself. A prepared
+    /// restart plan carries each refused restart plan, because <c>RestartPlanValidator</c> holds it to the complete set.
     /// </summary>
     private static bool CarriesRefusedWrite(AiToolCall refused, ToolExecutionAccumulator results)
     {
@@ -106,6 +107,8 @@ public partial class ProcessUserChatCommandHandler
             return false;
         if (refused.Name is "create_habit" or "create_sub_habit" or "bulk_create_habits")
             return CarriesCreatedTitles(CreatedTitles(refused), family);
+        if (TerminalWriteDirective.IsRestartPlan(refused) && family.Any(write => TerminalWriteDirective.IsRestartPlan(write.Call)))
+            return true;
         var carried = family.SelectMany(write => TargetsOf(write.Call.Args).Select(target => target.Value)
                 .Concat((write.Outcome.PendingOperation?.Items ?? [])
                     .Select(item => item.EntityId?.ToString() ?? HabitNameMatcher.TitleKey(item.EntityName))))

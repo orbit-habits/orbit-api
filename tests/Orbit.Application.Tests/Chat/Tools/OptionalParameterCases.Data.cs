@@ -22,14 +22,14 @@ public static partial class OptionalParameterCases
             [(typeof(BulkUpdateHabitsTool), "updates")] =
             [
                 "clear_fields", "title", "description", "emoji", "frequency_unit", "frequency_quantity",
-                "interval_weeks", "month_days", "days", "due_date", "end_date", "due_time", "due_end_time", "is_general",
+                "interval_weeks", "month_days", "days", "due_date", "start_date", "end_date", "due_time", "due_end_time", "is_general",
                 "slip_alert_enabled", "relative_reminders", "repeat_reminder", "is_bad_habit", "is_flexible", "reminder_enabled",
                 "reminder_times", "checklist_items", "scheduled_reminders"
             ],
             [(typeof(CreateChecklistTemplateTool), "")] = ["name", "items", "templates"],
             [(typeof(CreateGoalTool), "")] =
             [
-                "description", "target_value", "unit", "deadline", "goal_type", "habit_ids"
+                "title", "description", "target_value", "unit", "deadline", "goal_type", "habit_ids", "items"
             ],
             [(typeof(CreateHabitTool), "")] =
             ["description", "emoji", "frequency_unit", "frequency_quantity", "interval_weeks", "days", "month_days", "due_date", "end_date", "due_time", "due_end_time", "is_bad_habit", "is_general", "is_flexible", "checklist_items", "start_date", "placement", "reminder_enabled", "reminder_times", "scheduled_reminders", "relative_reminders", "repeat_reminder", "slip_alert_enabled", "tag_names", "habit_id", "tag_ids", "goal_ids", "parent_habit_id", "sub_habits"],
@@ -75,7 +75,7 @@ public static partial class OptionalParameterCases
             ],
             [(typeof(UpdateNotificationsTool), "")] =
             [
-                "notification_id", "endpoint", "p256dh", "auth", "release_other_account"
+                "notification_id", "notification_ids", "endpoint", "p256dh", "auth", "release_other_account"
             ],
             [(typeof(UpdateProfilePreferencesTool), "")] =
             [

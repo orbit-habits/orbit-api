@@ -194,6 +194,7 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         var services = new ServiceCollection()
             .AddSingleton(_habitRepo).AddSingleton(_checklistTemplateRepo).AddSingleton(_userDateService)
+            .AddSingleton(_tagRepo).AddSingleton(_goalRepo).AddSingleton(_appConfig)
             .AddSingleton<IValidator<BulkUpdateHabitsCommand>>(new BulkUpdateHabitsCommandValidator())
             .AddSingleton<IValidator<AppendChecklistItemCommand>>(new AppendChecklistItemCommandValidator())
             .AddSingleton<IValidator<UpdateChecklistTemplateCommand>>(new UpdateChecklistTemplateCommandValidator())
