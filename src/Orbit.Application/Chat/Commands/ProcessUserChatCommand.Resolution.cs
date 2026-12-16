@@ -116,7 +116,7 @@ public partial class ProcessUserChatCommandHandler
 
     private static bool ResolveSearchFilter(string operationId, JsonObject arguments, ToolExecutionAccumulator results)
     {
-        if (!BulkNoChangesOutcome.Supports(operationId) || arguments["revised_items"] is not null
+        if (!BulkNoChangesOutcome.Supports(operationId) || BulkItemsArgument.Get(operationId, arguments) is not null
             || arguments["filter"] is not JsonObject)
             return true;
         var (filter, error) = BulkHabitToolArguments.ParseRequiredFilter(JsonSerializer.SerializeToElement(arguments));
