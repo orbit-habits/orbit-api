@@ -100,4 +100,6 @@ public static class ValidationErrorCodes
     public const string BulkMoveParentLimit = "VALIDATION_BULK_MOVE_PARENT_LIMIT";
     public const string BulkRestoreHabitLimit = "VALIDATION_BULK_RESTORE_HABIT_LIMIT";
     public const string BulkSkipLimit = "VALIDATION_BULK_SKIP_LIMIT";
+    public const string BulkUnlogLimit = "VALIDATION_BULK_UNLOG_LIMIT";
+    public const string BulkUndoSkipLimit = "VALIDATION_BULK_UNDO_SKIP_LIMIT";
 }

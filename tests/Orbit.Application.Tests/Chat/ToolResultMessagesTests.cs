@@ -77,7 +77,9 @@ public class ToolResultMessagesTests
     [Theory]
     [InlineData("move_habit_parent", 3, 3, "movedHabits")]
     [InlineData("move_habit", 2, 3, "movedHabitsPartial")]
-    public void MoveItems_UseTheBulkCardKeyAndTheCounts(string tool, int applied, int total, string key)
+    [InlineData("unlog_habit", 3, 3, "unloggedHabits")]
+    [InlineData("undo_skip_habit", 2, 3, "undidSkipHabitsPartial")]
+    public void ItemsOfASingleTool_UseTheBulkCardKeyAndTheCounts(string tool, int applied, int total, string key)
     {
         var result = BulkUpdateHabitsTool.BuildResult(
             new BulkHabitMutationResult(applied, total, total - applied, applied != total), "Moved");

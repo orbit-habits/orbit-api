@@ -584,6 +584,34 @@ public partial class HabitsController(IMediator mediator, ILogger<HabitsControll
         return result.ToPayGateAwareResult(v => Ok(v));
     }
 
+    /// <summary>Undoes the completion of up to 100 habits in one call.</summary>
+    [HttpPost("bulk/unlog")]
+    [ProducesResponseType<BulkUnlogResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> BulkUnlog(
+        [FromBody] BulkUnlogHabitsRequest request,
+        CancellationToken cancellationToken)
+    {
+        var items = request.Items.Select(i => new BulkUnlogItem(i.HabitId, i.Date)).ToList();
+        var result = await mediator.Send(new BulkUnlogHabitsCommand(HttpContext.GetUserId(), items), cancellationToken);
+        return result.ToPayGateAwareResult(v => Ok(v));
+    }
+
+    /// <summary>Undoes the skip of up to 100 habits in one call.</summary>
+    [HttpPost("bulk/skip/undo")]
+    [ProducesResponseType<BulkUndoSkipResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> BulkUndoSkip(
+        [FromBody] BulkUndoSkipHabitsRequest request,
+        CancellationToken cancellationToken)
+    {
+        var items = request.Items.Select(i => new BulkUndoSkipItem(i.HabitId, i.SkipId)).ToList();
+        var result = await mediator.Send(new BulkUndoSkipHabitsCommand(HttpContext.GetUserId(), items), cancellationToken);
+        return result.ToPayGateAwareResult(v => Ok(v));
+    }
+
     [HttpPost("bulk/skip")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]

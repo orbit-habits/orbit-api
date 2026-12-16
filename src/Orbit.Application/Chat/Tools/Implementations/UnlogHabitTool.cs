@@ -1,9 +1,11 @@
 using System.Globalization;
 using System.Text.Json;
+using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Orbit.Application.Chat.Validators;
 using Orbit.Application.Common;
 using Orbit.Application.Goals.Services;
+using Orbit.Application.Habits.Commands;
 using Orbit.Application.Habits.Services;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
@@ -18,16 +20,34 @@ public sealed class UnlogHabitTool(
     IUnitOfWork unitOfWork,
     IPayGateService payGate,
     IUserStreakService userStreakService,
-    IGoalCompletionService goalCompletionService) : IAiTool, IArgumentCheckTool, ITransactionalAiTool, IConcurrencyRetryableTool
+    IGoalCompletionService goalCompletionService,
+    IMediator? mediator = null) : IAiTool, IArgumentCheckTool, ITransactionalAiTool, IConcurrencyRetryableTool
 {
     private static readonly UnlogHabitArgumentsValidator Validator = new();
 
     public string Name => "unlog_habit";
     public string Description => "Undo one habit completion. Completed General tasks use their latest completion; other schedules use the specified date or today. Fails if no completion exists. Use log_habit to mark it again.";
 
-    public object GetParameterSchema() => HabitToolHelpers.SingleHabitDateSchema(
-        "ID of the habit whose completion to undo",
-        "ISO date (YYYY-MM-DD). Defaults to today for dated schedules; ignored for completed General tasks.");
+    public object GetParameterSchema()
+    {
+        var habitId = new { type = JsonSchemaTypes.String, description = "ID of the habit whose completion to undo" };
+        var date = new
+        {
+            type = JsonSchemaTypes.String,
+            description = "ISO date (YYYY-MM-DD). Defaults to today for dated schedules; ignored for completed General tasks."
+        };
+        return new
+        {
+            type = JsonSchemaTypes.Object,
+            properties = new
+            {
+                habit_id = habitId,
+                date,
+                items = HabitItemsArgument.Schema(new Dictionary<string, object> { ["habit_id"] = habitId, ["date"] = date }, "habit_id")
+            },
+            required = Array.Empty<string>()
+        };
+    }
 
     public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
         ExecuteCoreAsync(args, userId, checkOnly: false, ct);
@@ -37,6 +57,9 @@ public sealed class UnlogHabitTool(
 
     private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, bool checkOnly, CancellationToken ct)
     {
+        if (HabitItemsArgument.Has(args))
+            return await ExecuteItemsAsync(args, userId, checkOnly, ct);
+
         if (args.ValueKind != JsonValueKind.Object
             || !args.TryGetProperty("habit_id", out var idElement) || idElement.ValueKind != JsonValueKind.String
             || !Guid.TryParse(idElement.GetString(), out var habitId))
@@ -84,6 +107,28 @@ public sealed class UnlogHabitTool(
                 return Result.Success(new ToolResult(true, EntityId: habit.Id.ToString(), EntityName: habit.Title));
             }, ct);
         return result.IsSuccess ? result.Value : ToolResult.FromFailure(result);
+    }
+
+    private async Task<ToolResult> ExecuteItemsAsync(JsonElement args, Guid userId, bool checkOnly, CancellationToken ct)
+    {
+        var (items, error) = HabitItemsArgument.Read(args, "habit_id", "date");
+        if (items is null)
+            return new ToolResult(false, Error: error);
+
+        var targets = new List<BulkUnlogItem>();
+        foreach (var item in items)
+        {
+            var (date, dateError) = HabitItemsArgument.OptionalDate(item.Element, "date");
+            if (dateError is not null)
+                return new ToolResult(false, Error: dateError);
+            targets.Add(new BulkUnlogItem(item.HabitId, date));
+        }
+
+        var command = new BulkUnlogHabitsCommand(userId, targets);
+        return checkOnly
+            ? await ChatToolArgumentCheck.CheckCommandAsync(mediator!, command, ct)
+            : await BulkItemsToolResult.ExecuteAsync<BulkUnlogHabitsCommand, BulkUnlogResult>(
+                mediator!, command, result => result.Results, "Unlogged", ct);
     }
 
     private async Task<Result<Habit>> LoadAsync(Guid habitId, Guid userId, DateOnly date, CancellationToken ct)

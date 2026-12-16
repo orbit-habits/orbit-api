@@ -79,6 +79,8 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
         BulkUpdateHabitsCommand update => await CheckBulkUpdateAsync(update, ct),
         BulkLogHabitsCommand log => await CheckBulkLogsAsync(log, ct),
         BulkSkipHabitsCommand skip => await CheckBulkSkipsAsync(skip, ct),
+        BulkUnlogHabitsCommand unlog => await CheckHabitIdsAsync(unlog.UserId, unlog.Items.Select(item => item.HabitId).Distinct().ToList(), ct),
+        BulkUndoSkipHabitsCommand undo => await CheckHabitIdsAsync(undo.UserId, undo.Items.Select(item => item.HabitId).Distinct().ToList(), ct),
         BulkDeleteHabitsCommand delete => await CheckHabitIdsAsync(delete.UserId, delete.HabitIds, ct),
         BulkRestoreHabitsCommand restore => await CheckDeletedHabitIdsAsync(restore.UserId, restore.HabitIds, ct),
         _ => null

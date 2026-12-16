@@ -106,6 +106,8 @@ public static partial class ErrorCopy
         (ValidationErrorCodes.BulkMoveParentLimit, $"Cannot move more than {AppConstants.MaxBulkOperationSize} habits at once", $"Não é possível mover mais de {AppConstants.MaxBulkOperationSize} hábitos de uma vez"),
         (ValidationErrorCodes.BulkRestoreHabitLimit, $"Cannot restore more than {AppConstants.MaxBulkOperationSize} habits at once", $"Não é possível restaurar mais de {AppConstants.MaxBulkOperationSize} hábitos de uma vez"),
         (ValidationErrorCodes.BulkSkipLimit, $"Bulk skip cannot exceed {AppConstants.MaxBulkOperationSize} items", $"Não é possível pular mais de {AppConstants.MaxBulkOperationSize} itens de uma vez"),
+        (ValidationErrorCodes.BulkUnlogLimit, $"Bulk unlog cannot exceed {AppConstants.MaxBulkOperationSize} items", $"Não é possível desfazer mais de {AppConstants.MaxBulkOperationSize} conclusões de uma vez"),
+        (ValidationErrorCodes.BulkUndoSkipLimit, $"Bulk undo skip cannot exceed {AppConstants.MaxBulkOperationSize} items", $"Não é possível desfazer mais de {AppConstants.MaxBulkOperationSize} pulos de uma vez"),
         ("NotEmptyValidator", "Enter {PropertyName}.", "Preencha {PropertyName}."),
         ("NotNullValidator", "{PropertyName} must not be empty.", "{PropertyName} não pode ser nulo."),
         ("NullValidator", "{PropertyName} must be empty.", "{PropertyName} deve estar vazio."),

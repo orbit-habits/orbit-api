@@ -323,15 +323,37 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
         }
     }
 
-    [McpServerTool(Name = "unlog_habit"), Description("Undo one habit completion. Completed General tasks use their latest completion; other schedules use the specified date or today. Fails if no completion exists. Use log_habit to mark it again.")]
+    private sealed record UnlogItemDto(string HabitId, string? Date = null);
+
+    private sealed record UndoSkipItemDto(string HabitId, string SkipId);
+
+    [McpServerTool(Name = "unlog_habit"), Description("Undo one habit completion. Completed General tasks use their latest completion; other schedules use the specified date or today. Fails if no completion exists. Use log_habit to mark it again. To undo many habits, pass itemsJson (at most 100) and no habitId.")]
     public async Task<CallToolResult> UnlogHabit(
         ClaimsPrincipal user,
-        [Description(HabitIdDescription)] string habitId,
+        [Description(HabitIdDescription + " Omit when itemsJson is provided.")] string? habitId = null,
         [Description("ISO date (YYYY-MM-DD). Defaults to today for dated schedules; ignored for completed General tasks.")] string? date = null,
+        [Description("JSON array of at most 100 objects with 'habitId' (GUID) and optional 'date' (YYYY-MM-DD). Undoes every completion in one call. Use instead of habitId and date.")] string? itemsJson = null,
         CancellationToken cancellationToken = default)
     {
         try
         {
+            if (!string.IsNullOrWhiteSpace(itemsJson))
+            {
+                if (habitId is not null || date is not null)
+                    return McpToolHelpers.Error("Pass either habitId with date, or itemsJson, never both.");
+                var items = McpToolHelpers.DeserializeJson<List<UnlogItemDto>>(itemsJson);
+                foreach (var item in items)
+                {
+                    _ = McpInputParser.ParseGuid(item.HabitId, "habitId");
+                    _ = McpInputParser.ParseOptionalDate(item.Date, "date");
+                }
+                return FormatBulkMutationResult(await executorBridge.ExecuteAsync(user, "unlog_habit",
+                    new { items = items.Select(item => new { habit_id = item.HabitId, date = item.Date }) },
+                    confirmationToken: null, cancellationToken));
+            }
+
+            if (habitId is null)
+                return McpToolHelpers.Error("Pass habitId, or itemsJson to undo many habits.");
             _ = McpInputParser.ParseGuid(habitId, "habitId");
             var result = await executorBridge.ExecuteAsync(user, "unlog_habit", new { habit_id = habitId, date }, confirmationToken: null, cancellationToken);
             return result.Succeeded ? McpToolHelpers.Text($"Unlogged habit {habitId}") : McpToolHelpers.Error(result.Message);
@@ -395,17 +417,37 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
         }
     }
 
-    [McpServerTool(Name = "undo_skip_habit"), Description("Undo a single skip using the skip_id returned by skip_habit. Refuses if the habit changed afterward.")]
+    [McpServerTool(Name = "undo_skip_habit"), Description("Undo a single skip using the skip_id returned by skip_habit. Refuses if the habit changed afterward. To undo many skips, pass itemsJson (at most 100) and no habitId.")]
     public async Task<CallToolResult> UndoSkipHabit(
         ClaimsPrincipal user,
-        [Description(HabitIdDescription)] string habitId,
-        [Description("Skip ID returned by skip_habit")] string skipId,
+        [Description(HabitIdDescription + " Omit when itemsJson is provided.")] string? habitId = null,
+        [Description("Skip ID returned by skip_habit. Omit when itemsJson is provided.")] string? skipId = null,
+        [Description("JSON array of at most 100 objects with 'habitId' (GUID) and 'skipId' (GUID returned by skip_habit). Undoes every skip in one call. Use instead of habitId and skipId.")] string? itemsJson = null,
         CancellationToken cancellationToken = default)
     {
         try
         {
-            _ = McpInputParser.ParseGuid(habitId, "habitId");
-            _ = McpInputParser.ParseGuid(skipId, "skipId");
+            if (!string.IsNullOrWhiteSpace(itemsJson))
+            {
+                if (habitId is not null || skipId is not null)
+                    return McpToolHelpers.Error("Pass either habitId with skipId, or itemsJson, never both.");
+                var items = McpToolHelpers.DeserializeJson<List<UndoSkipItemDto>>(itemsJson);
+                foreach (var item in items)
+                {
+                    _ = McpInputParser.ParseGuid(item.HabitId, "habitId");
+                    _ = McpInputParser.ParseGuid(item.SkipId, "skipId");
+                }
+                return FormatBulkMutationResult(await executorBridge.ExecuteAsync(user, "undo_skip_habit",
+                    new { items = items.Select(item => new { habit_id = item.HabitId, skip_id = item.SkipId }) },
+                    confirmationToken: null, cancellationToken));
+            }
+
+            if (habitId is not null)
+                _ = McpInputParser.ParseGuid(habitId, "habitId");
+            if (skipId is not null)
+                _ = McpInputParser.ParseGuid(skipId, "skipId");
+            if (habitId is null || skipId is null)
+                return McpToolHelpers.Error("Pass habitId and skipId, or itemsJson to undo many skips.");
             var result = await executorBridge.ExecuteAsync(user, "undo_skip_habit", new { habit_id = habitId, skip_id = skipId }, confirmationToken: null, cancellationToken);
             return result.Succeeded ? McpToolHelpers.Text($"Undid skip for habit {habitId}") : McpToolHelpers.Error(result.Message);
         }
