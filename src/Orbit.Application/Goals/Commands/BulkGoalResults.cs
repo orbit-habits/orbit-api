@@ -14,6 +14,12 @@ public record BulkGoalItemResult(int Index, string Status, Guid? GoalId = null, 
 
     internal static BulkGoalItemResult Missing(int index, Guid goalId) =>
         new(index, BulkGoalStatus.NotFound, goalId, Orbit.Application.Common.ErrorMessages.GoalNotFound.Message);
+
+    internal static BulkGoalItemResult Rejected(int index, Guid? goalId, string? error) =>
+        new(index, BulkGoalStatus.Invalid, goalId, error);
 }
 
-public record BulkGoalsResult(IReadOnlyList<BulkGoalItemResult> Results);
+public record BulkGoalsResult(IReadOnlyList<BulkGoalItemResult> Results)
+{
+    public int AppliedCount => Results.Count(item => item.Status == BulkGoalStatus.Success);
+}

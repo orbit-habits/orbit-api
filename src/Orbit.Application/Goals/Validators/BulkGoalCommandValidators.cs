@@ -14,6 +14,15 @@ public static class BulkGoalRules
             .WithCopy(ValidationErrorCodes.BulkGoalLimit);
 }
 
+public class BulkUpdateGoalsCommandValidator : AbstractValidator<BulkUpdateGoalsCommand>
+{
+    public BulkUpdateGoalsCommandValidator()
+    {
+        RuleFor(x => x.UserId).NotEmpty();
+        RuleFor(x => x.Items).MustFitBulkCall();
+    }
+}
+
 public class BulkDeleteGoalsCommandValidator : AbstractValidator<BulkDeleteGoalsCommand>
 {
     public BulkDeleteGoalsCommandValidator()

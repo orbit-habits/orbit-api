@@ -1,0 +1,147 @@
+using MediatR;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
+using Orbit.Application.Behaviors;
+using Orbit.Application.Common;
+using Orbit.Application.Goals.Services;
+using Orbit.Domain.Common;
+using Orbit.Domain.Entities;
+using Orbit.Domain.Enums;
+using Orbit.Domain.Interfaces;
+
+namespace Orbit.Application.Goals.Commands;
+
+/// <summary>One goal change. A null field keeps the current value, and a clear flag removes the description or the deadline. Fields apply first, then progress, then status.</summary>
+public record BulkGoalUpdateItem(
+    Guid GoalId,
+    string? Title = null,
+    string? Description = null,
+    decimal? TargetValue = null,
+    string? Unit = null,
+    DateOnly? Deadline = null,
+    decimal? CurrentValue = null,
+    string? Note = null,
+    GoalStatus? Status = null,
+    bool ClearDescription = false,
+    bool ClearDeadline = false)
+{
+    public bool HasFields => Title is not null || Description is not null || TargetValue is not null
+        || Unit is not null || Deadline is not null || ClearDescription || ClearDeadline;
+}
+
+public record BulkUpdateGoalsCommand(
+    Guid UserId,
+    IReadOnlyList<BulkGoalUpdateItem> Items) : IRequest<Result<BulkGoalsResult>>, IConcurrencyRetryable;
+
+public class BulkUpdateGoalsCommandHandler(
+    GoalRepositories repos,
+    IGoalCompletionService goalCompletionService,
+    IUnitOfWork unitOfWork,
+    IUserDateService userDateService,
+    IMemoryCache cache) : IRequestHandler<BulkUpdateGoalsCommand, Result<BulkGoalsResult>>
+{
+    public async Task<Result<BulkGoalsResult>> Handle(BulkUpdateGoalsCommand request, CancellationToken cancellationToken)
+    {
+        var today = await userDateService.GetUserTodayAsync(request.UserId, cancellationToken);
+        var ids = request.Items.Select(item => item.GoalId).Distinct().ToList();
+        var goals = (await repos.Goals.FindTrackedAsync(
+            g => ids.Contains(g.Id) && g.UserId == request.UserId,
+            q => q.Include(g => g.Habits),
+            cancellationToken)).ToDictionary(g => g.Id);
+
+        var results = new List<BulkGoalItemResult>(request.Items.Count);
+        var completedIds = new HashSet<Guid>();
+        for (var index = 0; index < request.Items.Count; index++)
+        {
+            var item = request.Items[index];
+            if (!goals.TryGetValue(item.GoalId, out var goal))
+            {
+                results.Add(BulkGoalItemResult.Missing(index, item.GoalId));
+                continue;
+            }
+
+            var error = await ApplyAsync(goal, item, today, completedIds, cancellationToken);
+            results.Add(error is null
+                ? BulkGoalItemResult.Ok(index, item.GoalId)
+                : BulkGoalItemResult.Rejected(index, item.GoalId, error));
+        }
+
+        var result = new BulkGoalsResult(results);
+        if (result.AppliedCount == 0)
+            return Result.Success(result);
+
+        if (completedIds.Count > 0)
+            await goalCompletionService.SaveCompletedGoalsAsync(request.UserId, completedIds, cancellationToken);
+        else
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        await CacheInvalidationHelper.InvalidateUserAiCachesAsync(cache, request.UserId, today);
+        return Result.Success(result);
+    }
+
+    private async Task<string?> ApplyAsync(
+        Goal goal, BulkGoalUpdateItem item, DateOnly today, HashSet<Guid> completedIds, CancellationToken cancellationToken)
+    {
+        var rejection = Validate(goal, item, today);
+        if (rejection is not null)
+            return rejection;
+
+        if (item.HasFields)
+        {
+            var currentValue = goal.CurrentValue;
+            var edit = goal.Update(item.Title ?? goal.Title,
+                item.ClearDescription ? null : item.Description ?? goal.Description,
+                item.TargetValue ?? goal.TargetValue, item.Unit ?? goal.Unit,
+                item.ClearDeadline ? null : item.Deadline ?? goal.Deadline);
+            if (edit.IsFailure)
+                return edit.Error;
+            if (edit.Value == GoalEditTransition.Completed)
+            {
+                await repos.ProgressLogs.AddAsync(GoalProgressLog.Create(goal.Id, currentValue, currentValue), cancellationToken);
+                completedIds.Add(goal.Id);
+            }
+        }
+
+        if (item.CurrentValue is { } newValue)
+        {
+            var previousValue = goal.CurrentValue;
+            var progress = goal.UpdateProgress(newValue);
+            if (progress.IsFailure)
+                return progress.Error;
+            await repos.ProgressLogs.AddAsync(GoalProgressLog.Create(goal.Id, previousValue, newValue, item.Note), cancellationToken);
+            if (progress.Value)
+                completedIds.Add(goal.Id);
+        }
+
+        return item.Status is { } target && goal.Status != target ? ApplyStatus(goal, target, completedIds) : null;
+    }
+
+    private static string? Validate(Goal goal, BulkGoalUpdateItem item, DateOnly today)
+    {
+        if (!item.HasFields && item.CurrentValue is null && item.Status is null)
+            return "Provide a field, a progress value or a status to change.";
+        if (item.Deadline is { } deadline && deadline < today)
+            return ErrorMessages.DeadlineInPast.Message;
+
+        var progressCheck = item.CurrentValue is { } value ? goal.CheckProgress(value) : Result.Success();
+        if (progressCheck.IsFailure)
+            return progressCheck.Error;
+        var statusCheck = item.Status is { } status && !item.HasFields && item.CurrentValue is null
+            ? goal.CheckStatusChange(status) : Result.Success();
+        return statusCheck.IsFailure ? statusCheck.Error : null;
+    }
+
+    private static string? ApplyStatus(Goal goal, GoalStatus target, HashSet<Guid> completedIds)
+    {
+        var result = target switch
+        {
+            GoalStatus.Completed => goal.MarkCompleted(),
+            GoalStatus.Abandoned => goal.MarkAbandoned(),
+            GoalStatus.Active => goal.Reactivate(),
+            _ => Result.Failure(ErrorMessages.InvalidGoalStatus)
+        };
+        if (result.IsSuccess && target == GoalStatus.Completed)
+            completedIds.Add(goal.Id);
+        return result.IsFailure ? result.Error : null;
+    }
+}

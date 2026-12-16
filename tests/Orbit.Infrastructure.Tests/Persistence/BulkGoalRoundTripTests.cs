@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using NSubstitute;
 using Orbit.Application.Goals.Commands;
+using Orbit.Application.Goals.Services;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
 using Orbit.Infrastructure.Configuration;
@@ -17,6 +18,7 @@ public class BulkGoalRoundTripTests
     [Theory]
     [InlineData("delete", 1)]
     [InlineData("restore", 1)]
+    [InlineData("update", 1)]
     public async Task Batch_SaveCountIsOneAndSelectCountIsConstant(string operation, int writesPerGoal)
     {
         var small = await Run(operation, 10);
@@ -44,6 +46,47 @@ public class BulkGoalRoundTripTests
     }
 
     [Fact]
+    public async Task Update_AppliesValidItemsAndReportsTheOthers()
+    {
+        using var world = await World.CreateAsync(2);
+        var foreign = await world.AddForeignGoalAsync();
+
+        var result = await world.Handle(new BulkUpdateGoalsCommand(world.User.Id,
+        [
+            new BulkGoalUpdateItem(world.Goals[0].Id, Title: "Renamed"),
+            new BulkGoalUpdateItem(world.Goals[1].Id, Title: " "),
+            new BulkGoalUpdateItem(foreign, Title: "Taken"),
+            new BulkGoalUpdateItem(world.Goals[0].Id)
+        ]));
+
+        result.Results.Select(r => r.Status).Should().Equal(
+            BulkGoalStatus.Success, BulkGoalStatus.Invalid, BulkGoalStatus.NotFound, BulkGoalStatus.Invalid);
+        var titles = await world.TitlesAsync();
+        titles[world.Goals[0].Id].Should().Be("Renamed");
+        titles[world.Goals[1].Id].Should().Be("Goal 1");
+        titles[foreign].Should().Be("Foreign");
+    }
+
+    [Fact]
+    public async Task Update_StatusAndProgressCompleteGoalsThroughOneCompletionCall()
+    {
+        using var world = await World.CreateAsync(3);
+
+        var result = await world.Handle(new BulkUpdateGoalsCommand(world.User.Id,
+        [
+            new BulkGoalUpdateItem(world.Goals[0].Id, Status: Orbit.Domain.Enums.GoalStatus.Completed),
+            new BulkGoalUpdateItem(world.Goals[1].Id, CurrentValue: 10m),
+            new BulkGoalUpdateItem(world.Goals[2].Id, CurrentValue: 3m, Note: "Partway")
+        ]));
+
+        result.AppliedCount.Should().Be(3);
+        await world.Completion.Received(1).SaveCompletedGoalsAsync(world.User.Id,
+            Arg.Is<IReadOnlyCollection<Guid>>(ids => ids.Count == 2
+                && ids.Contains(world.Goals[0].Id) && ids.Contains(world.Goals[1].Id)), Arg.Any<CancellationToken>());
+        world.Saves.Should().Be(0);
+    }
+
+    [Fact]
     public async Task Restore_ReportsAGoalThatIsNotDeleted()
     {
         using var world = await World.CreateAsync(2);
@@ -61,9 +104,13 @@ public class BulkGoalRoundTripTests
         using var world = await World.CreateAsync(count, counter, deleted: operation == "restore");
         var ids = world.Goals.Select(g => g.Id).ToList();
         counter.Reset();
-        BulkGoalsResult result = operation == "delete"
-            ? await world.Delete(ids)
-            : await world.Handle(new BulkRestoreGoalsCommand(world.User.Id, ids));
+        BulkGoalsResult result = operation switch
+        {
+            "delete" => await world.Delete(ids),
+            "restore" => await world.Handle(new BulkRestoreGoalsCommand(world.User.Id, ids)),
+            _ => await world.Handle(new BulkUpdateGoalsCommand(world.User.Id,
+                ids.Select(id => new BulkGoalUpdateItem(id, Title: "Changed")).ToList())),
+        };
         result.Results.Should().OnlyContain(item => item.Status == BulkGoalStatus.Success);
         return (counter.SelectCommandCount, counter.WriteCommandCount, world.Saves);
     }
@@ -88,6 +135,7 @@ public class BulkGoalRoundTripTests
         public OrbitDbContext Db => _factory.Context;
         public User User { get; }
         public List<Goal> Goals { get; }
+        public IGoalCompletionService Completion { get; } = Substitute.For<IGoalCompletionService>();
         public int Saves { get; private set; }
 
         public static async Task<World> CreateAsync(int count, CountingDbCommandInterceptor? counter = null, bool deleted = false)
@@ -126,6 +174,11 @@ public class BulkGoalRoundTripTests
         public async Task<BulkGoalsResult> Handle(BulkRestoreGoalsCommand command) =>
             (await new BulkRestoreGoalsCommandHandler(new GenericRepository<Goal>(Db), _unit, _dates, _cache)
                 .Handle(command, default)).Value;
+
+        public async Task<BulkGoalsResult> Handle(BulkUpdateGoalsCommand command) =>
+            (await new BulkUpdateGoalsCommandHandler(
+                new GoalRepositories(new GenericRepository<Goal>(Db), new GenericRepository<GoalProgressLog>(Db)),
+                Completion, _unit, _dates, _cache).Handle(command, default)).Value;
 
         public async Task<List<Guid>> DeletedIdsAsync()
         {
