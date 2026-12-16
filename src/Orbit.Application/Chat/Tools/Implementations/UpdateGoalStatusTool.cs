@@ -29,13 +29,17 @@ public class UpdateGoalStatusTool(
                 type = JsonSchemaTypes.String,
                 description = "New goal status.",
                 @enum = new[] { "Active", "Completed", "Abandoned" }
-            }
+            },
+            items = GoalBulkToolItems.Schema("update_goal_status")
         },
-        required = new[] { "goal_id", "status" }
+        required = Array.Empty<string>()
     };
 
     public async Task<Orbit.Domain.Common.Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct)
     {
+        if (GoalBulkToolItems.HasItems(args))
+            return await GoalBulkToolItems.CheckAsync(mediator, Name, args, userId, ct);
+
         if (!GoalToolHelpers.TryParseGoalId(args, out var goalId)
             || !Enum.TryParse<GoalStatus>(JsonArgumentParser.GetOptionalString(args, "status"), out var status)
             || !Enum.IsDefined(status))
@@ -47,6 +51,9 @@ public class UpdateGoalStatusTool(
 
     public async Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct)
     {
+        if (GoalBulkToolItems.HasItems(args))
+            return await GoalBulkToolItems.RunAsync(mediator, Name, args, userId, false, ct);
+
         if (!args.TryGetProperty("goal_id", out var goalIdEl)
             || !Guid.TryParse(goalIdEl.GetString(), out var goalId))
         {

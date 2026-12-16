@@ -264,6 +264,9 @@ public sealed partial class PendingOperationChangePreviewer(
     {
         if (destructivePreviewer is not null && destructivePreviewer.Handles(operationId))
             return await destructivePreviewer.PreviewAsync(userId, operationId, arguments, ct);
+        if (operationId is "create_goal" or "update_goal" or "update_goal_progress" or "update_goal_status"
+            && GoalBulkToolItems.HasItems(arguments))
+            return await PreviewGoalItemsAsync(userId, operationId, arguments, ct);
         if (operationId == "update_checklist" && arguments.TryGetProperty("item_to_add", out _))
             return await PreviewChecklistAppendAsync(userId, arguments, ct);
         if (operationId == "assign_tags" && arguments.TryGetProperty("habit_ids", out _))
@@ -294,6 +297,48 @@ public sealed partial class PendingOperationChangePreviewer(
             return null;
         var built = AgentArgumentPreview.Build(operationId, arguments, target, EditableSchema(operationId));
         return await BindDependenciesAsync(userId, operationId, arguments, built, ct);
+    }
+
+    private async Task<PendingOperationChangePreview?> PreviewGoalItemsAsync(Guid userId, string operationId,
+        JsonElement arguments, CancellationToken ct)
+    {
+        var entries = arguments.GetProperty("items");
+        if (entries.ValueKind != JsonValueKind.Array)
+            return null;
+        var goalIds = new List<Guid>();
+        if (operationId != "create_goal")
+        {
+            foreach (var entry in entries.EnumerateArray())
+            {
+                if (!TryReadId(entry, "goal_id", out var goalId))
+                    return null;
+                goalIds.Add(goalId);
+            }
+        }
+
+        var distinct = goalIds.Distinct().ToList();
+        var goals = distinct.Count == 0 ? [] : await goalRepository.FindAsync(
+            goal => goal.UserId == userId && distinct.Contains(goal.Id), ct);
+        if (goals.Count != distinct.Count)
+            return null;
+        var items = new List<PendingOperationItem>();
+        var index = 0;
+        foreach (var entry in entries.EnumerateArray())
+        {
+            var goal = operationId == "create_goal" ? null : goals.Single(candidate => candidate.Id == goalIds[index]);
+            var target = goal is null ? null : new AgentPreviewTarget(goal.Id, goal.Title, GoalValues(goal), FingerprintGoal(goal));
+            var preview = AgentArgumentPreview.Build(operationId, entry, target, default);
+            if (preview?.Items is not { Count: 1 } built)
+                return null;
+            items.Add(built[0] with
+            {
+                ItemId = goal is null ? index.ToString(CultureInfo.InvariantCulture) : goal.Id.ToString(),
+                Fields = built[0].Fields.Select(field => field with { IsEditable = false }).ToList()
+            });
+            index++;
+        }
+
+        return BuildPreview(operationId, items.Take(10).SelectMany(item => item.Fields).ToList(), items);
     }
 
     private async Task<PendingOperationChangePreview?> BindDependenciesAsync(Guid userId, string operationId,

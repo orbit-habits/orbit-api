@@ -58,6 +58,7 @@ public class McpGatewayErrorTests
                 : Substitute.For([parameter.ParameterType], [])).ToArray())!;
         var arguments = family.GetMethod(method)!.GetParameters()
             .Where(parameter => (!parameter.HasDefaultValue || parameter.Name is "habitId" or "skipId"
+                || family == typeof(GoalTools) && parameter.Name == "goalId"
                 || method is nameof(HabitTools.BulkUpdateHabits) or nameof(HabitTools.BulkRescheduleHabits) && parameter.Name is "filterJson" or "updatesJson" or "dueDate")
                 && parameter.ParameterType != typeof(System.Security.Claims.ClaimsPrincipal))
             .ToDictionary(parameter => parameter.Name!, RequiredArgument);

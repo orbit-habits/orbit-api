@@ -25,13 +25,13 @@ public sealed class DestructiveOperationPreviewer(OrbitDbContext dbContext) : ID
             : operationId switch
             {
                 "delete_goal" => LoadAsync(dbContext.Goals, userId, operationId,
-                    ReadIds(arguments, "goal_id"), goal => goal.Title,
+                    ReadListedIds(arguments, "items", "goal_id"), goal => goal.Title,
                     goal => new { goal.Title, goal.Description, goal.UpdatedAtUtc, goal.IsDeleted }, cancellationToken),
                 "delete_tag" => LoadAsync(dbContext.Tags, userId, operationId,
-                    ReadTagIds(arguments), tag => tag.Name,
+                    ReadListedIds(arguments, "items", "tag_id"), tag => tag.Name,
                     tag => new { tag.Name, tag.Color, tag.UpdatedAtUtc, tag.IsDeleted }, cancellationToken),
                 "delete_checklist_template" => LoadAsync(dbContext.ChecklistTemplates, userId, operationId,
-                    ReadTemplateIds(arguments), template => template.Name,
+                    ReadListedIds(arguments, "templates", "template_id"), template => template.Name,
                     template => new { template.Name, template.UpdatedAtUtc, template.IsDeleted }, cancellationToken),
                 "delete_notifications" => LoadNotificationsAsync(userId, operationId, arguments, cancellationToken),
                 "manage_calendar_sync" => LoadCalendarAsync(userId, operationId, arguments, cancellationToken),
@@ -147,32 +147,17 @@ public sealed class DestructiveOperationPreviewer(OrbitDbContext dbContext) : ID
             items.Count, items, fingerprint);
     }
 
-    private static IReadOnlyList<Guid>? ReadTagIds(JsonElement arguments)
+    /// <summary>The IDs of the list form of a call, or its single ID. An entry with no valid ID gives an empty list, so the call is refused.</summary>
+    private static IReadOnlyList<Guid>? ReadListedIds(JsonElement arguments, string list, string field)
     {
-        if (!arguments.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
-            return ReadIds(arguments, "tag_id");
+        if (!arguments.TryGetProperty(list, out var items) || items.ValueKind != JsonValueKind.Array)
+            return ReadIds(arguments, field);
         var ids = new List<Guid>();
         foreach (var item in items.EnumerateArray())
         {
-            if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("tag_id", out var value)
-                || !Guid.TryParse(value.GetString(), out var id))
+            if (item.ValueKind != JsonValueKind.Object || ReadIds(item, field) is not { Count: 1 } single)
                 return [];
-            ids.Add(id);
-        }
-        return ids.Distinct().ToList();
-    }
-
-    private static IReadOnlyList<Guid>? ReadTemplateIds(JsonElement arguments)
-    {
-        if (!arguments.TryGetProperty("templates", out var templates) || templates.ValueKind != JsonValueKind.Array)
-            return ReadIds(arguments, "template_id");
-        var ids = new List<Guid>();
-        foreach (var template in templates.EnumerateArray())
-        {
-            var listed = template.ValueKind == JsonValueKind.Object ? ReadIds(template, "template_id") : [];
-            if (listed is not { Count: 1 })
-                return [];
-            ids.Add(listed[0]);
+            ids.Add(single[0]);
         }
         return ids.Distinct().ToList();
     }

@@ -31,9 +31,10 @@ public class CreateGoalTool(IMediator mediator) : IAiTool, IArgumentCheckTool, I
                 type = JsonSchemaTypes.Array,
                 description = "Optional IDs of habits to link to the new goal",
                 items = new { type = JsonSchemaTypes.String }
-            }
+            },
+            items = GoalBulkToolItems.Schema("create_goal")
         },
-        required = new[] { "title" }
+        required = Array.Empty<string>()
     };
 
     public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
@@ -44,6 +45,9 @@ public class CreateGoalTool(IMediator mediator) : IAiTool, IArgumentCheckTool, I
 
     private async Task<ToolResult> PrepareAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
+        if (GoalBulkToolItems.HasItems(args))
+            return await GoalBulkToolItems.RunAsync(mediator, Name, args, userId, checkOnly, ct);
+
         if (!args.TryGetProperty("title", out var titleEl) || string.IsNullOrWhiteSpace(titleEl.GetString()))
             return new ToolResult(false, Error: "title is required.");
 
