@@ -89,8 +89,71 @@ public partial class ProcessUserChatCommandHandlerTests
             .And.Contain(SharedTarget(turn.Twin.Id));
     }
 
+    [Theory]
+    [InlineData(false, "habit_ids")]
+    [InlineData(false, "filter.habit_ids")]
+    [InlineData(false, "filter.search")]
+    [InlineData(true, "habit_ids")]
+    [InlineData(true, "filter.habit_ids")]
+    [InlineData(true, "filter.search")]
+    public async Task ParentOfferTap_ABulkLogOfBothSameTitledHabits_PreparesOneItemForTheOfferedHabit(bool changePlan, string shape)
+    {
+        using var turn = SetupTwinParentTap("en");
+        if (changePlan)
+            _featureFlagService.GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>())
+                .Returns([FeatureFlagKeys.AiChangePlan]);
+        var ids = new[] { turn.Parent.Id, turn.Twin.Id };
+        object arguments = shape switch
+        {
+            "habit_ids" => new { habit_ids = ids },
+            "filter.habit_ids" => new { filter = new { habit_ids = ids } },
+            _ => new { filter = new { search = "Morning" } }
+        };
+        SetupAiResponse(changePlan
+            ? ChangeList(null, true, ("log", "bulk_log_habits", arguments))
+            : new AiResponse
+            {
+                ConversationContext = TestConversationContext,
+                ToolCalls = [new("bulk_log_habits", "log", JsonSerializer.SerializeToElement(arguments))]
+            });
+        ContinueWithReadDirective("Review the change.");
+
+        var result = await turn.Handler.Handle(turn.Tap, default);
+
+        result.IsSuccess.Should().BeTrue(result.Error);
+        await ShouldPassTheRealArgumentCheck(turn);
+        result.Value.PendingOperations.Should().ContainSingle().Which.Items.Should().ContainSingle()
+            .Which.EntityId.Should().Be(turn.Parent.Id);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ParentOfferTap_ASkipOfBothSameTitledHabits_PreparesOneItemForTheOfferedHabit(bool changePlan)
+    {
+        using var turn = SetupTwinParentTap("en", isSkip: true);
+        if (changePlan)
+            _featureFlagService.GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>())
+                .Returns([FeatureFlagKeys.AiChangePlan]);
+        var arguments = new { habit_ids = new[] { turn.Twin.Id, turn.Parent.Id } };
+        SetupAiResponse(changePlan
+            ? ChangeList(null, true, ("skip", "bulk_skip_habits", arguments))
+            : new AiResponse
+            {
+                ConversationContext = TestConversationContext,
+                ToolCalls = [new("bulk_skip_habits", "skip", JsonSerializer.SerializeToElement(arguments))]
+            });
+        ContinueWithReadDirective("Review the change.");
+
+        var result = await turn.Handler.Handle(turn.Tap, default);
+
+        result.IsSuccess.Should().BeTrue(result.Error);
+        result.Value.PendingOperations.Should().ContainSingle().Which.Items.Should().ContainSingle()
+            .Which.EntityId.Should().Be(turn.Parent.Id);
+    }
+
     [Fact]
-    public async Task ParentOfferTap_AWriteToTheSameTitledHabit_StillAsks()
+    public async Task ParentOfferTap_AWriteToTheSameTitledHabit_PreparesThePreviewForTheOfferedHabit()
     {
         using var turn = SetupTwinParentTap("en");
         ReplyWithReadThenLog(turn.Twin.Id);
@@ -98,9 +161,9 @@ public partial class ProcessUserChatCommandHandlerTests
         var result = await turn.Handler.Handle(turn.Tap, default);
 
         result.IsSuccess.Should().BeTrue(result.Error);
-        turn.Held.Should().BeEmpty();
-        result.Value.PendingOperations.Should().BeNullOrEmpty();
-        result.Value.AiMessage.Should().EndWith("?");
+        turn.Held.Should().ContainSingle().Which.Arguments.GetProperty("habit_id").GetGuid().Should().Be(turn.Parent.Id);
+        result.Value.PendingOperations.Should().ContainSingle().Which.Items.Should().ContainSingle()
+            .Which.EntityId.Should().Be(turn.Parent.Id);
     }
 
     [Fact]
@@ -155,7 +218,7 @@ public partial class ProcessUserChatCommandHandlerTests
         public void Dispose() => Pipeline.Dispose();
     }
 
-    private TwinParentTap SetupTwinParentTap(string locale)
+    private TwinParentTap SetupTwinParentTap(string locale, bool isSkip = false)
     {
         SetupUserAndPayGate();
         EnableComposition();
@@ -167,12 +230,12 @@ public partial class ProcessUserChatCommandHandlerTests
         _habitRepo.FindOneTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
             Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>()).Returns(parent);
         _scheduleLogReader.ReadDaysAsync(Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<DateOnly>(), Arg.Any<DateOnly>(),
-            Arg.Any<CancellationToken>()).Returns([new HabitScheduleLogDay(child.Id, Today, 1, 0, true)]);
+            Arg.Any<CancellationToken>()).Returns([new HabitScheduleLogDay(child.Id, Today, isSkip ? 0 : 1, isSkip ? 1 : 0, true)]);
         var pipeline = new ChatToolPipeline();
         pipeline.Habits.AddRange([parent, child, twin]);
         pipeline.UserDates.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(Today);
         var client = OfferClient(locale) with { PartKinds = ["habitList", "goalList", "choice", "pickList", "question"] };
-        var fact = ParentResolutionOffer.Offer(new ParentResolution(parent.Id, parent.Title, IsBad: false, IsSkip: false),
+        var fact = ParentResolutionOffer.Offer(new ParentResolution(parent.Id, parent.Title, IsBad: false, isSkip),
             Today, Today, locale);
         _offers.FindIssuedAsync(UserId, client.ConversationId!.Value, fact.Action.OfferKey, Arg.Any<CancellationToken>()).Returns(fact);
         _offers.DismissedAsync(UserId, client.ConversationId.Value, Arg.Any<CancellationToken>()).Returns(new HashSet<string>());
@@ -180,10 +243,10 @@ public partial class ProcessUserChatCommandHandlerTests
         var planner = new BulkHabitReplayPlanner(Substitute.For<IIdempotencyContext>(), Substitute.For<IIdempotencyStore>(), _unitOfWork);
         var log = new LogHabitTool(pipeline.Mediator, _habitRepo, _userDateService);
         var bulkLog = new BulkLogHabitsTool(pipeline.Mediator, _habitRepo, _userDateService, planner);
-        var ask = new AskTool(new BulkCreateHabitsTool(pipeline.Mediator), bulkLog,
-            new BulkSkipHabitsTool(pipeline.Mediator, _habitRepo, _userDateService, planner), _userDateService);
-        var handler = CreateHandler(query, log, bulkLog, ask);
-        var held = HoldSelectionReplayWrites(query, log, bulkLog);
+        var bulkSkip = new BulkSkipHabitsTool(pipeline.Mediator, _habitRepo, _userDateService, planner);
+        var ask = new AskTool(new BulkCreateHabitsTool(pipeline.Mediator), bulkLog, bulkSkip, _userDateService);
+        var handler = CreateHandler(query, log, bulkLog, bulkSkip, ask);
+        var held = HoldSelectionReplayWrites(query, log, bulkLog, bulkSkip);
         return new TwinParentTap(handler,
             new ProcessUserChatCommand(UserId, "Select this action.", ClientContext: client with { SelectedOfferKey = fact.Action.OfferKey }),
             parent, twin, held, [log, bulkLog], pipeline);

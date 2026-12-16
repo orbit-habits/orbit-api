@@ -54,8 +54,8 @@ public partial class ProcessUserChatCommandHandler
             var roundResult = !aiResponse.HasToolCalls
                 ? await CorrectToolFreeAnswerAsync(aiResponse, request, context, executionResults, corrections,
                     iteration, totalBudgetTokens, cancellationToken)
-                : await context.Policy.ProcessRoundAsync(this, aiResponse, request, context, executionResults, iteration,
-                    totalBudgetTokens, correction, language, aiStreamSink, cancellationToken);
+                : await context.Policy.ProcessRoundAsync(this, HoldToOfferedHabit(aiResponse, request, executionResults),
+                    request, context, executionResults, iteration, totalBudgetTokens, correction, language, aiStreamSink, cancellationToken);
 
             if (roundResult.ProviderError is not null)
                 return new ToolLoopResult(aiResponse, iteration, tokenBudgetExceeded, hadToolFailure, roundResult.ProviderError);
