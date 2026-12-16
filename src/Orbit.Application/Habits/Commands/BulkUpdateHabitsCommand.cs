@@ -192,7 +192,9 @@ public sealed partial class BulkUpdateHabitsCommandHandler(
         {
             var plan = await PlanItemsAsync(request.UserId, request.Items, await dates.GetUserTodayAsync(request.UserId, ct),
                 repository, dates, forWrite: false, ct);
-            return plan.Failed.Count == 0 ? Result.Success() : Result.Failure(plan.Failed[0].Error!, plan.Failed[0].ErrorCode);
+            return request.RequireAll && plan.Failed.Count > 0
+                ? Result.Failure(plan.Failed[0].Error!, plan.Failed[0].ErrorCode)
+                : Result.Success();
         }
 
         var habits = await BulkHabitSelection.LoadAsync(repository, request.UserId, request.Filter, ct);
@@ -224,6 +226,7 @@ public sealed partial class BulkUpdateHabitsCommandHandler(
             request.UserId,
             async transactionToken =>
             {
+                results.Clear();
                 var plan = await PlanItemsAsync(request.UserId, items, today, habitRepository, userDateService, forWrite: true, transactionToken);
                 results.AddRange(plan.Failed);
                 if (request.RequireAll && plan.Failed.Count > 0)
