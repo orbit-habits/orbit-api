@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using FluentAssertions;
 using NSubstitute;
 using Orbit.Domain.Entities;
@@ -40,7 +41,18 @@ public sealed class ConversationOfferStoreTests
         (await db.ConversationOffers.AnyAsync(offer => offer.UserId == user.Id)).Should().BeFalse();
     });
 
-    private static IEncryptionService PlainEncryption()
+    internal static Orbit.Infrastructure.Persistence.OrbitDbContext EncryptedContext(string? connectionString, IEncryptionService encryption) =>
+        new(new DbContextOptionsBuilder<Orbit.Infrastructure.Persistence.OrbitDbContext>()
+            .UseNpgsql(connectionString)
+            .ReplaceService<IModelCacheKeyFactory, EncryptionAwareModelCacheKeyFactory>().Options, encryption);
+
+    private sealed class EncryptionAwareModelCacheKeyFactory : IModelCacheKeyFactory
+    {
+        public object Create(DbContext context, bool designTime) =>
+            (context.GetType(), (context as Orbit.Infrastructure.Persistence.OrbitDbContext)?.HasEncryptionService == true, designTime);
+    }
+
+    internal static IEncryptionService PlainEncryption()
     {
         var encryption = Substitute.For<IEncryptionService>();
         encryption.IsConfigured.Returns(true);
@@ -130,8 +142,7 @@ public sealed class ConversationOfferStoreTests
     public Task PersistedDismissalsAreScopedDurableAndCannotBeReissued() => PostgresTestDatabase.WithDatabase(async db =>
     {
         var encryption = PlainEncryption();
-        await using var stored = new Orbit.Infrastructure.Persistence.OrbitDbContext(new DbContextOptionsBuilder<Orbit.Infrastructure.Persistence.OrbitDbContext>()
-            .UseNpgsql(db.Database.GetConnectionString()).Options, encryption);
+        await using var stored = EncryptedContext(db.Database.GetConnectionString(), encryption);
         var user = User.Create("Offer User", "offers@example.com").Value;
         var other = User.Create("Other User", "other-offers@example.com").Value;
         db.Users.AddRange(user, other);
