@@ -316,11 +316,13 @@ public partial class ProcessUserChatCommandHandler
 
     /// <summary>
     /// A bulk selection question although nothing is left to select: the message names the whole set, or it holds the name
-    /// of every new habit that the pickList offers to create. The preview is the one confirmation.
+    /// of every new habit that the pickList offers to create. The preview is the one confirmation. A pickList to log or skip
+    /// habits stays, because its items are the choice itself.
     /// </summary>
     private static bool AsksWhichOfTheNamedItems(AiBlockDefinition definition, JsonElement args, ProcessUserChatCommand request)
     {
-        if (request.BlockAnswer is not null || JsonArgumentParser.GetOptionalString(args, "missing_input") != "bulk_selection")
+        if (request.BlockAnswer is not null || definition.Action is "log_habits" or "skip_habits"
+            || JsonArgumentParser.GetOptionalString(args, "missing_input") != "bulk_selection")
             return false;
         var created = definition.Action == "create_habits" ? definition.Items.Select(item => item.Label).ToArray() : [];
         return HabitSetRequestScope.NamesEveryItem(request.Message)

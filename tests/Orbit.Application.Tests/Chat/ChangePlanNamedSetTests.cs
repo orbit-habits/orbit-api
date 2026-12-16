@@ -1,10 +1,10 @@
 using System.Text.Json;
 using FluentAssertions;
-using MediatR;
 using NSubstitute;
 using Orbit.Application.Chat.Models;
 using Orbit.Application.Chat.Tools.Implementations;
-using Orbit.Application.Habits.Commands;
+using Orbit.Application.Common;
+using Orbit.Application.Tests.Chat.Tools;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Models;
@@ -21,6 +21,8 @@ public partial class ProcessUserChatCommandHandlerTests
     private const string TagCard = """{"form":"choice","missing_input":"bulk_selection","question":"Quer apagar todas elas?","options":[{"id":"all","label":"Apagar as 80"},{"id":"cancel","label":"Cancelar"}]}""";
     private const string MoveCard = """{"form":"choice","missing_input":"bulk_selection","question":"Should I move these 32 under Projects?","options":[{"id":"move_found","label":"Move these 32"},{"id":"cancel","label":"Cancel"}]}""";
     private const string GoalCard = """{"form":"pickList","missing_input":"bulk_selection","title":"Quais metas você quer criar?","action":"create_habits","items":[{"id":"meta-01","label":"Meta 01","arguments":"{\"title\":\"Meta 01\"}"},{"id":"meta-02","label":"Meta 02","arguments":"{\"title\":\"Meta 02\"}"}]}""";
+
+    private const string LogCard = """{"form":"pickList","missing_input":"bulk_selection","title":"Which habits did you do?","action":"log_habits","items":[{"id":"walk","label":"Walk","arguments":"{\"habit_id\":\"{walk}\",\"date\":\"2026-05-01\"}"},{"id":"read","label":"Read","arguments":"{\"habit_id\":\"{read}\",\"date\":\"2026-05-01\"}"}]}""";
 
     [Theory]
     [InlineData("Desfaça a conclusão de hoje dos meus 80 hábitos que começam com \"Lote\".", UnlogCard)]
@@ -44,6 +46,8 @@ public partial class ProcessUserChatCommandHandlerTests
     [InlineData("I have 7 tags called Old, delete two of them.", TagCard)]
     [InlineData("Delete my old tags every week.", TagCard)]
     [InlineData("Crie algumas metas para mim.", GoalCard)]
+    [InlineData("Log all the habits I did today.", LogCard)]
+    [InlineData("Delete 2 of my 80 tags that start with Old.", TagCard)]
     public async Task ChangePlanAsk_ARequestThatDoesNotSayWhichItemsKeepsItsQuestion(string message, string card)
     {
         var (issued, _) = await RunBulkAskAsync(message, card);
@@ -56,13 +60,13 @@ public partial class ProcessUserChatCommandHandlerTests
     [InlineData("search")]
     public async Task ChangePlanWrite_AFilterMoveWithOneParentWritesEverySelectedHabit(string select)
     {
+        using var pipeline = new ChatToolPipeline();
         EnableChangePlan();
         SetupUserAndPayGate();
         var parent = CreateHabit("Projects");
         var children = new[] { CreateHabit("Bulk 01"), CreateHabit("Bulk 02"), CreateHabit("Bulk 03") };
         SetupSelectionHabits([parent, .. children]);
-        _mediator.Send(Arg.Any<BulkUpdateHabitsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new BulkHabitMutationResult(3, 3, 0, false)));
+        pipeline.Habits.AddRange([parent, .. children]);
         object filter = select == "habit_ids"
             ? new { habit_ids = children.Select(habit => habit.Id) }
             : new { search = "Bulk" };
@@ -76,13 +80,11 @@ public partial class ProcessUserChatCommandHandlerTests
                 Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(new AiResponse { TextMessage = "Ready." }));
 
-        var result = await CreateHandler(new BulkUpdateHabitsTool(_mediator)).Handle(new(UserId, "Move them under Projects"), default);
+        var result = await CreateHandler(new BulkUpdateHabitsTool(pipeline.Mediator)).Handle(new(UserId, "Move them under Projects"), default);
 
         result.IsSuccess.Should().BeTrue(result.Error);
-        var command = _mediator.ReceivedCalls().Select(call => call.GetArguments()[0]).OfType<BulkUpdateHabitsCommand>()
-            .Should().ContainSingle().Subject;
-        command.Items!.Select(item => item.HabitId).Should().BeEquivalentTo(children.Select(habit => habit.Id));
-        command.Items!.Select(item => item.ParentHabitId).Should().AllBeEquivalentTo(parent.Id);
+        children.Select(habit => habit.ParentHabitId).Should().Equal(parent.Id, parent.Id, parent.Id);
+        parent.ParentHabitId.Should().BeNull();
     }
 
     [Theory]
@@ -92,13 +94,13 @@ public partial class ProcessUserChatCommandHandlerTests
     [InlineData("Of my 3 habits that start with \"Bulk\", move the first 2 under \"Projects\".", false)]
     public async Task ChangePlanWrite_AChangeThatLeavesOutACountedHabitIsRefusedOnce(string message, bool refused)
     {
+        using var pipeline = new ChatToolPipeline();
         EnableChangePlan();
         SetupUserAndPayGate();
         var parent = CreateHabit("Projects");
         var children = new[] { CreateHabit("Bulk 01"), CreateHabit("Bulk 02"), CreateHabit("Bulk 03") };
         SetupSelectionHabits([parent, CreateHabit("Bulky shopping"), .. children]);
-        _mediator.Send(Arg.Any<BulkUpdateHabitsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new BulkHabitMutationResult(3, 3, 0, false)));
+        pipeline.Habits.AddRange([parent, .. children]);
         AiToolCall Move(string id, IEnumerable<Habit> habits) => new("bulk_update_habits", id, JsonSerializer.SerializeToElement(
             new { filter = new { habit_ids = habits.Select(habit => habit.Id) }, parent_habit_id = parent.Id }));
         SetupAiResponse(new AiResponse { ConversationContext = TestConversationContext, ToolCalls = [Move("some", children.Take(2))] });
@@ -111,27 +113,30 @@ public partial class ProcessUserChatCommandHandlerTests
                     : new AiResponse { TextMessage = "Ready." }),
                 Result.Success(new AiResponse { TextMessage = "Ready." }));
 
-        var result = await CreateHandler(new BulkUpdateHabitsTool(_mediator)).Handle(new(UserId, message,
+        var result = await CreateHandler(new BulkUpdateHabitsTool(pipeline.Mediator)).Handle(new(UserId, message,
             ClientContext: new(SupportsParts: true, PartKinds: ["choice", "question", "pickList"])), default);
 
         result.IsSuccess.Should().BeTrue(result.Error);
         var payloads = JsonSerializer.Serialize(toolResults.Select(item => item.Payload));
         payloads.Contains("records_missing", StringComparison.Ordinal).Should().Be(refused);
         payloads.Contains(children[2].Id.ToString(), StringComparison.Ordinal).Should().Be(refused);
-        var command = _mediator.ReceivedCalls().Select(call => call.GetArguments()[0]).OfType<BulkUpdateHabitsCommand>()
-            .Should().ContainSingle().Subject;
-        command.Items!.Select(item => item.HabitId).Should().BeEquivalentTo(children.Take(refused ? 3 : 2).Select(habit => habit.Id));
+        children.Select(habit => habit.ParentHabitId).Should().Equal(parent.Id, parent.Id, refused ? parent.Id : null);
     }
 
     [Fact]
     public async Task BulkUpdate_AParentBesideAFilterOutsideTheChatIsRefusedAndNeverDropped()
     {
-        var result = await new BulkUpdateHabitsTool(_mediator).ExecuteAsync(JsonSerializer.SerializeToElement(
+        using var pipeline = new ChatToolPipeline();
+        var habit = CreateHabit("Bulk 01");
+        pipeline.Habits.Add(habit);
+
+        var result = await new BulkUpdateHabitsTool(pipeline.Mediator).ExecuteAsync(JsonSerializer.SerializeToElement(
             new { filter = new { all = true }, updates = new { emoji = "🔥" }, parent_habit_id = Guid.NewGuid() }), UserId, default);
 
         result.Success.Should().BeFalse();
         result.Error.Should().Contain("items");
-        _mediator.ReceivedCalls().Should().BeEmpty();
+        habit.Emoji.Should().BeNull();
+        habit.ParentHabitId.Should().BeNull();
     }
 
     private async Task<(List<IssuedAiBlock> Issued, List<IReadOnlyList<AiToolCallResult>> ToolResults)> RunBulkAskAsync(
@@ -141,18 +146,29 @@ public partial class ProcessUserChatCommandHandlerTests
         SetupUserAndPayGate();
         var issued = new List<IssuedAiBlock>();
         _blockStore.AddAsync(Arg.Do<IssuedAiBlock>(issued.Add), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
-        SetupAiResponse(new AiResponse
-        {
-            ConversationContext = TestConversationContext,
-            ToolCalls = [new("ask", "ask", ParseArguments(card))]
-        });
         var toolResults = new List<IReadOnlyList<AiToolCallResult>>();
         _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
                 Arg.Do<IReadOnlyList<AiToolCallResult>>(results => toolResults.Add([.. results])),
                 Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(new AiResponse { TextMessage = "Ready." }));
 
-        var result = await CreateHandler(RealAskTool()).Handle(new(UserId, message,
+        using var pipeline = new ChatToolPipeline();
+        var planner = new BulkHabitReplayPlanner(Substitute.For<IIdempotencyContext>(), Substitute.For<IIdempotencyStore>(), pipeline.UnitOfWork);
+        var owned = new[] { CreateHabit("Walk"), CreateHabit("Read") };
+        SetupSelectionHabits(owned);
+        pipeline.Habits.AddRange(owned);
+        card = card.Replace("{walk}", owned[0].Id.ToString()).Replace("{read}", owned[1].Id.ToString());
+        var ask = new AskTool(new BulkCreateHabitsTool(HabitCommands),
+            new BulkLogHabitsTool(pipeline.Mediator, pipeline.HabitRepository, pipeline.UserDates, planner),
+            new BulkSkipHabitsTool(pipeline.Mediator, pipeline.HabitRepository, pipeline.UserDates, planner), _userDateService);
+
+        SetupAiResponse(new AiResponse
+        {
+            ConversationContext = TestConversationContext,
+            ToolCalls = [new("ask", "ask", ParseArguments(card))]
+        });
+
+        var result = await CreateHandler(ask).Handle(new(UserId, message,
             ClientContext: new(SupportsParts: true, PartKinds: ["choice", "question", "pickList"])), default);
 
         result.IsSuccess.Should().BeTrue(result.Error);

@@ -37,7 +37,7 @@ internal static partial class HabitSetRequestScope
     internal static bool NamesEveryItem(string message)
     {
         var text = ScopeText(message, string.Empty);
-        return EverySetWord().IsMatch(text) || CountedPrefixSet().IsMatch(text);
+        return EverySetWord().IsMatch(text) || CountedPrefixSet().IsMatch(text) && !PartialCount().IsMatch(text);
     }
 
     /// <summary>
@@ -109,9 +109,11 @@ internal static partial class HabitSetRequestScope
     [GeneratedRegex(@"\b" + SetWord + @"\b", RegexOptions.CultureInvariant)]
     private static partial Regex EverySetWord();
 
-    [GeneratedRegex(@"\b(?:[2-9]|[1-9]\d+)\b(?!\s+(?:of|d[aeo]s?|dess[ae]s)\b).*\b" + StartsWith + @"\b",
-        RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(?:[2-9]|[1-9]\d+)\b.*\b" + StartsWith + @"\b", RegexOptions.CultureInvariant)]
     private static partial Regex CountedPrefixSet();
+
+    [GeneratedRegex(@"\b" + Quantity + @"\s+(?:of|d[aeo]s?|dess[ae]s)\b", RegexOptions.CultureInvariant)]
+    private static partial Regex PartialCount();
 
     [GeneratedRegex(@"\b(?<count>[2-9]|[1-9]\d+)\b.*?\b" + StartsWith + @"\s+(?<prefix>.+)$", RegexOptions.CultureInvariant)]
     private static partial Regex CountedPrefix();
