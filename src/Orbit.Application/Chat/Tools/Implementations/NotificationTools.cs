@@ -32,7 +32,7 @@ public class GetNotificationsTool(IMediator mediator) : IAiTool
 public class UpdateNotificationsTool(IMediator mediator) : IPreparedIntentTool, ITransactionalAiTool, IExternalShapeTool
 {
     public string Name => "update_notifications";
-    public string Description => "Mark one notification or a list of up to 100 as read, manage push subscriptions, or send a test push notification.";
+    public string Description => "Mark notifications as read, manage push subscriptions, or send a test push notification.";
 
     public object GetParameterSchema() => new
     {
@@ -183,7 +183,7 @@ public class UpdateNotificationsTool(IMediator mediator) : IPreparedIntentTool, 
 public class DeleteNotificationsTool(IMediator mediator) : IPreparedIntentTool, ITransactionalAiTool
 {
     public string Name => "delete_notifications";
-    public string Description => "Delete one notification, up to 100 selected notifications in one call, or clear all notifications.";
+    public string Description => "Delete one notification or clear all notifications.";
 
     public object GetParameterSchema() => new
     {
