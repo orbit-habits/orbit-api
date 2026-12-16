@@ -45,6 +45,8 @@ public static class ValidationErrorCodes
     public const string BulkTagLimit = "VALIDATION_BULK_TAG_LIMIT";
     public const string BulkHabitIdsRequired = "VALIDATION_BULK_HABIT_IDS_REQUIRED";
     public const string BulkDeleteHabitLimit = "VALIDATION_BULK_DELETE_HABIT_LIMIT";
+    public const string BulkSuggestionIdsRequired = "VALIDATION_BULK_SUGGESTION_IDS_REQUIRED";
+    public const string BulkDismissSuggestionLimit = "VALIDATION_BULK_DISMISS_SUGGESTION_LIMIT";
     public const string HabitIdRequired = "VALIDATION_HABIT_ID_REQUIRED";
     public const string BulkItemsRequired = "VALIDATION_BULK_ITEMS_REQUIRED";
     public const string BulkFilterRequired = "VALIDATION_BULK_FILTER_REQUIRED";

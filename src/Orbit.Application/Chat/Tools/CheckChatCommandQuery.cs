@@ -54,6 +54,13 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
     private IGenericRepository<T> Repository<T>() where T : Entity =>
         services.GetRequiredService<IGenericRepository<T>>();
 
+    private async Task<Result> AllSuggestionsOwnedAsync(DismissCalendarSuggestionsCommand command, CancellationToken ct)
+    {
+        var ids = command.SuggestionIds.Distinct().ToList();
+        var owned = await Repository<GoogleCalendarSyncSuggestion>().FindAsync(s => s.UserId == command.UserId && ids.Contains(s.Id), ct);
+        return owned.Count == ids.Count ? Result.Success() : Result.Failure("Referenced record not found.");
+    }
+
     private async Task<Result> ExistsAsync<T>(Expression<Func<T, bool>> predicate, CancellationToken ct) where T : Entity =>
         await Repository<T>().AnyAsync(predicate, ct) ? Result.Success() : Result.Failure("Referenced record not found.");
 
@@ -223,6 +230,7 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
         CreateApiKeyCommand create => ApiKey.Create(create.UserId, create.Name, create.Scopes, create.IsReadOnly, create.ExpiresAtUtc),
         RevokeApiKeyCommand revoke => await ExistsAsync<ApiKey>(k => k.Id == revoke.KeyId && k.UserId == revoke.UserId, ct),
         DismissCalendarSuggestionCommand dismiss => await ExistsAsync<GoogleCalendarSyncSuggestion>(s => s.Id == dismiss.SuggestionId && s.UserId == dismiss.UserId, ct),
+        DismissCalendarSuggestionsCommand dismissMany => await AllSuggestionsOwnedAsync(dismissMany, ct),
         ConfirmAccountDeletionCommand confirm => await CheckDeletionCodeAsync(confirm, ct),
         CreateCheckoutCommand checkout => checkout.Interval is "monthly" or "yearly" ? Result.Success() : Result.Failure("Invalid interval."),
         CreatePortalSessionCommand or SendSupportCommand or ResetAccountCommand or RequestAccountDeletionCommand

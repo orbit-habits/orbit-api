@@ -65,7 +65,7 @@ public sealed class DestructiveOperationPreviewer(OrbitDbContext dbContext) : ID
     {
         if (ReadString(arguments, "action") == "dismiss_suggestion")
             return LoadAsync(dbContext.GoogleCalendarSyncSuggestions, userId, operationId,
-                ReadIds(arguments, "suggestion_id"), suggestion => suggestion.Title,
+                ReadIds(arguments, "suggestion_id", "suggestion_ids"), suggestion => suggestion.Title,
                 suggestion => new
                 {
                     suggestion.Title,
