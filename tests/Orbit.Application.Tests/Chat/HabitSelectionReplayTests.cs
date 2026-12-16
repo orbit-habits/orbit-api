@@ -645,7 +645,8 @@ public partial class ProcessUserChatCommandHandlerTests
 
     /// <summary>
     /// update_habit to one title for one Walk and bulk_update_habits to another title for the other make two
-    /// changes in two forms: a split, so both writes reach the preview and the person gets no question.
+    /// changes in two forms: a split. The turn joins them into one bulk_update_habits call, so both reach one preview
+    /// and the person gets no question.
     /// </summary>
     [Theory]
     [InlineData("Rename one Walk to Morning walk and the other to Evening walk", "Walk", "en", "Morning walk", "Evening walk")]
@@ -659,7 +660,7 @@ public partial class ProcessUserChatCommandHandlerTests
             language, title, 2);
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
-        run.Held.Select(request => request.OperationId).Should().BeEquivalentTo(["update_habit", "bulk_update_habits"],
+        run.Held.Select(request => request.OperationId).Should().Equal(["bulk_update_habits"],
             "the reply was: " + run.Result.Value.AiMessage);
         run.Result.Value.AiMessage.Should().NotBe(SelectionQuestionFor(title, language));
     }
@@ -688,7 +689,7 @@ public partial class ProcessUserChatCommandHandlerTests
                 UpdateCall("second", children[1..], new { title = "Evening walk" })], language, title, 2);
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
-        run.Held.Select(request => request.OperationId).Should().Equal(["bulk_update_habits", "bulk_update_habits"],
+        run.Held.Select(request => request.OperationId).Should().Equal(["bulk_update_habits"],
             "the reply was: " + run.Result.Value.AiMessage);
     }
 

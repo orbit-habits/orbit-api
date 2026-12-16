@@ -830,13 +830,13 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     /// <summary>
-    /// The delete prepares, and the handler turns down three single renames in the same round because one bulk rename
-    /// must carry them. The model answers in words, so the renames never prepare and the turn holds no preview.
+    /// The delete prepares, and the three single renames of the same round join into one bulk rename that prepares too.
+    /// The turn holds one preview with the delete and the rename.
     /// </summary>
     [Theory]
     [InlineData("en")]
     [InlineData("pt-BR")]
-    public async Task DeniedWrite_AWriteThatAHandlerGuardTurnedDownBesideAPreparedWriteLeavesNoPreview(string language)
+    public async Task DeniedWrite_SingleRenamesBesideAPreparedWriteJoinIntoOneBulkRename(string language)
     {
         var run = await RunRequestTurnAsync(language, RequestMessage(language),
             children => Calls(Run4Delete(children), Rename("rename-one", children[0].Id.ToString()),
@@ -845,10 +845,10 @@ public partial class ProcessUserChatCommandHandlerTests
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
         run.Held.Should().Contain(request => request.OperationId == "bulk_delete_habits", "the delete prepared");
+        run.Held.Should().Contain(request => request.OperationId == "bulk_update_habits", "the three renames joined into one bulk rename");
         run.ToolResults[0].Where(result => result.Id.StartsWith("rename", StringComparison.Ordinal))
-            .Should().NotBeEmpty().And.OnlyContain(result => !result.Success);
-        run.Result.Value.PendingOperations.Should().BeNullOrEmpty("the rename half of the request was not prepared");
-        run.Result.Value.AiMessage.Should().Be(NotPreparedFor(language));
+            .Should().HaveCount(3).And.OnlyContain(result => result.Success);
+        run.Result.Value.AiMessage.Should().NotBe(NotPreparedFor(language));
     }
 
     /// <summary>
