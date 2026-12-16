@@ -238,7 +238,7 @@ public static partial class ProactiveProposal
             return habits.OfType<JsonObject>().FirstOrDefault(item => item["preview_item_id"]?.ToString() == itemId)
                 ?? (int.TryParse(itemId, out var i) && i >= 0 && i < habits.Count ? habits[i] as JsonObject : null);
         if (operation == "bulk_update_habits")
-            return (root["revised_items"] as JsonArray)?.OfType<JsonObject>()
+            return BulkItemsArgument.Get(operation, root)?.OfType<JsonObject>()
                 .FirstOrDefault(item => item["habit_id"]?.ToString() == itemId)?[ToolArgumentNames.Updates] as JsonObject
                 ?? root[ToolArgumentNames.Updates] as JsonObject;
         return root;

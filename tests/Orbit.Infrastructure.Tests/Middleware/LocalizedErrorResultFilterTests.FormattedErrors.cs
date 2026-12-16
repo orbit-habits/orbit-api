@@ -1,3 +1,5 @@
+using Orbit.Application.Goals.Services;
+using Microsoft.Extensions.Logging.Abstractions;
 using System.Globalization;
 using System.Linq.Expressions;
 using System.Reflection;
@@ -76,9 +78,11 @@ public partial class LocalizedErrorResultFilterTests
         unitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<Result<BulkCreateResult>>>>(), Arg.Any<CancellationToken>())
             .Returns(call => call.ArgAt<Func<CancellationToken, Task<Result<BulkCreateResult>>>>(0)(call.ArgAt<CancellationToken>(1)));
         using var cache = new MemoryCache(new MemoryCacheOptions());
+        var services = HabitCreationServices.OverEmptyPorts(unitOfWork, dates);
         var handler = new BulkCreateHabitsCommandHandler(
-            new(habits, Substitute.For<IGenericRepository<GoogleCalendarSyncSuggestion>>(), Substitute.For<IGenericRepository<Tag>>()),
-            new PayGateService(habits, users, config, dates, Substitute.For<IFeatureFlagService>()), dates, unitOfWork, cache, config);
+            new(habits, Substitute.For<IGenericRepository<GoogleCalendarSyncSuggestion>>(), Substitute.For<IGenericRepository<Tag>>(), Substitute.For<IGenericRepository<Goal>>()),
+            new PayGateService(habits, users, config, dates, Substitute.For<IFeatureFlagService>()), dates, unitOfWork, cache, config,
+            services.Goals, services.Gamification, NullLogger<BulkCreateHabitsCommandHandler>.Instance);
 
         var result = await handler.Handle(new(userId, [new("Read", null, FrequencyUnit.Day, 1)]), CancellationToken.None);
         var body = await Run(result.ToErrorResult(), language);

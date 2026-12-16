@@ -69,8 +69,6 @@ public sealed class AdditionalOptionalToolTests
     [InlineData(typeof(GetApiKeysTool))]
     [InlineData(typeof(GetReferralCodeTool))]
     [InlineData(typeof(GetReferralOverviewTool))]
-    [InlineData(typeof(CreateChecklistTemplateTool))]
-    [InlineData(typeof(DeleteChecklistTemplateTool))]
     [InlineData(typeof(SetProactiveAiTool))]
     [InlineData(typeof(SendSupportRequestTool))]
     public void ToolsWithoutOptionalFields_HaveNoNullVersusAbsentCases(Type type)

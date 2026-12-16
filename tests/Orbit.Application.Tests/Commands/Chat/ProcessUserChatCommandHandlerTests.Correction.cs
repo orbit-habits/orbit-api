@@ -300,10 +300,9 @@ public partial class ProcessUserChatCommandHandlerTests
         var second = Notification.Create(UserId, "Second", "Body");
         context.Records.AddRange([first, second]);
         OwnRecords(_notificationRepo, record => new ReferenceRecord(record.Id, record.Title), first, second);
-        var lookups = 0;
-        context.Repository<Notification>().FindOneTrackedAsync(Arg.Any<System.Linq.Expressions.Expression<Func<Notification, bool>>>(),
-                Arg.Any<Func<IQueryable<Notification>, IQueryable<Notification>>>(), Arg.Any<CancellationToken>())
-            .Returns(_ => ++lookups == 1 ? first : throw new InvalidOperationException("synthetic_second_item_failure"));
+        context.Repository<Notification>().FindTrackedAsync(Arg.Any<System.Linq.Expressions.Expression<Func<Notification, bool>>>(),
+                Arg.Any<CancellationToken>())
+            .Returns<IReadOnlyList<Notification>>(_ => throw new InvalidOperationException("synthetic_batch_failure"));
         var tool = context.Tool("delete_notifications");
         var handler = CreateHandler(tool);
         var gateway = InstallCorrectionGateway(tool);
@@ -313,8 +312,9 @@ public partial class ProcessUserChatCommandHandlerTests
 
         var result = await handler.Handle(new ProcessUserChatCommand(UserId, "Delete these notifications."), default);
 
+        first.IsDeleted.Should().BeFalse();
         second.IsDeleted.Should().BeFalse();
-        await context.UnitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+        await context.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
         gateway.Requests.Should().ContainSingle();
         gateway.Responses[0].Should().NotBeOfType<RejectedBeforeDispatchResponse>("the batch failed after its dispatch");
         gateway.Responses[0].Operation.Status.Should().Be(AgentOperationStatus.Failed);

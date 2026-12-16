@@ -21,12 +21,14 @@ internal static class BulkHabitLoader
         DateOnly today,
         int weekStartDay,
         CancellationToken cancellationToken,
-        bool includeGoals = true)
+        bool includeGoals = true,
+        bool includeUndoLinks = false)
     {
         var idSet = habitIds.ToHashSet();
         var habits = await habitRepository.FindTrackedAsync(
             h => idSet.Contains(h.Id) && h.UserId == userId,
-            q => includeGoals ? q.Include(h => h.Goals).AsSplitQuery() : q,
+            q => includeUndoLinks ? q.Include(h => h.Goals).Include(h => h.Tags).AsSplitQuery()
+                : includeGoals ? q.Include(h => h.Goals).AsSplitQuery() : q,
             cancellationToken);
         var windowStart = today.AddDays(-AppConstants.DefaultOverdueWindowDays);
         var flexibleHabits = habits.Where(habit => habit.Schedule == HabitSchedule.Flexible).ToArray();

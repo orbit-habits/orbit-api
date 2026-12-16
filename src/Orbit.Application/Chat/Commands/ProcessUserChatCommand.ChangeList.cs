@@ -224,7 +224,7 @@ public partial class ProcessUserChatCommandHandler
                 $"The new habit {missing.Title} needs a value for {missing.MissingField}."));
         if (outcome.PendingOperation is { } preview)
             return new(call.Id, preview, null);
-        if (outcome.ToolResult.Success && (results.MergedCallIds.Contains(call.Id)
+        if (outcome.ToolResult.Success && (results.MergedCallIds.Contains(call.Id) || results.AlreadyLoggedCallIds.Contains(call.Id)
             || outcome.OperationResult is { Status: AgentOperationStatus.Succeeded }))
             return new(call.Id, null, null);
         return new(call.Id, null, ChangeListCompiler.ErrorOf(call.Id, outcome.OperationResult, outcome.ToolResult, outcome.FailureKey));

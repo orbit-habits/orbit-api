@@ -23,6 +23,19 @@ public static class HabitScheduleService
     }
 
     /// <summary>
+    /// A new habit with a start date in the past moves to its next due date on or after today: a flexible habit moves to
+    /// today, any other habit advances along its recurrence. The single create and the bulk create share this one method.
+    /// </summary>
+    public static Result CatchUpToToday(Habit habit, DateOnly today, int weekStartDay)
+    {
+        if (habit.Schedule != HabitSchedule.Flexible)
+            return habit.CatchUpDueDate(today, weekStartDay);
+        if (habit.NextDueDate < today)
+            habit.PostponeTo(today);
+        return Result.Success();
+    }
+
+    /// <summary>
     /// Determines if a habit is scheduled on a given date based on its
     /// frequency, quantity, active days, and anchor (due) date.
     /// For flexible habits, they appear on every date in range (filtering by log count is done separately).

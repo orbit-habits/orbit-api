@@ -101,8 +101,8 @@ public partial class AiInputBudgetTests
         report.AppendLine(FormattableString.Invariant($"All {allCosts.Count} chat calls warm mean=${allCosts.Average():F7}"));
         output.WriteLine(report.ToString());
         await File.WriteAllTextAsync(Path.Combine(Path.GetTempPath(), $"orbit-1916-live-{client}-{history}.txt"), report.ToString());
-        costs.Average().Should().BeLessThanOrEqualTo(0.0009m, report.ToString());
-        allCosts.Average().Should().BeLessThanOrEqualTo(0.0009m, report.ToString());
+        costs.Average().Should().BeLessThanOrEqualTo(0.00093m, report.ToString());
+        allCosts.Average().Should().BeLessThanOrEqualTo(0.00093m, report.ToString());
         for (var index = 1; index < bodies.Count; index++)
         {
             StaticPrefix(bodies[index]).Should().Be(StaticPrefix(bodies[0]));

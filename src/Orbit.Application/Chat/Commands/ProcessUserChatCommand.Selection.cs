@@ -147,7 +147,7 @@ public partial class ProcessUserChatCommandHandler
 
     private static IEnumerable<Guid> DuplicateWriteTargetIds(AiToolCall call, ToolExecutionAccumulator results)
     {
-        if (call.Args.TryGetProperty("revised_items", out var items) && items.ValueKind == JsonValueKind.Array)
+        if (BulkItemsArgument.TryGet(call.Name, call.Args, out var items) && items.ValueKind == JsonValueKind.Array)
             return items.EnumerateArray().Where(item => item.ValueKind == JsonValueKind.Object
                     && item.TryGetProperty("habit_id", out var id) && id.ValueKind == JsonValueKind.String)
                 .Select(item => Guid.TryParse(item.GetProperty("habit_id").GetString(), out var id) ? id : Guid.Empty)
@@ -278,7 +278,7 @@ public partial class ProcessUserChatCommandHandler
 
     private static IEnumerable<Guid> EffectiveWriteTargetIds(AiToolCall call, ToolExecutionAccumulator results)
     {
-        if (!BulkNoChangesOutcome.Supports(call.Name) || call.Args.TryGetProperty("revised_items", out _))
+        if (!BulkNoChangesOutcome.Supports(call.Name) || BulkItemsArgument.TryGet(call.Name, call.Args, out _))
             return ArgumentEntityIds(call.Args);
         var (filter, error) = call.Name switch
         {

@@ -87,6 +87,7 @@ public class CalendarTools(IMediator mediator, McpExecutorBridge executorBridge)
         [Description("Action to perform: set_auto_sync, dismiss_import, dismiss_suggestion, run_sync, or set_selected_calendars")] string action,
         [Description("For set_auto_sync: whether auto-sync should be enabled")] bool? enabled = null,
         [Description("For dismiss_suggestion: the suggestion ID (GUID)")] string? suggestionId = null,
+        [Description("For dismiss_suggestion: up to 100 suggestion IDs (GUIDs) to dismiss in one call; use instead of suggestionId")] string[]? suggestionIds = null,
         [Description("Confirmation token returned by confirm_agent_operation_v2 through the Claude connector; manual API keys must use the Claude connector or make this change in the Orbit app. (required: calendar sync changes are destructive)")] string? confirmationToken = null,
         CancellationToken cancellationToken = default,
         [Description("For set_selected_calendars: calendar IDs; empty resets to all owned calendars")] string[]? calendarIds = null)
@@ -94,7 +95,7 @@ public class CalendarTools(IMediator mediator, McpExecutorBridge executorBridge)
         try
         {
             _ = McpInputParser.ParseOptionalGuid(suggestionId, "suggestionId");
-            var result = await executorBridge.ExecuteAsync(user, "manage_calendar_sync", new { action, calendar_ids = calendarIds, enabled, suggestion_id = suggestionId }, confirmationToken, cancellationToken);
+            var result = await executorBridge.ExecuteAsync(user, "manage_calendar_sync", new { action, calendar_ids = calendarIds, enabled, suggestion_id = suggestionId, suggestion_ids = suggestionIds }, confirmationToken, cancellationToken);
             return result.Succeeded ? McpToolHelpers.Text($"Calendar sync: {action} completed.") : McpToolHelpers.Error(result.Message);
         }
         catch (ArgumentException ex)

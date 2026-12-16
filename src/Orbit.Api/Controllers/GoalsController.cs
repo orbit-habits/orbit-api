@@ -24,6 +24,11 @@ public partial class GoalsController(IMediator mediator, ILogger<GoalsController
     public record ReorderGoalsRequest(IReadOnlyList<GoalPositionRequest> Positions);
     public record GoalPositionRequest(Guid Id, int Position);
     public record LinkHabitsRequest(List<Guid> HabitIds);
+    public record BulkCreateGoalsRequest(IReadOnlyList<CreateGoalRequest> Items);
+    public record BulkUpdateGoalItemRequest(Guid Id, string? Title = null, string? Description = null, decimal? TargetValue = null, string? Unit = null, DateOnly? Deadline = null, decimal? CurrentValue = null, string? Note = null, GoalStatus? Status = null, bool ClearDescription = false, bool ClearDeadline = false);
+    public record BulkUpdateGoalsRequest(IReadOnlyList<BulkUpdateGoalItemRequest> Items);
+    public record BulkGoalIdItem(Guid Id);
+    public record BulkGoalIdsRequest(IReadOnlyList<BulkGoalIdItem> Items);
 
     [HttpGet]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -135,6 +140,54 @@ public partial class GoalsController(IMediator mediator, ILogger<GoalsController
                 logger.LogLinkedHabitsToGoal(request.HabitIds.Count, goalId, HttpContext.GetUserId());
             return NoContent();
         });
+    }
+
+    [HttpPost("bulk")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> BulkCreateGoals([FromBody] BulkCreateGoalsRequest request, CancellationToken cancellationToken)
+    {
+        var items = (request.Items ?? []).Select(i => new BulkGoalCreateItem(i.Title, i.Description, i.TargetValue, i.Unit, i.Deadline, i.Type, i.HabitIds)).ToList();
+        var result = await mediator.Send(new BulkCreateGoalsCommand(HttpContext.GetUserId(), items), cancellationToken);
+        return result.ToPayGateAwareResult(v => Ok(v));
+    }
+
+    [HttpPut("bulk")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> BulkUpdateGoals([FromBody] BulkUpdateGoalsRequest request, CancellationToken cancellationToken)
+    {
+        var items = (request.Items ?? []).Select(i => new BulkGoalUpdateItem(i.Id, i.Title, i.Description, i.TargetValue, i.Unit, i.Deadline, i.CurrentValue, i.Note, i.Status, i.ClearDescription, i.ClearDeadline)).ToList();
+        var result = await mediator.Send(new BulkUpdateGoalsCommand(HttpContext.GetUserId(), items), cancellationToken);
+        return result.ToPayGateAwareResult(v => Ok(v));
+    }
+
+    [HttpDelete("bulk")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> BulkDeleteGoals([FromBody] BulkGoalIdsRequest request, CancellationToken cancellationToken)
+    {
+        var ids = (request.Items ?? []).Select(i => i.Id).ToList();
+        var result = await mediator.Send(new BulkDeleteGoalsCommand(HttpContext.GetUserId(), ids), cancellationToken);
+        return result.ToPayGateAwareResult(v => Ok(v));
+    }
+
+    [HttpPost("bulk/restore")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> BulkRestoreGoals([FromBody] BulkGoalIdsRequest request, CancellationToken cancellationToken)
+    {
+        var ids = (request.Items ?? []).Select(i => i.Id).ToList();
+        var result = await mediator.Send(new BulkRestoreGoalsCommand(HttpContext.GetUserId(), ids), cancellationToken);
+        return result.ToPayGateAwareResult(v => Ok(v));
     }
 
     [HttpGet("{id:guid}/detail")]

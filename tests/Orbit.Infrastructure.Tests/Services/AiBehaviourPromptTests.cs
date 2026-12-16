@@ -91,7 +91,7 @@ public class AiBehaviourPromptTests
     [Fact]
     public void WriteCompletion_RequiresEveryActionTargetAndOccurrence()
     {
-        Build(true).Should().Contain("When the same action affects multiple habits, use one matching bulk tool")
+        Build(true).Should().Contain("send one call of that kind with all records in items, habit_ids or a filter, never one call for each record")
             .And.Contain("Mixed actions use their matching tools together in one approval preview");
         Orbit.Application.Chat.TerminalWriteDirective.Instruction.Should()
             .Contain("each requested action, target and occurrence")
@@ -184,7 +184,7 @@ public class AiBehaviourPromptTests
     public void RestartPreview_RequiresFreshDueStateEvenWithACompleteAccountIndex()
     {
         new Orbit.Application.Chat.Tools.Implementations.BulkRescheduleHabitsTool(NSubstitute.Substitute.For<MediatR.IMediator>())
-            .Description.Should().Contain("Before every fresh restart proposal, call query_habits in this turn even when the account index already contains the habit IDs. The index does not establish which occurrences remain due or overdue; build revised_items only from the complete fresh query result.");
+            .Description.Should().Contain("Before every fresh restart proposal, call query_habits in this turn even when the account index already contains the habit IDs. The index does not establish which occurrences remain due or overdue; build items only from the complete fresh query result.");
     }
 
     [Theory]

@@ -324,6 +324,23 @@ public class GamificationServiceTests
         await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
+    [Theory]
+    [InlineData(3, 3, 1)]
+    [InlineData(4, 3, 0)]
+    [InlineData(0, 3, 0)]
+    public async Task ProcessHabitCreated_SeveralHabitsAtOnce_GrantsFirstOrbitOnlyWhenNoneExistedBefore(
+        int habits, int createdRoots, int grants)
+    {
+        SetupUserLookup(CreateProUser());
+        SetupNoEarnedAchievements();
+        SetupHabitCount(habits);
+
+        await _sut.ProcessHabitCreated(UserId, default, createdRoots);
+
+        await _achievementRepo.Received(grants).AddAsync(
+            Arg.Is<UserAchievement>(a => a.AchievementId == AchievementDefinitions.FirstOrbit), Arg.Any<CancellationToken>());
+    }
+
     [Fact]
     public async Task ProcessHabitCreated_SecondHabit_DoesNotGrantFirstOrbit()
     {
@@ -513,6 +530,24 @@ public class GamificationServiceTests
         await _achievementRepo.Received(1).AddAsync(
             Arg.Is<UserAchievement>(a => a.AchievementId == AchievementDefinitions.MissionControl),
             Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(2, 2, 1)]
+    [InlineData(5, 5, 1)]
+    [InlineData(4, 2, 0)]
+    [InlineData(0, 2, 0)]
+    public async Task ProcessGoalCreated_SeveralGoalsAtOnce_GrantsMissionControlOnlyWhenNoneExistedBefore(
+        int goals, int createdGoals, int grants)
+    {
+        SetupUserLookup(CreateProUser());
+        SetupNoEarnedAchievements();
+        SetupGoalCount(goals);
+
+        await _sut.ProcessGoalCreated(UserId, default, createdGoals);
+
+        await _achievementRepo.Received(grants).AddAsync(
+            Arg.Is<UserAchievement>(a => a.AchievementId == AchievementDefinitions.MissionControl), Arg.Any<CancellationToken>());
     }
 
     [Fact]

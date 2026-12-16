@@ -37,7 +37,7 @@ public static class ChangeDeclarations
         + "When a change has an error, the server prepares nothing and returns the error list: each error names the change id, the argument path, a code, a message and, where the server knows them, the allowed values or the candidate records. Correct every listed error and send the whole change list again once, also the changes that had no error. "
         + "A change that names a record of an ask in the same response waits for the answer and returns waits_for_answer; send it again after the answer. "
         + "One response holds at most 3 previews: all changes that can share one preview count as one. "
-        + "Each change kind covers one record or many: use one change with habit_ids or a filter for the same action on several habits. A skip uses bulk_skip_habits, never a log. "
+        + "For many records of one kind, send one call of that kind with all records in items, habit_ids or a filter, never one call for each record. A skip uses bulk_skip_habits, never a log. "
         + "When a create change returns missing_field, ask for that field with draft_call_id set to the change id and missing_field set to the error path. "
         + "If a change returns HABIT_LIMIT_REACHED, explain the returned limit in the person's language. It applies to every plan; do not propose upgrading, deleting data or bypassing it. "
         + "Corrections to an earlier preview still use revise_pending_changes and preserve all unrelated fields and items.";

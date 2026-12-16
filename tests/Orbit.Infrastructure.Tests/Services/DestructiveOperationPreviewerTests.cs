@@ -155,4 +155,45 @@ public sealed class DestructiveOperationPreviewerTests
 
         preview.Should().BeNull();
     }
+
+    [Fact]
+    public async Task DeleteTag_WithItems_PreviewsEveryOwnedTagOfTheCallAndSkipsForeignOnes()
+    {
+        var userId = Guid.NewGuid();
+        var options = new DbContextOptionsBuilder<OrbitDbContext>()
+            .UseInMemoryDatabase($"DestructivePreview_{Guid.NewGuid()}").Options;
+        await using var db = new OrbitDbContext(options);
+        var own = Enumerable.Range(0, 3).Select(i => Tag.Create(userId, $"Tag{i}", "#112233").Value).ToList();
+        var foreign = Tag.Create(Guid.NewGuid(), "Foreign", "#112233").Value;
+        db.Tags.AddRange(own);
+        db.Tags.Add(foreign);
+        await db.SaveChangesAsync();
+        var previewer = new DestructiveOperationPreviewer(db);
+        var items = string.Join(",", own.Append(foreign).Select(tag => $$"""{"tag_id":"{{tag.Id}}"}"""));
+        var args = JsonDocument.Parse($$"""{"items":[{{items}}]}""").RootElement.Clone();
+
+        var preview = await previewer.PreviewAsync(userId, "delete_tag", args);
+
+        preview!.ChangeTargetCount.Should().Be(3);
+        preview.Items!.Select(item => item.EntityId).Should().BeEquivalentTo(own.Select(tag => (Guid?)tag.Id));
+        preview.Items.Should().OnlyContain(item => item.RemovesData == true);
+    }
+
+    [Fact]
+    public async Task DeleteChecklistTemplate_WithTemplates_PreviewsEveryOwnedTemplateOfTheCall()
+    {
+        var userId = Guid.NewGuid();
+        var options = new DbContextOptionsBuilder<OrbitDbContext>()
+            .UseInMemoryDatabase($"DestructivePreview_{Guid.NewGuid()}").Options;
+        await using var db = new OrbitDbContext(options);
+        var own = Enumerable.Range(0, 2).Select(i => ChecklistTemplate.Create(userId, $"Template {i}", ["a"]).Value).ToList();
+        db.ChecklistTemplates.AddRange(own);
+        await db.SaveChangesAsync();
+        var args = JsonDocument.Parse($$"""{"templates":[{{string.Join(",", own.Select(t => $$"""{"template_id":"{{t.Id}}"}"""))}}]}""").RootElement.Clone();
+
+        var preview = await new DestructiveOperationPreviewer(db).PreviewAsync(userId, "delete_checklist_template", args);
+
+        preview!.ChangeTargetCount.Should().Be(2);
+        preview.Items!.Select(item => item.EntityId).Should().BeEquivalentTo(own.Select(t => (Guid?)t.Id));
+    }
 }

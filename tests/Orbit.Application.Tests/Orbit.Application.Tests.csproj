@@ -66,6 +66,7 @@
     <Compile Include="../Shared/HeldPreviewExecutor.cs" Link="Common/HeldPreviewExecutor.cs" />
     <Compile Include="../Shared/InMemoryHabitRankingReader.cs" Link="Common/InMemoryHabitRankingReader.cs" />
     <Compile Include="../Shared/GoalToolCommandMediator.cs" Link="Common/GoalToolCommandMediator.cs" />
+    <Compile Include="../Shared/HabitCreationServices.cs" Link="Common/HabitCreationServices.cs" />
     <Compile Include="../Shared/HabitToolCommandMediator.cs" Link="Common/HabitToolCommandMediator.cs" />
   </ItemGroup>
   <ItemGroup>

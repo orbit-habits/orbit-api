@@ -18,13 +18,17 @@ public class DeleteGoalTool(
         type = JsonSchemaTypes.Object,
         properties = new
         {
-            goal_id = new { type = JsonSchemaTypes.String }
+            goal_id = new { type = JsonSchemaTypes.String },
+            items = GoalBulkToolItems.Schema("delete_goal")
         },
-        required = new[] { "goal_id" }
+        required = Array.Empty<string>()
     };
 
     public async Task<Orbit.Domain.Common.Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct)
     {
+        if (GoalBulkToolItems.HasItems(args))
+            return await GoalBulkToolItems.CheckAsync(mediator, Name, args, userId, ct);
+
         if (!GoalToolHelpers.TryParseGoalId(args, out var goalId))
             return Orbit.Domain.Common.Result.Failure("Invalid goal_id.");
         var result = await ChatToolArgumentCheck.CheckCommandAsync(mediator, new DeleteGoalCommand(userId, goalId), ct);
@@ -33,6 +37,9 @@ public class DeleteGoalTool(
 
     public async Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct)
     {
+        if (GoalBulkToolItems.HasItems(args))
+            return await GoalBulkToolItems.RunAsync(mediator, Name, args, userId, false, ct);
+
         if (!GoalToolHelpers.TryParseGoalId(args, out var goalId))
             return GoalToolHelpers.InvalidGoalIdResult();
 

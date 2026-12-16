@@ -16,3 +16,12 @@ public interface IBulkHabitItem
 {
     Guid HabitId { get; }
 }
+
+/// <summary>One result of a bulk habit command: the habit, its status and, for a failed item, the error and its code.</summary>
+public interface IBulkItemResult
+{
+    BulkItemStatus Status { get; }
+    Guid HabitId { get; }
+    string? Error { get; }
+    string? ErrorCode { get; }
+}

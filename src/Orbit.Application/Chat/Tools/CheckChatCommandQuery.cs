@@ -54,6 +54,13 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
     private IGenericRepository<T> Repository<T>() where T : Entity =>
         services.GetRequiredService<IGenericRepository<T>>();
 
+    private async Task<Result> AllSuggestionsOwnedAsync(DismissCalendarSuggestionsCommand command, CancellationToken ct)
+    {
+        var ids = command.SuggestionIds.Distinct().ToList();
+        var owned = await Repository<GoogleCalendarSyncSuggestion>().FindAsync(s => s.UserId == command.UserId && ids.Contains(s.Id), ct);
+        return owned.Count == ids.Count ? Result.Success() : Result.Failure("Referenced record not found.");
+    }
+
     private async Task<Result> ExistsAsync<T>(Expression<Func<T, bool>> predicate, CancellationToken ct) where T : Entity =>
         await Repository<T>().AnyAsync(predicate, ct) ? Result.Success() : Result.Failure("Referenced record not found.");
 
@@ -67,6 +74,7 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
         DuplicateHabitCommand duplicate => await ExistsAsync<Habit>(h => h.Id == duplicate.HabitId && h.UserId == duplicate.UserId, ct),
         MoveHabitParentCommand move => await MoveHabitParentCommandHandler.CheckArgumentsAsync(move,
             Repository<Habit>(), services.GetRequiredService<IAppConfigService>(), ct),
+        BulkMoveHabitParentCommand move => await CheckBulkMoveAsync(move, ct),
         LinkGoalsToHabitCommand link => await CheckGoalLinksAsync(link, ct),
         ReorderHabitsCommand reorder => await CheckHabitIdsAsync(reorder.UserId, reorder.Positions.Select(p => p.HabitId).ToList(), ct),
         LogHabitCommand log => await CheckLogAsync(log, ct),
@@ -78,7 +86,13 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
         BulkUpdateHabitsCommand update => await CheckBulkUpdateAsync(update, ct),
         BulkLogHabitsCommand log => await CheckBulkLogsAsync(log, ct),
         BulkSkipHabitsCommand skip => await CheckBulkSkipsAsync(skip, ct),
+        BulkUnlogHabitsCommand unlog => await CheckAnyHabitIdAsync(unlog.UserId, unlog.Items.Select(item => item.HabitId).ToList(), ct),
+        BulkUndoSkipHabitsCommand undo => await CheckAnyHabitIdAsync(undo.UserId, undo.Items.Select(item => item.HabitId).ToList(), ct),
+        BulkDuplicateHabitsCommand duplicate => await CheckAnyHabitIdAsync(duplicate.UserId, duplicate.Items.Select(item => item.HabitId).ToList(), ct),
+        BulkUpdateChecklistCommand checklist => await CheckAnyHabitIdAsync(checklist.UserId, checklist.Items.Select(item => item.HabitId).ToList(), ct),
+        BulkLinkGoalsToHabitsCommand links => await CheckAnyHabitIdAsync(links.UserId, links.Items.Select(item => item.HabitId).ToList(), ct),
         BulkDeleteHabitsCommand delete => await CheckHabitIdsAsync(delete.UserId, delete.HabitIds, ct),
+        BulkRestoreHabitsCommand restore => await CheckDeletedHabitIdsAsync(restore.UserId, restore.HabitIds, ct),
         _ => null
     };
 
@@ -92,9 +106,38 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
             ? Result.Failure(message, result.ErrorCode, result.ErrorArgs) : result;
     }
 
+    private async Task<Result> CheckBulkMoveAsync(BulkMoveHabitParentCommand command, CancellationToken ct)
+    {
+        var targets = command.Targets ?? [.. command.HabitIds.Select(id => new BulkMoveHabitParentTarget(id, command.ParentId))];
+        var habits = await CheckAnyHabitIdAsync(command.UserId, [.. targets.Select(target => target.HabitId)], ct);
+        return habits.IsFailure || targets.Any(target => target.ParentId is null)
+            ? habits
+            : await CheckAnyHabitIdAsync(command.UserId, [.. targets.Select(target => target.ParentId!.Value)], ct);
+    }
+
+    private async Task<Result> CheckApiKeyIdsAsync(BulkRevokeApiKeysCommand command, CancellationToken ct) =>
+        OwnershipValidation.AllResolved(command.KeyIds,
+            await Repository<ApiKey>().FindAsync(k => k.UserId == command.UserId && command.KeyIds.Contains(k.Id), ct),
+            k => k.Id, ErrorMessages.ApiKeyNotFound);
+
     private async Task<Result> CheckHabitIdsAsync(Guid userId, IReadOnlyList<Guid> ids, CancellationToken ct)
     {
         var habits = await Repository<Habit>().FindAsync(h => h.UserId == userId && ids.Contains(h.Id), ct);
+        return OwnershipValidation.AllResolved(ids, habits, h => h.Id, ErrorMessages.HabitNotFound);
+    }
+
+    /// <summary>
+    /// The check of a command that gives each item its own result. An unknown habit fails only its item, so the check
+    /// refuses the call only when no habit of it exists.
+    /// </summary>
+    private async Task<Result> CheckAnyHabitIdAsync(Guid userId, IReadOnlyList<Guid> ids, CancellationToken ct) =>
+        await Repository<Habit>().AnyAsync(h => h.UserId == userId && ids.Contains(h.Id), ct)
+            ? Result.Success() : Result.Failure(ErrorMessages.HabitNotFound);
+
+    private async Task<Result> CheckDeletedHabitIdsAsync(Guid userId, IReadOnlyList<Guid> ids, CancellationToken ct)
+    {
+        var habits = await Repository<Habit>().FindIgnoringFiltersAsync(
+            h => h.UserId == userId && h.IsDeleted && ids.Contains(h.Id), cancellationToken: ct);
         return OwnershipValidation.AllResolved(ids, habits, h => h.Id, ErrorMessages.HabitNotFound);
     }
 
@@ -114,8 +157,32 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
         LinkHabitsToGoalCommand link => (await ExistsAsync<Goal>(g => g.Id == link.GoalId && g.UserId == link.UserId, ct)) is { IsFailure: true } failure
             ? failure : await CheckHabitIdsAsync(link.UserId, link.HabitIds, ct),
         ReorderGoalsCommand reorder => await CheckGoalPositionsAsync(reorder, ct),
+        BulkCreateGoalsCommand create => await CheckBulkGoalCreationAsync(create, ct),
+        BulkUpdateGoalsCommand update => await BulkUpdateGoalsCommandHandler.CheckArgumentsAsync(update,
+            Repository<Goal>(), services.GetRequiredService<IUserDateService>(), ct),
+        BulkDeleteGoalsCommand delete => await CheckBulkGoalDeleteAsync(delete, ct),
         _ => null
     };
+
+    private async Task<Result> CheckBulkGoalDeleteAsync(BulkDeleteGoalsCommand command, CancellationToken ct)
+    {
+        var ids = command.GoalIds.Distinct().ToList();
+        var goals = await Repository<Goal>().FindAsync(g => g.UserId == command.UserId && !g.IsDeleted && ids.Contains(g.Id), ct);
+        return OwnershipValidation.AllResolved(ids, goals, g => g.Id, ErrorMessages.GoalNotFound);
+    }
+
+    private async Task<Result> CheckBulkGoalCreationAsync(BulkCreateGoalsCommand command, CancellationToken ct)
+    {
+        foreach (var item in command.Items)
+        {
+            var result = await CheckGoalCreationAsync(new CreateGoalCommand(command.UserId, item.Title, item.Description,
+                item.TargetValue, item.Unit, item.Deadline, Type: item.Type, HabitIds: item.HabitIds), ct);
+            if (result.IsFailure)
+                return result;
+        }
+
+        return Result.Success();
+    }
 
     private async Task<Result> CheckGoalCreationAsync(CreateGoalCommand command, CancellationToken ct)
     {
@@ -143,11 +210,46 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
         UpdateTagCommand update => (await ExistsAsync<Tag>(t => t.Id == update.TagId && t.UserId == update.UserId, ct)) is { IsFailure: true } failure
             ? failure : await CheckTagNameAsync(update.UserId, update.TagId, update.Name, update.Color, ct),
         DeleteTagCommand delete => await ExistsAsync<Tag>(t => t.Id == delete.TagId && t.UserId == delete.UserId, ct),
+        BulkCreateTagsCommand create => CheckBulkTagRules(create.Items.Select(i => (i.Name, i.Color))),
+        BulkUpdateTagsCommand update => await CheckBulkTagUpdateAsync(update, ct),
+        BulkDeleteTagsCommand delete => await CheckTagIdsAsync(delete.UserId, delete.TagIds, deleted: false, ct),
+        BulkRestoreTagsCommand restore => await CheckTagIdsAsync(restore.UserId, restore.TagIds, deleted: true, ct),
         CreateChecklistTemplateCommand create => ChecklistTemplate.Create(create.UserId, create.Name, create.Items),
         UpdateChecklistTemplateCommand update => await CheckTemplateUpdateAsync(update, ct),
         DeleteChecklistTemplateCommand delete => await ExistsAsync<ChecklistTemplate>(t => t.Id == delete.TemplateId && t.UserId == delete.UserId, ct),
+        BulkCreateChecklistTemplatesCommand create => create.Templates
+            .Select(item => (Result)ChecklistTemplate.Create(create.UserId, item.Name ?? "", item.Items ?? []))
+            .FirstOrDefault(result => result.IsFailure) ?? Result.Success(),
+        BulkUpdateChecklistTemplatesCommand update => await CheckBulkTemplateUpdateAsync(update, ct),
+        BulkDeleteChecklistTemplatesCommand delete => await CheckTemplatesBulkAsync(delete.UserId, delete.TemplateIds, ct),
         _ => null
     };
+
+    /// <summary>The first failure of the rules that the bulk handler applies to each item.</summary>
+    private async Task<Result> CheckBulkTemplateUpdateAsync(BulkUpdateChecklistTemplatesCommand command, CancellationToken ct)
+    {
+        var ids = command.Templates.Select(t => t.TemplateId).ToHashSet();
+        var owned = (await Repository<ChecklistTemplate>().FindAsync(t => ids.Contains(t.Id) && t.UserId == command.UserId, ct))
+            .ToDictionary(t => t.Id);
+        foreach (var item in command.Templates)
+        {
+            if (!owned.TryGetValue(item.TemplateId, out var template))
+                return Result.Failure(ErrorMessages.TemplateNotFound);
+            if (item.Name is null && item.Items is null)
+                return Result.Failure("Provide a template name, items, or both.");
+            var check = ChecklistTemplate.Create(command.UserId, item.Name ?? template.Name, item.Items ?? template.Items);
+            if (check.IsFailure)
+                return check;
+        }
+        return Result.Success();
+    }
+
+    private async Task<Result> CheckTemplatesBulkAsync(Guid userId, IEnumerable<Guid> templateIds, CancellationToken ct)
+    {
+        var ids = templateIds.ToHashSet();
+        var owned = await Repository<ChecklistTemplate>().FindAsync(t => ids.Contains(t.Id) && t.UserId == userId, ct);
+        return owned.Count == ids.Count ? Result.Success() : Result.Failure(ErrorMessages.TemplateNotFound);
+    }
 
     private async Task<Result> CheckTemplateUpdateAsync(UpdateChecklistTemplateCommand command, CancellationToken ct)
     {
@@ -156,6 +258,28 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
         var template = templates.FirstOrDefault();
         return template is null ? Result.Failure(ErrorMessages.TemplateNotFound)
             : ChecklistTemplate.Create(command.UserId, command.Name ?? template.Name, command.Items ?? template.Items);
+    }
+
+    private static Result CheckBulkTagRules(IEnumerable<(string Name, string Color)> items)
+    {
+        foreach (var (name, color) in items)
+            if (BulkTagRules.Validate(name, color) is { } code)
+                return ErrorCopy.TryResolve(code, isPtBr: false, [], out var message)
+                    ? Result.Failure(message, code) : Result.Failure(code, code);
+        return Result.Success();
+    }
+
+    private async Task<Result> CheckBulkTagUpdateAsync(BulkUpdateTagsCommand command, CancellationToken ct)
+    {
+        var owned = await CheckTagIdsAsync(command.UserId, command.Items.Select(i => i.TagId).ToList(), deleted: false, ct);
+        return owned.IsFailure ? owned : CheckBulkTagRules(command.Items.Select(i => (i.Name, i.Color)));
+    }
+
+    private async Task<Result> CheckTagIdsAsync(Guid userId, IReadOnlyList<Guid> ids, bool deleted, CancellationToken ct)
+    {
+        var tags = await Repository<Tag>().FindIgnoringFiltersAsync(
+            t => t.UserId == userId && t.IsDeleted == deleted && ids.Contains(t.Id), cancellationToken: ct);
+        return OwnershipValidation.AllResolved(ids, tags, t => t.Id, ErrorMessages.TagNotFound);
     }
 
     private async Task<Result> CheckTagNameAsync(Guid userId, Guid? tagId, string name, string color, CancellationToken ct)
@@ -200,11 +324,19 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
     {
         MarkNotificationReadCommand mark => await ExistsAsync<Notification>(n => n.Id == mark.NotificationId && n.UserId == mark.UserId, ct),
         DeleteNotificationCommand delete => await ExistsAsync<Notification>(n => n.Id == delete.NotificationId && n.UserId == delete.UserId, ct),
+        BulkMarkNotificationsReadCommand bulkMark => await CheckNotificationIdsAsync(bulkMark.UserId, bulkMark.NotificationIds, ct),
+        BulkDeleteNotificationsCommand bulkDelete => await CheckNotificationIdsAsync(bulkDelete.UserId, bulkDelete.NotificationIds, ct),
         SubscribePushCommand subscribe => await CheckPushSubscriptionAsync(subscribe, ct),
         UnsubscribePushCommand => Result.Success(),
         MarkAllNotificationsReadCommand or DeleteAllNotificationsCommand or TestPushNotificationCommand => Result.Success(),
         _ => null
     };
+
+    private async Task<Result> CheckNotificationIdsAsync(Guid userId, IReadOnlyList<Guid> ids, CancellationToken ct)
+    {
+        var owned = await Repository<Notification>().FindAsync(n => n.UserId == userId && ids.Contains(n.Id), ct);
+        return OwnershipValidation.AllResolved(ids, owned, n => n.Id, ErrorMessages.NotificationNotFound);
+    }
 
     private async Task<Result> CheckPushSubscriptionAsync(SubscribePushCommand command, CancellationToken ct)
     {
@@ -222,7 +354,9 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
     {
         CreateApiKeyCommand create => ApiKey.Create(create.UserId, create.Name, create.Scopes, create.IsReadOnly, create.ExpiresAtUtc),
         RevokeApiKeyCommand revoke => await ExistsAsync<ApiKey>(k => k.Id == revoke.KeyId && k.UserId == revoke.UserId, ct),
+        BulkRevokeApiKeysCommand bulkRevoke => await CheckApiKeyIdsAsync(bulkRevoke, ct),
         DismissCalendarSuggestionCommand dismiss => await ExistsAsync<GoogleCalendarSyncSuggestion>(s => s.Id == dismiss.SuggestionId && s.UserId == dismiss.UserId, ct),
+        DismissCalendarSuggestionsCommand dismissMany => await AllSuggestionsOwnedAsync(dismissMany, ct),
         ConfirmAccountDeletionCommand confirm => await CheckDeletionCodeAsync(confirm, ct),
         CreateCheckoutCommand checkout => checkout.Interval is "monthly" or "yearly" ? Result.Success() : Result.Failure("Invalid interval."),
         CreatePortalSessionCommand or SendSupportCommand or ResetAccountCommand or RequestAccountDeletionCommand
@@ -247,11 +381,12 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
             services.GetRequiredService<IUserDateService>(), ct);
 
     private Task<Result> CheckBulkCreateAsync(BulkCreateHabitsCommand command, CancellationToken ct) =>
-        BulkCreateHabitsCommandHandler.CheckArgumentsAsync(command, services.GetRequiredService<IUserDateService>(),
-            services.GetRequiredService<IAppConfigService>(), ct);
+        BulkCreateHabitsCommandHandler.CheckArgumentsAsync(command, services.GetRequiredService<BulkCreateHabitsRepositories>(),
+            services.GetRequiredService<IUserDateService>(), services.GetRequiredService<IAppConfigService>(), ct);
 
     private Task<Result> CheckBulkUpdateAsync(BulkUpdateHabitsCommand command, CancellationToken ct) =>
-        BulkUpdateHabitsCommandHandler.CheckArgumentsAsync(command, Repository<Habit>(), services.GetRequiredService<IUserDateService>(), ct);
+        BulkUpdateHabitsCommandHandler.CheckArgumentsAsync(command, Repository<Habit>(), services.GetRequiredService<IUserDateService>(),
+            new BulkUpdateLinkPorts(Repository<Tag>(), Repository<Goal>(), services.GetRequiredService<IAppConfigService>()), ct);
 
     private async Task<Result> CheckBulkLogsAsync(BulkLogHabitsCommand command, CancellationToken ct)
     {

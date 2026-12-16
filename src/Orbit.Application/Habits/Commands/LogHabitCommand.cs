@@ -179,7 +179,7 @@ public partial class LogHabitCommandHandler(
         return Result.Success();
     }
 
-    private static Result ValidateDateWindow(Habit habit, DateOnly targetDate, DateOnly today)
+    internal static Result ValidateDateWindow(Habit habit, DateOnly targetDate, DateOnly today)
     {
         if (habit.Schedule == HabitSchedule.General && habit.IsCompleted)
             return Result.Success();

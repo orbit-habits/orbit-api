@@ -36,7 +36,7 @@ public class AgentTargetOwnershipService(OrbitDbContext dbContext) : IAgentTarge
     private Task<OwnershipResult> AllOwnedAsync(AgentTargetResource resource, Guid userId, TargetIds targets,
         CancellationToken cancellationToken) =>
         resource == AgentTargets.Habit ? AllOwnedAsync(dbContext.Habits.IgnoreQueryFilters(), userId, targets, cancellationToken)
-        : resource == AgentTargets.Tag ? AllOwnedAsync(dbContext.Tags, userId, targets, cancellationToken)
+        : resource == AgentTargets.Tag ? AllOwnedAsync(dbContext.Tags.IgnoreQueryFilters(), userId, targets, cancellationToken)
         : resource == AgentTargets.Goal ? AllOwnedAsync(dbContext.Goals.IgnoreQueryFilters(), userId, targets, cancellationToken)
         : resource == AgentTargets.Notification ? AllOwnedAsync(dbContext.Notifications, userId, targets, cancellationToken)
         : resource == AgentTargets.Template ? AllOwnedAsync(dbContext.ChecklistTemplates, userId, targets, cancellationToken)
@@ -82,7 +82,7 @@ public class AgentTargetOwnershipService(OrbitDbContext dbContext) : IAgentTarge
                 if (target.Value.ValueKind != JsonValueKind.Array) valid = false;
                 else foreach (var item in target.Value.EnumerateArray()) Add(item);
             }
-            else if (!(target.AtRoot && target.Value.ValueKind == JsonValueKind.Null
+            else if (!(target.Value.ValueKind == JsonValueKind.Null
                 && (operationId == "move_habit_parent" && target.Name == "parent_id"
                     || operationId == "move_habit" && target.Name == "new_parent_id")))
                 Add(target.Value);

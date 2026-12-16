@@ -63,6 +63,15 @@ public partial class ProcessUserChatCommandHandler
         /// <summary>The turn returned a change list once because it only lacked an action. The next one is a failed list.</summary>
         public bool MissingActionReturned { get; set; }
 
+        /// <summary>The log calls that name only habits that are already logged on their date, so they hold no preview.</summary>
+        public HashSet<string> AlreadyLoggedCallIds { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>The questions of this turn that <c>items_already_named</c> refused.</summary>
+        public int NamedItemsRefusals { get; set; }
+
+        /// <summary>True after the turn refused a change list that left out habits that the message counts and names.</summary>
+        public bool MissingRecordsRefused { get; set; }
+
         /// <summary>The last change list of the turn failed, so the turn holds no preview of it.</summary>
         public bool ChangesNotPrepared { get; set; }
 
@@ -86,6 +95,9 @@ public partial class ProcessUserChatCommandHandler
         public HashSet<string> PreviewedCalls { get; } = new(StringComparer.Ordinal);
         public HashSet<string> MergedCallIds { get; } = new(StringComparer.Ordinal);
         public List<AiToolCall> PreviousWriteCalls { get; } = [];
+
+        /// <summary>The kinds that went over <see cref="ChatTurnLimits.MaxItemsPerKind"/>: the model sends the rest in a second call.</summary>
+        public HashSet<string> CappedKinds { get; } = new(StringComparer.Ordinal);
         internal List<CorrectionOccurrence> CorrectionOccurrences { get; } = [];
 
         /// <summary>

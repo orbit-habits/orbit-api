@@ -32,6 +32,41 @@ public sealed class UndoSkipHabitToolTests
     }
 
     [Fact]
+    public async Task UndoItems_RestoreEachScheduleAndNameTheFailedItem()
+    {
+        using var pipeline = new ChatToolPipeline();
+        pipeline.UnitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<Result<BulkUndoSkipResult>>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<Func<CancellationToken, Task<Result<BulkUndoSkipResult>>>>()(call.Arg<CancellationToken>()));
+        var habits = Enumerable.Range(0, 2).Select(index =>
+            Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, pipeline.User.Id, $"Water {index}", FrequencyUnit.Day, 1, Today)).Value).ToList();
+        pipeline.Habits.AddRange(habits);
+        var skips = new List<Guid>();
+        foreach (var habit in habits)
+            skips.Add((await pipeline.Mediator.Send(new SkipHabitCommand(pipeline.User.Id, habit.Id), CancellationToken.None)).Value.SkipId);
+        var unknown = Guid.NewGuid();
+        var items = new[]
+        {
+            new { habit_id = habits[0].Id, skip_id = skips[0] },
+            new { habit_id = habits[0].Id, skip_id = skips[0] },
+            new { habit_id = habits[1].Id, skip_id = skips[1] },
+            new { habit_id = habits[1].Id, skip_id = unknown }
+        };
+
+        var result = await new UndoSkipHabitTool(pipeline.Mediator).ExecuteAsync(
+            JsonSerializer.SerializeToElement(new { items }), pipeline.User.Id, CancellationToken.None);
+
+        result.Success.Should().BeTrue(result.Error);
+        result.EntityName.Should().Contain("Undid the skip of 3 of 4");
+        habits.Should().OnlyContain(habit => habit.NextDueDate == Today);
+        var payload = JsonSerializer.SerializeToElement(result.Payload);
+        var failed = payload.GetProperty("failed").EnumerateArray().Should().ContainSingle().Subject;
+        failed.GetProperty("habit_id").GetGuid().Should().Be(habits[1].Id);
+        failed.GetProperty("error_code").GetString().Should().Be(DomainErrors.SkipNotFound.Code);
+        await pipeline.SkipUndoWriter.Received(1).SaveManyAsync(
+            Arg.Is<IReadOnlyList<(Habit Habit, DateTime ExpectedUpdatedAtUtc)>>(writes => writes.Count == 2), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task Undo_PropagatesConflict()
     {
         using var pipeline = new ChatToolPipeline();

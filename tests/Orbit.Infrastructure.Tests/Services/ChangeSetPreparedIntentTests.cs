@@ -12,6 +12,7 @@ using NSubstitute;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
+using Orbit.Application.Habits.Commands;
 using Orbit.Application.Notifications.Commands;
 using Orbit.Application.Profile.Commands;
 using Orbit.Domain.Common;
@@ -47,6 +48,8 @@ public sealed class ChangeSetPreparedIntentTests : IDisposable
         _mediator.Send(Arg.Any<CheckChatCommandQuery>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
         _mediator.Send(Arg.Any<MarkNotificationReadCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
         _mediator.Send(Arg.Any<DeleteNotificationCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
+        _mediator.Send(Arg.Any<BulkDeleteNotificationsCommand>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Success(new BulkNotificationResult([new(0, BulkItemStatus.Success, NotificationId)])));
         _mediator.Send(Arg.Any<SetLanguageCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
         _prepared = new IPreparedIntentTool[]
         {

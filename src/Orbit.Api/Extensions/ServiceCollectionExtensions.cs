@@ -166,7 +166,8 @@ public static partial class ServiceCollectionExtensions
             new Orbit.Application.Habits.Commands.BulkCreateHabitsRepositories(
                 sp.GetRequiredService<IGenericRepository<Orbit.Domain.Entities.Habit>>(),
                 sp.GetRequiredService<IGenericRepository<Orbit.Domain.Entities.GoogleCalendarSyncSuggestion>>(),
-                sp.GetRequiredService<IGenericRepository<Orbit.Domain.Entities.Tag>>()));
+                sp.GetRequiredService<IGenericRepository<Orbit.Domain.Entities.Tag>>(),
+                sp.GetRequiredService<IGenericRepository<Orbit.Domain.Entities.Goal>>()));
         builder.Services.AddScoped<IHabitSkipUndoWriter, HabitSkipUndoWriter>();
         builder.Services.AddScoped<Orbit.Application.Habits.Commands.SkipHabitRepositories>(sp =>
             new Orbit.Application.Habits.Commands.SkipHabitRepositories(

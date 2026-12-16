@@ -16,6 +16,9 @@ public partial class ProcessUserChatCommandHandler
     private const int MaxChoiceRecords = 4;
     private const int MaxQuestionRecords = 10;
 
+    /// <summary>The questions of one turn that <c>items_already_named</c> refuses, so a model that asks again still gets the refusal.</summary>
+    private const int MaxNamedItemsRefusals = 3;
+
     private sealed record ChangePlanAskDecision(AiToolCall Call, AiBlockDefinition? Definition, User? User, ToolCallOutcome? Refusal)
     {
         public bool WillIssue => Definition is not null;
@@ -114,7 +117,9 @@ public partial class ProcessUserChatCommandHandler
         var cardIds = LastAssistantOptionIds(request.History);
         var account = AccountHabits.Of(results.AllHabits);
         var owned = account.Habits.Where(habit => habit.UserId == request.UserId).ToDictionary(habit => habit.Id);
-        var refused = new List<ChangeError>();
+        var refused = new List<ChangeError>(MissingNamedRecords(request, changes, owned, results));
+        if (refused.Count > 0)
+            return refused;
         foreach (var change in changes)
         {
             var named = NamedRecords(change.Arguments, owned);
@@ -146,16 +151,39 @@ public partial class ProcessUserChatCommandHandler
         group.Any(habit => askRecords.Contains(habit.Id) || results.AskedRecords.Contains(habit.Id));
 
     /// <summary>
-    /// The records that a change names: each habit id of its arguments, or, when it names none, each record whose title the
-    /// <c>search</c> of its filter matches, because the filter selects those records when the change runs.
+    /// The refusal, once for each turn, of a list that holds only some of the habits that the message counts and names. The
+    /// habit index shows part of a large account, so a model that writes from it leaves the other habits out.
+    /// </summary>
+    private static IReadOnlyList<ChangeError> MissingNamedRecords(ProcessUserChatCommand request,
+        IReadOnlyList<ProposedChange> changes, IReadOnlyDictionary<Guid, Habit> owned, ToolExecutionAccumulator results)
+    {
+        if (results.MissingRecordsRefused || request.BlockAnswer is not null)
+            return [];
+        var set = HabitSetRequestScope.CountedSet(request.Message, [.. owned.Values]).Select(habit => habit.Id).ToHashSet();
+        var partial = changes.Where(change => NamedRecords(change.Arguments, owned).Overlaps(set)).ToArray();
+        var held = partial.Concat(results.KeptChanges).SelectMany(change => NamedRecords(change.Arguments, owned)).ToHashSet();
+        var missing = set.Except(held).Select(id => id.ToString()).ToArray();
+        if (partial.Length == 0 || missing.Length == 0)
+            return [];
+        results.MissingRecordsRefused = true;
+        return [.. partial.Select(change => new ChangeError(change.Id, "arguments", ChangeListCompiler.RecordsMissing,
+            $"The message names {set.Count} habits and this response leaves out {missing.Length} of them, the candidates. Send one change that holds all of them. Send this change again only when the message excludes the candidates.",
+            Candidates: missing))];
+    }
+
+    /// <summary>
+    /// The records that a change names: each habit id of its arguments, and, when it names none but the shared destination,
+    /// each record whose title the <c>search</c> of its filter matches, because the filter selects those records when the change runs.
     /// </summary>
     private static HashSet<Guid> NamedRecords(JsonElement arguments, IReadOnlyDictionary<Guid, Habit> owned)
     {
         var named = ChangeListCompiler.RecordIds(arguments).Where(owned.ContainsKey).ToHashSet();
-        if (named.Count > 0 || arguments.ValueKind != JsonValueKind.Object
+        var destination = Guid.TryParse(StringProperty(arguments, SharedParentItems.Parent), out var parent) ? parent : (Guid?)null;
+        if (named.Any(id => id != destination) || arguments.ValueKind != JsonValueKind.Object
             || !arguments.TryGetProperty("filter", out var filter) || StringProperty(filter, "search") is not { Length: > 0 } search)
             return named;
-        return [.. owned.Values.Where(habit => HabitNameMatcher.Matches(habit.Title, search)).Select(habit => habit.Id)];
+        named.UnionWith(owned.Values.Where(habit => HabitNameMatcher.Matches(habit.Title, search)).Select(habit => habit.Id));
+        return named;
     }
 
     /// <summary>
@@ -276,6 +304,12 @@ public partial class ProcessUserChatCommandHandler
     private static (string Code, string Detail)? SettledAskRefusal(AiBlockDefinition definition, JsonElement args,
         IReadOnlyCollection<Guid> targetIds, ProcessUserChatCommand request, ToolExecutionAccumulator results)
     {
+        if (results.NamedItemsRefusals < MaxNamedItemsRefusals && AsksWhichOfTheNamedItems(definition, args, request))
+        {
+            results.NamedItemsRefusals++;
+            return ("items_already_named",
+                "The request already names every item of this action, and the preview asks the person to approve. The habit index may show only some of them: read the rest with the lookup tool, or use a filter. Make the one write call for all of them now. Send this question again only when the request does not say which items.");
+        }
         (string Code, string Detail)? refusal = null;
         if (AsksYesOrNo(definition) && JsonArgumentParser.GetOptionalString(args, "draft_call_id") is null)
             refusal = (AskRefusalLedger.PreviewAsksApproval,
@@ -295,6 +329,22 @@ public partial class ProcessUserChatCommandHandler
             return null;
         var key = AskRefusalKey.Create(candidate.Code, targetIds);
         return results.AskRefusals.TryRefuse(key, targetIds) ? candidate : null;
+    }
+
+    /// <summary>
+    /// A bulk selection question although nothing is left to select: the message names the whole set, or it holds the name
+    /// of every new habit that the pickList offers to create. The preview is the one confirmation. A pickList to log or skip
+    /// habits stays, because its items are the choice itself.
+    /// </summary>
+    private static bool AsksWhichOfTheNamedItems(AiBlockDefinition definition, JsonElement args, ProcessUserChatCommand request)
+    {
+        if (request.BlockAnswer is not null || definition.Action is "log_habits" or "skip_habits"
+            || JsonArgumentParser.GetOptionalString(args, "missing_input") != "bulk_selection")
+            return false;
+        var created = definition.Action == "create_habits" ? definition.Items.Select(item => item.Label).ToArray() : [];
+        return HabitSetRequestScope.NamesEveryItem(request.Message)
+            || created.Length > 1 && created.Distinct(StringComparer.OrdinalIgnoreCase).Count() == created.Length
+                && created.All(label => HabitNameMatcher.MentionsTitle(request.Message, label));
     }
 
     /// <summary>

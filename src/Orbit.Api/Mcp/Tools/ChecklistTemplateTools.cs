@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Security.Claims;
 using MediatR;
 using ModelContextProtocol.Server;
+using Orbit.Application.ChecklistTemplates.Commands;
 using Orbit.Application.ChecklistTemplates.Queries;
 using ModelContextProtocol.Protocol;
 using System.Text.Json;
@@ -41,13 +42,16 @@ public class ChecklistTemplateTools(IMediator mediator, McpExecutorBridge execut
     [McpServerTool(Name = "create_checklist_template"), Description("Create a reusable checklist template.")]
     public async Task<CallToolResult> CreateChecklistTemplate(
         ClaimsPrincipal user,
-        [Description("Template name")] string name,
-        [Description("Comma-separated checklist item texts")] string items,
+        [Description("Template name")] string? name = null,
+        [Description("Comma-separated checklist item texts")] string? items = null,
+        [Description("JSON array of at most 100 templates, each with name and items (array of texts), instead of name and items")] string? templatesJson = null,
         CancellationToken cancellationToken = default)
     {
         try
         {
-            var itemList = items.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (templatesJson is not null)
+                return await ExecuteBulkAsync(user, "create_checklist_template", templatesJson, null, [name, items], cancellationToken);
+            var itemList = items?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             var result = await executorBridge.ExecuteAsync(user, "create_checklist_template", new { name, items = itemList }, confirmationToken: null, cancellationToken);
             return result.Succeeded ? McpToolHelpers.Text($"Created checklist template '{name}' (id: {result.TargetId})") : McpToolHelpers.Error(result.Message);
         }
@@ -64,15 +68,19 @@ public class ChecklistTemplateTools(IMediator mediator, McpExecutorBridge execut
     [McpServerTool(Name = "update_checklist_template"), Description("Update a checklist template's name, items, or both. Omitted fields stay unchanged." + McpConfirmation.ConditionalFlow)]
     public async Task<CallToolResult> UpdateChecklistTemplate(
         ClaimsPrincipal user,
-        [Description("The template ID (GUID)")] string templateId,
+        [Description("The template ID (GUID)")] string? templateId = null,
         [Description("Replacement template name")] string? name = null,
         [Description("Replacement checklist item texts")] string[]? items = null,
         [Description("Confirmation token if requested by the executor")] string? confirmationToken = null,
+        [Description("JSON array of at most 100 templates, each with template_id and name, items or both, instead of the single arguments")] string? templatesJson = null,
         CancellationToken cancellationToken = default)
     {
         try
         {
-            _ = McpInputParser.ParseGuid(templateId, "templateId");
+            if (templatesJson is not null)
+                return await ExecuteBulkAsync(user, "update_checklist_template", templatesJson, confirmationToken, [templateId, name, items], cancellationToken);
+            if (templateId is not null)
+                _ = McpInputParser.ParseGuid(templateId, "templateId");
             var result = await executorBridge.ExecuteAsync(user, "update_checklist_template", new { template_id = templateId, name, items }, confirmationToken, cancellationToken);
             return result.Succeeded ? McpToolHelpers.Text($"Updated checklist template {templateId}.") : McpToolHelpers.Error(result.Message);
         }
@@ -89,12 +97,16 @@ public class ChecklistTemplateTools(IMediator mediator, McpExecutorBridge execut
     [McpServerTool(Name = "delete_checklist_template"), Description("Delete a checklist template by ID.")]
     public async Task<CallToolResult> DeleteChecklistTemplate(
         ClaimsPrincipal user,
-        [Description("The template ID (GUID)")] string templateId,
+        [Description("The template ID (GUID)")] string? templateId = null,
+        [Description("JSON array of at most 100 objects with template_id, instead of templateId")] string? templatesJson = null,
         CancellationToken cancellationToken = default)
     {
         try
         {
-            _ = McpInputParser.ParseGuid(templateId, "templateId");
+            if (templatesJson is not null)
+                return await ExecuteBulkAsync(user, "delete_checklist_template", templatesJson, null, [templateId], cancellationToken);
+            if (templateId is not null)
+                _ = McpInputParser.ParseGuid(templateId, "templateId");
             var result = await executorBridge.ExecuteAsync(user, "delete_checklist_template", new { template_id = templateId }, confirmationToken: null, cancellationToken);
             return result.Succeeded ? McpToolHelpers.Text($"Deleted checklist template {templateId}.") : McpToolHelpers.Error(result.Message);
         }
@@ -106,5 +118,19 @@ public class ChecklistTemplateTools(IMediator mediator, McpExecutorBridge execut
         {
             return McpToolHelpers.Error("Invalid JSON input: " + ex.Message);
         }
+    }
+
+    private async Task<CallToolResult> ExecuteBulkAsync(ClaimsPrincipal user, string operationId, string templatesJson,
+        string? confirmationToken, object?[] singleArguments, CancellationToken cancellationToken)
+    {
+        if (singleArguments.Any(argument => argument is not null))
+            return McpToolHelpers.Error("Send either templatesJson or the single arguments, not both.");
+        var templates = McpToolHelpers.ParseJson(templatesJson, JsonValueKind.Array, "templatesJson");
+        var result = await executorBridge.ExecuteAsync(user, operationId, new { templates }, confirmationToken, cancellationToken);
+        return result.Succeeded
+            ? McpToolHelpers.Text(JsonSerializer.Serialize(result.Payload))
+            : McpToolHelpers.Error(result.Payload is BulkTemplateResult
+                ? $"{result.Message} Results: {JsonSerializer.Serialize(result.Payload)}"
+                : result.Message);
     }
 }

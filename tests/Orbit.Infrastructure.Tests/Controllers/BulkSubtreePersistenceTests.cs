@@ -1,3 +1,4 @@
+using Orbit.Application.Goals.Services;
 using System.Linq.Expressions;
 using System.Security.Claims;
 using System.Text.Json;
@@ -11,6 +12,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Orbit.Api.Controllers;
 using Orbit.Application.Common;
+using Orbit.Application.Gamification;
 using Orbit.Application.Habits.Commands;
 using Orbit.Application.Habits.Queries;
 using Orbit.Application.Habits.Validators;
@@ -184,7 +186,7 @@ public class BulkSubtreePersistenceTests
         var suggestions = Substitute.For<IGenericRepository<GoogleCalendarSyncSuggestion>>();
         suggestions.FindTrackedAsync(Arg.Any<Expression<Func<GoogleCalendarSyncSuggestion, bool>>>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromException<IReadOnlyList<GoogleCalendarSyncSuggestion>>(new InvalidOperationException("Suggestion transport failure")));
-        var handler = fixture.Handler(new(habits, suggestions, tags));
+        var handler = fixture.Handler(new(habits, suggestions, tags, new GenericRepository<Goal>(fixture.Database.Context)));
         var tree = new BulkHabitItem("Root", null, null, null, SubHabits:
             [new("Child", null, null, null, Tags: ["New"], SubHabits: [new("Leaf", null, null, null, GoogleEventId: "event")])]);
 
@@ -216,10 +218,62 @@ public class BulkSubtreePersistenceTests
 
         result.IsSuccess.Should().BeTrue();
         result.Value.AppliedCount.Should().Be(1);
-        counter.SelectCommandCount.Should().Be(2);
+        const int habitsAndTags = 2, achievementsAndOnboarding = 4;
+        counter.SelectCommandCount.Should().Be(habitsAndTags + achievementsAndOnboarding);
         using var readback = fixture.Database.CreateContext();
         (await readback.Habits.CountAsync()).Should().Be(1 + 2 * siblings);
         (await readback.Tags.CountAsync()).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task TagIdsAndOneChildForEachItem_DoNotIncreaseTheSelectsWithTheItemCount()
+    {
+        var selects = new List<int>();
+        foreach (var count in new[] { 10, 80 })
+        {
+            var counter = new CountingDbCommandInterceptor();
+            using var fixture = new Fixture(counter);
+            var tag = Tag.Create(fixture.UserId, "Health", "#123456").Value;
+            fixture.Database.Context.Tags.Add(tag);
+            await fixture.Database.Context.SaveChangesAsync();
+            fixture.Database.Context.ChangeTracker.Clear();
+            var items = Enumerable.Range(0, count).Select(index => new BulkHabitItem($"Habit {index}", null, FrequencyUnit.Day, 1,
+                TagIds: [tag.Id], SubHabits: [new($"Step {index}", null, null, null, TagIds: [tag.Id])])).ToList();
+            counter.Reset();
+
+            var result = await fixture.Handler().Handle(new(fixture.UserId, items), CancellationToken.None);
+
+            result.IsSuccess.Should().BeTrue(result.Error);
+            result.Value.AppliedCount.Should().Be(count);
+            selects.Add(counter.SelectCommandCount);
+            using var readback = fixture.Database.CreateContext();
+            (await readback.Habits.CountAsync()).Should().Be(count * 2);
+            (await readback.Habits.CountAsync(habit => habit.Tags.Any(linked => linked.Id == tag.Id))).Should().Be(count * 2);
+        }
+        selects[1].Should().Be(selects[0]);
+    }
+
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(1, 0)]
+    public async Task FirstHabitsCreatedTogether_EarnFirstOrbitOnceAndCheckTheOnboardingStep(int rootsBefore, int expected)
+    {
+        using var fixture = new Fixture();
+        var db = fixture.Database.Context;
+        (await db.Users.SingleAsync()).SetStripeSubscription("sub_first", DateTime.UtcNow.AddYears(1));
+        for (var index = 0; index < rootsBefore; index++)
+            db.Habits.Add(Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, fixture.UserId, "Before", FrequencyUnit.Day, 1, new(2026, 4, 3))).Value);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var items = Enumerable.Range(0, 3).Select(index => new BulkHabitItem($"Habit {index}", null, FrequencyUnit.Day, 1,
+            SubHabits: [new($"Step {index}", null, null, null)])).ToList();
+
+        var result = await fixture.Handler().Handle(new(fixture.UserId, items), CancellationToken.None);
+
+        result.Value.AppliedCount.Should().Be(3);
+        using var readback = fixture.Database.CreateContext();
+        (await readback.UserAchievements.CountAsync(earned => earned.AchievementId == AchievementDefinitions.FirstOrbit)).Should().Be(expected);
+        (await readback.Users.SingleAsync()).HasCreatedFirstHabit.Should().BeTrue();
     }
 
     private sealed class Fixture : IDisposable
@@ -265,9 +319,13 @@ public class BulkSubtreePersistenceTests
             };
         }
 
-        public BulkCreateHabitsCommandHandler Handler(BulkCreateHabitsRepositories? repos = null) => new(
-            repos ?? new(new GenericRepository<Habit>(Database.Context), new GenericRepository<GoogleCalendarSyncSuggestion>(Database.Context),
-                new GenericRepository<Tag>(Database.Context)), _payGate, Dates, UnitOfWork, _cache, _config);
+        public BulkCreateHabitsCommandHandler Handler(BulkCreateHabitsRepositories? repos = null)
+        {
+            var services = HabitCreationServices.Over(Database.Context, UnitOfWork, Dates);
+            return new(repos ?? new(new GenericRepository<Habit>(Database.Context), new GenericRepository<GoogleCalendarSyncSuggestion>(Database.Context),
+                    new GenericRepository<Tag>(Database.Context), new GenericRepository<Goal>(Database.Context)), _payGate, Dates, UnitOfWork, _cache, _config,
+                services.Goals, services.Gamification, NullLogger<BulkCreateHabitsCommandHandler>.Instance);
+        }
 
         public async Task<BulkCreateResult> Create(string json)
         {

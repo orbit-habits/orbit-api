@@ -2780,7 +2780,7 @@ public partial class ProcessUserChatCommandHandlerTests
         SetupUserAndPayGate();
         var tool = FakeTool("update_habit");
         tool.IsReadOnly.Returns(false);
-        var calls = Enumerable.Range(1, BulkToolRepeatGuard.Threshold)
+        var calls = Enumerable.Range(1, BulkToolRepeatGuard.RepeatAcrossRounds)
             .Select(index => new AiToolCall(tool.Name, $"call_{index}",
                 ParseArguments($"{{\"habit_id\":\"{Guid.NewGuid()}\",\"emoji\":\"✅\"}}")))
             .ToList();
@@ -3918,56 +3918,6 @@ public partial class ProcessUserChatCommandHandlerTests
         result.Value.Actions.Should().HaveCount(2);
         result.Value.Actions.Select(a => a.Type).Should().Contain("CreateHabit");
         result.Value.Actions.Select(a => a.Type).Should().Contain("LogHabit");
-    }
-
-    [Fact]
-    public async Task Handle_RepeatedSingleHabitCallsAtThreshold_BlocksDispatchAndRequestsBulkTool()
-    {
-        SetupUserAndPayGate();
-        var updateTool = Substitute.For<IAiTool>();
-        updateTool.Name.Returns("update_habit");
-        updateTool.Description.Returns("Updates a habit");
-        updateTool.IsReadOnly.Returns(false);
-        updateTool.GetParameterSchema().Returns(new { type = "object" });
-        var handler = CreateHandler(updateTool);
-        var habit = CreateHabit("Water");
-        SetupSelectionHabits(habit);
-        var args = JsonSerializer.SerializeToElement(new { habit_id = habit.Id });
-        SetupAiResponse(new AiResponse
-        {
-            ToolCalls =
-            [
-                new AiToolCall("update_habit", "call_1", args),
-                new AiToolCall("update_habit", "call_2", args),
-                new AiToolCall("update_habit", "call_3", args)
-            ],
-            ConversationContext = TestConversationContext
-        });
-        IReadOnlyList<AiToolCallResult>? forwardedResults = null;
-        _aiIntentService.ContinueWithToolResultsAsync(
-                Arg.Any<AiConversationContext>(),
-                Arg.Any<IReadOnlyList<AiToolCallResult>>(),
-                Arg.Any<Func<AiStreamEvent, Task>?>(),
-                Arg.Any<CancellationToken>())
-            .Returns(call =>
-            {
-                forwardedResults = call.ArgAt<IReadOnlyList<AiToolCallResult>>(1);
-                return Result.Success(new AiResponse { TextMessage = "Using the bulk path." });
-            });
-
-        var result = await handler.Handle(
-            new ProcessUserChatCommand(UserId, "Change all my habits"),
-            CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        forwardedResults.Should().HaveCount(3);
-        forwardedResults.Should().OnlyContain(item => !item.Success && item.Error!.Contains("bulk_update_habits"));
-        var expectedParams = new ToolResultMessageParams(ToolName: "update_habit", BulkTool: "bulk_update_habits");
-        result.Value.Actions.Should().HaveCount(3).And.OnlyContain(action =>
-            action.MessageKey == "chat.toolResult.repeatedSingleEntity"
-            && action.Params == expectedParams);
-        await _operationExecutor.DidNotReceiveWithAnyArgs().ExecuteAsync(default!, default);
-        await updateTool.DidNotReceiveWithAnyArgs().ExecuteAsync(default, default, default);
     }
 
     [Fact]

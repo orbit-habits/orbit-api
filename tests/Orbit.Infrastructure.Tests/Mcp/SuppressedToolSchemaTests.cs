@@ -42,8 +42,9 @@ public sealed class SuppressedToolSchemaTests
         describedParameters.Should().NotBeEmpty();
         properties.EnumerateObject().Select(property => property.Name)
             .Should().BeEquivalentTo(describedParameters.Select(parameter => parameter.Name));
-        schema.GetProperty("required").EnumerateArray().Select(property => property.GetString())
-            .Should().BeEquivalentTo(describedParameters.Where(parameter => !parameter.HasDefaultValue).Select(parameter => parameter.Name));
+        var required = schema.TryGetProperty("required", out var requiredList)
+            ? requiredList.EnumerateArray().Select(property => property.GetString()).ToList() : [];
+        required.Should().BeEquivalentTo(describedParameters.Where(parameter => !parameter.HasDefaultValue).Select(parameter => parameter.Name));
         foreach (var parameter in describedParameters)
             properties.GetProperty(parameter.Name!).GetProperty("description").GetString()
                 .Should().Be(parameter.Description!.Description);

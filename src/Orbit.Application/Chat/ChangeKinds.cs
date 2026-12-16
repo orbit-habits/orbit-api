@@ -19,7 +19,8 @@ public static class ChangeKinds
         ["log_habit"] = "bulk_log_habits",
         ["skip_habit"] = "bulk_skip_habits",
         ["create_habit"] = "bulk_create_habits",
-        ["create_sub_habit"] = "bulk_create_habits"
+        ["create_sub_habit"] = "bulk_create_habits",
+        ["move_habit"] = "move_habit_parent"
     };
 
     private const string CreateKind = "bulk_create_habits";
@@ -31,20 +32,23 @@ public static class ChangeKinds
 
     public static bool IsKind(IAiTool tool) => !tool.IsReadOnly && tool is not IMcpOnlyAiTool && !MergedForms.ContainsKey(tool.Name);
 
+    /// <summary>True when the write tool is a single form that its kind holds in an array form, so no model sees it.</summary>
+    public static bool IsMergedSingle(string toolName) => MergedForms.ContainsKey(toolName);
+
     /// <summary>The kind that holds the write tool <paramref name="toolName"/>.</summary>
     public static string KindOf(string toolName) => MergedForms.GetValueOrDefault(toolName, toolName);
 
     /// <summary>
     /// The write tool call that runs one change in a chat round. A create change with one habit runs <c>create_habit</c>,
     /// so it keeps the typed missing-field result of that tool; its top-level parent moves onto the habit. Every other
-    /// change runs the tool of its kind with its own arguments.
+    /// change, and a create change that the turn refuses, keeps the tool of its kind and its own arguments.
     /// </summary>
     public static AiToolCall Dispatch(AiToolCall change)
     {
         if (change.Name != CreateKind || change.Args.ValueKind != JsonValueKind.Object
             || !change.Args.TryGetProperty(ToolArgumentNames.Habits, out var habits)
             || habits.ValueKind != JsonValueKind.Array || habits.GetArrayLength() != 1
-            || habits[0].ValueKind != JsonValueKind.Object)
+            || habits[0].ValueKind != JsonValueKind.Object || SameSettingsEntries.Refusal(change.Name, change.Args) is not null)
             return change;
         var habit = JsonNode.Parse(habits[0].GetRawText())!.AsObject();
         if (change.Args.TryGetProperty(ToolArgumentNames.ParentHabitId, out var parent)

@@ -93,6 +93,7 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     public const string ActionMissing = "action_missing";
     public const string RecordsNotAtPlaces = "records_not_at_places";
     public const string CheckSplit = "check_split";
+    public const string RecordsMissing = "records_missing";
 
     private static readonly HashSet<string> EditKinds = new(StringComparer.Ordinal)
     {

@@ -73,7 +73,7 @@ public sealed class BadHabitParentSlipMcpTests
             new LogHabitTool(mediator, habits, dates),
             new BulkLogHabitsTool(mediator, habits, dates, new BulkHabitReplayPlanner(
                 Substitute.For<IIdempotencyContext>(), Substitute.For<IIdempotencyStore>(), work)),
-            new UnlogHabitTool(habits, dates, work, payGate, streaks, goals)
+            new UnlogHabitTool(habits, dates, work, payGate, streaks, goals, mediator)
         ];
         var executor = Substitute.For<IAgentOperationExecutor>();
         executor.ExecuteAsync(Arg.Any<AgentExecuteOperationRequest>(), Arg.Any<CancellationToken>()).Returns(async call =>

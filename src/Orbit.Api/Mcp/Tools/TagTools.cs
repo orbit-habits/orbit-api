@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Security.Claims;
 using MediatR;
 using ModelContextProtocol.Server;
+using Orbit.Application.Tags.Commands;
 using Orbit.Application.Tags.Queries;
 using ModelContextProtocol.Protocol;
 using System.Text.Json;
@@ -42,12 +43,19 @@ public class TagTools(IMediator mediator, McpExecutorBridge executorBridge)
     [McpServerTool(Name = "create_tag"), Description("Create a new tag.")]
     public async Task<CallToolResult> CreateTag(
         ClaimsPrincipal user,
-        [Description("Tag name")] string name,
-        [Description("Hex color code, e.g. #FF5733")] string color,
+        [Description("Tag name. Omit when itemsJson is provided.")] string? name = null,
+        [Description("Hex color code, e.g. #FF5733. Omit when itemsJson is provided.")] string? color = null,
+        [Description("Optional JSON array of up to 100 objects with name and color, to create many tags in one call instead of name and color.")] string? itemsJson = null,
         CancellationToken cancellationToken = default)
     {
         try
         {
+            if (!string.IsNullOrWhiteSpace(itemsJson))
+            {
+                var items = McpToolHelpers.ParseJson(itemsJson, JsonValueKind.Array, "itemsJson");
+                var bulk = await executorBridge.ExecuteAsync(user, "create_tag", new { name, color, items }, confirmationToken: null, cancellationToken);
+                return FormatBulk(bulk, "Created");
+            }
             var result = await executorBridge.ExecuteAsync(user, "create_tag", new { name, color }, confirmationToken: null, cancellationToken);
             return result.Succeeded ? McpToolHelpers.Text($"Created tag '{name}' (id: {result.TargetId})") : McpToolHelpers.Error(result.Message);
         }
@@ -64,14 +72,22 @@ public class TagTools(IMediator mediator, McpExecutorBridge executorBridge)
     [McpServerTool(Name = "update_tag"), Description("Update a tag's name and/or color.")]
     public async Task<CallToolResult> UpdateTag(
         ClaimsPrincipal user,
-        [Description("The tag ID (GUID)")] string tagId,
-        [Description("New tag name")] string name,
-        [Description("New hex color code, e.g. #FF5733")] string color,
+        [Description("The tag ID (GUID). Omit when itemsJson is provided.")] string? tagId = null,
+        [Description("New tag name. Omit when itemsJson is provided.")] string? name = null,
+        [Description("New hex color code, e.g. #FF5733. Omit when itemsJson is provided.")] string? color = null,
+        [Description("Optional JSON array of up to 100 objects with tag_id, name and color, to update many tags in one call.")] string? itemsJson = null,
         CancellationToken cancellationToken = default)
     {
         try
         {
-            _ = McpInputParser.ParseGuid(tagId, "tagId");
+            if (!string.IsNullOrWhiteSpace(itemsJson))
+            {
+                var items = McpToolHelpers.ParseJson(itemsJson, JsonValueKind.Array, "itemsJson");
+                var bulk = await executorBridge.ExecuteAsync(user, "update_tag", new { tag_id = tagId, name, color, items }, confirmationToken: null, cancellationToken);
+                return FormatBulk(bulk, "Updated");
+            }
+            if (tagId is not null)
+                _ = McpInputParser.ParseGuid(tagId, "tagId");
             var result = await executorBridge.ExecuteAsync(user, "update_tag", new { tag_id = tagId, name, color }, confirmationToken: null, cancellationToken);
             return result.Succeeded ? McpToolHelpers.Text($"Updated tag {tagId}") : McpToolHelpers.Error(result.Message);
         }
@@ -88,13 +104,21 @@ public class TagTools(IMediator mediator, McpExecutorBridge executorBridge)
     [McpServerTool(Name = "delete_tag", Destructive = true), Description("Delete a tag by ID." + McpConfirmation.RequiredFlow)]
     public async Task<CallToolResult> DeleteTag(
         ClaimsPrincipal user,
-        [Description("The tag ID (GUID)")] string tagId,
+        [Description("The tag ID (GUID). Omit when itemsJson is provided.")] string? tagId = null,
         [Description("Confirmation token returned by confirm_agent_operation_v2 (required: deleting a tag is destructive)")] string? confirmationToken = null,
+        [Description("Optional JSON array of up to 100 objects with tag_id, to delete many tags in one call.")] string? itemsJson = null,
         CancellationToken cancellationToken = default)
     {
         try
         {
-            _ = McpInputParser.ParseGuid(tagId, "tagId");
+            if (!string.IsNullOrWhiteSpace(itemsJson))
+            {
+                var items = McpToolHelpers.ParseJson(itemsJson, JsonValueKind.Array, "itemsJson");
+                var bulk = await executorBridge.ExecuteAsync(user, "delete_tag", new { tag_id = tagId, items }, confirmationToken, cancellationToken);
+                return FormatBulk(bulk, "Deleted");
+            }
+            if (tagId is not null)
+                _ = McpInputParser.ParseGuid(tagId, "tagId");
             var result = await executorBridge.ExecuteAsync(user, "delete_tag", new { tag_id = tagId }, confirmationToken, cancellationToken);
             return result.Succeeded ? McpToolHelpers.Text($"Deleted tag {tagId}") : McpToolHelpers.Error(result.Message);
         }
@@ -105,6 +129,24 @@ public class TagTools(IMediator mediator, McpExecutorBridge executorBridge)
         catch (JsonException ex)
         {
             return McpToolHelpers.Error("Invalid JSON input: " + ex.Message);
+        }
+    }
+
+    [McpServerTool(Name = "restore_tags"), Description("Restore deleted tags in one call. At most 100 tag IDs; a call with more is refused whole.")]
+    public async Task<CallToolResult> RestoreTags(
+        ClaimsPrincipal user,
+        [Description("Comma-separated IDs (GUIDs) of the deleted tags to restore. At most 100.")] string tagIds,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var ids = McpToolHelpers.ParseGuidCsv(tagIds, "tagIds");
+            var result = await executorBridge.ExecuteAsync(user, "restore_tags", new { tag_ids = ids.Select(id => id.ToString()) }, confirmationToken: null, cancellationToken);
+            return FormatBulk(result, "Restored");
+        }
+        catch (ArgumentException ex)
+        {
+            return McpToolHelpers.Error(ex.Message);
         }
     }
 
@@ -133,4 +175,11 @@ public class TagTools(IMediator mediator, McpExecutorBridge executorBridge)
             return McpToolHelpers.Error("Invalid JSON input: " + ex.Message);
         }
     }
+
+    private static CallToolResult FormatBulk(McpExecutorResult result, string verb) =>
+        result.Succeeded
+            ? McpToolHelpers.Text($"{verb} tags. Results: {JsonSerializer.Serialize(result.Payload)}")
+            : McpToolHelpers.Error(result.Payload is BulkTagResult
+                ? $"{result.Message} Results: {JsonSerializer.Serialize(result.Payload)}"
+                : result.Message);
 }

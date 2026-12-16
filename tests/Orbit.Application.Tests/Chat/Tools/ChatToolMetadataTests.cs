@@ -48,7 +48,7 @@ public class ChatToolMetadataTests
         var linkHabitsTool = new LinkHabitsToGoalTool(mediator, Repo<Goal>());
         var logHabitTool = new LogHabitTool(mediator, Repo<Habit>(), userDateService);
         var unlogHabitTool = new UnlogHabitTool(Repo<Habit>(), userDateService, unitOfWork,
-            payGateService, Substitute.For<IUserStreakService>(), goalCompletionService);
+            payGateService, Substitute.For<IUserStreakService>(), goalCompletionService, mediator);
         var moveHabitTool = new MoveHabitTool(mediator, Repo<Habit>());
         var queryGoalsTool = new QueryGoalsTool(Repo<Goal>(), userDateService, goalProgressReadSyncer);
         var queryHabitsTool = new QueryHabitsTool(Repo<Habit>(), Repo<User>(), userDateService, Substitute.For<IHabitScheduleLogReader>());

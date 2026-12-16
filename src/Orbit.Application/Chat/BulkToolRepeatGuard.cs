@@ -5,7 +5,8 @@ namespace Orbit.Application.Chat;
 
 public static class BulkToolRepeatGuard
 {
-    public const int Threshold = 3;
+    /// <summary>The count of equal calls, over the rounds of one turn, from which the call is a loop.</summary>
+    public const int RepeatAcrossRounds = 3;
 
     private static readonly IReadOnlyDictionary<string, string> BulkAlternatives =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -24,40 +25,21 @@ public static class BulkToolRepeatGuard
         && (string.Equals(alternative, bulkTool, StringComparison.OrdinalIgnoreCase)
             || alternative == "bulk_update_habits" && bulkTool == "bulk_reschedule_habits");
 
+    /// <summary>
+    /// The calls of this round that repeat <see cref="RepeatAcrossRounds"/> calls of earlier rounds with the same tool and equal arguments, the
+    /// habit ignored. Such a call is a loop, and it returns the tool that holds its kind. The calls of one round join in
+    /// <see cref="WriteArrayForms.Merge"/> before this check. A kind in <paramref name="exemptKinds"/> went over the item cap, so its next
+    /// call is the rest that the model sends.
+    /// </summary>
     public static IReadOnlyDictionary<string, string> FindRedirects(
         IReadOnlyList<AiToolCall> calls,
-        IReadOnlyList<AiToolCall>? previousCalls = null)
-    {
-        var redirects = new Dictionary<string, string>(StringComparer.Ordinal);
-        var currentIds = calls.Select(call => call.Id).ToHashSet(StringComparer.Ordinal);
-        foreach (var toolGroup in (previousCalls ?? []).Concat(calls)
-            .GroupBy(call => call.Name, StringComparer.OrdinalIgnoreCase))
-        {
-            if (!BulkAlternatives.TryGetValue(toolGroup.Key, out var bulkTool))
-                continue;
-
-            var remaining = toolGroup.ToList();
-            while (remaining.Count > 0)
-            {
-                var seed = remaining[0];
-                remaining.RemoveAt(0);
-                var equivalent = new List<AiToolCall> { seed };
-                for (var index = remaining.Count - 1; index >= 0; index--)
-                {
-                    if (!HaveEquivalentMutationArguments(seed.Args, remaining[index].Args))
-                        continue;
-                    equivalent.Add(remaining[index]);
-                    remaining.RemoveAt(index);
-                }
-
-                if (equivalent.Count < Threshold)
-                    continue;
-                foreach (var call in equivalent.Where(call => currentIds.Contains(call.Id)))
-                    redirects[call.Id] = bulkTool;
-            }
-        }
-        return redirects;
-    }
+        IReadOnlyList<AiToolCall> previousCalls,
+        IReadOnlySet<string>? exemptKinds = null) =>
+        calls.Where(call => WriteArrayForms.IsListable(call)
+                && exemptKinds?.Contains(WriteArrayForms.KindOf(call.Name)) != true
+                && previousCalls.Count(previous => previous.Name == call.Name
+                    && HaveEquivalentMutationArguments(previous.Args, call.Args)) >= RepeatAcrossRounds - 1)
+            .ToDictionary(call => call.Id, call => WriteArrayForms.KindOf(call.Name), StringComparer.Ordinal);
 
     private static bool HaveEquivalentMutationArguments(JsonElement left, JsonElement right) =>
         HaveEquivalentJson(left, right, ignoreHabitId: true);

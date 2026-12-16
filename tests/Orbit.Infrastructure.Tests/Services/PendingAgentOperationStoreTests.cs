@@ -196,6 +196,17 @@ public partial class PendingAgentOperationStoreTests : IDisposable
     }
 
     [Fact]
+    public void Create_MarkReadOfAListUsesThePluralKey()
+    {
+        var capability = _catalogService.GetCapabilityByChatTool("update_notifications")!;
+        var pending = _store.Create(_userId, capability, "update_notifications",
+            JsonSerializer.Serialize(new { action = "mark_read", notification_ids = new[] { Guid.NewGuid() } }),
+            "update_notifications", Guid.NewGuid().ToString(), AgentExecutionSurface.Chat);
+
+        pending.ActionKey.Should().Be("markNotificationsRead");
+    }
+
+    [Fact]
     public void Create_SerializedActionKeyIsAdditiveForAnOlderClient()
     {
         var capability = _catalogService.GetCapability(AgentCapabilityIds.HabitsBulkWrite)!;

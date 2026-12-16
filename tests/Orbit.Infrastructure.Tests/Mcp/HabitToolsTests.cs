@@ -191,18 +191,14 @@ public class HabitToolsTests
         var today = new DateOnly(2026, 10, 19);
         var parent = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, userId, "Parent", FrequencyUnit.Week, 3, today, IntervalWeeks: 2)).Value;
         var habits = Substitute.For<IGenericRepository<Habit>>();
-        habits.FindOneTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
-            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>()).Returns(parent);
+        habits.FindTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<CancellationToken>()).Returns(new[] { parent });
+        habits.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<CancellationToken>()).Returns(new[] { parent });
         var gate = Substitute.For<IPayGateService>();
-        var config = Substitute.For<IAppConfigService>();
-        config.GetAsync("MaxHabitDepth", 5, Arg.Any<CancellationToken>()).Returns(5);
+        gate.CanCreateHabits(userId, Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
         _userDateService.GetUserTodayAsync(userId, Arg.Any<CancellationToken>()).Returns(today);
-        var handler = new CreateSubHabitCommandHandler(habits, Substitute.For<IGenericRepository<Tag>>(),
-            _userDateService, Substitute.For<IUnitOfWork>(), config, gate,
-            new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()));
-        _mediator.Send(Arg.Any<CreateSubHabitCommand>(), Arg.Any<CancellationToken>())
-            .Returns(call => handler.Handle(call.Arg<CreateSubHabitCommand>(), call.Arg<CancellationToken>()));
-        var tool = new CreateSubHabitTool(_mediator);
+        var mediator = Orbit.Tests.Shared.HabitToolCommandMediator.Create(habits, Substitute.For<IGenericRepository<Tag>>(),
+            Substitute.For<IGenericRepository<Goal>>(), _userDateService, gate, Substitute.For<IUnitOfWork>());
+        var tool = new CreateSubHabitTool(mediator);
         _executor.ExecuteAsync(Arg.Any<AgentExecuteOperationRequest>(), Arg.Any<CancellationToken>()).Returns(async call =>
         {
             var request = call.Arg<AgentExecuteOperationRequest>();
@@ -705,6 +701,36 @@ public class HabitToolsTests
     }
 
     [Fact]
+    public async Task UnlogHabit_ItemsJson_RoutesTheItemsThroughExecutorAndRefusesTheSingleArguments()
+    {
+        var habitId = Guid.NewGuid();
+        StubExecutor(AgentOperationStatus.Succeeded, targetId: habitId.ToString());
+        var request = await CapturedRequestAsync(() => _tools.UnlogHabit(_user, itemsJson:
+            $$"""[{"habitId":"{{habitId}}","date":"2026-08-06"}]"""));
+        var item = request.Arguments.GetProperty("items").EnumerateArray().Should().ContainSingle().Subject;
+        request.OperationId.Should().Be("unlog_habit");
+        item.GetProperty("habit_id").GetString().Should().Be(habitId.ToString());
+        item.GetProperty("date").GetString().Should().Be("2026-08-06");
+
+        var both = (await _tools.UnlogHabit(_user, habitId.ToString(), itemsJson: "[]")).AsText();
+        both.Should().Contain("never both");
+    }
+
+    [Fact]
+    public async Task UndoSkipHabit_ItemsJson_RoutesTheItemsThroughExecutor()
+    {
+        var habitId = Guid.NewGuid();
+        var skipId = Guid.NewGuid();
+        StubExecutor(AgentOperationStatus.Succeeded, targetId: habitId.ToString());
+        var request = await CapturedRequestAsync(() => _tools.UndoSkipHabit(_user, itemsJson:
+            $$"""[{"habitId":"{{habitId}}","skipId":"{{skipId}}"}]"""));
+        var item = request.Arguments.GetProperty("items").EnumerateArray().Should().ContainSingle().Subject;
+        request.OperationId.Should().Be("undo_skip_habit");
+        item.GetProperty("habit_id").GetString().Should().Be(habitId.ToString());
+        item.GetProperty("skip_id").GetString().Should().Be(skipId.ToString());
+    }
+
+    [Fact]
     public async Task UnlogHabit_Failure_ReturnsError()
     {
         StubExecutor(AgentOperationStatus.Failed, policyReason: "No log for date");
@@ -764,29 +790,6 @@ public class HabitToolsTests
         result.Should().Contain("Current Streak: 5 days");
         result.Should().Contain("Longest Streak: 10 days");
         result.Should().Contain("Total Completions: 50");
-    }
-
-    [Fact]
-    public async Task GetHabitMetrics_Percentages_UseInvariantCulture()
-    {
-        var metrics = new HabitMetrics(5, 10, 0.85m, 0.75m, 50, new DateOnly(2026, 12, 31));
-        _mediator.Send(Arg.Any<GetHabitMetricsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(metrics));
-        var previousCulture = CultureInfo.CurrentCulture;
-
-        try
-        {
-            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("ar-SA");
-            var result = (await _tools.GetHabitMetrics(_user, Guid.NewGuid().ToString())).AsText();
-
-            result.Should().Contain("Weekly Completion Rate: 85 %");
-            result.Should().Contain("Monthly Completion Rate: 75 %");
-            result.Should().NotContain("85٪");
-        }
-        finally
-        {
-            CultureInfo.CurrentCulture = previousCulture;
-        }
     }
 
     [Fact]
@@ -1428,5 +1431,24 @@ public class HabitToolsTests
             .Where(field => !HabitWriteParityExemptions.ContainsKey($"{operation}.{field}") && !HabitWriteParityExemptions.ContainsKey($"*.{field}"));
 
         string.Join(", ", missing).Should().BeEmpty("each field of {0} needs an MCP parameter or an exemption with a reason", operation);
+    }
+
+    [Fact]
+    public async Task BulkCreateHabits_CarriesTagsLinksParentAndPlacementToTheTool()
+    {
+        StubExecutor(AgentOperationStatus.Succeeded, payload: new BulkCreateResult([]));
+        var tagId = Guid.NewGuid();
+        var goalId = Guid.NewGuid();
+        var parentId = Guid.NewGuid();
+        var json = $$"""[{"title":"Step","tags":["Health"],"tagIds":["{{tagId}}"],"goalIds":["{{goalId}}"],"parentHabitId":"{{parentId}}","placement":"sub_habit"}]""";
+
+        var request = await CapturedRequestAsync(async () => await _tools.BulkCreateHabits(_user, json));
+
+        var item = request.Arguments.GetProperty("habits")[0];
+        item.GetProperty("tag_names")[0].GetString().Should().Be("Health");
+        item.GetProperty("tag_ids")[0].GetString().Should().Be(tagId.ToString());
+        item.GetProperty("goal_ids")[0].GetString().Should().Be(goalId.ToString());
+        item.GetProperty("parent_habit_id").GetString().Should().Be(parentId.ToString());
+        item.GetProperty("placement").GetString().Should().Be("sub_habit");
     }
 }

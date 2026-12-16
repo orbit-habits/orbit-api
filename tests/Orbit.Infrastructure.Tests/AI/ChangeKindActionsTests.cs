@@ -27,11 +27,12 @@ public sealed class ChangeKindActionsTests
         ["create", "delete", "edit", "log", "skip", ChangeDeclarations.OtherAction];
 
     private static readonly string[] MergedSingleForms =
-        ["create_habit", "create_sub_habit", "delete_habit", "log_habit", "skip_habit"];
+        ["create_habit", "create_sub_habit", "delete_habit", "log_habit", "move_habit", "skip_habit"];
 
     private static readonly KindActionRow[] Rows =
     [
         new("assign_tags", ["edit"], "edit changes a stored record"),
+        new("restore_tags", ["edit"], "an undo"),
         new("bulk_create_habits", ["create"], "create"),
         new("bulk_delete_habits", ["delete"], "delete removes a whole record"),
         new("bulk_log_habits", ["log"], "log and skip record a day"),
@@ -54,10 +55,10 @@ public sealed class ChangeKindActionsTests
         new("manage_api_keys", AllActions, "manage_ multi-action kind"),
         new("manage_calendar_sync", AllActions, "manage_ multi-action kind"),
         new("manage_subscription", AllActions, "manage_ multi-action kind"),
-        new("move_habit", ["edit"], "a move"),
         new("move_habit_parent", ["edit"], "a move"),
         new("reorder_goals", ["edit"], "edit changes a stored record"),
         new("reorder_habits", ["edit"], "edit changes a stored record"),
+        new("restore_habits", ["edit"], "an undo"),
         new("send_support_request", [ChangeDeclarations.OtherAction], "other is any action that is none of these"),
         new("set_ai_summary", ["edit"], "edit changes a stored record"),
         new("set_proactive_astra", ["edit"], "edit changes a stored record"),

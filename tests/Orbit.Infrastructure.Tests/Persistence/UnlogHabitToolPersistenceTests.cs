@@ -1,6 +1,8 @@
 using System.Text.Json;
 using FluentAssertions;
+using MediatR;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Goals.Services;
@@ -48,9 +50,11 @@ public sealed class UnlogHabitToolPersistenceTests
             dates.GetUserTodayAsync(user.Id, Arg.Any<CancellationToken>()).Returns(today);
             var work = new UnitOfWork(context, new DatabaseConnectionSettings());
             var goalCompletion = Substitute.For<IGoalCompletionService>();
+            await using var commands = new ServiceCollection().AddLogging()
+                .AddMediatR(options => options.RegisterServicesFromAssemblyContaining<UnlogHabitTool>()).BuildServiceProvider();
             var tool = new UnlogHabitTool(new GenericRepository<Habit>(context), dates, work,
                 Substitute.For<IPayGateService>(), Substitute.For<IUserStreakService>(),
-                goalCompletion);
+                goalCompletion, commands.GetRequiredService<IMediator>());
 
             counter.Reset();
             var result = await tool.ExecuteAsync(JsonSerializer.SerializeToElement(new { habit_id = habit.Id }), user.Id, default);

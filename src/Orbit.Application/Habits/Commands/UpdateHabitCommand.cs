@@ -2,6 +2,7 @@ using MediatR;
 using Microsoft.Extensions.Caching.Memory;
 using Orbit.Application.Common;
 using Orbit.Application.Goals.Services;
+using Orbit.Application.Habits.Services;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
@@ -269,9 +270,7 @@ public class UpdateHabitCommandHandler(
         CancellationToken cancellationToken)
     {
         var habit = state.Habit;
-        var previousDueTime = habit.DueTime;
-        var previousReminderEnabled = habit.ReminderEnabled;
-        var previousReminderTimes = GetReminderTimes(habit).ToHashSet();
+        var reminderSetup = ReminderSetup.Of(habit);
         cancellationToken.ThrowIfCancellationRequested();
         var result = habit.Update(state.Update, state.TagLinks?.Requested, state.TagLinks?.MaxTags ?? AppConstants.MaxTagsPerHabit);
 
@@ -281,10 +280,8 @@ public class UpdateHabitCommandHandler(
         if (habit.ParentHabitId != state.ParentId)
             habit.SetParentHabitId(state.ParentId);
 
-        if (previousDueTime != habit.DueTime
-            || previousReminderEnabled != habit.ReminderEnabled
-            || !previousReminderTimes.SetEquals(GetReminderTimes(habit)))
-            await ClearTodaySentRemindersAsync(request.UserId, request.HabitId, cancellationToken);
+        if (reminderSetup.ChangedBy(habit))
+            await SentReminderReset.ClearTodayAsync(sentReminderRepository, [request.HabitId], state.Today, cancellationToken);
 
         if (state.GoalLinks is { } goalLinks)
         {
@@ -309,12 +306,6 @@ public class UpdateHabitCommandHandler(
         return Result.Success();
     }
 
-    private static IEnumerable<RelativeReminderTime> GetReminderTimes(Habit habit) =>
-        habit.ScheduledReminders.Select(RelativeReminderTime.FromScheduled)
-            .Concat(habit.DueTime.HasValue
-                ? habit.RelativeReminders.Concat(habit.ReminderTimes.Select(minutes => new RelativeReminderTime(minutes)))
-                : []);
-
     private sealed record UpdateState(
         Habit Habit,
         HabitUpdateParams Update,
@@ -326,16 +317,6 @@ public class UpdateHabitCommandHandler(
     private sealed record TagLinks(IReadOnlyList<Tag> Requested, int MaxTags);
 
     private sealed record GoalLinks(IReadOnlyList<Goal> Requested, IReadOnlyList<Guid> AffectedIds);
-
-    private async Task ClearTodaySentRemindersAsync(Guid userId, Guid habitId, CancellationToken cancellationToken)
-    {
-        var userToday = await userDateService.GetUserTodayAsync(userId, cancellationToken);
-        var existing = await sentReminderRepository.FindAsync(
-            r => r.HabitId == habitId && r.Date == userToday,
-            cancellationToken);
-        foreach (var r in existing)
-            sentReminderRepository.Remove(r);
-    }
 
     private async Task<Result<GoalLinks>> ResolveGoalLinksAsync(
         Habit habit, Guid userId, IReadOnlyList<Guid> goalIds, CancellationToken cancellationToken)

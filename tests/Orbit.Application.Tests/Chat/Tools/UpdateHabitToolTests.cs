@@ -89,8 +89,8 @@ public class UpdateHabitToolTests : IDisposable
             .Returns(call => new[] { today, yesterday }.Where(call.Arg<Expression<Func<SentReminder, bool>>>().Compile()).ToList());
         var result = await Execute($$"""{"habit_id":"{{habit.Id}}","due_time":"10:00"}""");
         result.Success.Should().BeTrue();
-        reminders.Received(1).Remove(today);
-        reminders.DidNotReceive().Remove(yesterday);
+        reminders.Received(1).RemoveRange(Arg.Is<IEnumerable<SentReminder>>(rows => rows.Contains(today)));
+        reminders.DidNotReceive().RemoveRange(Arg.Is<IEnumerable<SentReminder>>(rows => rows.Contains(yesterday)));
     }
 
     [Fact]
