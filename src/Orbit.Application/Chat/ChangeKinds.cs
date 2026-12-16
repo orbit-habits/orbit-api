@@ -19,7 +19,8 @@ public static class ChangeKinds
         ["log_habit"] = "bulk_log_habits",
         ["skip_habit"] = "bulk_skip_habits",
         ["create_habit"] = "bulk_create_habits",
-        ["create_sub_habit"] = "bulk_create_habits"
+        ["create_sub_habit"] = "bulk_create_habits",
+        ["move_habit"] = "move_habit_parent"
     };
 
     private const string CreateKind = "bulk_create_habits";
@@ -30,6 +31,9 @@ public static class ChangeKinds
         .Where(IsKind).OrderBy(tool => tool.Name, StringComparer.Ordinal).ToArray();
 
     public static bool IsKind(IAiTool tool) => !tool.IsReadOnly && tool is not IMcpOnlyAiTool && !MergedForms.ContainsKey(tool.Name);
+
+    /// <summary>True when the write tool is a single form that its kind holds in an array form, so no model sees it.</summary>
+    public static bool IsMergedSingle(string toolName) => MergedForms.ContainsKey(toolName);
 
     /// <summary>The kind that holds the write tool <paramref name="toolName"/>.</summary>
     public static string KindOf(string toolName) => MergedForms.GetValueOrDefault(toolName, toolName);

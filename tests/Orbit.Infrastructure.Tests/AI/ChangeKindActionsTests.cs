@@ -27,7 +27,7 @@ public sealed class ChangeKindActionsTests
         ["create", "delete", "edit", "log", "skip", ChangeDeclarations.OtherAction];
 
     private static readonly string[] MergedSingleForms =
-        ["create_habit", "create_sub_habit", "delete_habit", "log_habit", "skip_habit"];
+        ["create_habit", "create_sub_habit", "delete_habit", "log_habit", "move_habit", "skip_habit"];
 
     private static readonly KindActionRow[] Rows =
     [
@@ -55,7 +55,6 @@ public sealed class ChangeKindActionsTests
         new("manage_api_keys", AllActions, "manage_ multi-action kind"),
         new("manage_calendar_sync", AllActions, "manage_ multi-action kind"),
         new("manage_subscription", AllActions, "manage_ multi-action kind"),
-        new("move_habit", ["edit"], "a move"),
         new("move_habit_parent", ["edit"], "a move"),
         new("reorder_goals", ["edit"], "edit changes a stored record"),
         new("reorder_habits", ["edit"], "edit changes a stored record"),
