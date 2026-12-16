@@ -6,28 +6,30 @@ import { fileURLToPath } from 'node:url'
 export function requireReason(force, reason) {
   if (force && !reason?.trim()) throw new Error('force_unstaged requires a non-empty override_reason')
 }
-// Tests took 16 minutes on the push run of one release SHA, so the limit holds margin above it.
+// One active and one queued push run share the main concurrency group, and a cancelled run reruns once under its SHA.
 // Precedent: https://github.com/lewagon/wait-on-check-action polls the Checks API until the checks end.
 export const CI_WAIT_INTERVAL_MS = 30_000
-export const CI_WAIT_LIMIT_MS = 30 * 60_000
+export const CI_WAIT_LIMIT_MS = 55 * 60_000
 
 async function findCI(api, repo, sha, workflow) {
-  let pending = false
+  let pending = false, failed = false, cancelled
   for (let page = 1; ; page++) {
     const { workflow_runs: runs = [] } = await api(`repos/${repo}/actions/workflows/${workflow}/runs?head_sha=${sha}&branch=main&per_page=100&page=${page}`)
     const qualifying = runs.filter(item => item.head_sha === sha && item.head_branch === 'main' && ['push', 'workflow_dispatch'].includes(item.event))
     const run = qualifying.find(item => item.status === 'completed' && item.conclusion === 'success')
     if (run) return { run, pending }
-    pending ||= qualifying.some(item => item.status !== 'completed')
-    if (runs.length < 100) return { run: undefined, pending }
+    for (const item of qualifying) if (item.status !== 'completed') pending = true; else if (item.conclusion === 'cancelled') cancelled ??= item; else failed = true
+    if (runs.length < 100) return { run: undefined, pending, cancelled: !pending && !failed ? cancelled : undefined }
   }
 }
 export async function requireCI(api, repo, sha, { pause = ms => new Promise(done => setTimeout(done, ms)), intervalMs = CI_WAIT_INTERVAL_MS, limitMs = CI_WAIT_LIMIT_MS } = {}) {
   for (const workflow of ['test.yml', 'guards.yml']) {
-    let found = await findCI(api, repo, sha, workflow)
+    let reran = false
+    const poll = async () => { const next = await findCI(api, repo, sha, workflow); if (!next.run && !next.pending && next.cancelled?.id && !reran) { reran = true; await api(`repos/${repo}/actions/runs/${next.cancelled.id}/rerun`, 'POST'); return { pending: true } } return next }
+    let found = await poll()
     for (let waited = 0; !found.run && found.pending && waited < limitMs; waited += intervalMs) {
       await pause(intervalMs)
-      found = await findCI(api, repo, sha, workflow)
+      found = await poll()
     }
     const { run, pending } = found
     if (!run) throw new Error(`Release requires successful ${workflow === 'test.yml' ? 'API Tests' : 'Guards'} (${workflow}) on ${sha}; dispatch test.yml and guards.yml on main at that commit, then rerun the release${pending ? ` (a run was still in progress after ${limitMs / 60_000} minutes)` : ''}`)
@@ -83,7 +85,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   try {
     const { GITHUB_REPOSITORY: repo, COMMIT_SHA: sha, FORCE_UNSTAGED: force, OVERRIDE_REASON: reason } = process.env
     if (!/^[a-f0-9]{40}$/.test(sha ?? '')) throw new Error('Release admission requires COMMIT_SHA')
-    const api = path => JSON.parse(execFileSync('/usr/bin/gh', ['api', path], { encoding: 'utf8' }))
+    const api = (path, method = 'GET') => JSON.parse(execFileSync('/usr/bin/gh', method === 'GET' ? ['api', path] : ['api', '--method', method, path], { encoding: 'utf8' }) || '{}')
     const summary = text => { if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${text}\n`) }
     switch (process.argv[2]) {
       case 'ci': requireReason(force === 'true', reason); await requireCI(api, repo, sha); break
