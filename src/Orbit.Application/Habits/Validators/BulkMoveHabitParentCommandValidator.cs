@@ -10,5 +10,6 @@ public class BulkMoveHabitParentCommandValidator
     public BulkMoveHabitParentCommandValidator() : base(ValidationErrorCodes.BulkMoveParentLimit)
     {
         RuleFor(x => x.ParentId).NotEqual(Guid.Empty).When(x => x.ParentId.HasValue);
+        RuleForEach(x => x.Targets).Must(target => target.ParentId != Guid.Empty);
     }
 }

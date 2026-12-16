@@ -67,6 +67,7 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
         DuplicateHabitCommand duplicate => await ExistsAsync<Habit>(h => h.Id == duplicate.HabitId && h.UserId == duplicate.UserId, ct),
         MoveHabitParentCommand move => await MoveHabitParentCommandHandler.CheckArgumentsAsync(move,
             Repository<Habit>(), services.GetRequiredService<IAppConfigService>(), ct),
+        BulkMoveHabitParentCommand move => await CheckHabitIdsAsync(move.UserId, MovedHabitIds(move), ct),
         LinkGoalsToHabitCommand link => await CheckGoalLinksAsync(link, ct),
         ReorderHabitsCommand reorder => await CheckHabitIdsAsync(reorder.UserId, reorder.Positions.Select(p => p.HabitId).ToList(), ct),
         LogHabitCommand log => await CheckLogAsync(log, ct),
@@ -91,6 +92,10 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
         return ErrorCopy.TryResolve(result.ErrorCode, LocaleHelper.IsPortuguese(user?.Language), result.ErrorArgs, out var message)
             ? Result.Failure(message, result.ErrorCode, result.ErrorArgs) : result;
     }
+
+    private static List<Guid> MovedHabitIds(BulkMoveHabitParentCommand command) => command.Targets is { } targets
+        ? [.. targets.SelectMany(target => target.ParentId is { } parent ? new[] { target.HabitId, parent } : [target.HabitId]).Distinct()]
+        : [.. command.HabitIds.Concat(command.ParentId is { } parentId ? [parentId] : []).Distinct()];
 
     private async Task<Result> CheckHabitIdsAsync(Guid userId, IReadOnlyList<Guid> ids, CancellationToken ct)
     {
