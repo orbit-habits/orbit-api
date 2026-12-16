@@ -47,4 +47,18 @@ public class BulkGoalCommandValidatorTests
         result.IsValid.Should().BeFalse();
         result.Errors.Should().Contain(e => e.ErrorCode == ValidationErrorCodes.BulkItemsRequired);
     }
+
+    [Theory]
+    [InlineData("delete")]
+    [InlineData("restore")]
+    public void AnEmptyGoalIdIsRefused(string name)
+    {
+        var ids = new[] { Guid.NewGuid(), Guid.Empty };
+        var result = name == "delete"
+            ? new BulkDeleteGoalsCommandValidator().Validate(new BulkDeleteGoalsCommand(UserId, ids))
+            : new BulkRestoreGoalsCommandValidator().Validate(new BulkRestoreGoalsCommand(UserId, ids));
+
+        result.IsValid.Should().BeFalse();
+        result.Errors.Should().ContainSingle().Which.ErrorCode.Should().Be(ValidationErrorCodes.GoalIdRequired);
+    }
 }

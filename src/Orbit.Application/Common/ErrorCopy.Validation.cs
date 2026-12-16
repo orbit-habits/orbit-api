@@ -52,6 +52,7 @@ public static partial class ErrorCopy
         (ValidationErrorCodes.BulkHabitIdsRequired, "HabitIds list must not be empty", "A lista de IDs dos hábitos não pode estar vazia"),
         (ValidationErrorCodes.BulkDeleteHabitLimit, $"Cannot delete more than {AppConstants.MaxBulkOperationSize} habits at once", $"Não é possível excluir mais de {AppConstants.MaxBulkOperationSize} hábitos de uma vez"),
         (ValidationErrorCodes.HabitIdRequired, "Habit ID must not be empty", "O ID do hábito não pode estar vazio"),
+        (ValidationErrorCodes.GoalIdRequired, "Goal ID must not be empty", "O ID da meta não pode estar vazio"),
         (ValidationErrorCodes.BulkItemsRequired, "Items list must not be empty", "A lista de itens não pode estar vazia"),
         (ValidationErrorCodes.BulkGoalLimit, $"Cannot change more than {AppConstants.MaxBulkOperationSize} goals at once", $"Não é possível alterar mais de {AppConstants.MaxBulkOperationSize} metas de uma vez"),
         (ValidationErrorCodes.BulkFilterRequired, "A bulk habit filter is required.", "Um filtro de hábitos é obrigatório."),

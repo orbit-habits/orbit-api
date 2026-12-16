@@ -29,6 +29,7 @@ public class BulkDeleteGoalsCommandValidator : AbstractValidator<BulkDeleteGoals
     {
         RuleFor(x => x.UserId).NotEmpty();
         RuleFor(x => x.GoalIds).MustFitBulkCall();
+        RuleForEach(x => x.GoalIds).NotEmpty().WithCopy(ValidationErrorCodes.GoalIdRequired);
     }
 }
 
@@ -38,5 +39,6 @@ public class BulkRestoreGoalsCommandValidator : AbstractValidator<BulkRestoreGoa
     {
         RuleFor(x => x.UserId).NotEmpty();
         RuleFor(x => x.GoalIds).MustFitBulkCall();
+        RuleForEach(x => x.GoalIds).NotEmpty().WithCopy(ValidationErrorCodes.GoalIdRequired);
     }
 }
