@@ -134,6 +134,7 @@ public static partial class ServiceCollectionExtensions
         builder.Services.AddScoped<BulkCreateHabitsTool>();
         builder.Services.AddScoped<IAiTool>(sp => sp.GetRequiredService<BulkCreateHabitsTool>());
         builder.Services.AddScoped<IAiTool, BulkDeleteHabitsTool>();
+        builder.Services.AddScoped<IAiTool, RestoreHabitsTool>();
         builder.Services.AddScoped<IAiTool, GetDailySummaryTool>();
         builder.Services.AddScoped<IAiTool, GetRetrospectiveTool>();
         builder.Services.AddScoped<IAiTool, GetHabitRankingTool>();

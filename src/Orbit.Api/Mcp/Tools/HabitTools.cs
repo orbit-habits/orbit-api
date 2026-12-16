@@ -669,6 +669,24 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
         }
     }
 
+    [McpServerTool(Name = "restore_habits"), Description("Restore up to 100 deleted habits in one call, each with the sub-habits that the same delete removed. A call with more than 100 IDs is refused whole.")]
+    public async Task<CallToolResult> RestoreHabits(
+        ClaimsPrincipal user,
+        [Description("Comma-separated IDs (GUIDs) of the deleted habits to restore. At most 100.")] string habitIds,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var ids = McpToolHelpers.ParseGuidCsv(habitIds, "habitIds");
+            var result = await executorBridge.ExecuteAsync(user, "restore_habits", new { habit_ids = ids.Select(id => id.ToString()) }, confirmationToken: null, cancellationToken);
+            return FormatBulkMutationResult(result);
+        }
+        catch (ArgumentException ex)
+        {
+            return McpToolHelpers.Error(ex.Message);
+        }
+    }
+
     [McpServerTool(Name = "bulk_update_habits"), Description("Update the full server-side set of habits matching a JSON filter in one operation." + McpConfirmation.ConditionalFlow)]
     public async Task<CallToolResult> BulkUpdateHabits(
         ClaimsPrincipal user,

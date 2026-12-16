@@ -36,6 +36,7 @@ internal static class ToolResultMessages
             "bulk_log_habits" => Bulk("loggedHabits", payload),
             "bulk_skip_habits" => Bulk("skippedHabits", payload),
             "bulk_delete_habits" => Bulk("deletedHabits", payload),
+            "restore_habits" => Bulk("restoredHabits", payload),
             "bulk_create_habits" when payload is BulkCreateResult created => ("createdHabits", new(
                 Count: created.Results.Count(item => item.Status == BulkItemStatus.Success),
                 TotalCount: ArrayLength(args, "habits"))),

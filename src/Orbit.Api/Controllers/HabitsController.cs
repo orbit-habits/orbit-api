@@ -431,6 +431,21 @@ public partial class HabitsController(IMediator mediator, ILogger<HabitsControll
         });
     }
 
+    /// <summary>Restores up to 100 deleted habits, each with the sub-habits that its delete cascaded, in one call.</summary>
+    [HttpPost("bulk/restore")]
+    [ProducesResponseType<BulkRestoreResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> BulkRestore(
+        [FromBody] BulkRestoreHabitsRequest request,
+        CancellationToken cancellationToken)
+    {
+        var result = await mediator.Send(
+            new BulkRestoreHabitsCommand(HttpContext.GetUserId(), request.HabitIds), cancellationToken);
+        return result.ToPayGateAwareResult(v => Ok(v));
+    }
+
     /// <summary>Returns recent logs, or every log in an inclusive range of at most 366 calendar days.</summary>
     /// <param name="from">First date in the user's timezone (yyyy-MM-dd). Supply together with to.</param>
     /// <param name="to">Last date in the user's timezone (yyyy-MM-dd). Supply together with from.</param>

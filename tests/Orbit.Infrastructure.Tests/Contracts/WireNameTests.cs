@@ -116,8 +116,8 @@ public class WireNameTests
             .Select(method => method.GetCustomAttribute<McpServerToolAttribute>()?.Name)
             .OfType<string>().ToArray();
 
-        chat.Should().BeEquivalentTo(expectedChat).And.HaveCount(71).And.Contain("set_proactive_astra");
-        mcp.Should().BeEquivalentTo(expectedMcp).And.HaveCount(94).And.Contain("set_proactive_astra");
+        chat.Should().BeEquivalentTo(expectedChat).And.HaveCount(72).And.Contain("set_proactive_astra");
+        mcp.Should().BeEquivalentTo(expectedMcp).And.HaveCount(95).And.Contain("set_proactive_astra");
     }
 
     /// <summary>

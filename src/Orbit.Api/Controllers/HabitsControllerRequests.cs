@@ -104,6 +104,8 @@ public partial class HabitsController
 
     public record BulkDeleteHabitsRequest(IReadOnlyList<Guid> HabitIds);
 
+    public record BulkRestoreHabitsRequest(IReadOnlyList<Guid> HabitIds);
+
     public record BulkLogHabitItem(Guid HabitId, DateOnly? Date = null);
     public record BulkLogHabitsRequest(IReadOnlyList<BulkLogHabitItem> Items);
 
