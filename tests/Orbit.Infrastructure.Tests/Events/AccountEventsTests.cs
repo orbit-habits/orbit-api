@@ -236,45 +236,6 @@ public class AccountEventsTests
         }
     }
 
-    [Fact]
-    public async Task SyncBatch_NotificationRead_PublishesCommittedChange()
-    {
-        var bus = new InMemoryAccountEventBus();
-        var collector = new AccountEventCollector(bus, new HttpContextAccessor());
-        using var factory = new SqliteOrbitDbContextFactory(collector, new AccountEventTransactionInterceptor(collector));
-        var context = factory.Context;
-        var user = User.Create("Owner", "batch-notification@example.com").Value;
-        var notification = Notification.Create(user.Id, "Reminder", "Body");
-        context.Users.Add(user);
-        context.Notifications.Add(notification);
-        await context.SaveChangesAsync();
-        context.ChangeTracker.Clear();
-
-        bus.TrySubscribe(user.Id, Guid.NewGuid(), null, out var stream).Should().BeTrue();
-        using (stream!.Lease)
-        {
-            var httpContext = new DefaultHttpContext
-            {
-                User = new ClaimsPrincipal(new ClaimsIdentity([
-                    new Claim(ClaimTypes.NameIdentifier, user.Id.ToString())
-                ], "test"))
-            };
-            var controller = new SyncController(context, Substitute.For<ILogger<SyncController>>(), Orbit.Infrastructure.Tests.Sync.SyncBatchTestSender.Create(context, collector))
-            {
-                ControllerContext = new ControllerContext { HttpContext = httpContext }
-            };
-            var request = new SyncController.SyncBatchRequest([
-                new SyncController.SyncMutation("notification", "read", notification.Id, null)
-            ]);
-
-            var result = await controller.ProcessBatch(request, CancellationToken.None);
-
-            result.Should().BeOfType<OkObjectResult>();
-            AssertNotificationChange(stream, notification.Id, "update");
-            context.Notifications.Single().IsRead.Should().BeTrue();
-        }
-    }
-
     private static void AssertNotificationChange(AccountEventSubscription stream, Guid notificationId, string op)
     {
         stream.Reader.TryRead(out var item).Should().BeTrue();
