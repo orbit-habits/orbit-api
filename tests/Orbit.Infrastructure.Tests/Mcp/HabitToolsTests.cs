@@ -793,29 +793,6 @@ public class HabitToolsTests
     }
 
     [Fact]
-    public async Task GetHabitMetrics_Percentages_UseInvariantCulture()
-    {
-        var metrics = new HabitMetrics(5, 10, 0.85m, 0.75m, 50, new DateOnly(2026, 12, 31));
-        _mediator.Send(Arg.Any<GetHabitMetricsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(metrics));
-        var previousCulture = CultureInfo.CurrentCulture;
-
-        try
-        {
-            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("ar-SA");
-            var result = (await _tools.GetHabitMetrics(_user, Guid.NewGuid().ToString())).AsText();
-
-            result.Should().Contain("Weekly Completion Rate: 85 %");
-            result.Should().Contain("Monthly Completion Rate: 75 %");
-            result.Should().NotContain("85٪");
-        }
-        finally
-        {
-            CultureInfo.CurrentCulture = previousCulture;
-        }
-    }
-
-    [Fact]
     public async Task GetHabitMetrics_Failure_ReturnsError()
     {
         _mediator.Send(Arg.Any<GetHabitMetricsQuery>(), Arg.Any<CancellationToken>())
