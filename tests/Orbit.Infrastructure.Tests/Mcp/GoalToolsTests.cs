@@ -445,4 +445,17 @@ public class GoalToolsTests
 
         result.Should().StartWith("Error: ");
     }
+
+    [Fact]
+    public async Task UpdateGoalStatus_WithItems_SendsOneOperationCarryingEveryItem()
+    {
+        StubExecutor(AgentOperationStatus.Succeeded);
+        var items = $"[{{\"goal_id\":\"{Guid.NewGuid()}\",\"status\":\"Completed\"}},{{\"goal_id\":\"{Guid.NewGuid()}\",\"status\":\"Abandoned\"}}]";
+
+        var request = await CapturedRequestAsync(() => _tools.UpdateGoalStatus(_user, itemsJson: items));
+
+        request.OperationId.Should().Be("update_goal_status");
+        request.Arguments.GetProperty("items").GetArrayLength().Should().Be(2);
+        _executor.ReceivedCalls().Count(call => call.GetMethodInfo().Name == nameof(IAgentOperationExecutor.ExecuteAsync)).Should().Be(1);
+    }
 }
