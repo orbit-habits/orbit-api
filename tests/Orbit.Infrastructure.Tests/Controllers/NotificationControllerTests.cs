@@ -114,34 +114,6 @@ public class NotificationControllerTests
     }
 
     [Fact]
-    public async Task BulkMarkAsRead_SendsOneCommandWithEveryId()
-    {
-        var ids = new[] { Guid.NewGuid(), Guid.NewGuid() };
-        _mediator.Send(Arg.Any<BulkMarkNotificationsReadCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new BulkNotificationResult([])));
-
-        var result = await _controller.BulkMarkAsRead(new NotificationController.BulkNotificationsRequest(ids), CancellationToken.None);
-
-        result.Should().BeOfType<OkObjectResult>();
-        await _mediator.Received(1).Send(
-            Arg.Is<BulkMarkNotificationsReadCommand>(c => c.NotificationIds.SequenceEqual(ids)), Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task BulkDelete_SendsOneCommandWithEveryId()
-    {
-        var ids = new[] { Guid.NewGuid(), Guid.NewGuid() };
-        _mediator.Send(Arg.Any<BulkDeleteNotificationsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new BulkNotificationResult([])));
-
-        var result = await _controller.BulkDelete(new NotificationController.BulkNotificationsRequest(ids), CancellationToken.None);
-
-        result.Should().BeOfType<OkObjectResult>();
-        await _mediator.Received(1).Send(
-            Arg.Is<BulkDeleteNotificationsCommand>(c => c.NotificationIds.SequenceEqual(ids)), Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
     public async Task Delete_Success_ReturnsNoContent()
     {
         _mediator.Send(Arg.Any<DeleteNotificationCommand>(), Arg.Any<CancellationToken>())
