@@ -41,7 +41,7 @@ public sealed class WriteArrayFormsTests
         { "delete_notifications", """{"action":"delete","notification_id":"{id}"}""", "delete_notifications", "notification_ids" },
         { "update_notifications", """{"action":"mark_read","notification_id":"{id}","notification_ids":null}""", "update_notifications", "notification_ids" },
         { "manage_calendar_sync", """{"action":"dismiss_suggestion","suggestion_id":"{id}"}""", "manage_calendar_sync", "suggestion_ids" },
-        { "manage_api_keys", """{"action":"revoke","key_id":"{id}"}""", "manage_api_keys", "ids" },
+        { "manage_api_keys", """{"action":"revoke","key_id":"{id}"}""", "manage_api_keys", "key_ids" },
         { "link_habits_to_goal", """{"goal_id":"11111111-1111-4111-8111-111111111111","habit_ids":["{id}"]}""", "link_habits_to_goal", "habit_ids" },
         { "delete_habit", """{"habit_id":"{id}"}""", "bulk_delete_habits", "habit_ids" },
         { "bulk_delete_habits", """{"habit_ids":["{id}"]}""", "bulk_delete_habits", "habit_ids" },
@@ -102,14 +102,60 @@ public sealed class WriteArrayFormsTests
     }
 
     [Fact]
-    public void Merge_ACallWithOtherSharedArguments_CannotJoin()
+    public void Merge_CallsWithOtherSharedArguments_GiveOneCallForEachSetOfThem()
     {
-        var calls = new[] { Call("assign_tags", """{"habit_id":"{id}","tag_ids":["a"]}""", 1), Call("assign_tags", """{"habit_id":"{id}","tag_ids":["b"]}""", 2) };
+        AiToolCall Assign(int number, string tag) => Call("assign_tags", $$"""{"habit_id":"{id}","tag_ids":["{{tag}}"]}""", number);
+
+        var merge = WriteArrayForms.Merge([Assign(1, "a"), Assign(2, "b"), Assign(3, "a"), Assign(4, "b"), Assign(5, "c")]);
+
+        merge.Refused.Should().BeEmpty();
+        merge.Joined.Keys.Should().Equal("call_1", "call_2");
+        merge.Joined.Values.Select(call => call.Args.GetProperty("habit_ids").GetArrayLength()).Should().Equal(2, 2);
+        merge.Absorbed.Should().Equal("call_3", "call_4");
+    }
+
+    [Theory]
+    [InlineData("log_habit", "bulk_log_habits")]
+    [InlineData("skip_habit", "bulk_skip_habits")]
+    public void Merge_EightyCallsWithEightyDates_GiveOneCallWithADateForEachHabit(string tool, string target)
+    {
+        var start = new DateOnly(2026, 1, 1);
+        var calls = Enumerable.Range(0, 80).Select(index => Call(tool,
+            $$"""{"habit_id":"{id}","date":"{{start.AddDays(index):yyyy-MM-dd}}"}""", index + 1)).ToArray();
 
         var merge = WriteArrayForms.Merge(calls);
 
-        merge.Joined.Should().BeEmpty();
-        merge.Refused.Should().ContainSingle().Which.Value.Code.Should().Be(WriteArrayForms.CannotJoin);
+        var joined = merge.Joined.Should().ContainSingle().Which.Value;
+        joined.Name.Should().Be(target);
+        joined.Args.EnumerateObject().Should().ContainSingle().Which.Name.Should().Be(BulkItemsArgument.StoredName);
+        var items = joined.Args.GetProperty(BulkItemsArgument.StoredName).EnumerateArray().ToArray();
+        items.Select(item => item.GetProperty("date").GetString()).Should().OnlyHaveUniqueItems().And.HaveCount(80);
+        items[79].GetProperty("habit_id").GetString().Should().Be(calls[79].Args.GetProperty("habit_id").GetString());
+        merge.Absorbed.Should().HaveCount(79);
+        merge.Refused.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Merge_ALogWithNoDateBesideLogsWithDates_StaysApart()
+    {
+        var merge = WriteArrayForms.Merge([Call("log_habit", """{"habit_id":"{id}"}""", 1),
+            Call("log_habit", """{"habit_id":"{id}","date":"2026-01-01"}""", 2), Call("log_habit", """{"habit_id":"{id}","date":"2026-01-02"}""", 3)]);
+
+        merge.Joined.Keys.Should().Equal("call_2");
+        merge.Absorbed.Should().Equal("call_3");
+        merge.Refused.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Merge_TextsAddedToChecklists_GiveOneEntryForEachText()
+    {
+        AiToolCall Add(string id, string text) => Raw("update_checklist", id, $$"""{"habit_id":"{{Parent}}","item_to_add":"{{text}}"}""");
+
+        var merge = WriteArrayForms.Merge([Add("a", "Milk"), Add("b", "Eggs"), Add("c", "Milk")]);
+
+        merge.Refused.Should().BeEmpty();
+        merge.Joined["a"].Args.GetProperty("items").EnumerateArray().Select(item => item.GetProperty("item_to_add").GetString())
+            .Should().Equal("Milk", "Eggs");
     }
 
     [Fact]

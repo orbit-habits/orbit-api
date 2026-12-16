@@ -659,7 +659,7 @@ public partial class ProcessUserChatCommandHandler
     {
         var error = refusal.Code == WriteArrayForms.TooManyItems
             ? $"One {refusal.Target} call holds at most {ChatTurnLimits.MaxItemsPerKind} records in {refusal.Field}. Send the rest in a second {refusal.Target} call."
-            : $"A second {call.Name} call cannot join the first call of its kind. Send one {refusal.Target} call with every record in {refusal.Field}.";
+            : $"This {call.Name} call changes a record that another call of its kind changes with other values, or it repeats a call of an earlier round. Send one {refusal.Target} call with each record one time in {refusal.Field}.";
         return policy.FailedOutcome(call, refusal.Code, error,
             new ActionResult(ToolNameToPascalCase(call.Name), ActionStatus.Failed, Error: error).WithToolResultMessage(call, key: "repeatedSingleEntity", parameters: new(ToolName: call.Name, BulkTool: refusal.Target)),
             new Dictionary<string, object?> { ["array_form"] = refusal.Target, ["field"] = refusal.Field, ["max_items"] = ChatTurnLimits.MaxItemsPerKind });

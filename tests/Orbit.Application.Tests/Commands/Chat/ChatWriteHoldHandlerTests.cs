@@ -313,11 +313,10 @@ public sealed partial class ChatWriteHoldHandlerTests : IDisposable
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        held.Should().HaveCount(3);
+        held.Should().HaveCount(2, "the two singles join into one call");
         var bulk = result.Value.PendingOperations.Should().ContainSingle().Subject;
         bulk.ChangeTargetCount.Should().Be(3);
-        foreach (var single in held.Take(2))
-            _pendingOperationStore.GetExecution(_userId, single.PendingOperation!.Id).Should().BeNull();
+        _pendingOperationStore.GetExecution(_userId, held[0].PendingOperation!.Id).Should().BeNull();
         _pendingOperationStore.GetExecution(_userId, bulk.Id).Should().NotBeNull();
     }
 

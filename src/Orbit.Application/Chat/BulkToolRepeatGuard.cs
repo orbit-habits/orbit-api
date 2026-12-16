@@ -5,9 +5,6 @@ namespace Orbit.Application.Chat;
 
 public static class BulkToolRepeatGuard
 {
-    /// <summary>The call of a kind from which a round sends the second call of that kind back.</summary>
-    public const int Threshold = 2;
-
     /// <summary>The count of equal calls, over the rounds of one turn, from which the call is a loop.</summary>
     public const int RepeatAcrossRounds = 3;
 
@@ -29,29 +26,20 @@ public static class BulkToolRepeatGuard
             || alternative == "bulk_update_habits" && bulkTool == "bulk_reschedule_habits");
 
     /// <summary>
-    /// The calls of this round that run beside an earlier call of their kind. The first listed call of a kind stays, and each later
-    /// call returns the tool that holds its kind, whatever the arguments are. A kind in <paramref name="exemptKinds"/> went over the item cap, so
-    /// its second call is the rest that the model sends. A call that repeats <see cref="RepeatAcrossRounds"/> calls of earlier rounds with
-    /// the same tool and equal arguments, the habit ignored, is a loop and returns the tool of its kind too. The habit creation kind joins in
-    /// <c>CoalesceCreateCalls</c>, so it is no redirect.
+    /// The calls of this round that repeat <see cref="RepeatAcrossRounds"/> calls of earlier rounds with the same tool and equal arguments, the
+    /// habit ignored. Such a call is a loop, and it returns the tool that holds its kind. The calls of one round join in
+    /// <see cref="WriteArrayForms.Merge"/> before this check. A kind in <paramref name="exemptKinds"/> went over the item cap, so its next
+    /// call is the rest that the model sends.
     /// </summary>
     public static IReadOnlyDictionary<string, string> FindRedirects(
         IReadOnlyList<AiToolCall> calls,
-        IReadOnlyList<AiToolCall>? previousCalls = null,
-        IReadOnlySet<string>? exemptKinds = null)
-    {
-        var redirects = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var kind in calls.Where(WriteArrayForms.IsListable).GroupBy(call => WriteArrayForms.KindOf(call.Name), StringComparer.Ordinal)
-            .Where(kind => exemptKinds?.Contains(kind.Key) != true))
-        {
-            foreach (var call in kind.Skip(Threshold - 1))
-                redirects[call.Id] = kind.Key;
-            foreach (var call in kind.Where(call => (previousCalls ?? []).Count(previous => previous.Name == call.Name
-                && HaveEquivalentMutationArguments(previous.Args, call.Args)) >= RepeatAcrossRounds - 1))
-                redirects[call.Id] = kind.Key;
-        }
-        return redirects;
-    }
+        IReadOnlyList<AiToolCall> previousCalls,
+        IReadOnlySet<string>? exemptKinds = null) =>
+        calls.Where(call => WriteArrayForms.IsListable(call)
+                && exemptKinds?.Contains(WriteArrayForms.KindOf(call.Name)) != true
+                && previousCalls.Count(previous => previous.Name == call.Name
+                    && HaveEquivalentMutationArguments(previous.Args, call.Args)) >= RepeatAcrossRounds - 1)
+            .ToDictionary(call => call.Id, call => WriteArrayForms.KindOf(call.Name), StringComparer.Ordinal);
 
     private static bool HaveEquivalentMutationArguments(JsonElement left, JsonElement right) =>
         HaveEquivalentJson(left, right, ignoreHabitId: true);

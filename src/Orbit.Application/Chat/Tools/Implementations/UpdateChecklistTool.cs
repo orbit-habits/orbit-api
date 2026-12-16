@@ -116,7 +116,7 @@ public class UpdateChecklistTool(
 
     private async Task<ToolResult> ExecuteItemsAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
-        var (items, error) = HabitItemsArgument.Read(args, uniqueHabits: true, "habit_id", "item_to_add", "checklist_items");
+        var (items, error) = HabitItemsArgument.Read(args, "habit_id", "item_to_add", "checklist_items");
         if (items is null)
             return new ToolResult(false, Error: error);
 
@@ -124,13 +124,13 @@ public class UpdateChecklistTool(
         var habits = (await habitRepository.FindAsync(habit => habit.UserId == userId && ids.Contains(habit.Id), ct))
             .ToDictionary(habit => habit.Id);
         var targets = new List<BulkChecklistItem>();
-        foreach (var item in items)
+        foreach (var group in items.GroupBy(item => item.HabitId))
         {
-            var habit = habits.GetValueOrDefault(item.HabitId);
-            var (checklist, itemError) = ReadChecklist(item.Element, habit);
+            var habit = habits.GetValueOrDefault(group.Key);
+            var (checklist, itemError) = ReadChecklist([.. group.Select(item => item.Element)], habit);
             if (checklist is null)
                 return new ToolResult(false, Error: habit is null ? itemError : $"{habit.Title}: {itemError}");
-            targets.Add(new BulkChecklistItem(item.HabitId, checklist));
+            targets.Add(new BulkChecklistItem(group.Key, checklist));
         }
 
         var command = new BulkUpdateChecklistCommand(userId, targets);
@@ -141,21 +141,31 @@ public class UpdateChecklistTool(
     }
 
     /// <summary>
-    /// The full list that one item saves. <c>item_to_add</c> keeps each stored item and adds one at the end. A habit that
-    /// does not exist gets its list as it is. The command then fails only that item, and only an item over a limit.
+    /// The full list that the items of one habit save. Each <c>item_to_add</c> keeps each stored item and adds one at the end, so a
+    /// habit can have many of them. A full list stands alone. A habit that does not exist gets its list as it is. The command then
+    /// fails only that habit, and only a list over a limit.
     /// </summary>
-    private static (IReadOnlyList<ChecklistItem>? Checklist, string? Error) ReadChecklist(JsonElement item, Habit? habit)
+    private static (IReadOnlyList<ChecklistItem>? Checklist, string? Error) ReadChecklist(IReadOnlyList<JsonElement> items, Habit? habit)
     {
-        var hasAppend = item.TryGetProperty("item_to_add", out var append) && append.ValueKind != JsonValueKind.Null;
-        var hasItems = item.TryGetProperty("checklist_items", out var list) && list.ValueKind != JsonValueKind.Null;
-        if (hasAppend == hasItems)
-            return (null, "Each item needs item_to_add or a checklist_items array, never both.");
-        if (hasAppend)
+        var added = new List<ChecklistItem>();
+        foreach (var item in items)
         {
+            var hasAppend = item.TryGetProperty("item_to_add", out var append) && append.ValueKind != JsonValueKind.Null;
+            var hasItems = item.TryGetProperty("checklist_items", out var list) && list.ValueKind != JsonValueKind.Null;
+            if (hasAppend == hasItems)
+                return (null, "Each item needs item_to_add or a checklist_items array, never both.");
+            if (hasItems)
+                return items.Count == 1 ? ReadFullList(item, list, habit)
+                    : (null, "A habit with a checklist_items array may appear once in items.");
             if (append.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(append.GetString()))
                 return (null, "item_to_add must be a text that is not empty.");
-            return ([.. habit?.ChecklistItems ?? [], new ChecklistItem(append.GetString()!, false)], null);
+            added.Add(new ChecklistItem(append.GetString()!, false));
         }
+        return ([.. habit?.ChecklistItems ?? [], .. added], null);
+    }
+
+    private static (IReadOnlyList<ChecklistItem>? Checklist, string? Error) ReadFullList(JsonElement item, JsonElement list, Habit? habit)
+    {
         if (list.ValueKind != JsonValueKind.Array)
             return (null, "checklist_items must be an array.");
         var items = JsonArgumentParser.ParseChecklistItems(item) ?? [];

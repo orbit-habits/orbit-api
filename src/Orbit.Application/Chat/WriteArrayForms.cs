@@ -54,7 +54,7 @@ public static class WriteArrayForms
         ["undo_skip_habit"] = Items("undo_skip_habit", "items", "habit_id", "skip_id"),
         ["duplicate_habit"] = Items("duplicate_habit", "items", "habit_id"),
         ["link_goals_to_habit"] = Items("link_goals_to_habit", "items", "habit_id", "goal_ids"),
-        ["update_checklist"] = Items("update_checklist", "items", "habit_id", "checklist_items"),
+        ["update_checklist"] = Items("update_checklist", "items", "habit_id", "item_to_add", "checklist_items"),
         ["bulk_reschedule_habits"] = Items("bulk_reschedule_habits", "items"),
         ["create_goal"] = Items("create_goal", "items", "title", "description", "target_value", "unit", "deadline", "goal_type", "habit_ids"),
         ["update_goal"] = Items("update_goal", "items", "goal_id", "title", "description", "target_value", "unit", "deadline", "clear_fields"),
@@ -77,7 +77,7 @@ public static class WriteArrayForms
         ["delete_notifications"] = Ids("delete_notifications", "notification_ids", "notification_id"),
         ["update_notifications"] = Ids("update_notifications", "notification_ids", "notification_id"),
         ["manage_calendar_sync"] = Ids("manage_calendar_sync", "suggestion_ids", "suggestion_id"),
-        ["manage_api_keys"] = Ids("manage_api_keys", "ids", "key_id"),
+        ["manage_api_keys"] = Ids("manage_api_keys", "key_ids", "key_id"),
         ["link_habits_to_goal"] = Ids("link_habits_to_goal", "habit_ids", null),
         ["delete_habit"] = Ids("bulk_delete_habits", "habit_ids", "habit_id"),
         ["bulk_delete_habits"] = Ids("bulk_delete_habits", "habit_ids", null),
@@ -103,8 +103,11 @@ public static class WriteArrayForms
     public static bool IsListable(AiToolCall call) => Of(call.Name) is { Shape: not ArrayShape.Created } form && Read(call, form) is not null;
 
     /// <summary>
-    /// Joins the calls of one kind into one array call, in the order of the first call of each kind. A call that cannot join gets a refusal
-    /// and stays out of the joined call. A kind whose target tool <paramref name="hasTool"/> does not know stays as it is.
+    /// Joins the calls of one kind into one array call, in the order of the first call of each kind. An array form holds its other
+    /// arguments one time, so the calls with other shared arguments give one array call for each distinct set of them. A log or a skip is
+    /// the exception: its array form takes a date for each habit, so the dates join too. A call that repeats a record with other
+    /// values, or that goes over the cap, gets a refusal and stays out. A kind whose target tool <paramref name="hasTool"/> does
+    /// not know stays as it is.
     /// </summary>
     public static WriteMerge Merge(IReadOnlyList<AiToolCall> calls, Func<string, bool>? hasTool = null)
     {
@@ -114,35 +117,62 @@ public static class WriteArrayForms
         foreach (var kind in calls.Where(call => Of(call.Name) is { Shape: not ArrayShape.Created })
             .GroupBy(call => Of(call.Name)!.Target, StringComparer.Ordinal).Where(kind => hasTool?.Invoke(kind.Key) != false))
         {
-            var read = kind.Select(call => (Call: call, Form: Of(call.Name)!, Read: Read(call, Of(call.Name)!)))
-                .Where(entry => entry.Read is not null).ToList();
-            if (read.Count < 2)
-                continue;
-            var field = read[0].Form.Field;
-            var shape = read[0].Form.Shape;
-            var shared = read[0].Read!.Shared;
-            var entries = new List<JsonNode>();
-            var joined = new List<AiToolCall>();
-            foreach (var (call, _, parsed) in read)
+            var form = Of(kind.First().Name)!;
+            var groups = new List<Group>();
+            foreach (var (call, parsed) in kind.Select(call => (call, Read(call, Of(call.Name)!))).Where(entry => entry.Item2 is not null))
             {
-                var tooMany = false;
-                if (!JsonNode.DeepEquals(parsed!.Shared, shared) || !TryAdd(entries, parsed.Entries, shape, out tooMany))
-                {
-                    refused[call.Id] = new WriteRefusal(tooMany ? TooManyItems : CannotJoin, kind.Key, field);
-                    continue;
-                }
-                joined.Add(call);
+                var group = groups.Find(other => JsonNode.DeepEquals(other.Shared, parsed!.Shared));
+                if (group is null)
+                    groups.Add(group = new Group(parsed!.Shared, [], []));
+                if (TryAdd(group.Entries, parsed!.Entries, form.Shape, out var tooMany))
+                    group.Calls.Add(call);
+                else
+                    refused[call.Id] = new WriteRefusal(tooMany ? TooManyItems : CannotJoin, kind.Key, form.Field);
             }
-            if (joined.Count < 2)
-                continue;
-            var arguments = (JsonObject)shared.DeepClone();
-            if (shape == ArrayShape.Ids)
-                entries = [.. entries.OrderBy(entry => entry.GetValue<string>(), StringComparer.Ordinal)];
-            arguments[field] = new JsonArray([.. entries]);
-            joinedCalls[joined[0].Id] = joined[0] with { Name = kind.Key, Args = JsonSerializer.SerializeToElement(arguments) };
-            absorbed.AddRange(joined.Skip(1).Select(call => call.Id));
+            foreach (var group in JoinDates(kind.Key, groups).Where(group => group.Calls.Count > 1))
+            {
+                joinedCalls[group.Calls[0].Id] = group.Calls[0] with { Name = kind.Key, Args = Arguments(group, form) };
+                absorbed.AddRange(group.Calls.Skip(1).Select(call => call.Id));
+            }
         }
         return new WriteMerge(joinedCalls, absorbed, refused);
+    }
+
+    /// <summary>The calls of one kind with equal shared arguments, and the records of all of them.</summary>
+    private sealed record Group(JsonObject Shared, List<JsonNode> Entries, List<AiToolCall> Calls)
+    {
+        /// <summary>The field that holds the records when it is not the field of the form.</summary>
+        internal string? Field { get; init; }
+    }
+
+    private static JsonElement Arguments(Group group, ArrayForm form)
+    {
+        var arguments = (JsonObject)group.Shared.DeepClone();
+        IEnumerable<JsonNode> entries = form.Shape == ArrayShape.Ids && group.Field is null
+            ? group.Entries.OrderBy(entry => entry.GetValue<string>(), StringComparer.Ordinal)
+            : group.Entries;
+        arguments[group.Field ?? form.Field] = new JsonArray([.. entries]);
+        return JsonSerializer.SerializeToElement(arguments);
+    }
+
+    /// <summary>
+    /// The groups of a log or a skip with a date for each group, as one group with a date for each habit. A group with no date, with a habit
+    /// name in place of an id, or with another argument stays apart.
+    /// </summary>
+    private static List<Group> JoinDates(string kind, List<Group> groups)
+    {
+        if (kind is not ("bulk_log_habits" or "bulk_skip_habits"))
+            return groups;
+        var dated = groups.Where(group => group.Shared.Count == 1 && TextOf(group.Shared, "date") is not null
+            && group.Entries.TrueForAll(entry => Guid.TryParse(entry.GetValue<string>(), out _))).ToList();
+        if (dated.Count < 2 || dated.Sum(group => group.Entries.Count) > ChatTurnLimits.MaxItemsPerKind)
+            return groups;
+        var items = dated.SelectMany(group => group.Entries.Select(entry => (JsonNode)new JsonObject
+        {
+            ["habit_id"] = entry.DeepClone(),
+            ["date"] = TextOf(group.Shared, "date")
+        })).ToList();
+        return [new Group([], items, [.. dated.SelectMany(group => group.Calls)]) { Field = BulkItemsArgument.StoredName }, .. groups.Except(dated)];
     }
 
     private sealed record Parsed(JsonObject Shared, List<JsonNode> Entries);
@@ -173,11 +203,14 @@ public static class WriteArrayForms
     {
         if (shape == ArrayShape.Ids)
             return entry is JsonValue value && value.TryGetValue<string>(out var id) ? id : null;
-        return entry is JsonObject item
-            ? KeyFields.Select(name => item[name] is JsonValue key && key.TryGetValue<string>(out var text) ? text : null)
-                .FirstOrDefault(text => text is not null)
-            : null;
+        if (entry is not JsonObject item)
+            return null;
+        var record = KeyFields.Select(name => TextOf(item, name)).FirstOrDefault(text => text is not null);
+        return record is not null && TextOf(item, "item_to_add") is { } added ? $"{record}:{added}" : record;
     }
+
+    private static string? TextOf(JsonObject item, string name) =>
+        item[name] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
 
     private static Parsed? Read(AiToolCall call, ArrayForm form)
     {

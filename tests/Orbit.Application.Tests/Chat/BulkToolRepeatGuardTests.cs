@@ -16,20 +16,15 @@ public sealed class BulkToolRepeatGuardTests
     [InlineData("skip_habit", "bulk_skip_habits")]
     [InlineData("delete_habit", "bulk_delete_habits")]
     [InlineData("update_checklist", "update_checklist")]
-    [InlineData("move_habit_parent", "move_habit_parent")]
     [InlineData("move_habit", "move_habit_parent")]
-    [InlineData("update_tag", "update_tag")]
-    public void FindRedirects_TheSecondCallOfAKind_ReturnsTheToolOfTheKindWhateverTheArguments(string name, string kind)
+    [InlineData("assign_tags", "assign_tags")]
+    public void FindRedirects_TheThirdEqualCallOverTheRounds_ReturnsTheToolOfTheKind(string name, string kind)
     {
-        var calls = new[]
-        {
-            Call(name, "call_1", $$"""{"habit_id":"{{First}}","tag_id":"{{First}}","title":"One"}"""),
-            Call(name, "call_2", $$"""{"habit_id":"{{Second}}","tag_id":"{{Second}}","title":"Two"}""")
-        };
+        AiToolCall Of(string id, string habit) => Call(name, id, $$"""{"habit_id":"{{habit}}","title":"One"}""");
 
-        var redirects = BulkToolRepeatGuard.FindRedirects(calls);
-
-        redirects.Should().ContainSingle().Which.Should().Be(new KeyValuePair<string, string>("call_2", kind));
+        BulkToolRepeatGuard.FindRedirects([Of("now", First)], [Of("old_1", First), Of("old_2", Second)])
+            .Should().ContainSingle().Which.Should().Be(new KeyValuePair<string, string>("now", kind));
+        BulkToolRepeatGuard.FindRedirects([Of("now", First), Of("next", Second)], [Of("old_1", First)]).Should().BeEmpty();
     }
 
     [Fact]
@@ -42,7 +37,7 @@ public sealed class BulkToolRepeatGuardTests
             Call("skip_habit", "call_3", $$"""{"habit_id":"{{First}}"}""")
         };
 
-        BulkToolRepeatGuard.FindRedirects(calls).Should().BeEmpty();
+        BulkToolRepeatGuard.FindRedirects(calls, calls).Should().BeEmpty();
     }
 
     [Fact]
@@ -50,7 +45,7 @@ public sealed class BulkToolRepeatGuardTests
     {
         var calls = new[] { Call("manage_calendar_sync", "call_1", """{"action":"list"}"""), Call("manage_calendar_sync", "call_2", """{"action":"list"}""") };
 
-        BulkToolRepeatGuard.FindRedirects(calls).Should().BeEmpty();
+        BulkToolRepeatGuard.FindRedirects(calls, calls).Should().BeEmpty();
     }
 
     [Fact]
@@ -58,15 +53,16 @@ public sealed class BulkToolRepeatGuardTests
     {
         var calls = new[] { Call("create_habit", "call_1", """{"title":"One"}"""), Call("create_habit", "call_2", """{"title":"Two"}""") };
 
-        BulkToolRepeatGuard.FindRedirects(calls).Should().BeEmpty();
+        BulkToolRepeatGuard.FindRedirects(calls, calls).Should().BeEmpty();
     }
 
     [Fact]
     public void FindRedirects_AKindThatWentOverTheCap_LeavesTheRestToASecondCall()
     {
-        var calls = new[] { Call("update_tag", "call_1", $$"""{"tag_id":"{{First}}"}"""), Call("update_tag", "call_2", $$"""{"tag_id":"{{Second}}"}""") };
+        var same = $$"""{"tag_id":"{{First}}"}""";
+        AiToolCall[] previous = [Call("update_tag", "old_1", same), Call("update_tag", "old_2", same)];
 
-        BulkToolRepeatGuard.FindRedirects(calls, null, new HashSet<string> { "update_tag" }).Should().BeEmpty();
+        BulkToolRepeatGuard.FindRedirects([Call("update_tag", "call_1", same)], previous, new HashSet<string> { "update_tag" }).Should().BeEmpty();
     }
 
     [Fact]
