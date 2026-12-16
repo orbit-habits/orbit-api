@@ -115,17 +115,21 @@ public sealed class OptionalToolArgumentsTests
     public void ExternalBulkRevisions_KeepExplicitClears()
     {
         var arguments = JsonSerializer.Deserialize<JsonElement>("""
-            {"items":[{"emoji":null},{"description":null,"clear_fields":["due_time"]}]}
+            {"items":[{"habit_id":"3f1c0a52-7a54-4d56-9f6a-1c3d2b6e8a10","updates":{"emoji":null}},
+            {"habit_id":"8b2d4c10-5e3a-4f7b-8c9d-0a1b2c3d4e5f","updates":{"description":null,"clear_fields":["due_time"]}}]}
             """);
         var external = OptionalToolArguments.NormalizeExternalClears("bulk_update_habits", arguments);
         var items = external.GetProperty("items").EnumerateArray().ToArray();
-        var first = OptionalToolArguments.ResolveClears(items[0], OptionalToolArguments.BulkHabitClearFields);
-        var second = OptionalToolArguments.ResolveClears(items[1], OptionalToolArguments.BulkHabitClearFields);
+        var first = BulkHabitToolArguments.ParseChanges(items[0]);
+        var second = BulkHabitToolArguments.ParseChanges(items[1]);
 
         first.Error.Should().BeNull();
-        first.Arguments.GetProperty("emoji").ValueKind.Should().Be(JsonValueKind.Null);
+        first.Changes!.HasEmoji.Should().BeTrue();
+        first.Changes.Emoji.Should().BeNull();
         second.Error.Should().BeNull();
-        second.Arguments.GetProperty("description").ValueKind.Should().Be(JsonValueKind.Null);
-        second.Arguments.GetProperty("due_time").ValueKind.Should().Be(JsonValueKind.Null);
+        second.Changes!.HasDescription.Should().BeTrue();
+        second.Changes.Description.Should().BeNull();
+        second.Changes.HasDueTime.Should().BeTrue();
+        second.Changes.DueTime.Should().BeNull();
     }
 }
