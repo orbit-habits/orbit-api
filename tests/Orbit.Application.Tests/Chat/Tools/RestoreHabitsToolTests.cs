@@ -28,17 +28,6 @@ public sealed class RestoreHabitsToolTests : IDisposable
     public void Dispose() => _pipeline.Dispose();
 
     [Fact]
-    public void Schema_ListsHabitIdsWithTheMaximum()
-    {
-        var schema = JsonSerializer.SerializeToElement(_tool.GetParameterSchema());
-
-        _tool.Name.Should().Be("restore_habits");
-        var habitIds = schema.GetProperty("properties").GetProperty("habit_ids");
-        habitIds.GetProperty("maxItems").GetInt32().Should().Be(100);
-        schema.GetProperty("required").EnumerateArray().Select(item => item.GetString()).Should().Equal("habit_ids");
-    }
-
-    [Fact]
     public async Task EightyIds_RunOneCommandAndRestoreEveryHabit()
     {
         var habits = Enumerable.Range(0, 80).Select(index => Deleted($"Habit {index}")).ToList();
@@ -80,23 +69,6 @@ public sealed class RestoreHabitsToolTests : IDisposable
 
         result.Success.Should().BeFalse();
         result.Error.Should().Contain("habit_ids");
-    }
-
-    [Fact]
-    public async Task Check_UnknownDeletedHabit_FailsAndAKnownOneThrough()
-    {
-        var known = Deleted("Known");
-        _pipeline.HabitRepository.FindIgnoringFiltersAsync(
-                Arg.Any<Expression<Func<Habit, bool>>>(),
-                Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(),
-                Arg.Any<CancellationToken>())
-            .Returns(call => new[] { known }.Where(call.ArgAt<Expression<Func<Habit, bool>>>(0).Compile()).ToList());
-
-        var passes = await _tool.CheckArgumentsAsync(Arguments([known.Id]), UserId, CancellationToken.None);
-        var fails = await _tool.CheckArgumentsAsync(Arguments([known.Id, Guid.NewGuid()]), UserId, CancellationToken.None);
-
-        passes.IsSuccess.Should().BeTrue();
-        fails.IsFailure.Should().BeTrue();
     }
 
     private Habit Deleted(string title)

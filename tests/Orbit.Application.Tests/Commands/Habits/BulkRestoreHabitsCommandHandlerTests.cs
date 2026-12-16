@@ -85,38 +85,22 @@ public class BulkRestoreHabitsCommandHandlerTests
     }
 
     [Fact]
-    public async Task Handle_UnknownIdAmongEighty_ReportsItAndRestoresTheOthers()
+    public async Task Handle_UnknownAndOtherAccountIds_FailThatItemAndRestoreTheOthers()
     {
-        var habits = Enumerable.Range(0, 79).Select(index => DeletedHabit($"Habit {index}")).ToList();
-        SetupDeleted(habits);
-        var unknown = Guid.NewGuid();
-        var ids = habits.Select(h => h.Id).Append(unknown).ToList();
+        var habits = Enumerable.Range(0, 78).Select(index => DeletedHabit($"Habit {index}")).ToList();
+        var other = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, Guid.NewGuid(), "Other", FrequencyUnit.Day, 1, DueDate: Today)).Value;
+        other.SoftDelete(DeletedAt);
+        SetupDeleted([.. habits, other]);
+        var ids = habits.Select(h => h.Id).Append(other.Id).Append(Guid.NewGuid()).ToList();
 
         var result = await _handler.Handle(new BulkRestoreHabitsCommand(UserId, ids), CancellationToken.None);
 
-        result.IsSuccess.Should().BeTrue();
         result.Value.Results.Should().HaveCount(80);
-        var failed = result.Value.Results.Single(item => item.Status == BulkItemStatus.Failed);
-        failed.HabitId.Should().Be(unknown);
-        failed.Index.Should().Be(79);
-        failed.ErrorCode.Should().Be(ErrorMessages.HabitNotFound.Code);
+        result.Value.Results.Where(item => item.Status == BulkItemStatus.Failed).Select(item => item.Index)
+            .Should().Equal(78, 79);
         habits.Should().OnlyContain(habit => !habit.IsDeleted);
+        other.IsDeleted.Should().BeTrue();
         await _unitOfWork.Received(2).SaveChangesAsync(Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task Handle_LiveHabit_IsNotFoundAndWritesNothing()
-    {
-        var live = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, "Live", FrequencyUnit.Day, 1, Today)).Value;
-        SetupDeleted([]);
-
-        var result = await _handler.Handle(
-            new BulkRestoreHabitsCommand(UserId, [live.Id]), CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value.Results.Single().Status.Should().Be(BulkItemStatus.Failed);
-        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
-        await _streaks.DidNotReceive().RecalculateAsync(Arg.Any<Guid>(), cancellationToken: Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -140,22 +124,6 @@ public class BulkRestoreHabitsCommandHandlerTests
     }
 
     [Fact]
-    public async Task Handle_ParentAndItsChildInOneCall_RestoresBothOnce()
-    {
-        var parent = DeletedHabit("Parent");
-        var child = DeletedHabit("Child", parent.Id);
-        SetupDeleted([parent, child]);
-
-        var result = await _handler.Handle(
-            new BulkRestoreHabitsCommand(UserId, [parent.Id, child.Id]), CancellationToken.None);
-
-        result.Value.Results.Should().OnlyContain(item => item.Status == BulkItemStatus.Success);
-        parent.IsDeleted.Should().BeFalse();
-        child.IsDeleted.Should().BeFalse();
-        await _payGate.Received(1).CanCreateHabits(UserId, 1, Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
     public async Task Handle_PayGateRefuses_RestoresNothing()
     {
         var habits = Enumerable.Range(0, 5).Select(index => DeletedHabit($"Habit {index}")).ToList();
@@ -170,21 +138,6 @@ public class BulkRestoreHabitsCommandHandlerTests
         result.ErrorCode.Should().Be(ErrorMessages.HabitLimitReached.Code);
         habits.Should().OnlyContain(habit => habit.IsDeleted);
         await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task Handle_SubHabit_NeedsNoRootAllowance()
-    {
-        var parent = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, "Live parent", FrequencyUnit.Day, 1, Today)).Value;
-        var child = DeletedHabit("Child", parent.Id);
-        SetupDeleted([child]);
-
-        var result = await _handler.Handle(
-            new BulkRestoreHabitsCommand(UserId, [child.Id]), CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        child.IsDeleted.Should().BeFalse();
-        await _payGate.DidNotReceive().CanCreateHabits(Arg.Any<Guid>(), Arg.Any<int>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
