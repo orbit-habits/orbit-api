@@ -42,7 +42,9 @@ public partial class ProcessUserChatCommandHandler
         LogToolCallingIteration(logger, iteration, calls.Count);
         var changeCalls = calls.Where(IsChangeListCall).ToArray();
         var ask = calls.FirstOrDefault(call => call.Name == "ask");
-        var changes = ChangesOf(changeCalls, ask);
+        var proposed = ChangesOf(changeCalls, ask);
+        var emptyEdits = proposed.Where(EmptyEdits.IsEmpty).ToArray();
+        var changes = proposed.Except(emptyEdits).ToArray();
         var askDecision = await DecideRoundAskAsync(ask, request, results, ct);
         var askRecords = AskRecordsOf(askDecision, results.AllHabits);
         var others = calls.Where(call => !changeCalls.Contains(call) && call.Name != "ask")
@@ -89,15 +91,10 @@ public partial class ProcessUserChatCommandHandler
             await BuildChangePlanAsync(request, results, changeCalls, changes, compiled.Results);
         }
         await RecordRoundAskAsync(askDecision, errors, ordered, outcomes, request, results, ct);
-        foreach (var waiting in compiled.Waiting)
-            outcomes[waiting.Change] = TypedChangeOutcome(changes.First(change => change.Id == waiting.Change), waiting.Code,
-                new { error = waiting.Code, errors = new[] { waiting } });
-        foreach (var change in changes.Where(change => !outcomes.ContainsKey(change.Id)).ToArray())
-            outcomes[change.Id] = TypedChangeOutcome(change, ChangeListCompiler.NotPrepared,
-                new { error = ChangeListCompiler.NotPrepared, errors });
+        RecordUnpreparedChanges(changes, emptyEdits, compiled.Waiting, errors, outcomes);
 
         var traced = ordered.Where(call => writes.All(write => write.Id != call.Id))
-            .Concat(changes.Select(change => new AiToolCall(change.Kind, change.Id, change.Arguments))).ToArray();
+            .Concat(changes.Concat(emptyEdits).Select(change => new AiToolCall(change.Kind, change.Id, change.Arguments))).ToArray();
         RecordToolRound(response with { ToolCalls = traced }, ordered, outcomes, results, isCorrection: false);
         RecordReadOfferIntents(response, request, results);
         results.CapturePreviewDiscussionText(response.TextMessage);
@@ -109,7 +106,7 @@ public partial class ProcessUserChatCommandHandler
         if (await EndsWithAskAsync(response, ordered, outcomes, request, context, results, ct))
             return new ToolRoundResult(response with { ToolCalls = null, ReportedTokenCount = 0, RequestBudgetTokenCount = 0 });
         var toolResults = ChangeListToolResults(calls, changes, outcomes, errors);
-        if (errors.Count == 0 && (CanCompleteChangeList(response, changeCalls, changes, compiled)
+        if (errors.Count == 0 && (CanCompleteChangeList(WithoutEdits(response, emptyEdits), changeCalls.Length - emptyEdits.Length, changes, compiled)
             || changeCalls.Length == 0 && CanCompleteToolRound(response, request, context, results, iteration, ordered, outcomes, toolResults)))
         {
             ct.ThrowIfCancellationRequested();
@@ -272,10 +269,29 @@ public partial class ProcessUserChatCommandHandler
     /// A change list ends the turn with its previews alone when it covers the whole request: the response holds only
     /// change calls that declare completion, no change waits for an answer, and the list prepared a preview.
     /// </summary>
-    private static bool CanCompleteChangeList(AiResponse response, IReadOnlyList<AiToolCall> changeCalls,
+    private static bool CanCompleteChangeList(AiResponse response, int changeCalls,
         IReadOnlyList<ProposedChange> changes, ChangeListOutcome compiled) =>
-        changeCalls.Count == response.ToolCalls!.Count && changes.Count > 0 && compiled.Waiting.Count == 0
+        changeCalls == response.ToolCalls!.Count && changes.Count > 0 && compiled.Waiting.Count == 0
         && compiled.Previews.Count > 0 && TerminalWriteDirective.IsComplete(response);
+
+    /// <summary>The outcome of each change that ran no write: an empty edit, a change that waits for an answer, and a change of a refused list.</summary>
+    private static void RecordUnpreparedChanges(IReadOnlyList<ProposedChange> changes, IReadOnlyList<ProposedChange> emptyEdits,
+        IReadOnlyList<ChangeError> waitingChanges, IReadOnlyList<ChangeError> errors, Dictionary<string, ToolCallOutcome> outcomes)
+    {
+        foreach (var edit in emptyEdits)
+            outcomes[edit.Id] = new ToolCallOutcome(EmptyEdits.ResultOf(edit), null, null, null, null);
+        foreach (var waiting in waitingChanges)
+            outcomes[waiting.Change] = TypedChangeOutcome(changes.First(change => change.Id == waiting.Change), waiting.Code,
+                new { error = waiting.Code, errors = new[] { waiting } });
+        foreach (var change in changes.Where(change => !outcomes.ContainsKey(change.Id)).ToArray())
+            outcomes[change.Id] = TypedChangeOutcome(change, ChangeListCompiler.NotPrepared,
+                new { error = ChangeListCompiler.NotPrepared, errors });
+    }
+
+    /// <summary>The response without its empty edits, so their completion flag does not count.</summary>
+    private static AiResponse WithoutEdits(AiResponse response, IReadOnlyList<ProposedChange> emptyEdits) =>
+        emptyEdits.Count == 0 ? response
+            : response with { ToolCalls = [.. response.ToolCalls!.Where(call => emptyEdits.All(edit => edit.Id != call.Id))] };
 
     /// <summary>
     /// The results that the model gets for one response: the result of each call.
