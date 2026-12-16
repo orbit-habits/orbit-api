@@ -7,6 +7,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
+using Orbit.Application.Common;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Commands;
 using Orbit.Application.Chat.Models;
@@ -79,6 +80,8 @@ public sealed partial class ChatWriteHoldHandlerTests
             (world, index) => new { habit_id = world.Habits[index].Id, parent_id = world.Parent.Id }),
         ["delete_habit"] = new("bulk_delete_habits", "habit_ids", nameof(Orbit.Application.Habits.Commands.BulkDeleteHabitsCommand),
             (world, index) => new { habit_id = world.Habits[index].Id }),
+        ["log_habit"] = new("bulk_log_habits", "revised_items", nameof(Orbit.Application.Habits.Commands.BulkLogHabitsCommand),
+            (world, index) => new { habit_id = world.Habits[index].Id, date = world.Today.AddDays(-(index % 5)).ToString("yyyy-MM-dd") }),
         ["unlog_habit"] = new("unlog_habit", "items", "BulkUnlogHabitsCommand",
             (world, index) => new { habit_id = world.Habits[index].Id, date = world.Today.ToString("yyyy-MM-dd") }),
         ["assign_tags"] = new("assign_tags", "habit_ids", null,
@@ -150,6 +153,9 @@ public sealed partial class ChatWriteHoldHandlerTests
             new DeleteHabitTool(mediator, pipeline.HabitRepository),
             new UnlogHabitTool(pipeline.HabitRepository, pipeline.UserDates, pipeline.UnitOfWork, payGate,
                 Substitute.For<IUserStreakService>(), Substitute.For<IGoalCompletionService>(), mediator),
+            new LogHabitTool(mediator, pipeline.HabitRepository, pipeline.UserDates),
+            new BulkLogHabitsTool(mediator, pipeline.HabitRepository, pipeline.UserDates, new BulkHabitReplayPlanner(
+                Substitute.For<IIdempotencyContext>(), Substitute.For<IIdempotencyStore>(), pipeline.UnitOfWork)),
             new AssignTagsTool(pipeline.HabitRepository, pipeline.TagRepository, pipeline.UnitOfWork),
             new CreateGoalTool(mediator),
             new DeleteGoalTool(mediator),
