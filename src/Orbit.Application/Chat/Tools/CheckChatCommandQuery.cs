@@ -146,8 +146,20 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
         CreateChecklistTemplateCommand create => ChecklistTemplate.Create(create.UserId, create.Name, create.Items),
         UpdateChecklistTemplateCommand update => await CheckTemplateUpdateAsync(update, ct),
         DeleteChecklistTemplateCommand delete => await ExistsAsync<ChecklistTemplate>(t => t.Id == delete.TemplateId && t.UserId == delete.UserId, ct),
+        BulkCreateChecklistTemplatesCommand create => create.Templates
+            .Select(item => (Result)ChecklistTemplate.Create(create.UserId, item.Name ?? "", item.Items ?? []))
+            .FirstOrDefault(result => result.IsFailure) ?? Result.Success(),
+        BulkUpdateChecklistTemplatesCommand update => await CheckTemplatesBulkAsync(update.UserId, update.Templates.Select(t => t.TemplateId), ct),
+        BulkDeleteChecklistTemplatesCommand delete => await CheckTemplatesBulkAsync(delete.UserId, delete.TemplateIds, ct),
         _ => null
     };
+
+    private async Task<Result> CheckTemplatesBulkAsync(Guid userId, IEnumerable<Guid> templateIds, CancellationToken ct)
+    {
+        var ids = templateIds.ToHashSet();
+        var owned = await Repository<ChecklistTemplate>().FindAsync(t => ids.Contains(t.Id) && t.UserId == userId, ct);
+        return owned.Count == ids.Count ? Result.Success() : Result.Failure(ErrorMessages.TemplateNotFound);
+    }
 
     private async Task<Result> CheckTemplateUpdateAsync(UpdateChecklistTemplateCommand command, CancellationToken ct)
     {
