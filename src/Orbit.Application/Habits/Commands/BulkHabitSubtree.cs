@@ -41,7 +41,7 @@ internal static class BulkHabitSubtree
 
     internal static Result<IReadOnlyList<Node>> Build(
         Guid userId, BulkHabitItem root, DateOnly today, int rootPosition, int maxDepth,
-        CancellationToken ct, out string? field)
+        CancellationToken ct, out string? field, Habit? anchor = null)
     {
         field = null;
         var limits = CheckLimits([root], maxDepth);
@@ -52,7 +52,7 @@ internal static class BulkHabitSubtree
         }
         var nodes = new List<Node>();
         var pending = new Stack<(BulkHabitItem Item, Habit? Parent, int Position, int Depth)>();
-        pending.Push((root, null, rootPosition, 0));
+        pending.Push((root, anchor, rootPosition, 0));
         while (pending.TryPop(out var next))
         {
             ct.ThrowIfCancellationRequested();
@@ -62,7 +62,7 @@ internal static class BulkHabitSubtree
                 return Result.Failure<IReadOnlyList<Node>>(ErrorMessages.MaxDepthReached.Format(maxDepth));
             }
 
-            var habit = BuildHabit(userId, next.Item, next.Parent, today, next.Position);
+            var habit = BuildHabit(userId, next.Item, next.Parent, today, next.Position, anchor is not null && next.Parent == anchor);
             if (habit.IsFailure)
             {
                 field = next.Parent is null ? DetermineField(habit.ErrorCode, habit.Error) : "SubHabits";
@@ -104,7 +104,7 @@ internal static class BulkHabitSubtree
             failure.ErrorCode, failure.ErrorArgs);
 
     private static Result<Habit> BuildHabit(
-        Guid userId, BulkHabitItem item, Habit? parent, DateOnly today, int position)
+        Guid userId, BulkHabitItem item, Habit? parent, DateOnly today, int position, bool underExistingParent)
     {
         var inheritsCadence = !HasExplicitCadence(item) && item.InheritParentFrequency;
         var frequencyUnit = item.FrequencyUnit ?? (item.InheritParentFrequency ? parent?.FrequencyUnit : null);
@@ -121,7 +121,7 @@ internal static class BulkHabitSubtree
 
         return Habit.Create(new HabitCreateParams(schedule.Value,
             userId, item.Title, frequencyUnit, frequencyQuantity,
-            startDate ?? dueDate ?? parent?.NextDueDate ?? today, item.Description,
+            startDate ?? dueDate ?? FallbackDueDate(parent, today, underExistingParent), item.Description,
             Emoji: item.Emoji,
             Days: days,
             IsBadHabit: item.IsBadHabit,
@@ -142,6 +142,10 @@ internal static class BulkHabitSubtree
             IntervalWeeks: item.IntervalWeeks ?? (inheritsCadence ? parent?.IntervalWeeks : null),
             MonthDays: ResolveMonthDays(item, parent, inheritsCadence)));
     }
+
+    private static DateOnly FallbackDueDate(Habit? parent, DateOnly today, bool underExistingParent) =>
+        parent is null ? today
+            : underExistingParent && parent.NextDueDate < today ? today : parent.NextDueDate;
 
     private static IReadOnlyList<int>? ResolveMonthDays(BulkHabitItem item, Habit? parent, bool inheritsCadence) =>
         item.MonthDays ?? (inheritsCadence && parent?.MonthDays is { Count: > 0 } inherited ? inherited : null);

@@ -46,7 +46,9 @@ public record BulkHabitItem(
     RepeatReminderOptions? RepeatReminder = null,
     IReadOnlyList<int>? MonthDays = null,
     IReadOnlyList<Guid>? TagIds = null,
-    IReadOnlyList<Guid>? GoalIds = null)
+    IReadOnlyList<Guid>? GoalIds = null,
+    Guid? ParentHabitId = null,
+    string? Placement = null)
 {
     internal bool InheritParentFrequency { get; init; } = true;
 }
@@ -118,10 +120,13 @@ public partial class BulkCreateHabitsCommandHandler(
         DateOnly userToday,
         CancellationToken cancellationToken)
     {
-        var parentCount = request.Habits.Count;
-        var habitGate = await payGate.CanCreateHabits(request.UserId, parentCount, cancellationToken);
-        if (habitGate.IsFailure)
-            return habitGate.PropagateError<BulkCreateResult>();
+        var newRootCount = request.Habits.Count(BulkHabitAnchors.CreatesRoot);
+        if (newRootCount > 0)
+        {
+            var habitGate = await payGate.CanCreateHabits(request.UserId, newRootCount, cancellationToken);
+            if (habitGate.IsFailure)
+                return habitGate.PropagateError<BulkCreateResult>();
+        }
 
         var maxDepth = await appConfigService.GetAsync(
             AppConfigKeys.MaxHabitDepth, AppConstants.MaxHabitDepth, cancellationToken);
@@ -135,11 +140,13 @@ public partial class BulkCreateHabitsCommandHandler(
             ? 0
             : existingRoots.Max(h => h.Position ?? -1) + 1;
 
+        var anchors = await BulkHabitAnchors.LoadAsync(
+            repos.Habits, request.UserId, request.Habits, tracked: true, cancellationToken);
         var plans = new List<(Result<IReadOnlyList<BulkHabitSubtree.Node>> Subtree, string? Field)>();
         for (int i = 0; i < request.Habits.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var subtree = BulkHabitSubtree.Build(request.UserId, request.Habits[i], userToday, rootPositionCursor + i, maxDepth,
+            var subtree = anchors.Plan(request.UserId, request.Habits[i], userToday, rootPositionCursor + i, maxDepth,
                 cancellationToken, out var field);
             plans.Add((subtree, field));
         }
@@ -163,7 +170,7 @@ public partial class BulkCreateHabitsCommandHandler(
             }
 
             planned.Add(subtree.Value);
-            results.Add(new(i, BulkItemStatus.Success, subtree.Value[0].Habit.Id, item.Title));
+            results.Add(new(i, BulkItemStatus.Success, subtree.Value.Count > 0 ? subtree.Value[0].Habit.Id : item.ParentHabitId, item.Title));
         }
 
         var featureGate = await CheckCreationGatesAsync(planned, cancellationToken);
@@ -180,6 +187,7 @@ public partial class BulkCreateHabitsCommandHandler(
         }
 
         cancellationToken.ThrowIfCancellationRequested();
+        anchors.ApplyChecklistAppends();
         if (request.FromSyncReview)
             await MarkSyncSuggestionsImported(request.UserId, createdHabits, cancellationToken);
         if (links.GoalIds.Count > 0)
@@ -216,10 +224,11 @@ public partial class BulkCreateHabitsCommandHandler(
         var today = await dates.GetUserTodayAsync(request.UserId, ct);
         var maxDepth = await config.GetAsync(AppConfigKeys.MaxHabitDepth, AppConstants.MaxHabitDepth, ct);
         var maxTags = await config.GetAsync(AppConfigKeys.MaxTagsPerHabit, AppConstants.MaxTagsPerHabit, ct);
+        var anchors = await BulkHabitAnchors.LoadAsync(repos.Habits, request.UserId, request.Habits, false, ct);
         var planned = new List<IReadOnlyList<BulkHabitSubtree.Node>>();
         foreach (var item in request.Habits)
         {
-            var subtree = BulkHabitSubtree.Build(request.UserId, item, today, 0, maxDepth, ct, out _);
+            var subtree = anchors.Plan(request.UserId, item, today, 0, maxDepth, ct, out _);
             if (subtree.IsFailure)
                 return subtree;
             planned.Add(subtree.Value);
