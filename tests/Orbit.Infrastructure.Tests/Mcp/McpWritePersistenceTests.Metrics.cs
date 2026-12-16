@@ -49,4 +49,24 @@ public partial class McpWritePersistenceTests
             CultureInfo.CurrentCulture = previous;
         }
     }
+
+    [Fact]
+    public async Task GetHabitMetrics_OfAHabitWithNoLog_SaysNeverCompleted()
+    {
+        using var database = new SqliteOrbitDbContextFactory();
+        var db = database.Context;
+        var user = User.Create("MCP", "mcp@example.com").Value;
+        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, user.Id, "Read", FrequencyUnit.Day, 1, Today.AddDays(-60))).Value;
+        db.AddRange(user, habit);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        using var services = Services(db);
+        var tools = new HabitTools(services.GetRequiredService<IMediator>(), services.GetRequiredService<IUserDateService>(),
+            new McpExecutorBridge(Executor(db, services)));
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, user.Id.ToString())], "test"));
+
+        var text = (await tools.GetHabitMetrics(principal, habit.Id.ToString())).AsText();
+
+        text.Should().Contain("Weekly Completion Rate: 0%\n").And.EndWith("Never completed");
+    }
 }
