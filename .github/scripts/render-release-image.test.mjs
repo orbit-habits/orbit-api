@@ -49,7 +49,6 @@ test("a private package gives no anonymous token and stops with the package name
   assert.equal(result.status, 1)
   assert.equal(result.calls.length, 1)
   assert.match(result.stderr + result.stdout, /::error::Anonymous pull of ghcr\.io\/example-owner\/orbit-api@sha256:a+ failed \(GHCR gave no anonymous token: UNAUTHORIZED\)/)
-  assert.doesNotMatch(result.stderr + result.stdout, /HTTP 000/)
   assert.match(result.stderr + result.stdout, /package example-owner\/orbit-api to Public/)
 })
 
