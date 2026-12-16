@@ -62,6 +62,9 @@ public partial class ProcessUserChatCommandHandler
         /// <summary>This turn refused one question that it already answers. The next question is issued.</summary>
         public bool SettledAskRefused { get; set; }
 
+        /// <summary>True after the turn refused a change list that left out habits that the message counts and names.</summary>
+        public bool MissingRecordsRefused { get; set; }
+
         /// <summary>The turn refused a question as <c>repeated_decision</c>: the person already answered it, so the model owes the change.</summary>
         public bool AskRefusedAsAnswered { get; set; }
 

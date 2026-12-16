@@ -48,7 +48,7 @@ internal static class BulkHabitToolArguments
         var schema = JsonSerializer.SerializeToNode(filterFormSchema)!.AsObject();
         var properties = schema["properties"]!.AsObject();
         var itemUpdates = properties["updates"]!.DeepClone().AsObject();
-        itemUpdates["description"] = "Fields to apply to this habit. They are the fields of updates.";
+        itemUpdates["description"] = "The fields of updates, for this habit.";
         itemUpdates[ToolSchemaReferences.Sparse] = true;
         foreach (var (_, field) in itemUpdates["properties"]!.AsObject())
             field!.AsObject().Remove("description");
@@ -64,7 +64,7 @@ internal static class BulkHabitToolArguments
             itemProperties["parent_habit_id"] = new JsonObject
             {
                 ["type"] = JsonSchemaTypes.String,
-                ["description"] = "Existing habit ID to move this habit under. Moves in one call apply in order."
+                ["description"] = "Existing habit ID to move under. Moves apply in order."
             };
             itemProperties["clear_parent"] = new JsonObject
             {
@@ -72,10 +72,16 @@ internal static class BulkHabitToolArguments
                 ["description"] = "true makes this habit a top-level habit."
             };
         }
+        if (withLinks)
+            properties[SharedParentItems.Parent] = new JsonObject
+            {
+                ["type"] = JsonSchemaTypes.String,
+                ["description"] = "Moves all matches under it."
+            };
         properties["items"] = new JsonObject
         {
             ["type"] = JsonSchemaTypes.Array,
-            ["description"] = "Per-habit form, only when the habits get different values: one entry for each habit, with its own updates, and no filter or updates beside it. When every habit gets the same change, use filter and updates instead.",
+            ["description"] = "Per-habit form, only when habits get different values: one entry per habit, with no filter or updates beside it. For one shared change, use filter and updates.",
             ["minItems"] = 1,
             ["maxItems"] = AppConstants.MaxBulkOperationSize,
             ["items"] = new JsonObject

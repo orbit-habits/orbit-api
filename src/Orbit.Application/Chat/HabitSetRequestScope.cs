@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
+using Orbit.Domain.Entities;
 
 namespace Orbit.Application.Chat;
 
@@ -28,6 +30,39 @@ internal static partial class HabitSetRequestScope
     internal static bool NamesSeveral(string message, string title) => NamesWholeSet(message, title)
         || NamesMembersByOrder(message, title) || NamesSeveralMembers(message, title) || NamesPlural(message, title);
 
+    /// <summary>
+    /// The message names every record of its action: a set word, or a count of records with the words their names start
+    /// with. A count of some records of a set, such as "2 of my habits", names none of them.
+    /// </summary>
+    internal static bool NamesEveryItem(string message)
+    {
+        var text = ScopeText(message, string.Empty);
+        return EverySetWord().IsMatch(text) || CountedPrefixSet().IsMatch(text);
+    }
+
+    /// <summary>
+    /// The habits that the message counts and names by the start of their titles, such as "my 80 habits that start with
+    /// Bulk". The set is empty when the account holds another number of such habits, or when the message takes members by order.
+    /// </summary>
+    internal static IReadOnlyList<Habit> CountedSet(string message, IReadOnlyCollection<Habit> habits)
+    {
+        var counted = CountedPrefix().Match(HabitNameMatcher.Normalize(message));
+        if (!counted.Success || NamesMembersByOrder(message, string.Empty)
+            || !int.TryParse(counted.Groups["count"].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var count))
+            return [];
+        var words = counted.Groups["prefix"].Value.Split(' ');
+        for (var length = 1; length <= words.Length; length++)
+        {
+            var prefix = string.Join(' ', words.Take(length));
+            var set = habits.Where(habit => $"{HabitNameMatcher.Normalize(habit.Title)} ".StartsWith($"{prefix} ", StringComparison.Ordinal)).ToArray();
+            if (set.Length == count)
+                return set;
+            if (set.Length < count)
+                return [];
+        }
+        return [];
+    }
+
     private static bool NamesPlural(string message, string title)
     {
         var words = Regex.Escape(HabitNameMatcher.Normalize(title));
@@ -49,6 +84,7 @@ internal static partial class HabitSetRequestScope
     }
 
     private const string Break = " | ";
+    private const string StartsWith = "(?:start(?:s|ing)? with|comecam com|comecando com)";
     private const string SetWord = @"(?:all|every|each|both|todos|todas|ambos|ambas|tudo)";
     private const string Quantity = @"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|um|uma|dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez)";
     private const string Order = @"(?:first|last|top|bottom|primeir[oa]s?|ultim[oa]s?)";
@@ -69,6 +105,16 @@ internal static partial class HabitSetRequestScope
     [GeneratedRegex(@"\b" + SetWord + @"\b|\b(?:habits|habitos)\s+(?:called|named|titled|chamados|chamadas|intitulados)\b",
         RegexOptions.CultureInvariant)]
     private static partial Regex WholeSet();
+
+    [GeneratedRegex(@"\b" + SetWord + @"\b", RegexOptions.CultureInvariant)]
+    private static partial Regex EverySetWord();
+
+    [GeneratedRegex(@"\b(?:[2-9]|[1-9]\d+)\b(?!\s+(?:of|d[aeo]s?|dess[ae]s)\b).*\b" + StartsWith + @"\b",
+        RegexOptions.CultureInvariant)]
+    private static partial Regex CountedPrefixSet();
+
+    [GeneratedRegex(@"\b(?<count>[2-9]|[1-9]\d+)\b.*?\b" + StartsWith + @"\s+(?<prefix>.+)$", RegexOptions.CultureInvariant)]
+    private static partial Regex CountedPrefix();
 
     [GeneratedRegex(@"\b" + Quantity + @"\s+(?:\w+\s+)?" + Order + @"\b|\b" + Order + @"\s+(?:\w+\s+)?" + Quantity + @"\b|\b(?:primeiros|primeiras|ultimos|ultimas)\b",
         RegexOptions.CultureInvariant)]

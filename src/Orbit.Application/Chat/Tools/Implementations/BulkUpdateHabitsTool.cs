@@ -96,6 +96,8 @@ public sealed class BulkUpdateHabitsTool(IMediator mediator) : IAiTool, IArgumen
             return await ExecuteItemsAsync(mediator, items, userId, "Updated", ct, checkOnly);
 
         args = OptionalToolArguments.OmitOptionalNulls(args, GetParameterSchema());
+        if (args.TryGetProperty(SharedParentItems.Parent, out _))
+            return new ToolResult(false, Error: "Send a move as items: one entry for each habit, with its parent_habit_id.");
         var (filter, filterError) = BulkHabitToolArguments.ParseRequiredFilter(args);
         if (filterError is not null)
             return new ToolResult(false, Error: filterError);
