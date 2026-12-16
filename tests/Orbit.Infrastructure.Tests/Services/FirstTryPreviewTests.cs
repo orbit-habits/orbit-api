@@ -100,6 +100,7 @@ public sealed partial class FirstTryPreviewTests : IDisposable
             .AddSingleton<IGenericRepository<HabitLog>>(new GenericRepository<HabitLog>(context))
             .AddSingleton<IGenericRepository<SentReminder>>(new GenericRepository<SentReminder>(context))
             .AddSingleton<IGenericRepository<Notification>>(new GenericRepository<Notification>(context))
+            .AddSingleton<IGenericRepository<HabitSkipUndo>>(new GenericRepository<HabitSkipUndo>(context))
             .AddSingleton<IGenericRepository<Goal>>(goals)
             .AddSingleton<IGenericRepository<Tag>>(tags)
             .AddSingleton<IGenericRepository<User>>(new GenericRepository<User>(context))
