@@ -152,8 +152,6 @@ public static class ErrorMessages
     public static readonly AppError UnexpectedServerError = From(ErrorCodes.InternalServerError);
     public static readonly AppError TooManyRequests = From(ErrorCodes.RateLimited);
     public static readonly AppError SyncWindowExceeded = From(ErrorCodes.SyncWindowExceeded);
-    public static readonly AppError NoMutations = From(ErrorCodes.NoMutations);
-    public static readonly AppError TooManyMutations = From(ErrorCodes.TooManyMutations);
     public static readonly AppError MutationFailed = From(ErrorCodes.MutationFailed);
     public static readonly AppError BulkLogItemFailed = From(ErrorCodes.MutationFailed);
     public static readonly AppError UpgradeRequired = From(ErrorCodes.UpgradeRequired);
