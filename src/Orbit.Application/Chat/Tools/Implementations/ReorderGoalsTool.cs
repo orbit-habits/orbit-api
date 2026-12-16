@@ -21,6 +21,7 @@ public class ReorderGoalsTool(
             {
                 type = JsonSchemaTypes.Array,
                 description = "Goal positions to apply.",
+                maxItems = Orbit.Application.Common.AppConstants.MaxBulkOperationSize,
                 items = new
                 {
                     type = JsonSchemaTypes.Object,

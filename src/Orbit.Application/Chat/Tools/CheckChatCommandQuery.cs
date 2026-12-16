@@ -114,6 +114,7 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
         LinkHabitsToGoalCommand link => (await ExistsAsync<Goal>(g => g.Id == link.GoalId && g.UserId == link.UserId, ct)) is { IsFailure: true } failure
             ? failure : await CheckHabitIdsAsync(link.UserId, link.HabitIds, ct),
         ReorderGoalsCommand reorder => await CheckGoalPositionsAsync(reorder, ct),
+        BulkCreateGoalsCommand or BulkUpdateGoalsCommand or BulkDeleteGoalsCommand => Result.Success(),
         _ => null
     };
 

@@ -23,13 +23,17 @@ public class UpdateGoalProgressTool(
             goal_id = new { type = JsonSchemaTypes.String },
             goal_name = new { type = JsonSchemaTypes.String, description = "Name or partial name of the goal to update. Provide either goal_id OR goal_name." },
             current_value = new { type = "number", description = "New current progress value" },
-            note = new { type = JsonSchemaTypes.String, description = "Optional note about this progress update" }
+            note = new { type = JsonSchemaTypes.String, description = "Optional note about this progress update" },
+            items = GoalBulkToolItems.Schema("update_goal_progress")
         },
-        required = new[] { "current_value" }
+        required = Array.Empty<string>()
     };
 
     public async Task<Orbit.Domain.Common.Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct)
     {
+        if (GoalBulkToolItems.HasItems(args))
+            return await GoalBulkToolItems.CheckAsync(mediator, Name, args, userId, ct);
+
         if (!args.TryGetProperty("current_value", out var value) || !value.TryGetDecimal(out var currentValue))
             return Orbit.Domain.Common.Result.Failure("current_value is required.");
         var (goal, error) = await ResolveGoalAsync(args, userId, ct);
@@ -43,6 +47,9 @@ public class UpdateGoalProgressTool(
 
     public async Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct)
     {
+        if (GoalBulkToolItems.HasItems(args))
+            return await GoalBulkToolItems.RunAsync(mediator, Name, args, userId, false, ct);
+
         if (!args.TryGetProperty("current_value", out var valueEl) || valueEl.ValueKind != JsonValueKind.Number)
             return new ToolResult(false, Error: "current_value is required and must be a number.");
 
