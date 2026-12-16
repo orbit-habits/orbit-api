@@ -439,15 +439,17 @@ public sealed partial class PendingOperationRevisionService(
         var updates = operationId == "bulk_reschedule_habits"
             ? new JsonObject { [DueDate] = root[DueDate]?.DeepClone() }
             : root["updates"]?.DeepClone() as JsonObject;
-        if (updates is null)
+        var previous = BulkItemsArgument.Get(operationId, root);
+        if (updates is null && previous is null)
             return false;
         var items = new JsonArray();
         foreach (var item in selected)
         {
-            var previous = root["revised_items"] as JsonArray;
             var previousUpdates = previous?.OfType<JsonObject>().FirstOrDefault(candidate =>
                 candidate[HabitId]?.ToString() == item.ItemId)?["updates"] as JsonObject;
-            var copy = (JsonObject)(previousUpdates ?? updates).DeepClone();
+            if (previousUpdates is null && updates is null)
+                return false;
+            var copy = (JsonObject)(previousUpdates ?? updates)!.DeepClone();
             if (!ApplyEdits(copy, item.Edits, "bulk_update_habits"))
                 return false;
             items.Add(new JsonObject
@@ -456,7 +458,7 @@ public sealed partial class PendingOperationRevisionService(
                 ["updates"] = copy
             });
         }
-        root["revised_items"] = items;
+        BulkItemsArgument.Set(operationId, root, items);
         root.Remove("filter");
         return true;
     }

@@ -27,7 +27,7 @@ public sealed partial class BulkCreateAgentOperationTests
         var original = ReadDates();
         var args = JsonSerializer.SerializeToElement(new
         {
-            revised_items = new[]
+            items = new[]
             {
                 new { habit_id = first.Id, updates = new { due_date = "2026-03-21" } },
                 new { habit_id = second.Id, updates = new { due_date = "2026-03-22" } }

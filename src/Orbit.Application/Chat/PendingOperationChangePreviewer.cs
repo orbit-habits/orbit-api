@@ -63,7 +63,7 @@ public sealed partial class PendingOperationChangePreviewer(
     {
         if (operationId == AccountChangeSet.OperationName)
             return Result.Success(await PreviewChangeSetAsync(userId, arguments, clientContext, cancellationToken));
-        if (!arguments.TryGetProperty("revised_items", out _) && toolRegistry.GetTool(operationId) is { } tool)
+        if (!BulkItemsArgument.TryGet(operationId, arguments, out _) && toolRegistry.GetTool(operationId) is { } tool)
             arguments = tool is BulkCreateHabitsTool bulk
                 ? bulk.PrepareArguments(arguments)
                 : OptionalToolArguments.OmitOptionalNulls(arguments, tool.GetParameterSchema());
@@ -110,7 +110,7 @@ public sealed partial class PendingOperationChangePreviewer(
     private async Task<bool> HasMissingSearchAsync(Guid userId, string operationId, JsonElement arguments,
         CancellationToken ct)
     {
-        if (!BulkNoChangesOutcome.Supports(operationId) || arguments.TryGetProperty("revised_items", out _))
+        if (!BulkNoChangesOutcome.Supports(operationId) || BulkItemsArgument.TryGet(operationId, arguments, out _))
             return false;
         var (filter, error) = BulkHabitToolArguments.ParseRequiredFilter(arguments);
         if (error is not null || string.IsNullOrWhiteSpace(filter?.Search))
@@ -139,7 +139,7 @@ public sealed partial class PendingOperationChangePreviewer(
         if (operationId == "delete_habit")
             return await PreviewSingleHabitAsync(userId, arguments, cancellationToken);
 
-        var isRevised = arguments.TryGetProperty("revised_items", out var revisedItems);
+        var isRevised = BulkItemsArgument.TryGet(operationId, arguments, out var revisedItems);
         var revisedChanges = new Dictionary<Guid, BulkHabitChanges>();
         var (filter, filterError) = ResolveFilter(operationId, arguments,
             isRevised, revisedItems, revisedChanges);

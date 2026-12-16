@@ -184,7 +184,7 @@ public class AiBehaviourPromptTests
     public void RestartPreview_RequiresFreshDueStateEvenWithACompleteAccountIndex()
     {
         new Orbit.Application.Chat.Tools.Implementations.BulkRescheduleHabitsTool(NSubstitute.Substitute.For<MediatR.IMediator>())
-            .Description.Should().Contain("Before every fresh restart proposal, call query_habits in this turn even when the account index already contains the habit IDs. The index does not establish which occurrences remain due or overdue; build revised_items only from the complete fresh query result.");
+            .Description.Should().Contain("Before every fresh restart proposal, call query_habits in this turn even when the account index already contains the habit IDs. The index does not establish which occurrences remain due or overdue; build items only from the complete fresh query result.");
     }
 
     [Theory]

@@ -27,7 +27,7 @@ public sealed partial class ChatWriteHoldHandlerTests
         schema.GetProperty("properties").GetProperty("restart_plan").GetProperty("description").GetString().Should().Be(
             "True for a restart plan covering every remaining due and overdue habit after a fresh query_habits in this turn. False for ordinary rescheduling.");
         tool.Description.Should().Contain(RestartPlanInstructions.FreshLookup).And.Contain(
-            "Call bulk_reschedule_habits once with restart_plan=true and revised_items containing every habit in the complete set and its proposed due_date, including today's choices.");
+            "Call bulk_reschedule_habits once with restart_plan=true and items containing every habit in the complete set and its proposed due_date, including today's choices.");
     }
 
     [Theory]
@@ -147,7 +147,7 @@ public sealed partial class ChatWriteHoldHandlerTests
                 "extra" => extra.Title,
                 "all_today" => "fewer",
                 "outside_week" => "seven days",
-                _ => "revised_items"
+                _ => "items"
             });
             _pendingOperationStore.GetAwaiting(_userId).Should().BeEmpty();
             return FreshRestartResponse(calls[1] with { Id = "corrected-set" });
