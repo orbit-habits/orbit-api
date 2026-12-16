@@ -81,10 +81,14 @@ public sealed partial class PendingOperationChangePreviewer
         var schema = JsonSerializer.SerializeToElement(tool.GetParameterSchema());
         if (!ProactiveProposal.NormalizeSuggestions(root, schema, out var invalidField))
             return Result.Failure<PendingOperationChangePreview?>($"Invalid suggested_fields entry {invalidField}: use a supported field name with a value.", "invalid_offer");
-        var preparation = new OfferPreparation(userId, operationId, clientContext!);
-        var prepared = await PrepareOfferNodesAsync(root, schema, preparation, cancellationToken);
-        if (!prepared) return Result.Failure<PendingOperationChangePreview?>(
-            $"Invalid suggested_fields entry {preparation.InvalidField ?? ProactiveProposal.Argument}: check its value against this operation schema.", "invalid_offer");
+        static Result<PendingOperationChangePreview?> InvalidOffer(string? field) => Result.Failure<PendingOperationChangePreview?>(
+            $"Invalid suggested_fields entry {field ?? ProactiveProposal.Argument}: check its value against this operation schema.", "invalid_offer");
+        if (operationId == "bulk_update_habits"
+            && (root.ContainsKey(ProactiveProposal.Argument) || !await ExpandBulkOfferUpdatesAsync(root, userId, cancellationToken)))
+            return InvalidOffer(null);
+        var records = await LoadOfferRecordsAsync(root, userId, cancellationToken);
+        var preparation = new OfferPreparation(operationId, clientContext!, records);
+        if (!PrepareOfferNodes(root, schema, preparation)) return InvalidOffer(preparation.InvalidField);
         var bound = JsonSerializer.SerializeToElement(root);
         var result = await PreviewCoreAsync(userId, operationId, bound, clientContext, cancellationToken);
         if (result.IsFailure || result.Value is not { Items: { } items } preview) return result;
@@ -103,48 +107,47 @@ public sealed partial class PendingOperationChangePreviewer
         });
     }
 
-    private sealed record OfferPreparation(Guid UserId, string Operation, AgentClientContext Client)
+    private sealed record OfferPreparation(string Operation, AgentClientContext Client, OfferRecords Records)
     {
         public string? InvalidField { get; set; }
     }
+    private sealed record OfferRecords(IReadOnlyDictionary<Guid, Habit> Habits, IReadOnlyDictionary<Guid, Goal> Goals,
+        IReadOnlyDictionary<Guid, ChecklistTemplate> Templates);
     private sealed record OfferNodeContext(string? TargetId = null, string Path = "",
         Dictionary<string, JsonNode?>? Inherited = null);
 
-    private Task<bool> PrepareOfferNodesAsync(JsonObject root, JsonElement schema,
-        OfferPreparation preparation, CancellationToken ct) => preparation.Operation switch
+    private static bool PrepareOfferNodes(JsonObject root, JsonElement schema, OfferPreparation preparation) =>
+        preparation.Operation switch
         {
-            BulkCreateHabits when root[ToolArgumentNames.Habits] is JsonArray habits => PrepareBulkCreateOfferNodesAsync(root, habits, schema, preparation, ct),
-            "bulk_update_habits" => PrepareBulkUpdateOfferNodesAsync(root, schema, preparation, ct),
-            _ => PrepareOfferNodeAsync(root, schema, preparation, new(), ct)
+            BulkCreateHabits when root[ToolArgumentNames.Habits] is JsonArray habits => PrepareBulkCreateOfferNodes(root, habits, schema, preparation),
+            "bulk_update_habits" => PrepareBulkUpdateOfferNodes(root, schema, preparation),
+            _ => PrepareOfferNode(root, schema, preparation, new())
         };
 
-    private async Task<bool> PrepareBulkCreateOfferNodesAsync(JsonObject root, JsonArray habits,
-        JsonElement schema, OfferPreparation preparation, CancellationToken ct)
+    private static bool PrepareBulkCreateOfferNodes(JsonObject root, JsonArray habits,
+        JsonElement schema, OfferPreparation preparation)
     {
         var itemSchema = schema.GetProperty("properties").GetProperty(ToolArgumentNames.Habits).GetProperty(Items);
         if (root.ContainsKey(ProactiveProposal.Argument)) return false;
         var inherited = root[ParentHabitId] is { } parent
-            ? await ExistingOfferValuesAsync(new JsonObject { [HabitId] = parent.DeepClone() }, null, preparation.UserId, ct) : null;
+            ? ExistingOfferValues(new JsonObject { [HabitId] = parent.DeepClone() }, null, preparation.Records) : null;
         foreach (var habit in habits.OfType<JsonObject>())
         {
             if (ProactiveProposal.HasValue(root[ParentHabitId]) && habit[ProactiveProposal.Argument] is JsonObject suggestions)
                 suggestions.Remove(ParentHabitId);
-            if (!await PrepareOfferNodeAsync(habit, itemSchema, preparation, new(Inherited: inherited), ct)) return false;
+            if (!PrepareOfferNode(habit, itemSchema, preparation, new(Inherited: inherited))) return false;
         }
         return true;
     }
 
-    private async Task<bool> PrepareBulkUpdateOfferNodesAsync(JsonObject root, JsonElement schema,
-        OfferPreparation preparation, CancellationToken ct)
+    private static bool PrepareBulkUpdateOfferNodes(JsonObject root, JsonElement schema, OfferPreparation preparation)
     {
-        if (root.ContainsKey(ProactiveProposal.Argument)) return false;
         var itemSchema = schema.GetProperty("properties").GetProperty(Updates);
-        if (!await ExpandBulkOfferUpdatesAsync(root, preparation.UserId, ct)) return false;
         if (BulkItemsArgument.Get("bulk_update_habits", root) is { } revised)
             foreach (var item in revised.OfType<JsonObject>())
             {
                 if (item[Updates] is not JsonObject values) return false;
-                if (!await PrepareOfferNodeAsync(values, itemSchema, preparation, new(item[HabitId]?.ToString()), ct)) return false;
+                if (!PrepareOfferNode(values, itemSchema, preparation, new(item[HabitId]?.ToString()))) return false;
             }
         return true;
     }
@@ -162,17 +165,17 @@ public sealed partial class PendingOperationChangePreviewer
         return true;
     }
 
-    private async Task<bool> PrepareOfferNodeAsync(JsonObject source, JsonElement schema,
-        OfferPreparation preparation, OfferNodeContext node, CancellationToken ct)
+    private static bool PrepareOfferNode(JsonObject source, JsonElement schema,
+        OfferPreparation preparation, OfferNodeContext node)
     {
-        var existing = await ExistingOfferValuesAsync(source, node.TargetId, preparation.UserId, ct);
+        var existing = ExistingOfferValues(source, node.TargetId, preparation.Records);
         var inherited = node.Inherited;
         if (inherited is null && source[ParentHabitId] is { } parent)
-            inherited = await ExistingOfferValuesAsync(new JsonObject { [HabitId] = parent.DeepClone() }, null, preparation.UserId, ct);
+            inherited = ExistingOfferValues(new JsonObject { [HabitId] = parent.DeepClone() }, null, preparation.Records);
         if (!ApplyOfferSuggestions(source, schema, preparation, node, existing, inherited)) return false;
-        if (!await RefreshOfferNodeAsync(source, node.TargetId, preparation.UserId, preparation.Client, ct)) return false;
-        return await PrepareNestedOfferNodesAsync(source, schema, preparation,
-            node with { Inherited = OfferSchedule(source, new JsonObject(), existing, inherited) }, ct);
+        if (!RefreshOfferNode(source, node.TargetId, preparation)) return false;
+        return PrepareNestedOfferNodes(source, schema, preparation,
+            node with { Inherited = OfferSchedule(source, new JsonObject(), existing, inherited) });
     }
 
     private static bool ApplyOfferSuggestions(JsonObject source, JsonElement schema, OfferPreparation preparation,
@@ -240,8 +243,8 @@ public sealed partial class PendingOperationChangePreviewer
         return result;
     }
 
-    private async Task<bool> PrepareNestedOfferNodesAsync(JsonObject source, JsonElement schema,
-        OfferPreparation preparation, OfferNodeContext node, CancellationToken ct)
+    private static bool PrepareNestedOfferNodes(JsonObject source, JsonElement schema,
+        OfferPreparation preparation, OfferNodeContext node)
     {
         if (source[SubHabits] is not JsonArray children
             || !schema.TryGetProperty("properties", out var properties) || !properties.TryGetProperty(SubHabits, out var childSchema)
@@ -250,19 +253,19 @@ public sealed partial class PendingOperationChangePreviewer
         {
             if (children[index] is not JsonObject child) return false;
             if (child[ProactiveProposal.Argument] is JsonObject suggestions) suggestions.Remove(ParentHabitId);
-            if (!await PrepareOfferNodeAsync(child, itemSchema, preparation,
-                new(Path: NestedOfferPath(node.Path, index), Inherited: node.Inherited), ct)) return false;
+            if (!PrepareOfferNode(child, itemSchema, preparation,
+                new(Path: NestedOfferPath(node.Path, index), Inherited: node.Inherited))) return false;
         }
         return true;
     }
 
-    private async Task<bool> RefreshOfferNodeAsync(JsonObject source, string? targetId, Guid userId, AgentClientContext client, CancellationToken ct)
+    private static bool RefreshOfferNode(JsonObject source, string? targetId, OfferPreparation preparation)
     {
         if (source[ProactiveProposal.Metadata] is not JsonObject metadata) return true;
-        if (metadata["conversation_id"]?.ToString() != client.ConversationId?.ToString()
+        if (metadata["conversation_id"]?.ToString() != preparation.Client.ConversationId?.ToString()
             || metadata["fields"] is not JsonObject fields) return false;
         if (metadata["values"] is not JsonObject values) return true;
-        var stored = await ExistingOfferValuesAsync(source, targetId, userId, ct);
+        var stored = ExistingOfferValues(source, targetId, preparation.Records);
         foreach (var field in fields.Select(field => field.Key).ToArray())
         {
             if (values[field] is not { } proposed || !stored.TryGetValue(field, out var previous)) continue;
@@ -319,14 +322,43 @@ public sealed partial class PendingOperationChangePreviewer
         (source["clear_fields"] as JsonArray)?.Any(value => value?.ToString() == field) == true
         || field == ParentHabitId && source["clear_parent"]?.ToString() == "true";
 
-    private async Task<Dictionary<string, JsonNode?>> ExistingOfferValuesAsync(JsonObject source, string? targetId,
-        Guid userId, CancellationToken ct)
+    /// <summary>One query for each kind of record that any node names, so a preview reads as often for 80 records as for one.</summary>
+    private async Task<OfferRecords> LoadOfferRecordsAsync(JsonObject root, Guid userId, CancellationToken ct)
+    {
+        var habitIds = new HashSet<Guid>();
+        var goalIds = new HashSet<Guid>();
+        var templateIds = new HashSet<Guid>();
+        CollectOfferRecordIds(root, habitIds, goalIds, templateIds);
+        var habits = habitIds.Count == 0 ? [] : await habitRepository.FindAsync(
+            habit => habitIds.Contains(habit.Id) && habit.UserId == userId && !habit.IsDeleted,
+            query => query.Include(habit => habit.Goals).Include(habit => habit.Tags).AsSplitQuery(), ct);
+        var goals = goalIds.Count == 0 ? [] : await goalRepository.FindAsync(
+            goal => goalIds.Contains(goal.Id) && goal.UserId == userId && !goal.IsDeleted, ct);
+        var templates = templateIds.Count == 0 || templateRepository is null ? [] : await templateRepository.FindAsync(
+            template => templateIds.Contains(template.Id) && template.UserId == userId && !template.IsDeleted, ct);
+        return new OfferRecords(habits.ToDictionary(habit => habit.Id), goals.ToDictionary(goal => goal.Id),
+            templates.ToDictionary(template => template.Id));
+    }
+
+    private static void CollectOfferRecordIds(JsonNode? node, HashSet<Guid> habits, HashSet<Guid> goals, HashSet<Guid> templates)
+    {
+        if (node is JsonArray array)
+            foreach (var item in array)
+                CollectOfferRecordIds(item, habits, goals, templates);
+        if (node is not JsonObject values) return;
+        foreach (var (name, value) in values)
+        {
+            var target = name switch { HabitId or ParentHabitId => habits, "goal_id" => goals, "template_id" => templates, _ => null };
+            if (target is not null && Guid.TryParse(value?.ToString(), out var id)) target.Add(id);
+            CollectOfferRecordIds(value, habits, goals, templates);
+        }
+    }
+
+    private static Dictionary<string, JsonNode?> ExistingOfferValues(JsonObject source, string? targetId, OfferRecords records)
     {
         if (Guid.TryParse(targetId ?? source[HabitId]?.ToString(), out var habitId))
         {
-            var habits = await habitRepository.FindAsync(habit => habit.Id == habitId && habit.UserId == userId && !habit.IsDeleted,
-                query => query.Include(habit => habit.Goals).Include(habit => habit.Tags).AsSplitQuery(), ct);
-            if (habits.SingleOrDefault() is { } habit)
+            if (records.Habits.TryGetValue(habitId, out var habit))
             {
                 var values = HabitValues(habit).ToDictionary(pair => pair.Key,
                     pair => (JsonNode?)JsonValue.Create(pair.Value));
@@ -346,8 +378,7 @@ public sealed partial class PendingOperationChangePreviewer
         }
         if (Guid.TryParse(source["goal_id"]?.ToString(), out var goalId))
         {
-            var goals = await goalRepository.FindAsync(goal => goal.Id == goalId && goal.UserId == userId && !goal.IsDeleted, ct);
-            if (goals.SingleOrDefault() is { } goal)
+            if (records.Goals.TryGetValue(goalId, out var goal))
                 return new()
                 {
                     ["description"] = JsonValue.Create(goal.Description),
@@ -358,9 +389,7 @@ public sealed partial class PendingOperationChangePreviewer
         }
         if (Guid.TryParse(source["template_id"]?.ToString(), out var templateId))
         {
-            if (templateRepository is null) return new() { [Items] = new JsonObject() };
-            var templates = await templateRepository.FindAsync(template => template.Id == templateId && template.UserId == userId && !template.IsDeleted, ct);
-            if (templates.SingleOrDefault() is { } template)
+            if (records.Templates.TryGetValue(templateId, out var template))
                 return new() { [Items] = JsonSerializer.SerializeToNode(template.Items) };
         }
         return [];
