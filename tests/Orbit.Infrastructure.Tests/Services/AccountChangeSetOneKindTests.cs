@@ -116,6 +116,12 @@ public sealed class AccountChangeSetOneKindTests
         using var db = new OrbitDbContext(new DbContextOptionsBuilder<OrbitDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
         var user = User.Create("Alex", "alex@example.com").Value;
         db.Users.Add(user);
+        for (var index = 0; index < Records; index++)
+        {
+            var tag = Orbit.Domain.Entities.Tag.Create(user.Id, $"Old {index}", "#336699").Value;
+            db.Entry(tag).Property(entity => entity.Id).CurrentValue = TagId(index);
+            db.Add(tag);
+        }
         db.SaveChanges();
         var tools = toolNames.Select(name => new RecordingTool(name)).ToArray();
         var registry = new AiToolRegistry(tools);
@@ -129,7 +135,7 @@ public sealed class AccountChangeSetOneKindTests
         var dates = Substitute.For<IUserDateService>();
         dates.GetUserTodayAsync(user.Id, Arg.Any<CancellationToken>()).Returns(new DateOnly(2026, 4, 3));
         var previewer = new PendingOperationChangePreviewer(Substitute.For<IGenericRepository<Habit>>(),
-            Substitute.For<IGenericRepository<Goal>>(), Substitute.For<IGenericRepository<Orbit.Domain.Entities.Tag>>(), dates, registry);
+            Substitute.For<IGenericRepository<Goal>>(), new GenericRepository<Orbit.Domain.Entities.Tag>(db), dates, registry);
         using var cache = new MemoryCache(new MemoryCacheOptions());
         var executor = new AgentOperationExecutor(catalog,
             new AgentPolicyEvaluator(db, catalog, store, bridge, new FeatureFlagService(db, cache, Substitute.For<IHostEnvironment>(), new ConfigurationBuilder().Build())),

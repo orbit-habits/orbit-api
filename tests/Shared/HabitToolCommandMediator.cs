@@ -47,6 +47,7 @@ internal static class HabitToolCommandMediator
         services.AddSingleton(creation.Gamification);
         services.AddSingleton(creation.Goals);
         services.AddSingleton(Substitute.For<IGenericRepository<GoogleCalendarSyncSuggestion>>());
+        services.AddSingleton(Substitute.For<IGenericRepository<SentReminder>>());
         services.AddSingleton(users ?? Substitute.For<IGenericRepository<User>>());
         services.AddTransient<CreateHabitRepositories>();
         services.AddTransient<BulkCreateHabitsRepositories>();
