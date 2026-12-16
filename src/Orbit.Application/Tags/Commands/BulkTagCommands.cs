@@ -28,7 +28,10 @@ public record BulkUpdateTagItem(Guid TagId, string Name, string Color);
 
 public record BulkCreateTagsCommand(
     Guid UserId,
-    IReadOnlyList<BulkCreateTagItem> Items) : IRequest<Result<BulkTagResult>>, IIdempotentCommand;
+    IReadOnlyList<BulkCreateTagItem> Items) : IRequest<Result<BulkTagResult>>, IIdempotentCommand, IIdempotencyFingerprint
+{
+    public string IdempotencyFingerprint => BulkItemsFingerprint.Of(Items);
+}
 
 public record BulkUpdateTagsCommand(
     Guid UserId,

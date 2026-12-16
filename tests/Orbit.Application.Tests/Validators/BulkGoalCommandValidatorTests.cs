@@ -18,9 +18,7 @@ public class BulkGoalCommandValidatorTests
         ("delete", n => new BulkDeleteGoalsCommandValidator().Validate(new BulkDeleteGoalsCommand(UserId,
             Enumerable.Range(0, n).Select(_ => Guid.NewGuid()).ToList()))),
         ("restore", n => new BulkRestoreGoalsCommandValidator().Validate(new BulkRestoreGoalsCommand(UserId,
-            Enumerable.Range(0, n).Select(_ => Guid.NewGuid()).ToList()))),
-        ("reorder", n => new ReorderGoalsCommandValidator().Validate(new ReorderGoalsCommand(UserId,
-            Enumerable.Range(0, n).Select(i => new GoalPositionUpdate(Guid.NewGuid(), i)).ToList())))
+            Enumerable.Range(0, n).Select(_ => Guid.NewGuid()).ToList())))
     ];
 
     public static TheoryData<string> Names => new(Validators().Select(v => v.Name));
@@ -63,4 +61,19 @@ public class BulkGoalCommandValidatorTests
         result.IsValid.Should().BeFalse();
         result.Errors.Should().ContainSingle().Which.ErrorCode.Should().Be(ValidationErrorCodes.GoalIdRequired);
     }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(101)]
+    [InlineData(400)]
+    public void ReorderGoals_AcceptsEveryGoalOfTheAccount(int count)
+    {
+        var positions = Enumerable.Range(0, count).Select(i => new GoalPositionUpdate(Guid.NewGuid(), i)).ToList();
+
+        new ReorderGoalsCommandValidator().Validate(new ReorderGoalsCommand(UserId, positions)).IsValid.Should().BeTrue();
+    }
+
+    [Fact]
+    public void ReorderGoals_RefusesAnEmptyList() =>
+        new ReorderGoalsCommandValidator().Validate(new ReorderGoalsCommand(UserId, [])).IsValid.Should().BeFalse();
 }

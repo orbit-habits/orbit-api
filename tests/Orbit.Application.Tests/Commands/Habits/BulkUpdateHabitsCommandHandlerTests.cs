@@ -45,7 +45,8 @@ public sealed class BulkUpdateHabitsCommandHandlerTests
             NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Tag>>(),
             NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Goal>>(),
             HabitCreationServices.OverEmptyPorts(_unitOfWork, _userDateService).Goals,
-            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IAppConfigService>());
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IAppConfigService>(),
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.SentReminder>>());
     }
 
     [Theory]
@@ -436,7 +437,8 @@ public sealed class BulkUpdateHabitsCommandHandlerTests
             NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Tag>>(),
             NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Goal>>(),
             HabitCreationServices.OverEmptyPorts(_unitOfWork, _userDateService).Goals,
-            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IAppConfigService>());
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IAppConfigService>(),
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.SentReminder>>());
 
         var result = await handler.Handle(new BulkUpdateHabitsCommand(UserId, new BulkHabitFilter(false, [habitId]),
             new BulkHabitChanges(HasMonthDays: true, MonthDays: [10, 15])), CancellationToken.None);

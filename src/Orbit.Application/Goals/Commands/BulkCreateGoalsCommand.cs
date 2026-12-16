@@ -23,7 +23,10 @@ public record BulkGoalCreateItem(
 
 public record BulkCreateGoalsCommand(
     Guid UserId,
-    IReadOnlyList<BulkGoalCreateItem> Items) : IRequest<Result<BulkGoalsResult>>, IIdempotentCommand;
+    IReadOnlyList<BulkGoalCreateItem> Items) : IRequest<Result<BulkGoalsResult>>, IIdempotentCommand, IIdempotencyFingerprint
+{
+    public string IdempotencyFingerprint => BulkItemsFingerprint.Of(Items);
+}
 
 public partial class BulkCreateGoalsCommandHandler(
     IGenericRepository<Goal> goalRepository,
@@ -75,7 +78,7 @@ public partial class BulkCreateGoalsCommandHandler(
             await unitOfWork.SaveChangesAsync(cancellationToken);
 
         await BestEffortEffect.RunAsync(unitOfWork,
-            ct => gamificationService.ProcessGoalCreated(request.UserId, ct),
+            ct => gamificationService.ProcessGoalCreated(request.UserId, ct, createdCount),
             exception => LogGamificationGoalCreationFailed(logger, exception, request.UserId), cancellationToken);
 
         await CacheInvalidationHelper.InvalidateUserAiCachesAsync(cache, request.UserId, today);

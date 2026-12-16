@@ -14,7 +14,11 @@ public record BulkDuplicateItem(Guid HabitId) : IBulkHabitItem;
 
 public record BulkDuplicateHabitsCommand(
     Guid UserId,
-    IReadOnlyList<BulkDuplicateItem> Items) : IRequest<Result<BulkDuplicateResult>>, IBulkHabitCommand<BulkDuplicateItem>;
+    IReadOnlyList<BulkDuplicateItem> Items)
+    : IRequest<Result<BulkDuplicateResult>>, IBulkHabitCommand<BulkDuplicateItem>, IIdempotentCommand, IIdempotencyFingerprint
+{
+    public string IdempotencyFingerprint => BulkHabitCommandFingerprint.Create(Items, _ => null);
+}
 
 public record BulkDuplicateResult(IReadOnlyList<BulkDuplicateItemResult> Results);
 

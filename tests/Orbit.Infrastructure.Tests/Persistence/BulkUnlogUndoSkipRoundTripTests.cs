@@ -48,6 +48,27 @@ public class BulkUnlogUndoSkipRoundTripTests
     }
 
     [Fact]
+    public async Task Unlog_ADateBeyondTheOverdueWindow_FailsAloneWithTheSingleUnlogError()
+    {
+        using var scenario = new Scenario();
+        var beyond = Today.AddDays(-AppConstants.DefaultOverdueWindowDays - 1);
+        var old = scenario.LoggedOn("Old", beyond);
+        var edge = scenario.LoggedOn("Edge", Today.AddDays(-AppConstants.DefaultOverdueWindowDays));
+        var recent = scenario.Logged("Recent");
+
+        var result = await scenario.Unlog(
+            new BulkUnlogItem(old.Id, beyond),
+            new BulkUnlogItem(edge.Id, Today.AddDays(-AppConstants.DefaultOverdueWindowDays)),
+            new BulkUnlogItem(recent.Id));
+
+        result.Value.Results.Select(item => item.Status).Should().Equal(
+            BulkItemStatus.Failed, BulkItemStatus.Success, BulkItemStatus.Success);
+        result.Value.Results[0].ErrorCode.Should().Be(ErrorMessages.BeyondOverdueWindow.Code);
+        (await scenario.Reload(old.Id)).Logs.Should().OnlyContain(log => !log.IsDeleted);
+        (await scenario.Reload(edge.Id)).Logs.Should().OnlyContain(log => log.IsDeleted);
+    }
+
+    [Fact]
     public async Task UndoSkip_EightyHabits_RunsTheSameSelectsAsTen()
     {
         var small = await RunUndoSkip(10);
@@ -151,13 +172,23 @@ public class BulkUnlogUndoSkipRoundTripTests
             return habit;
         }
 
-        public async Task<Result<BulkUnlogResult>> Unlog(params Guid[] ids)
+        public Habit LoggedOn(string title, DateOnly date)
+        {
+            var habit = Live(title);
+            habit.Log(date, advanceDueDate: false).IsSuccess.Should().BeTrue();
+            return habit;
+        }
+
+        public Task<Result<BulkUnlogResult>> Unlog(params Guid[] ids) =>
+            Unlog([.. ids.Select(id => new BulkUnlogItem(id))]);
+
+        public async Task<Result<BulkUnlogResult>> Unlog(params BulkUnlogItem[] items)
         {
             var services = await Prepare();
             var handler = new BulkUnlogHabitsCommandHandler(services.Habits, services.Logs, services.Dates, services.Gate,
                 services.Streaks, services.Goals, services.Work, _memory);
             Counter.Reset();
-            return await handler.Handle(new BulkUnlogHabitsCommand(User.Id, [.. ids.Select(id => new BulkUnlogItem(id))]), default);
+            return await handler.Handle(new BulkUnlogHabitsCommand(User.Id, items), default);
         }
 
         public async Task<Guid[]> Skip(params Habit[] habits)

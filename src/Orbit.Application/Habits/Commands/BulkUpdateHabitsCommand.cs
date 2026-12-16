@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Common;
 using Orbit.Application.Goals.Services;
+using Orbit.Application.Habits.Services;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
@@ -142,7 +143,8 @@ public sealed partial class BulkUpdateHabitsCommandHandler(
     IGenericRepository<Tag> tagRepository,
     IGenericRepository<Goal> goalRepository,
     IGoalCompletionService goalCompletionService,
-    IAppConfigService appConfigService) : IRequestHandler<BulkUpdateHabitsCommand, Result<BulkHabitMutationResult>>
+    IAppConfigService appConfigService,
+    IGenericRepository<SentReminder> sentReminderRepository) : IRequestHandler<BulkUpdateHabitsCommand, Result<BulkHabitMutationResult>>
 {
     internal const int ChunkSize = 100;
 
@@ -265,11 +267,16 @@ public sealed partial class BulkUpdateHabitsCommandHandler(
                 if (gated.IsFailure)
                     return gated.PropagateError<int>();
                 var affectedGoalIds = new HashSet<Guid>();
+                var resetReminderIds = new List<Guid>();
                 foreach (var planned in plan.Valid)
                 {
+                    var setup = ReminderSetup.Of(planned.Habit);
                     ApplyItem(planned, plan.Links, affectedGoalIds);
+                    if (setup.ChangedBy(planned.Habit))
+                        resetReminderIds.Add(planned.Habit.Id);
                     results.Add(new BulkHabitItemResult(planned.Index, planned.Habit.Id, BulkHabitItemStatus.Success));
                 }
+                await SentReminderReset.ClearTodayAsync(sentReminderRepository, resetReminderIds, today, transactionToken);
                 if (affectedGoalIds.Count > 0)
                     await goalCompletionService.SyncDerivedGoalsAsync(request.UserId, affectedGoalIds, today,
                         cancellationToken: transactionToken);
@@ -422,8 +429,15 @@ public sealed partial class BulkUpdateHabitsCommandHandler(
         if (gated.IsFailure)
             return gated.PropagateError<int>();
 
+        var resetReminderIds = new List<Guid>();
         foreach (var item in updates)
+        {
+            var setup = ReminderSetup.Of(item.Habit);
             item.Habit.Update(item.Update);
+            if (setup.ChangedBy(item.Habit))
+                resetReminderIds.Add(item.Habit.Id);
+        }
+        await SentReminderReset.ClearTodayAsync(sentReminderRepository, resetReminderIds, today, cancellationToken);
 
         if (updates.Count > 0)
             await unitOfWork.SaveChangesAsync(cancellationToken);

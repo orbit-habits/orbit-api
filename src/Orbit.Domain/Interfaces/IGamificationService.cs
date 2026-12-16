@@ -12,7 +12,8 @@ public interface IGamificationService
     Task<IReadOnlyList<HabitLogGamificationResult>> ProcessHabitsLogged(Guid userId, IReadOnlyList<Guid> habitIds, CancellationToken ct = default);
     /// <summary>Grants what the creation of <paramref name="createdRoots"/> top-level habits in one call earns.</summary>
     Task ProcessHabitCreated(Guid userId, CancellationToken ct = default, int createdRoots = 1);
-    Task ProcessGoalCreated(Guid userId, CancellationToken ct = default);
+    /// <summary>Grants what the creation of <paramref name="createdGoals"/> goals in one call earns.</summary>
+    Task ProcessGoalCreated(Guid userId, CancellationToken ct = default, int createdGoals = 1);
     Task ProcessGoalCompleted(Guid userId, Guid goalId, CancellationToken ct = default);
     Task<IReadOnlyList<FoundingReconciliationResult>> ReconcileFoundingAchievementPageAsync(
         IReadOnlyCollection<Guid> userIds, CancellationToken ct = default);

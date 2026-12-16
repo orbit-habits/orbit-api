@@ -31,7 +31,10 @@ public record BulkGoalUpdateItem(
 
 public record BulkUpdateGoalsCommand(
     Guid UserId,
-    IReadOnlyList<BulkGoalUpdateItem> Items) : IRequest<Result<BulkGoalsResult>>, IConcurrencyRetryable;
+    IReadOnlyList<BulkGoalUpdateItem> Items) : IRequest<Result<BulkGoalsResult>>, IConcurrencyRetryable, IIdempotentCommand, IIdempotencyFingerprint
+{
+    public string IdempotencyFingerprint => BulkItemsFingerprint.Of(Items);
+}
 
 public class BulkUpdateGoalsCommandHandler(
     GoalRepositories repos,

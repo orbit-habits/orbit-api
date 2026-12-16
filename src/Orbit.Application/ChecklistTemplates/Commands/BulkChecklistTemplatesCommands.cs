@@ -23,7 +23,11 @@ public record BulkTemplateCreateItem(string? Name, IReadOnlyList<string>? Items)
 public record BulkTemplateUpdateItem(Guid TemplateId, string? Name = null, IReadOnlyList<string>? Items = null);
 
 public record BulkCreateChecklistTemplatesCommand(
-    Guid UserId, IReadOnlyList<BulkTemplateCreateItem> Templates) : IRequest<Result<BulkTemplateResult>>;
+    Guid UserId, IReadOnlyList<BulkTemplateCreateItem> Templates)
+    : IRequest<Result<BulkTemplateResult>>, IIdempotentCommand, IIdempotencyFingerprint
+{
+    public string IdempotencyFingerprint => BulkItemsFingerprint.Of(Templates);
+}
 
 public record BulkUpdateChecklistTemplatesCommand(
     Guid UserId, IReadOnlyList<BulkTemplateUpdateItem> Templates) : IRequest<Result<BulkTemplateResult>>;

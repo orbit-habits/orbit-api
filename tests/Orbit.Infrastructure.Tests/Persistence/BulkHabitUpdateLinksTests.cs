@@ -350,7 +350,7 @@ public sealed class BulkHabitUpdateLinksTests
             using var cache = new MemoryCache(new MemoryCacheOptions());
             var handler = new BulkUpdateHabitsCommandHandler(repository, dates, payGate, unit, cache,
                 NullLogger<BulkUpdateHabitsCommandHandler>.Instance, new GenericRepository<Tag>(db),
-                new GenericRepository<Goal>(db), goalService, configs);
+                new GenericRepository<Goal>(db), goalService, configs, new GenericRepository<SentReminder>(db));
             Saves = 0;
             db.SavingChanges += (_, _) => Saves++;
             _counter.Reset();
