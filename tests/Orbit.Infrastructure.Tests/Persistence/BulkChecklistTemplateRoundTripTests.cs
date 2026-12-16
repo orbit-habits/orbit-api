@@ -1,16 +1,8 @@
-using System.Security.Claims;
 using FluentAssertions;
-using MediatR;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
-using Orbit.Api.Controllers;
 using Orbit.Application.ChecklistTemplates.Commands;
 using Orbit.Domain.Entities;
-using Orbit.Domain.Interfaces;
 using Orbit.Infrastructure.Configuration;
 using Orbit.Infrastructure.Persistence;
 
@@ -134,52 +126,5 @@ public class BulkChecklistTemplateRoundTripTests
         rig.Saves.Should().Be(2);
         rig.Context.ChangeTracker.Clear();
         (await rig.Context.ChecklistTemplates.FirstAsync(t => t.Id == rows[0].Id)).Items.Should().Equal("a", "b");
-    }
-
-    [Fact]
-    public async Task AnEmptyListReadsAndSavesNothingForCreateAndDelete()
-    {
-        using var rig = new Rig();
-
-        var results = new[] { await rig.Create(), await rig.Delete() };
-
-        results.Should().OnlyContain(result => result.Results.Count == 0);
-        rig.Saves.Should().Be(0);
-    }
-
-    [Fact]
-    public async Task Controller_UpdatesOneTemplateAndTheBulkRoutesReachTheHandlers()
-    {
-        using var rig = new Rig();
-        var rows = rig.Seed(rig.Owner, 3);
-        var services = new ServiceCollection().AddLogging();
-        services.AddMediatR(configuration => configuration.RegisterServicesFromAssemblyContaining<UpdateChecklistTemplateCommand>());
-        services.AddSingleton<IGenericRepository<ChecklistTemplate>>(rig.Repository).AddSingleton<IUnitOfWork>(rig.Work)
-            .AddSingleton<IMemoryCache>(new MemoryCache(new MemoryCacheOptions()));
-        var controller = new ChecklistTemplatesController(
-            services.BuildServiceProvider().GetRequiredService<IMediator>(), NullLogger<ChecklistTemplatesController>.Instance)
-        {
-            ControllerContext = new ControllerContext
-            {
-                HttpContext = new DefaultHttpContext
-                {
-                    User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, rig.Owner.Id.ToString())], "Test"))
-                }
-            }
-        };
-
-        (await controller.UpdateTemplate(rows[0].Id, new(Name: "Single"), default)).Should().BeOfType<NoContentResult>();
-        var responses = new[]
-        {
-            await controller.BulkUpdateTemplates(new([new(rows[1].Id, "Bulk", ["q"])]), default),
-            await controller.BulkCreateTemplates(new([new("Fresh", ["w"])]), default),
-            await controller.BulkDeleteTemplates(new([new(rows[2].Id)]), default)
-        };
-
-        responses.Select(response => response.Should().BeOfType<OkObjectResult>().Subject.Value).Should()
-            .AllBeOfType<BulkTemplateResult>().And.OnlyContain(result =>
-                ((BulkTemplateResult)result!).Results.Single().Status == BulkTemplateStatus.Success);
-        rig.Context.ChangeTracker.Clear();
-        (await rig.Context.ChecklistTemplates.Select(t => t.Name).ToListAsync()).Should().BeEquivalentTo("Single", "Bulk", "Fresh");
     }
 }

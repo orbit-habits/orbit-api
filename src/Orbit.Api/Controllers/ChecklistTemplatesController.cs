@@ -57,7 +57,6 @@ public partial class ChecklistTemplatesController(IMediator mediator, ILogger<Ch
     [HttpPut("{id:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<IActionResult> UpdateTemplate(
         Guid id,
         [FromBody] UpdateTemplateRequest request,
