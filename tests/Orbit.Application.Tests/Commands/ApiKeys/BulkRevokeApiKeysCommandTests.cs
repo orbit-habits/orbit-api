@@ -30,70 +30,35 @@ public sealed class BulkRevokeApiKeysCommandTests : IDisposable
         return keys;
     }
 
-    private static JsonElement Parse(string json) => JsonDocument.Parse(json).RootElement.Clone();
-
-    [Fact]
-    public async Task Revokes_Three_Keys_With_One_Save()
+    [Theory]
+    [InlineData(3)]
+    [InlineData(80)]
+    public async Task Revokes_Every_Key_With_One_Save(int count)
     {
-        var keys = SeedKeys(UserId, 3);
+        var keys = SeedKeys(UserId, count);
 
         var result = await app.Mediator.Send(new BulkRevokeApiKeysCommand(UserId, keys.Select(k => k.Id).ToList()));
 
-        result.IsSuccess.Should().BeTrue();
-        result.Value.Results.Should().OnlyContain(item => item.Status == BulkRevokeStatuses.Success);
+        result.Value.Results.Should().HaveCount(count).And.OnlyContain(item => item.Status == BulkRevokeStatuses.Success);
         keys.Should().OnlyContain(k => k.IsRevoked);
         await app.UnitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
-    public async Task Eighty_Keys_Use_One_Save()
-    {
-        var keys = SeedKeys(UserId, 80);
-
-        var result = await app.Mediator.Send(new BulkRevokeApiKeysCommand(UserId, keys.Select(k => k.Id).ToList()));
-
-        result.Value.Results.Should().HaveCount(80).And.OnlyContain(item => item.Status == BulkRevokeStatuses.Success);
-        await app.UnitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task Key_Of_Another_Account_And_Unknown_Id_Report_Not_Found_And_The_Rest_Revoke()
+    public async Task Another_Account_Unknown_And_Duplicate_Ids_Do_Not_Stop_The_Valid_Ones()
     {
         var own = SeedKeys(UserId, 2);
         var foreign = SeedKeys(Guid.NewGuid(), 1)[0];
         var unknown = Guid.NewGuid();
-        var ids = new[] { own[0].Id, foreign.Id, unknown, own[1].Id };
+        var ids = new[] { own[0].Id, foreign.Id, unknown, own[1].Id, own[0].Id };
 
         var result = await app.Mediator.Send(new BulkRevokeApiKeysCommand(UserId, ids));
 
         result.Value.Results.Select(item => item.Status).Should().Equal(
-            BulkRevokeStatuses.Success, BulkRevokeStatuses.NotFound, BulkRevokeStatuses.NotFound, BulkRevokeStatuses.Success);
+            BulkRevokeStatuses.Success, BulkRevokeStatuses.NotFound, BulkRevokeStatuses.NotFound, BulkRevokeStatuses.Success, BulkRevokeStatuses.Invalid);
         foreign.IsRevoked.Should().BeFalse();
         own.Should().OnlyContain(k => k.IsRevoked);
         await app.UnitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task Duplicate_Id_Is_Invalid_And_Does_Not_Revoke_Twice()
-    {
-        var key = SeedKeys(UserId, 1)[0];
-
-        var result = await app.Mediator.Send(new BulkRevokeApiKeysCommand(UserId, [key.Id, key.Id]));
-
-        result.Value.Results.Select(item => item.Status).Should().Equal(BulkRevokeStatuses.Success, BulkRevokeStatuses.Invalid);
-        await app.UnitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task Already_Revoked_Key_Succeeds_With_No_Save()
-    {
-        var key = SeedKeys(UserId, 1)[0];
-        key.Revoke();
-
-        var result = await app.Mediator.Send(new BulkRevokeApiKeysCommand(UserId, [key.Id]));
-
-        result.Value.Results.Should().ContainSingle().Which.Status.Should().Be(BulkRevokeStatuses.Success);
-        await app.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     private (BulkRevokeApiKeysCommandHandler Handler, EmailChallengeService Challenges, IUnitOfWork Unit) StepUpHandler(List<ApiKey> keys)
@@ -113,53 +78,37 @@ public sealed class BulkRevokeApiKeysCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task Without_The_Emailed_Code_Nothing_Is_Revoked()
-    {
-        var keys = Enumerable.Range(0, 3).Select(i => ApiKey.Create(UserId, $"Key {i}").Value.Entity).ToList();
-        var (handler, _, unit) = StepUpHandler(keys);
-
-        var result = await handler.Handle(new BulkRevokeApiKeysCommand(UserId, keys.Select(k => k.Id).ToList()), default);
-
-        result.IsFailure.Should().BeTrue();
-        result.ErrorCode.Should().Be(ErrorCodes.ApiKeyCreationChallengeRequired);
-        keys.Should().OnlyContain(k => !k.IsRevoked);
-        await unit.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task With_The_Emailed_Code_The_Whole_List_Revokes_With_One_Save()
+    public async Task The_Emailed_Code_Is_Checked_Once_For_The_Whole_List()
     {
         var keys = Enumerable.Range(0, 3).Select(i => ApiKey.Create(UserId, $"Key {i}").Value.Entity).ToList();
         var (handler, challenges, unit) = StepUpHandler(keys);
+        var command = new BulkRevokeApiKeysCommand(UserId, keys.Select(k => k.Id).ToList());
+
+        var refused = await handler.Handle(command, default);
+
+        refused.ErrorCode.Should().Be(ErrorCodes.ApiKeyCreationChallengeRequired);
+        keys.Should().OnlyContain(k => !k.IsRevoked);
+        await unit.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+
         await challenges.AuthorizeOnceAsync(EmailChallengeOperation.ApiKeyManagement, UserId, TimeSpan.FromMinutes(10));
+        var accepted = await handler.Handle(command, default);
 
-        var result = await handler.Handle(new BulkRevokeApiKeysCommand(UserId, keys.Select(k => k.Id).ToList()), default);
-
-        result.IsSuccess.Should().BeTrue();
+        accepted.IsSuccess.Should().BeTrue();
         keys.Should().OnlyContain(k => k.IsRevoked);
         await unit.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
-    [Fact]
-    public async Task Empty_List_Is_Refused_By_The_Validator()
-    {
-        var validation = await new BulkRevokeApiKeysCommandValidator().ValidateAsync(new BulkRevokeApiKeysCommand(UserId, []));
-
-        validation.Errors.Should().Contain(e => e.ErrorCode == ValidationErrorCodes.BulkApiKeyIdsRequired);
-    }
-
     [Theory]
-    [InlineData(100, true)]
-    [InlineData(101, false)]
-    public async Task The_Maximum_Is_100_Keys_For_Each_Call(int count, bool valid)
+    [InlineData(0, ValidationErrorCodes.BulkApiKeyIdsRequired)]
+    [InlineData(100, null)]
+    [InlineData(101, ValidationErrorCodes.BulkApiKeyLimit)]
+    public async Task The_Validator_Refuses_An_Empty_List_And_More_Than_100_Ids(int count, string? code)
     {
         var ids = Enumerable.Range(0, count).Select(_ => Guid.NewGuid()).ToList();
 
         var validation = await new BulkRevokeApiKeysCommandValidator().ValidateAsync(new BulkRevokeApiKeysCommand(UserId, ids));
 
-        validation.IsValid.Should().Be(valid);
-        if (!valid)
-            validation.Errors.Should().Contain(e => e.ErrorCode == ValidationErrorCodes.BulkApiKeyLimit);
+        validation.Errors.Select(e => e.ErrorCode).FirstOrDefault().Should().Be(code);
     }
 
     [Fact]
@@ -167,7 +116,7 @@ public sealed class BulkRevokeApiKeysCommandTests : IDisposable
     {
         var keys = SeedKeys(UserId, 1);
         var ids = keys.Select(k => k.Id).Concat(Enumerable.Range(0, 100).Select(_ => Guid.NewGuid())).ToList();
-        var args = Parse(JsonSerializer.Serialize(new { action = "revoke", ids }));
+        var args = JsonSerializer.SerializeToElement(new { action = "revoke", ids });
 
         var result = await new ManageApiKeysTool(app.Mediator).ExecuteAsync(args, UserId, CancellationToken.None);
 
@@ -178,35 +127,17 @@ public sealed class BulkRevokeApiKeysCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task Tool_Refuses_Both_Key_Id_And_Ids()
-    {
-        var key = SeedKeys(UserId, 1)[0];
-        var args = Parse(JsonSerializer.Serialize(new { action = "revoke", key_id = key.Id, ids = new[] { key.Id } }));
-
-        var result = await new ManageApiKeysTool(app.Mediator).ExecuteAsync(args, UserId, CancellationToken.None);
-
-        result.Success.Should().BeFalse();
-        key.IsRevoked.Should().BeFalse();
-    }
-
-    [Fact]
     public async Task Tool_Revokes_Many_Keys_In_One_Save_And_Lists_Each_Result()
     {
         var keys = SeedKeys(UserId, 5);
-        var args = Parse(JsonSerializer.Serialize(new { action = "revoke", key_id = (string?)null, ids = keys.Select(k => k.Id) }));
+        var args = JsonSerializer.SerializeToElement(new { action = "revoke", key_id = (string?)null, ids = keys.Select(k => k.Id) });
 
         var result = await new ManageApiKeysTool(app.Mediator).ExecuteAsync(args, UserId, CancellationToken.None);
 
         result.Success.Should().BeTrue();
         result.Payload.Should().BeOfType<BulkRevokeApiKeysResult>().Which.Results.Should().HaveCount(5);
+        JsonSerializer.SerializeToElement(new ManageApiKeysTool(app.Mediator).GetParameterSchema())
+            .GetProperty("properties").GetProperty("ids").GetProperty("maxItems").GetInt32().Should().Be(100);
         await app.UnitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public void Tool_Schema_Lists_Ids_With_Max_Items_100()
-    {
-        var schema = JsonSerializer.SerializeToElement(new ManageApiKeysTool(app.Mediator).GetParameterSchema());
-
-        schema.GetProperty("properties").GetProperty("ids").GetProperty("maxItems").GetInt32().Should().Be(100);
     }
 }

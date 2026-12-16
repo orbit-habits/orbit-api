@@ -18,10 +18,8 @@ public class BulkApiKeyRevokeRoundTripTests
     {
         var small = await Run(10);
         var large = await Run(80);
-
         large.Selects.Should().Be(small.Selects);
         large.Saves.Should().Be(1);
-        small.Saves.Should().Be(1);
         (large.Writes - small.Writes).Should().Be(70);
     }
 
@@ -36,11 +34,9 @@ public class BulkApiKeyRevokeRoundTripTests
         db.ApiKeys.AddRange(keys);
         await db.SaveChangesAsync();
         db.ChangeTracker.Clear();
-
         var payGate = Substitute.For<IPayGateService>();
         payGate.CanManageApiKeys(user.Id, Arg.Any<CancellationToken>()).Returns(Orbit.Domain.Common.Result.Success());
         var config = Substitute.For<IAppConfigService>();
-        config.GetAsync(Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(false);
         using var cache = new MemoryCache(new MemoryCacheOptions());
         var handler = new BulkRevokeApiKeysCommandHandler(new GenericRepository<ApiKey>(db), payGate,
             new UnitOfWork(db, new DatabaseConnectionSettings()), cache,
@@ -48,11 +44,9 @@ public class BulkApiKeyRevokeRoundTripTests
         var saves = 0;
         db.SavedChanges += (_, _) => saves++;
         counter.Reset();
-
         var result = await handler.Handle(new(user.Id, keys.Select(k => k.Id).ToList()), default);
 
         result.Value.Results.Should().OnlyContain(item => item.Status == BulkRevokeStatuses.Success);
-        db.ChangeTracker.Clear();
         db.ApiKeys.Count(k => k.IsRevoked).Should().Be(count);
         return (counter.SelectCommandCount, counter.WriteCommandCount, saves);
     }

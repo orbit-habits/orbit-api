@@ -92,11 +92,10 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
             ? Result.Failure(message, result.ErrorCode, result.ErrorArgs) : result;
     }
 
-    private async Task<Result> CheckApiKeyIdsAsync(BulkRevokeApiKeysCommand command, CancellationToken ct)
-    {
-        var keys = await Repository<ApiKey>().FindAsync(k => k.UserId == command.UserId && command.KeyIds.Contains(k.Id), ct);
-        return OwnershipValidation.AllResolved(command.KeyIds, keys, k => k.Id, ErrorMessages.ApiKeyNotFound);
-    }
+    private async Task<Result> CheckApiKeyIdsAsync(BulkRevokeApiKeysCommand command, CancellationToken ct) =>
+        OwnershipValidation.AllResolved(command.KeyIds,
+            await Repository<ApiKey>().FindAsync(k => k.UserId == command.UserId && command.KeyIds.Contains(k.Id), ct),
+            k => k.Id, ErrorMessages.ApiKeyNotFound);
 
     private async Task<Result> CheckHabitIdsAsync(Guid userId, IReadOnlyList<Guid> ids, CancellationToken ct)
     {

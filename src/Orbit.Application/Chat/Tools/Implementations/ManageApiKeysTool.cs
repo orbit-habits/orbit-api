@@ -122,14 +122,10 @@ public class ManageApiKeysTool(IMediator mediator) : IPreparedIntentTool
     {
         if (HasValue(args, "key_id"))
             return new ToolResult(false, Error: "Provide key_id or ids, not both.");
-        if (args.GetProperty("ids").ValueKind != JsonValueKind.Array)
-            return new ToolResult(false, Error: "ids must be an array of API key GUIDs.");
-
-        var rawIds = args.GetProperty("ids").EnumerateArray().Select(item => item.GetString()).ToList();
-        if (rawIds.Count == 0)
-            return new ToolResult(false, Error: "ids must hold at least one API key id.");
-        if (rawIds.Count > Orbit.Application.Common.AppConstants.MaxBulkOperationSize)
-            return new ToolResult(false, Error: $"Provide at most {Orbit.Application.Common.AppConstants.MaxBulkOperationSize} ids for each call.");
+        var ids = args.GetProperty("ids");
+        var rawIds = ids.ValueKind == JsonValueKind.Array ? ids.EnumerateArray().Select(item => item.GetString()).ToList() : [];
+        if (rawIds.Count is 0 or > Orbit.Application.Common.AppConstants.MaxBulkOperationSize)
+            return new ToolResult(false, Error: $"Provide 1 to {Orbit.Application.Common.AppConstants.MaxBulkOperationSize} ids for each call.");
         if (rawIds.Any(raw => !Guid.TryParse(raw, out _)))
             return new ToolResult(false, Error: "Each id must be a valid GUID.");
 

@@ -123,12 +123,6 @@ public partial class ApiKeysController(IMediator mediator, ILogger<ApiKeysContro
     {
         var command = new BulkRevokeApiKeysCommand(HttpContext.GetUserId(), request.Ids);
         var result = await mediator.Send(command, cancellationToken);
-
-        if (result.IsSuccess && logger.IsEnabled(LogLevel.Information))
-        {
-            var count = result.Value.Results.Count(item => item.Status == BulkRevokeStatuses.Success);
-            logger.LogApiKeysBulkRevoked(count, HttpContext.GetUserId());
-        }
         return result.ToPayGateAwareResult(value => Ok(value));
     }
 }
@@ -140,7 +134,4 @@ internal static partial class ApiKeysControllerLogging
 
     [LoggerMessage(EventId = 2, Level = LogLevel.Information, Message = "API key revoked {KeyId} by user {UserId}")]
     internal static partial void LogApiKeyRevoked(this ILogger logger, Guid keyId, Guid userId);
-
-    [LoggerMessage(EventId = 3, Level = LogLevel.Information, Message = "Bulk revoked {Count} API keys by user {UserId}")]
-    internal static partial void LogApiKeysBulkRevoked(this ILogger logger, int count, Guid userId);
 }

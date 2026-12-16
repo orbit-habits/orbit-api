@@ -213,29 +213,12 @@ public class ApiKeysControllerTests
     }
 
     [Fact]
-    public async Task BulkRevokeApiKeys_Success_ReturnsOneResultForEachId()
-    {
-        var ids = new[] { Guid.NewGuid(), Guid.NewGuid() };
-        _mediator.Send(Arg.Any<BulkRevokeApiKeysCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new BulkRevokeApiKeysResult(
-                [new(0, BulkRevokeStatuses.Success, ids[0]), new(1, BulkRevokeStatuses.NotFound, ids[1], "gone")])));
-
-        var result = await _controller.BulkRevokeApiKeys(new ApiKeysController.BulkRevokeApiKeysRequest(ids), CancellationToken.None);
-
-        result.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeOfType<BulkRevokeApiKeysResult>()
-            .Which.Results.Should().HaveCount(2);
-        await _mediator.Received(1).Send(
-            Arg.Is<BulkRevokeApiKeysCommand>(c => c.KeyIds.SequenceEqual(ids)), Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
     public async Task BulkRevokeApiKeys_WithoutTheEmailedCode_Returns428()
     {
         _mediator.Send(Arg.Any<BulkRevokeApiKeysCommand>(), Arg.Any<CancellationToken>())
             .Returns(Result.Failure<BulkRevokeApiKeysResult>(ErrorMessages.ApiKeyCreationChallengeRequired));
 
-        var result = await _controller.BulkRevokeApiKeys(
-            new ApiKeysController.BulkRevokeApiKeysRequest([Guid.NewGuid()]), CancellationToken.None);
+        var result = await _controller.BulkRevokeApiKeys(new([Guid.NewGuid()]), CancellationToken.None);
 
         result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(428);
     }

@@ -9,17 +9,11 @@ using Orbit.Domain.Interfaces;
 
 namespace Orbit.Application.ApiKeys.Commands;
 
-public record BulkRevokeApiKeysCommand(
-    Guid UserId,
-    IReadOnlyList<Guid> KeyIds) : IRequest<Result<BulkRevokeApiKeysResult>>;
+public record BulkRevokeApiKeysCommand(Guid UserId, IReadOnlyList<Guid> KeyIds) : IRequest<Result<BulkRevokeApiKeysResult>>;
 
 public record BulkRevokeApiKeysResult(IReadOnlyList<BulkRevokeApiKeyItemResult> Results);
 
-public record BulkRevokeApiKeyItemResult(
-    int Index,
-    string Status,
-    Guid KeyId,
-    string? Error = null);
+public record BulkRevokeApiKeyItemResult(int Index, string Status, Guid KeyId, string? Error = null);
 
 public static class BulkRevokeStatuses
 {
@@ -28,10 +22,6 @@ public static class BulkRevokeStatuses
     public const string Invalid = "invalid";
 }
 
-/// <summary>
-/// Revokes many API keys in one call. The emailed-code grant is read once for the whole call,
-/// the keys load with one query by id list, and one save writes every revocation.
-/// </summary>
 public class BulkRevokeApiKeysCommandHandler(
     IGenericRepository<ApiKey> apiKeyRepository,
     IPayGateService payGate,
@@ -55,17 +45,10 @@ public class BulkRevokeApiKeysCommandHandler(
         var keysById = await LoadAndRevokeAsync(request.UserId, distinctIds, cancellationToken);
 
         var seen = new HashSet<Guid>();
-        var results = new List<BulkRevokeApiKeyItemResult>(request.KeyIds.Count);
-        for (var index = 0; index < request.KeyIds.Count; index++)
-        {
-            var keyId = request.KeyIds[index];
-            if (!seen.Add(keyId))
-                results.Add(new BulkRevokeApiKeyItemResult(index, BulkRevokeStatuses.Invalid, keyId, DuplicateIdError));
-            else if (!keysById.ContainsKey(keyId))
-                results.Add(new BulkRevokeApiKeyItemResult(index, BulkRevokeStatuses.NotFound, keyId, ErrorMessages.ApiKeyNotFound.Message));
-            else
-                results.Add(new BulkRevokeApiKeyItemResult(index, BulkRevokeStatuses.Success, keyId));
-        }
+        var results = request.KeyIds.Select((keyId, index) =>
+            !seen.Add(keyId) ? new BulkRevokeApiKeyItemResult(index, BulkRevokeStatuses.Invalid, keyId, DuplicateIdError)
+            : !keysById.ContainsKey(keyId) ? new BulkRevokeApiKeyItemResult(index, BulkRevokeStatuses.NotFound, keyId, ErrorMessages.ApiKeyNotFound.Message)
+            : new BulkRevokeApiKeyItemResult(index, BulkRevokeStatuses.Success, keyId)).ToList();
 
         await CacheInvalidationHelper.InvalidateReferenceCacheAsync(cache, request.UserId, ReferenceCacheKeys.ApiKeys(request.UserId));
 
