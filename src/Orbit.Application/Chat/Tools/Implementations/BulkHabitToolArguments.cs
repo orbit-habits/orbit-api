@@ -43,10 +43,30 @@ internal static class BulkHabitToolArguments
     /// Adds the per-habit <c>items</c> form beside the filter form. Each item takes the same <c>updates</c> object, and a
     /// call holds one of the two forms.
     /// </summary>
-    public static JsonObject WithItems(object filterFormSchema)
+    public static JsonObject WithItems(object filterFormSchema, bool withLinks = false)
     {
         var schema = JsonSerializer.SerializeToNode(filterFormSchema)!.AsObject();
         var properties = schema["properties"]!.AsObject();
+        var itemProperties = new JsonObject
+        {
+            ["habit_id"] = new JsonObject { ["type"] = JsonSchemaTypes.String },
+            ["updates"] = properties["updates"]!.DeepClone()
+        };
+        if (withLinks)
+        {
+            itemProperties["tag_ids"] = IdListSchema("Replaces the tags of this habit. [] clears them. Omit to keep them.", AppConstants.MaxTagsPerHabit);
+            itemProperties["goal_ids"] = IdListSchema("Replaces the goals of this habit. [] clears them. Omit to keep them.", AppConstants.MaxGoalsPerHabit);
+            itemProperties["parent_habit_id"] = new JsonObject
+            {
+                ["type"] = JsonSchemaTypes.String,
+                ["description"] = "Existing habit ID to move this habit under. Moves in one call apply in order."
+            };
+            itemProperties["clear_parent"] = new JsonObject
+            {
+                ["type"] = JsonSchemaTypes.Boolean,
+                ["description"] = "true makes this habit a top-level habit."
+            };
+        }
         properties["items"] = new JsonObject
         {
             ["type"] = JsonSchemaTypes.Array,
@@ -56,17 +76,21 @@ internal static class BulkHabitToolArguments
             ["items"] = new JsonObject
             {
                 ["type"] = JsonSchemaTypes.Object,
-                ["properties"] = new JsonObject
-                {
-                    ["habit_id"] = new JsonObject { ["type"] = JsonSchemaTypes.String },
-                    ["updates"] = properties["updates"]!.DeepClone()
-                },
+                ["properties"] = itemProperties,
                 ["required"] = new JsonArray("habit_id", "updates")
             }
         };
         schema.Remove("required");
         return schema;
     }
+
+    private static JsonObject IdListSchema(string description, int maxItems) => new()
+    {
+        ["type"] = JsonSchemaTypes.Array,
+        ["description"] = description,
+        ["maxItems"] = maxItems,
+        ["items"] = new JsonObject { ["type"] = JsonSchemaTypes.String }
+    };
 
     public static (BulkHabitFilter? Filter, string? Error) ParseRequiredFilter(JsonElement args)
     {

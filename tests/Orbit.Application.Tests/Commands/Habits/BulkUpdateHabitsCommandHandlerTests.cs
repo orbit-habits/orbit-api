@@ -41,7 +41,11 @@ public sealed class BulkUpdateHabitsCommandHandlerTests
             _payGate,
             _unitOfWork,
             new MemoryCache(new MemoryCacheOptions()),
-            NullLogger<BulkUpdateHabitsCommandHandler>.Instance);
+            NullLogger<BulkUpdateHabitsCommandHandler>.Instance,
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Tag>>(),
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Goal>>(),
+            NSubstitute.Substitute.For<Orbit.Application.Goals.Services.IGoalCompletionService>(),
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IAppConfigService>());
     }
 
     [Theory]
@@ -428,7 +432,11 @@ public sealed class BulkUpdateHabitsCommandHandlerTests
             .Returns(call => context.SaveChangesAsync(call.Arg<CancellationToken>()));
         var handler = new BulkUpdateHabitsCommandHandler(new GenericRepository<Habit>(context), _userDateService,
             _payGate, _unitOfWork, new MemoryCache(new MemoryCacheOptions()),
-            NullLogger<BulkUpdateHabitsCommandHandler>.Instance);
+            NullLogger<BulkUpdateHabitsCommandHandler>.Instance,
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Tag>>(),
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Goal>>(),
+            NSubstitute.Substitute.For<Orbit.Application.Goals.Services.IGoalCompletionService>(),
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IAppConfigService>());
 
         var result = await handler.Handle(new BulkUpdateHabitsCommand(UserId, new BulkHabitFilter(false, [habitId]),
             new BulkHabitChanges(HasMonthDays: true, MonthDays: [10, 15])), CancellationToken.None);

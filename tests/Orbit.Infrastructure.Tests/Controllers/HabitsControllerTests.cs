@@ -698,6 +698,33 @@ public class HabitsControllerTests
     }
 
     [Fact]
+    public async Task BulkUpdate_TheLinkFieldsReachTheCommand()
+    {
+        var habit = Guid.NewGuid();
+        var tag = Guid.NewGuid();
+        var goal = Guid.NewGuid();
+        var parent = Guid.NewGuid();
+        BulkUpdateHabitsCommand? sent = null;
+        _mediator.Send(Arg.Do<BulkUpdateHabitsCommand>(command => sent = command), Arg.Any<CancellationToken>())
+            .Returns(Result.Success(new BulkHabitMutationResult(1, 1, 0, false)));
+        using var start = System.Text.Json.JsonDocument.Parse("{\"start_date\":\"2026-12-20\"}");
+
+        var result = await _controller.BulkUpdate(new HabitsController.BulkUpdateHabitsRequest(
+            [new(habit, start.RootElement.Clone(), [tag], [goal], parent, null), new(Guid.NewGuid(), default, [], [], null, true)]),
+            CancellationToken.None);
+
+        result.Should().BeOfType<OkObjectResult>();
+        var first = sent!.Items![0];
+        first.TagIds.Should().Equal(tag);
+        first.GoalIds.Should().Equal(goal);
+        first.ParentHabitId.Should().Be(parent);
+        first.Changes.StartDate.Should().Be(new DateOnly(2026, 12, 20));
+        sent.Items![1].TagIds.Should().BeEmpty();
+        sent.Items![1].GoalIds.Should().BeEmpty();
+        sent.Items![1].ClearParent.Should().BeTrue();
+    }
+
+    [Fact]
     public async Task BulkUpdate_AnItemWithoutChanges_ReturnsBadRequestWithoutACommand()
     {
         using var empty = System.Text.Json.JsonDocument.Parse("{}");

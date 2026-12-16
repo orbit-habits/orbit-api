@@ -251,7 +251,8 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
             services.GetRequiredService<IAppConfigService>(), ct);
 
     private Task<Result> CheckBulkUpdateAsync(BulkUpdateHabitsCommand command, CancellationToken ct) =>
-        BulkUpdateHabitsCommandHandler.CheckArgumentsAsync(command, Repository<Habit>(), services.GetRequiredService<IUserDateService>(), ct);
+        BulkUpdateHabitsCommandHandler.CheckArgumentsAsync(command, Repository<Habit>(), services.GetRequiredService<IUserDateService>(),
+            new BulkUpdateLinkPorts(Repository<Tag>(), Repository<Goal>(), services.GetRequiredService<IAppConfigService>()), ct);
 
     private async Task<Result> CheckBulkLogsAsync(BulkLogHabitsCommand command, CancellationToken ct)
     {

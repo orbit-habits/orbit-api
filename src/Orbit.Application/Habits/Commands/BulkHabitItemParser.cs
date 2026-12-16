@@ -23,10 +23,55 @@ public static class BulkHabitItemParser
                 || !Guid.TryParse(idValue.GetString(), out var id))
                 return (null, "items contains an invalid habit ID.");
             var (changes, error) = BulkHabitToolArguments.ParseChanges(item);
-            if (error is not null || changes is null || !changes.HasAnyChange)
+            if (error is not null || changes is null)
                 return (null, error ?? "items requires changes.");
-            parsed.Add(new BulkHabitItemChanges(id, changes));
+            var (tagIds, tagError) = ParseIds(item, "tag_ids");
+            var (goalIds, goalError) = ParseIds(item, "goal_ids");
+            var (parentId, parentError) = ParseParent(item);
+            var (clearParent, clearError) = ParseClearParent(item);
+            var linkError = tagError ?? goalError ?? parentError ?? clearError;
+            if (linkError is not null)
+                return (null, linkError);
+            var parsedItem = new BulkHabitItemChanges(id, changes, tagIds, goalIds, parentId, clearParent);
+            if (!parsedItem.HasAnyChange)
+                return (null, "items requires changes.");
+            parsed.Add(parsedItem);
         }
         return (parsed, null);
+    }
+
+    /// <summary>An absent or null list keeps the links. An empty list clears them.</summary>
+    private static (IReadOnlyList<Guid>? Ids, string? Error) ParseIds(JsonElement item, string name)
+    {
+        if (!item.TryGetProperty(name, out var values) || values.ValueKind == JsonValueKind.Null)
+            return (null, null);
+        if (values.ValueKind != JsonValueKind.Array)
+            return (null, $"{name} must be an array of IDs.");
+        var ids = new List<Guid>();
+        foreach (var value in values.EnumerateArray())
+        {
+            if (value.ValueKind != JsonValueKind.String || !Guid.TryParse(value.GetString(), out var id))
+                return (null, $"{name} contains an invalid ID.");
+            ids.Add(id);
+        }
+        return (ids, null);
+    }
+
+    private static (Guid? Id, string? Error) ParseParent(JsonElement item)
+    {
+        if (!item.TryGetProperty("parent_habit_id", out var value) || value.ValueKind == JsonValueKind.Null)
+            return (null, null);
+        return value.ValueKind == JsonValueKind.String && Guid.TryParse(value.GetString(), out var id)
+            ? (id, null)
+            : (null, "parent_habit_id must be a habit ID.");
+    }
+
+    private static (bool Clear, string? Error) ParseClearParent(JsonElement item)
+    {
+        if (!item.TryGetProperty("clear_parent", out var value) || value.ValueKind == JsonValueKind.Null)
+            return (false, null);
+        return value.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? (value.GetBoolean(), null)
+            : (false, "clear_parent must be a boolean.");
     }
 }

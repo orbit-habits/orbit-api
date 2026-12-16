@@ -35,6 +35,7 @@ public sealed class BulkUpdateHabitsTool(IMediator mediator) : IAiTool, IArgumen
                     month_days = new { type = JsonSchemaTypes.Array, description = HabitModelInstructions.MonthDays + " [] clears.", items = new { type = JsonSchemaTypes.Integer } },
                     days = new { type = JsonSchemaTypes.Array, items = new { type = JsonSchemaTypes.String, @enum = JsonSchemaTypes.WeekdayEnum } },
                     due_date = new { type = JsonSchemaTypes.String },
+                    start_date = new { type = JsonSchemaTypes.String, description = "YYYY-MM-DD recurrence anchor. On a one-time task it sets the due date." },
                     end_date = new { description = "Use clear_fields to clear end_date.", type = new[] { JsonSchemaTypes.String, "null" } },
                     due_time = new { description = "Use clear_fields to clear due_time.", type = new[] { JsonSchemaTypes.String, "null" } },
                     due_end_time = new { type = new[] { JsonSchemaTypes.String, "null" }, description = "Use clear_fields to clear due_end_time." },
@@ -78,7 +79,7 @@ public sealed class BulkUpdateHabitsTool(IMediator mediator) : IAiTool, IArgumen
             }
         },
         required = new[] { "filter", "updates" }
-    });
+    }, withLinks: true);
 
     public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
         ExecuteCoreAsync(args, userId, ct, checkOnly: false);

@@ -165,7 +165,11 @@ public class ApiMemoryLoadTests(ITestOutputHelper output)
             (await schedule.Handle(new(user.Id, Today, Today, PageSize: 50), default)).Value.Items.Should().HaveCount(50);
             (await summary.Handle(new(user.Id, Today, Today, "en"), default)).IsSuccess.Should().BeTrue();
             var changes = new BulkUpdateHabitsCommandHandler(repository, dates, gate, unit, cache,
-                NullLogger<BulkUpdateHabitsCommandHandler>.Instance);
+                NullLogger<BulkUpdateHabitsCommandHandler>.Instance,
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Tag>>(),
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Goal>>(),
+            NSubstitute.Substitute.For<Orbit.Application.Goals.Services.IGoalCompletionService>(),
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IAppConfigService>());
             (await changes.Handle(new(user.Id, new(false, habits.Take(50).Select(h => h.Id).ToList()),
                 new(HasDescription: true, Description: $"Bulk change {action}")), default)).Value.AppliedCount.Should().Be(50);
             db.ChangeTracker.Clear();

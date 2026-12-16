@@ -112,7 +112,11 @@ public sealed partial class ChatWriteHoldHandlerTests
             .Returns(call => habits.Where(call.Arg<Expression<Func<Habit, bool>>>().Compile()).ToList());
         _unitOfWork.PassThroughTransactions<Result<int>>();
         var bulkHandler = new BulkUpdateHabitsCommandHandler(_habitRepo, _userDateService, _payGate,
-            _unitOfWork, _flagCache, NullLogger<BulkUpdateHabitsCommandHandler>.Instance);
+            _unitOfWork, _flagCache, NullLogger<BulkUpdateHabitsCommandHandler>.Instance,
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Tag>>(),
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Goal>>(),
+            NSubstitute.Substitute.For<Orbit.Application.Goals.Services.IGoalCompletionService>(),
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IAppConfigService>());
         _mediator.Send(Arg.Any<BulkUpdateHabitsCommand>(), Arg.Any<CancellationToken>())
             .Returns(call => bulkHandler.Handle(call.Arg<BulkUpdateHabitsCommand>(), call.Arg<CancellationToken>()));
         return (first, second);

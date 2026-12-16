@@ -101,7 +101,11 @@ public class BulkHabitRoundTripTests
             var payGate = new PayGateService(repository, new GenericRepository<User>(db), configs, dates,
                 Substitute.For<IFeatureFlagService>());
             var handler = new BulkUpdateHabitsCommandHandler(repository, dates, payGate, unit,
-                cache, NullLogger<BulkUpdateHabitsCommandHandler>.Instance);
+                cache, NullLogger<BulkUpdateHabitsCommandHandler>.Instance,
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Tag>>(),
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Goal>>(),
+            NSubstitute.Substitute.For<Orbit.Application.Goals.Services.IGoalCompletionService>(),
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IAppConfigService>());
             var command = operation == "update-items"
                 ? BulkUpdateHabitsCommand.ForItems(user.Id, habits.Select((h, index) =>
                     new BulkHabitItemChanges(h.Id, new(HasTitle: true, Title: $"Title {index}"))).ToList())
