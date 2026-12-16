@@ -83,7 +83,6 @@ render_require_public_image() (
   image_url=$1
   repository=${image_url#ghcr.io/}
   repository=${repository%@*}
-  reference=${image_url#*@}
   token_response=$(curl --silent --connect-timeout 10 --max-time 30 --retry 3 --retry-delay 2 \
     "https://ghcr.io/token?scope=repository:$repository:pull") || token_response=''
   token=$(jq -r '.token // empty' <<< "$token_response" 2>/dev/null) || token=''
@@ -96,7 +95,7 @@ render_require_public_image() (
     --output /dev/null --write-out '%{http_code}' \
     --header "Authorization: Bearer $token" \
     --header 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json' \
-    "https://ghcr.io/v2/$repository/manifests/$reference") || status=000
+    "https://ghcr.io/v2/$repository/manifests/${image_url#*@}") || status=000
   if [ "$status" != 200 ]; then
     echo "::error::Anonymous pull of $image_url failed (HTTP $status). Render pulls with no credential. Change the visibility of the package $repository to Public in its package settings, then rerun this job"
     exit 1
