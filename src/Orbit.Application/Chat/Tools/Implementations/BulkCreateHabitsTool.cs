@@ -32,6 +32,7 @@ public partial class BulkCreateHabitsTool(
             habits = new
             {
                 type = JsonSchemaTypes.Array,
+                maxItems = AppConstants.MaxBulkOperationSize,
                 description = "The complete set of habits to create.",
                 items = HabitItemSchema(Orbit.Application.Common.AppConstants.MaxHabitDepth)
             },
