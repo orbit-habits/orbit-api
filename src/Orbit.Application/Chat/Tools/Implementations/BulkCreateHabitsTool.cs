@@ -98,7 +98,7 @@ public partial class BulkCreateHabitsTool(
             entries.Add((source, items[index], parent));
         }
 
-        var applied = await ApplyAsync(entries, userId, checkOnly, ct);
+        var applied = await ApplyAsync(entries, userId, checkOnly, false, ct);
         if (applied.Failure is not null || checkOnly)
             return applied.Failure ?? applied.Check!;
 
@@ -113,10 +113,11 @@ public partial class BulkCreateHabitsTool(
     /// <summary>
     /// Sends at most one create command and one update command for the whole call. The create runs first, so a reused habit
     /// that moves under a new parent reads the id of that parent from the create result. A call that links habits refuses
-    /// whole before a write, because both commands then take <c>RequireAll</c>. A plain call reports each item.
+    /// whole before a write, because both commands then take <c>RequireAll</c>. A call of one habit (<paramref name="single"/>)
+    /// also refuses whole, as the single create command did. A plain call of several habits reports each item.
     /// </summary>
     private async Task<Applied> ApplyAsync(IReadOnlyList<(JsonElement Source, BulkHabitItem Item, Guid? Parent)> entries,
-        Guid userId, bool checkOnly, CancellationToken ct)
+        Guid userId, bool checkOnly, bool single, CancellationToken ct)
     {
         var planner = new BulkCreatePlanner();
         var placed = new List<BulkCreatePlanner.Placed>();
@@ -128,7 +129,8 @@ public partial class BulkCreateHabitsTool(
             placed.Add(spot.Value);
         }
 
-        var create = planner.Creates.Count > 0 ? new BulkCreateHabitsCommand(userId, planner.Creates, RequireAll: planner.RequiresAll) : null;
+        var create = planner.Creates.Count > 0
+            ? new BulkCreateHabitsCommand(userId, planner.CreateRows(single), RequireAll: single || planner.RequiresAll) : null;
         if (checkOnly)
             return await CheckPlanAsync(planner, create, userId, ct);
 
@@ -198,7 +200,7 @@ public partial class BulkCreateHabitsTool(
         var item = ParseBulkHabitItem(source, isRoot: parent is null);
         if (item is null) return new ToolResult(false, Error: "A title and valid schedule are required.");
         if (parent is null) item = item with { SlipAlertEnabled = JsonArgumentParser.GetOptionalBool(source, "slip_alert_enabled") ?? item.IsBadHabit };
-        var applied = await ApplyAsync([(source, item, parent)], userId, false, ct);
+        var applied = await ApplyAsync([(source, item, parent)], userId, false, true, ct);
         return applied.Failure ?? new ToolResult(true, EntityId: applied.Results[0].HabitId?.ToString(), EntityName: item.Title);
     }
 

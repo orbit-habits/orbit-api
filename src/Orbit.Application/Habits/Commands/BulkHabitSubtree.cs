@@ -69,7 +69,9 @@ internal static class BulkHabitSubtree
                 return Failure(habit, next.Item, next.Parent);
             }
 
-            var validation = (next.Parent is null ? RootValidator : ChildValidator).Validate(next.Item);
+            var stored = OneTimeStartDate.Stored(habit.Value.Schedule, next.Item.StartDate, next.Item.DueDate);
+            var validation = (next.Parent is null ? RootValidator : ChildValidator)
+                .Validate(next.Item with { StartDate = stored.StartDate, DueDate = stored.DueDate });
             if (!validation.IsValid)
             {
                 field = next.Parent is null ? validation.Errors[0].PropertyName : "SubHabits";
@@ -122,7 +124,8 @@ internal static class BulkHabitSubtree
 
         var (startDate, dueDate) = OneTimeStartDate.Stored(schedule.Value, item.StartDate, item.DueDate);
 
-        var initialDueDate = InitialDueDate(parent, today, dueDate, startDate, days, underExistingParent);
+        var singleCreate = parent is null && item.SingleCreateSchedule;
+        var initialDueDate = InitialDueDate(singleCreate, parent, today, (startDate, dueDate), days, underExistingParent);
         var created = Habit.Create(new HabitCreateParams(schedule.Value,
             userId, item.Title, frequencyUnit, frequencyQuantity,
             initialDueDate, item.Description,
@@ -146,15 +149,21 @@ internal static class BulkHabitSubtree
             IntervalWeeks: item.IntervalWeeks ?? (inheritsCadence ? parent?.IntervalWeeks : null),
             MonthDays: ResolveMonthDays(item, parent, inheritsCadence),
             WeekStartDay: weekStartDay));
-        return created;
+        return created.IsFailure || !singleCreate || !startDate.HasValue ? created : CatchUp(created.Value, today, weekStartDay);
     }
 
-    /// <summary>A top-level habit lands on the first of its weekdays, as a single create does. A child starts with its parent.</summary>
-    private static DateOnly InitialDueDate(Habit? parent, DateOnly today, DateOnly? dueDate, DateOnly? startDate,
-        IReadOnlyList<DayOfWeek>? days, bool underExistingParent) =>
-        parent is null
-            ? HabitScheduleService.InitialDueDate(today, dueDate, startDate, days)
-            : startDate ?? dueDate ?? FallbackDueDate(parent, today, underExistingParent);
+    private static Result<Habit> CatchUp(Habit habit, DateOnly today, int weekStartDay)
+    {
+        var caughtUp = HabitScheduleService.CatchUpToToday(habit, today, weekStartDay);
+        return caughtUp.IsFailure ? caughtUp.PropagateError<Habit>() : Result.Success(habit);
+    }
+
+    /// <summary>A top-level habit of a single create lands on the first of its weekdays. Any other habit starts on its own date, or with its parent.</summary>
+    private static DateOnly InitialDueDate(bool singleCreate, Habit? parent, DateOnly today,
+        (DateOnly? StartDate, DateOnly? DueDate) stored, IReadOnlyList<DayOfWeek>? days, bool underExistingParent) =>
+        singleCreate
+            ? HabitScheduleService.InitialDueDate(today, stored.DueDate, stored.StartDate, days)
+            : stored.StartDate ?? stored.DueDate ?? FallbackDueDate(parent, today, underExistingParent);
 
     private static DateOnly FallbackDueDate(Habit? parent, DateOnly today, bool underExistingParent) =>
         parent is null ? today

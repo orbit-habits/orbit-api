@@ -39,6 +39,13 @@ internal sealed class BulkCreatePlanner
     /// </summary>
     internal bool RequiresAll => Reuses.Count > 0 || Creates.Any(HasLinks);
 
+    /// <summary>
+    /// The create rows with the schedule of a single create. A call of one habit, and a call that links habits, took the
+    /// single create command before the bulk command existed. A plain call of several habits kept the bulk schedule.
+    /// </summary>
+    internal IReadOnlyList<BulkHabitItem> CreateRows(bool single) =>
+        Creates.Select(item => item with { SingleCreateSchedule = single || RequiresAll }).ToList();
+
     private static bool HasLinks(BulkHabitItem item) =>
         item.ParentHabitId is not null || item.Placement is not null || item.TagIds is { Count: > 0 }
         || item.GoalIds is { Count: > 0 } || (item.SubHabits ?? []).Any(HasLinks);

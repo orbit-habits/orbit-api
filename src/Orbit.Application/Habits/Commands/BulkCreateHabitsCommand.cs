@@ -53,6 +53,13 @@ public record BulkHabitItem(
 {
     internal bool InheritParentFrequency { get; init; } = true;
 
+    /// <summary>
+    /// True for a top-level habit of a chat tool call that links habits or creates one habit. It follows the single create
+    /// command: it lands on the first of its weekdays, and a start date in the past moves to the next due date. An item
+    /// that arrives by the HTTP bulk endpoint keeps the plain bulk schedule.
+    /// </summary>
+    internal bool SingleCreateSchedule { get; init; }
+
     /// <summary>False for a dated child of an AI call: it keeps the cadence of its parent but not the weekdays.</summary>
     internal bool InheritParentDays { get; init; } = true;
 }

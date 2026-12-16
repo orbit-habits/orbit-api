@@ -4,6 +4,8 @@ using NSubstitute;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Common;
+using Orbit.Application.Habits.Commands;
+using Orbit.Domain.Entities;
 
 namespace Orbit.Application.Tests.Chat.Tools;
 
@@ -62,6 +64,26 @@ public sealed class BulkCreateHabitsToolBehaviorTests : IDisposable
         result.Success.Should().BeTrue(result.Error);
         var habit = _pipeline.Habits.Single();
         habit.NextDueDate.Should().Be(new DateOnly(2026, 5, 1));
+        habit.StartDate.Should().Be(new DateOnly(2026, 5, 1));
+    }
+
+    [Fact]
+    public async Task TagNameThatTwoTagsShare_AsksForAChoiceAndWritesNothing()
+    {
+        _pipeline.Tags.Add(Tag.Create(_pipeline.User.Id, "Health", "#111111").Value);
+        _pipeline.Tags.Add(Tag.Create(_pipeline.User.Id, "health", "#222222").Value);
+        const string habit = """{"title":"Gym","frequency_unit":"Day","tag_names":["Health"]}""";
+
+        var bulk = await Execute($$"""{"habits":[{{habit}}]}""");
+        var single = await new CreateHabitTool(_pipeline.UserDates, _pipeline.Mediator)
+            .ExecuteAsync(JsonDocument.Parse(habit).RootElement, _pipeline.User.Id, CancellationToken.None);
+
+        var item = bulk.Payload.Should().BeOfType<BulkCreateResult>().Subject.Results.Single();
+        item.Status.Should().Be(BulkItemStatus.Failed);
+        item.Error.Should().Be("tag_choice_required");
+        single.Success.Should().BeFalse();
+        single.Error.Should().Be("tag_choice_required");
+        _pipeline.Habits.Should().BeEmpty();
     }
 
     [Fact]
