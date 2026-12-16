@@ -1,5 +1,7 @@
+using System.Text.Json;
 using FluentAssertions;
 using Orbit.Application.Chat;
+using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Models;
 
@@ -58,6 +60,20 @@ public partial class ProcessUserChatCommandHandlerTests
         run.ToolResults.SelectMany(CodesOf).Distinct().Should().Equal(ChangeListCompiler.ActionMissing);
         run.Result.Value.PendingOperations.Should().BeNullOrEmpty("a delete without the rename that the request named is half of the request");
         run.Result.Value.AiMessage.Should().Be(NotPreparedFor("en"));
+        (await run.Store.GetAwaitingAsync(UserId)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task OwnerWater_AReadBetweenTheRefusalAndTheNextDeleteKeepsTheRenameOwed()
+    {
+        var run = await RunChangeListAsync("en", children => WaterDelete(children, true, "delete", "edit"),
+            children => [new() { ToolCalls = [new AiToolCall("query_habits", "read-1", JsonDocument.Parse("{}").RootElement)] },
+                WaterDelete(children, false, "delete"), WaterDelete(children, false, "delete"), Text("en")],
+            tools: new QueryHabitsTool(_habitRepo, _userRepo, _userDateService, _scheduleLogReader));
+
+        run.ToolResults[1].Should().ContainSingle(result => result.Name == "query_habits" && result.Success);
+        CodesOf(run.ToolResults[2]).Should().Equal([ChangeListCompiler.ActionMissing], "a read changes nothing that the request owes");
+        run.Result.Value.PendingOperations.Should().BeNullOrEmpty();
         (await run.Store.GetAwaitingAsync(UserId)).Should().BeEmpty();
     }
 

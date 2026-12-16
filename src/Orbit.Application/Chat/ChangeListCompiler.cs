@@ -449,7 +449,7 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
         {
             Joined = joined,
             Kept = KeptChanges.After(changes, results, errors, kept ?? []),
-            Owed = errors.Length == 0 ? [] : [.. (owed ?? []).Concat(missing).Distinct(StringComparer.Ordinal)]
+            Owed = changes.Count == 0 ? [.. owed ?? []] : errors.Length == 0 ? [] : [.. (owed ?? []).Concat(missing).Distinct(StringComparer.Ordinal)]
         };
         if (errors.Length == 0)
             return outcome;
