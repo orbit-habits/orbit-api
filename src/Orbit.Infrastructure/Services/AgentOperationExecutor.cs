@@ -350,8 +350,10 @@ public partial class AgentOperationExecutor(
             {
                 pendingOperationStore.Cancel(execution.Request.UserId, pending.Id,
                     AgentOperationFingerprint.Compute(execution.Operation.Id, execution.Arguments.GetRawText()));
-                return await BuildToolOutcomeResponseAsync(execution, policyDecision,
-                    new ToolResult(false, Error: "preview_unavailable"), cancellationToken);
+                var refusal = toolRegistry.GetTool(execution.Operation.Id) is IArgumentCheckTool check
+                    ? await check.CheckArgumentsAsync(execution.Arguments, execution.Request.UserId, cancellationToken) : Result.Success();
+                return await BuildToolOutcomeResponseAsync(execution, policyDecision, refusal.IsFailure
+                    ? ToolResult.FromFailure(refusal) : new ToolResult(false, Error: "preview_unavailable"), cancellationToken);
             }
 
             var expectedFingerprint = AgentOperationFingerprint.Compute(execution.Operation.Id,

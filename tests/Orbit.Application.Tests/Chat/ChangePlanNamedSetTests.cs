@@ -22,6 +22,9 @@ public partial class ProcessUserChatCommandHandlerTests
     private const string MoveCard = """{"form":"choice","missing_input":"bulk_selection","question":"Should I move these 32 under Projects?","options":[{"id":"move_found","label":"Move these 32"},{"id":"cancel","label":"Cancel"}]}""";
     private const string GoalCard = """{"form":"pickList","missing_input":"bulk_selection","title":"Quais metas você quer criar?","action":"create_habits","items":[{"id":"meta-01","label":"Meta 01","arguments":"{\"title\":\"Meta 01\"}"},{"id":"meta-02","label":"Meta 02","arguments":"{\"title\":\"Meta 02\"}"}]}""";
 
+    internal const string RenameCard = """{"form":"choice","missing_input":"bulk_selection","question":"O índice mostra apenas 33 dos 80 hábitos. Quer renomear somente esses 33 ou buscar o restante antes?","options":[{"id":"visible","label":"Renomear os 33","description":"Só os visíveis"},{"id":"fetch","label":"Buscar os 80","description":"Carregar os demais"}]}""";
+    internal const string RenameRequest = "Renomeie meus 80 hábitos de \"Lote 01\" até \"Lote 80\" para \"Rodada 01\" até \"Rodada 80\", cada um com o seu número.";
+
     private const string LogCard = """{"form":"pickList","missing_input":"bulk_selection","title":"Which habits did you do?","action":"log_habits","items":[{"id":"walk","label":"Walk","arguments":"{\"habit_id\":\"{walk}\",\"date\":\"2026-05-01\"}"},{"id":"read","label":"Read","arguments":"{\"habit_id\":\"{read}\",\"date\":\"2026-05-01\"}"}]}""";
 
     [Theory]
@@ -30,6 +33,7 @@ public partial class ProcessUserChatCommandHandlerTests
     [InlineData("Apague todas as etiquetas chamadas Etiqueta.", TagCard)]
     [InlineData("Move all 80 of my habits that start with \"Bulk\" under my habit \"Projects\".", MoveCard)]
     [InlineData("Crie 80 metas, uma para cada um destes nomes: Meta 01, Meta 02.", GoalCard)]
+    [InlineData(RenameRequest, RenameCard)]
     public async Task ChangePlanAsk_ARequestThatNamesEveryItemGetsTheWriteInPlaceOfAQuestion(string message, string card)
     {
         var (issued, toolResults) = await RunBulkAskAsync(message, card);
@@ -41,6 +45,9 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Theory]
+    [InlineData("Renomeie meus 5 hábitos de \"Lote 01\" até \"Lote 80\" para \"Rodada 01\" até \"Rodada 80\".", RenameCard)]
+    [InlineData("Renomeie 2 dos meus 80 hábitos de \"Lote 01\" até \"Lote 80\" para o nome \"Rodada\".", RenameCard)]
+    [InlineData("Renomeie o hábito \"Lote 01\" para \"Lote 80\".", RenameCard)]
     [InlineData("Desfaça a conclusão de hoje de alguns dos meus hábitos.", UnlogCard)]
     [InlineData("Apague 2 das minhas etiquetas que começam com \"Etiqueta\".", TagCard)]
     [InlineData("I have 7 tags called Old, delete two of them.", TagCard)]

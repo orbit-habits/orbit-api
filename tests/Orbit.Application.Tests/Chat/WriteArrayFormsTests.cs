@@ -187,4 +187,31 @@ public sealed class WriteArrayFormsTests
             .Replace("{n}", number.ToString(System.Globalization.CultureInfo.InvariantCulture)));
 
     private static AiToolCall Raw(string name, string id, string args) => new(name, id, JsonDocument.Parse(args).RootElement.Clone());
+
+    private const string Today = "2026-12-16";
+    private const string HabitA = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    private const string HabitB = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+    [Fact]
+    public void WithoutHeld_TwoDifferentUpdatesOfOneHabitAreNotMergedAway()
+    {
+        var held = new[] { Raw("bulk_update_habits", "held", $$$"""{"items":[{"habit_id":"{{{HabitA}}}","updates":{"description":"One"}}]}""") };
+        var call = Raw("update_habit", "held", $$"""{"habit_id":"{{HabitA}}","description":"Two"}""");
+
+        var rest = WriteArrayForms.WithoutHeld(call, held, Today)!;
+
+        rest.Name.Should().Be("update_habit");
+        rest.Args.GetProperty("description").GetString().Should().Be("Two");
+    }
+
+    [Fact]
+    public void WithoutHeld_OnlyTheRecordsThatAreNewStayInTheCall()
+    {
+        var held = new[] { Raw("bulk_delete_habits", "held", $$"""{"habit_ids":["{{HabitA}}"]}""") };
+        var call = Raw("bulk_delete_habits", "held", $$"""{"habit_ids":["{{HabitA}}","{{HabitB}}"]}""");
+
+        var rest = WriteArrayForms.WithoutHeld(call, held, Today)!;
+
+        rest.Args.GetProperty("habit_ids").EnumerateArray().Select(id => id.GetString()).Should().Equal(HabitB);
+    }
 }

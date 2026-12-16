@@ -114,7 +114,9 @@ public class UpdateTagTool(IMediator mediator) : IAiTool, IArgumentCheckTool, IT
         ExecuteCoreAsync(args, userId, ct, checkOnly: false);
 
     public Task<Orbit.Domain.Common.Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ChatToolArgumentCheck.CheckAsync(this, args, () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
+        BulkTagArguments.NamesATag(args)
+            ? Task.FromResult(Orbit.Domain.Common.Result.Failure(BulkTagArguments.TagIdError))
+            : ChatToolArgumentCheck.CheckAsync(this, args, () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
 
     private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
@@ -176,7 +178,9 @@ public class DeleteTagTool(IMediator mediator) : IAiTool, IArgumentCheckTool, IT
         ExecuteCoreAsync(args, userId, ct, checkOnly: false);
 
     public Task<Orbit.Domain.Common.Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ChatToolArgumentCheck.CheckAsync(this, args, () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
+        BulkTagArguments.NamesATag(args)
+            ? Task.FromResult(Orbit.Domain.Common.Result.Failure(BulkTagArguments.TagIdError))
+            : ChatToolArgumentCheck.CheckAsync(this, args, () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
 
     private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
@@ -266,10 +270,16 @@ public class RestoreTagsTool(IMediator mediator) : IAiTool, IArgumentCheckTool, 
 internal static class BulkTagArguments
 {
     public const string Items = "items";
+    public const string TagIdError = "A tag_id is the id that list_tags returns for a tag, never its name. Read the tags with list_tags, then send one call with items that holds every tag.";
     public const string MixedError = "Provide either items or the single-tag arguments, never both.";
 
     public static bool HasItems(JsonElement args) =>
         args.TryGetProperty(Items, out var items) && items.ValueKind == JsonValueKind.Array;
+
+    /// <summary>A <c>tag_id</c> holds a name in place of the id that <c>list_tags</c> returns.</summary>
+    public static bool NamesATag(JsonElement args) =>
+        (HasItems(args) ? args.GetProperty(Items).EnumerateArray().Where(item => item.ValueKind == JsonValueKind.Object) : [args])
+        .Any(item => JsonArgumentParser.GetOptionalString(item, "tag_id") is { } id && !Guid.TryParse(id, out _));
 
     public static bool MixesSingleArguments(JsonElement args, params string[] singleKeys) =>
         singleKeys.Any(key => args.TryGetProperty(key, out var value) && value.ValueKind != JsonValueKind.Null);

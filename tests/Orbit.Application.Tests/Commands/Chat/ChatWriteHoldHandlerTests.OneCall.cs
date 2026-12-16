@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using System.Text.Json;
 using FluentAssertions;
 using MediatR;
@@ -143,8 +144,13 @@ public sealed partial class ChatWriteHoldHandlerTests
         pipeline.UserList.Add(_user);
         pipeline.UnitOfWork.PassThroughTransactions<Result<Orbit.Application.Habits.Commands.BulkUnlogResult>>();
         pipeline.UserDates.GetUserTodayAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(Today);
+        pipeline.HabitRepository.ProjectAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
+                Arg.Any<Func<IQueryable<Habit>, IQueryable<ChatHabitCandidate>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.ArgAt<Func<IQueryable<Habit>, IQueryable<ChatHabitCandidate>>>(1)(
+                pipeline.Habits.AsQueryable().Where(call.ArgAt<Expression<Func<Habit, bool>>>(0))).ToArray());
         var mediator = pipeline.Mediator;
         var payGate = pipeline.Services.GetRequiredService<IPayGateService>();
+        var planner = new BulkHabitReplayPlanner(Substitute.For<IIdempotencyContext>(), Substitute.For<IIdempotencyStore>(), pipeline.UnitOfWork);
         var registry = new AiToolRegistry([
             new BulkUpdateHabitsTool(mediator),
             new UpdateHabitTool(pipeline.HabitRepository, pipeline.UserDates, mediator),
@@ -154,13 +160,19 @@ public sealed partial class ChatWriteHoldHandlerTests
             new UnlogHabitTool(pipeline.HabitRepository, pipeline.UserDates, pipeline.UnitOfWork, payGate,
                 Substitute.For<IUserStreakService>(), Substitute.For<IGoalCompletionService>(), mediator),
             new LogHabitTool(mediator, pipeline.HabitRepository, pipeline.UserDates),
-            new BulkLogHabitsTool(mediator, pipeline.HabitRepository, pipeline.UserDates, new BulkHabitReplayPlanner(
-                Substitute.For<IIdempotencyContext>(), Substitute.For<IIdempotencyStore>(), pipeline.UnitOfWork)),
+            new BulkLogHabitsTool(mediator, pipeline.HabitRepository, pipeline.UserDates, planner),
             new AssignTagsTool(pipeline.HabitRepository, pipeline.TagRepository, pipeline.UnitOfWork),
             new CreateGoalTool(mediator),
             new DeleteGoalTool(mediator),
             new CreateTagTool(mediator),
-            new UpdateChecklistTool(mediator, pipeline.HabitRepository)
+            new UpdateChecklistTool(mediator, pipeline.HabitRepository),
+            new ListTagsTool(mediator),
+            new DeleteTagTool(mediator),
+            new UpdateTagTool(mediator),
+            new QueryHabitsTool(pipeline.HabitRepository, pipeline.Users, pipeline.UserDates, _scheduleLogReader),
+            new AskTool(new BulkCreateHabitsTool(mediator),
+                new BulkLogHabitsTool(mediator, pipeline.HabitRepository, pipeline.UserDates, planner),
+                new BulkSkipHabitsTool(mediator, pipeline.HabitRepository, pipeline.UserDates, planner), pipeline.UserDates)
         ]);
         var catalog = new AgentCatalogService(registry.GetAll());
         var previewer = new PendingOperationChangePreviewer(pipeline.HabitRepository, pipeline.GoalRepository, pipeline.TagRepository,

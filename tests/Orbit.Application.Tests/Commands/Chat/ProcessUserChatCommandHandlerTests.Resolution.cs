@@ -544,7 +544,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var result = await handler.Handle(new(UserId, "Registre água."), default);
 
         result.Value.PendingOperations.Should().ContainSingle();
-        await _habitRepo.Received(3).FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
+        await _habitRepo.Received(4).FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
             Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>());
         await _aiIntentService.Received().ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
             Arg.Is<IReadOnlyList<AiToolCallResult>>(values => values.Where(value => value.Payload != null)
@@ -736,10 +736,10 @@ public partial class ProcessUserChatCommandHandlerTests
         var handler = CreateHandler(log);
         var held = HoldReplayWrites(log);
         _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(ReplayCall("bulk_log_habits", JsonSerializer.Serialize(new { habit_ids = new[] { habits[^1].Id }, date = Today.ToString("yyyy-MM-dd") })));
+            .Returns(ReplayCall("bulk_log_habits", JsonSerializer.Serialize(new { habit_ids = new[] { habits[^1].Id }, date = Today.AddDays(-1).ToString("yyyy-MM-dd") })));
         ReplyToReplay("Revise os registros.");
 
-        var result = await handler.Handle(new(UserId, "Registre Concluído."), default);
+        var result = await handler.Handle(new(UserId, "Registre Concluído ontem."), default);
 
         result.Value.PendingOperations.Should().ContainSingle().Which.Items.Should().ContainSingle();
         held.Should().ContainSingle();
