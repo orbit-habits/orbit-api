@@ -27,6 +27,13 @@ public class ManageApiKeysTool(IMediator mediator) : IPreparedIntentTool
         {
             action = new { type = JsonSchemaTypes.String, @enum = new[] { "create", "revoke" } },
             key_id = new { type = new[] { JsonSchemaTypes.String, "null" } },
+            ids = new
+            {
+                type = new[] { JsonSchemaTypes.Array, "null" },
+                items = new { type = JsonSchemaTypes.String },
+                maxItems = Orbit.Application.Common.AppConstants.MaxBulkOperationSize,
+                description = "For revoke: API key IDs to revoke in one call, instead of key_id. One emailed code covers the whole call."
+            },
             name = new { type = new[] { JsonSchemaTypes.String, "null" } },
             scopes = new
             {
@@ -94,6 +101,9 @@ public class ManageApiKeysTool(IMediator mediator) : IPreparedIntentTool
 
     private async Task<ToolResult> RevokeAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
+        if (HasValue(args, "ids"))
+            return await RevokeManyAsync(args, userId, ct, checkOnly);
+
         var keyId = JsonArgumentParser.GetOptionalString(args, "key_id");
         if (!Guid.TryParse(keyId, out var parsedId))
             return new ToolResult(false, Error: "key_id must be a valid GUID.");
@@ -107,6 +117,32 @@ public class ManageApiKeysTool(IMediator mediator) : IPreparedIntentTool
             ? new ToolResult(true, EntityId: parsedId.ToString(), EntityName: "Revoked API key", Payload: new { id = parsedId })
             : ToolResult.FromFailure(result, parsedId.ToString());
     }
+
+    private async Task<ToolResult> RevokeManyAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
+    {
+        if (HasValue(args, "key_id"))
+            return new ToolResult(false, Error: "Provide key_id or ids, not both.");
+        var ids = args.GetProperty("ids");
+        var rawIds = ids.ValueKind == JsonValueKind.Array ? ids.EnumerateArray().Select(item => item.GetString()).ToList() : [];
+        if (rawIds.Count is 0 or > Orbit.Application.Common.AppConstants.MaxBulkOperationSize)
+            return new ToolResult(false, Error: $"Provide 1 to {Orbit.Application.Common.AppConstants.MaxBulkOperationSize} ids for each call.");
+        if (rawIds.Any(raw => !Guid.TryParse(raw, out _)))
+            return new ToolResult(false, Error: "Each id must be a valid GUID.");
+
+        var command = new BulkRevokeApiKeysCommand(userId, rawIds.Select(raw => Guid.Parse(raw!)).ToList());
+        if (checkOnly)
+            return await ChatToolArgumentCheck.CheckCommandAsync(mediator, command, ct);
+
+        var result = await mediator.Send(command, ct);
+        if (result.IsFailure)
+            return ToolResult.FromFailure(result);
+        var revoked = result.Value.Results.Count(item => item.Status == BulkRevokeStatuses.Success);
+        return new ToolResult(revoked > 0, EntityName: $"Revoked {revoked} API keys", Payload: result.Value,
+            Error: revoked > 0 ? null : "No API key was revoked.");
+    }
+
+    private static bool HasValue(JsonElement args, string name) =>
+        args.TryGetProperty(name, out var value) && value.ValueKind != JsonValueKind.Null;
 
     private static bool TryParseUtcTimestamp(string? value, out DateTime? parsedUtc)
     {
