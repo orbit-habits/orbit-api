@@ -31,13 +31,28 @@ internal static partial class HabitSetRequestScope
         || NamesMembersByOrder(message, title) || NamesSeveralMembers(message, title) || NamesPlural(message, title);
 
     /// <summary>
-    /// The message names every record of its action: a set word, or a count of records with the words their names start
-    /// with. A count of some records of a set, such as "2 of my habits", names none of them.
+    /// The message names every record of its action: a set word, a count of records with the words their names start
+    /// with, or a counted list. A count of some records of a set, such as "2 of my habits", names none of them.
     /// </summary>
     internal static bool NamesEveryItem(string message)
     {
         var text = ScopeText(message, string.Empty);
-        return EverySetWord().IsMatch(text) || (CountedPrefixSet().IsMatch(text) || CountedRanges(text).Any()) && !PartialCount().IsMatch(text);
+        return EverySetWord().IsMatch(text) || (CountedPrefixSet().IsMatch(text) || CountedRanges(text).Any() || ListsCountedNames(message)) && !PartialCount().IsMatch(text);
+    }
+
+    /// <summary>
+    /// The message counts its records and lists as many names after a colon, such as "create these 3 habits: Read, Run, Sleep".
+    /// </summary>
+    private static bool ListsCountedNames(string message)
+    {
+        for (var colon = message.IndexOf(':'); colon >= 0; colon = message.IndexOf(':', colon + 1))
+        {
+            var counts = CountWord().Matches(HabitNameMatcher.Normalize(message[..colon])).Select(match => match.Value).ToHashSet(StringComparer.Ordinal);
+            var names = message[(colon + 1)..].Split(ListSeparators, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            if (counts.Contains(names.Length.ToString(CultureInfo.InvariantCulture)))
+                return true;
+        }
+        return false;
     }
 
     /// <summary>
@@ -125,6 +140,8 @@ internal static partial class HabitSetRequestScope
             RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
     }
 
+    private static readonly string[] ListSeparators = [",", ";", "\n", " and ", " e "];
+
     private const string Break = " | ";
     private const string StartsWith = "(?:start(?:s|ing)? with|comecam com|comecando com)";
     private const string SetWord = @"(?:all|every|each|both|todos|todas|ambos|ambas|tudo)";
@@ -163,7 +180,7 @@ internal static partial class HabitSetRequestScope
     [GeneratedRegex(@"^(?<prefix>.+) (?<number>\d+)$", RegexOptions.CultureInvariant)]
     private static partial Regex NumberedTitle();
 
-    [GeneratedRegex(@"\b" + Quantity + @"\s+(?:of|d[aeo]s?|dess[ae]s)\b", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b" + Quantity + @"\s+(?:of|d[aeo]s?|des[st][ae]s)\b", RegexOptions.CultureInvariant)]
     private static partial Regex PartialCount();
 
     [GeneratedRegex(@"\b(?<count>[2-9]|[1-9]\d+)\b.*?\b" + StartsWith + @"\s+(?<prefix>.+)$", RegexOptions.CultureInvariant)]
