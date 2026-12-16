@@ -160,12 +160,13 @@ public partial class BulkCreateHabitsCommandHandler(
         {
             var item = request.Habits[i];
             var (subtree, field) = plans[i];
-            var linked = subtree.IsSuccess ? links.Check(subtree.Value, maxTags) : Result.Success();
+            string? linkField = null;
+            var linked = subtree.IsSuccess ? links.Check(subtree.Value, maxTags, out linkField) : Result.Success();
             if (subtree.IsFailure || linked.IsFailure)
             {
                 var failure = subtree.IsFailure ? subtree.PropagateError() : linked;
                 results.Add(new(i, BulkItemStatus.Failed, Title: item.Title, Error: failure.Error,
-                    Field: subtree.IsFailure ? field : BulkHabitLinks.FieldOf(linked), ErrorCode: failure.ErrorCode));
+                    Field: subtree.IsFailure ? field : linkField, ErrorCode: failure.ErrorCode));
                 continue;
             }
 
@@ -197,7 +198,7 @@ public partial class BulkCreateHabitsCommandHandler(
             await unitOfWork.SaveChangesAsync(cancellationToken);
 
         if (createdHabits.Count > 0)
-            await ProcessCreationEffectsAsync(request.UserId, cancellationToken);
+            await ProcessCreationEffectsAsync(request.UserId, createdHabits.Count(habit => habit.ParentHabitId is null), cancellationToken);
 
         return Result.Success(new BulkCreateResult(results));
     }
@@ -235,14 +236,14 @@ public partial class BulkCreateHabitsCommandHandler(
         }
         var links = await BulkHabitLinks.LoadAsync(
             repos, request.UserId, planned.SelectMany(nodes => nodes).ToList(), today, ct, tracked: false);
-        return planned.Select(nodes => links.Check(nodes, maxTags)).FirstOrDefault(check => check.IsFailure)
+        return planned.Select(nodes => links.Check(nodes, maxTags, out _)).FirstOrDefault(check => check.IsFailure)
             ?? Result.Success();
     }
 
-    private async Task ProcessCreationEffectsAsync(Guid userId, CancellationToken cancellationToken)
+    private async Task ProcessCreationEffectsAsync(Guid userId, int createdRoots, CancellationToken cancellationToken)
     {
         await BestEffortEffect.RunAsync(unitOfWork,
-            ct => gamificationService.ProcessHabitCreated(userId, ct),
+            ct => gamificationService.ProcessHabitCreated(userId, ct, createdRoots),
             exception => LogEffectFailed(logger, exception, userId), cancellationToken);
         await BestEffortEffect.RunAsync(unitOfWork,
             ct => gamificationService.ProcessOnboardingChecklistAsync(userId, OnboardingChecklistSignal.HabitCreated, ct),

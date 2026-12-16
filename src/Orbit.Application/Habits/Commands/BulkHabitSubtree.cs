@@ -100,8 +100,10 @@ internal static class BulkHabitSubtree
     }
 
     private static Result<IReadOnlyList<Node>> Failure(Result failure, BulkHabitItem item, Habit? parent) =>
-        new(default, false, parent is null ? failure.Error : $"Sub-habit '{item.Title}' failed: {failure.Error}",
-            failure.ErrorCode, failure.ErrorArgs);
+        parent is null ? failure.PropagateError<IReadOnlyList<Node>>() : SubHabitFailure(failure, item.Title);
+
+    internal static Result<IReadOnlyList<Node>> SubHabitFailure(Result failure, string title) =>
+        new(default, false, $"Sub-habit '{title}' failed: {failure.Error}", failure.ErrorCode, failure.ErrorArgs);
 
     private static Result<Habit> BuildHabit(
         Guid userId, BulkHabitItem item, Habit? parent, DateOnly today, int position, bool underExistingParent)

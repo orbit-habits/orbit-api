@@ -9,6 +9,7 @@ using Orbit.Application.Calendar.Queries;
 using Orbit.Application.Common;
 using Orbit.Application.Habits.Commands;
 using Orbit.Application.Habits.Services;
+using Orbit.Application.Tests.Common;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
@@ -28,7 +29,6 @@ public partial class BulkCreateHabitsCommandHandlerTests
     private readonly IPayGateService _payGate = Substitute.For<IPayGateService>();
     private readonly IUserDateService _userDateService = Substitute.For<IUserDateService>();
     private readonly IUnitOfWork _unitOfWork = Substitute.For<IUnitOfWork>();
-    private readonly IGoalCompletionService _goalCompletion = Substitute.For<IGoalCompletionService>();
     private readonly MemoryCache _cache = new MemoryCache(new MemoryCacheOptions());
     private readonly BulkCreateHabitsCommandHandler _handler;
 
@@ -39,9 +39,10 @@ public partial class BulkCreateHabitsCommandHandlerTests
 
     public BulkCreateHabitsCommandHandlerTests()
     {
+        var services = HabitCreationServices.OverEmptyPorts(_unitOfWork, _userDateService, _goalRepo);
         _handler = new BulkCreateHabitsCommandHandler(
             Repositories, _payGate, _userDateService, _unitOfWork, _cache,
-            _config, _goalCompletion, Substitute.For<IGamificationService>(), NullLogger<BulkCreateHabitsCommandHandler>.Instance);
+            _config, services.Goals, services.Gamification, NullLogger<BulkCreateHabitsCommandHandler>.Instance);
 
         _config.GetAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(call => call.ArgAt<int>(1));
@@ -66,6 +67,10 @@ public partial class BulkCreateHabitsCommandHandlerTests
                 var ct = call.ArgAt<CancellationToken>(1);
                 return operation(ct);
             });
+        _unitOfWork.PassThroughTransactions<IReadOnlyList<GoalCompletionUpdate>>();
+        _goalRepo.FindAsync(Arg.Any<Expression<Func<Goal, bool>>>(),
+                Arg.Any<Func<IQueryable<Goal>, IQueryable<Goal>>?>(), Arg.Any<CancellationToken>())
+            .Returns(new List<Goal>().AsReadOnly());
     }
 
     [Fact]
