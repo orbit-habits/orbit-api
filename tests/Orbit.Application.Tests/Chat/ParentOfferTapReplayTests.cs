@@ -126,6 +126,26 @@ public partial class ProcessUserChatCommandHandlerTests
             .Which.EntityId.Should().Be(turn.Parent.Id);
     }
 
+    [Fact]
+    public async Task ParentOfferTap_TheReportedLogMeditateTooTap_PreviewsOnlyTheParentOfBreathe()
+    {
+        using var turn = SetupTwinParentTap("en", title: "Meditate", subTitle: "Breathe");
+        _featureFlagService.GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>())
+            .Returns([FeatureFlagKeys.AiChangePlan]);
+        SetupAiResponse(ChangeList(null, true,
+            ("log", "bulk_log_habits", new { habit_ids = new[] { turn.Parent.Id, turn.Twin.Id } })));
+        ContinueWithReadDirective("Review the change.");
+
+        var result = await turn.Handler.Handle(turn.Tap, default);
+
+        result.IsSuccess.Should().BeTrue(result.Error);
+        var request = _aiIntentService.ReceivedCalls().SelectMany(call => call.GetArguments().OfType<AiToolRequest>()).First();
+        request.UserMessage.Should().StartWith("Log Meditate for ");
+        await ShouldPassTheRealArgumentCheck(turn);
+        result.Value.PendingOperations.Should().ContainSingle().Which.Items.Should().ContainSingle()
+            .Which.EntityId.Should().Be(turn.Parent.Id);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -218,14 +238,15 @@ public partial class ProcessUserChatCommandHandlerTests
         public void Dispose() => Pipeline.Dispose();
     }
 
-    private TwinParentTap SetupTwinParentTap(string locale, bool isSkip = false)
+    private TwinParentTap SetupTwinParentTap(string locale, bool isSkip = false, string title = "Morning",
+        string subTitle = "Water")
     {
         SetupUserAndPayGate();
         EnableComposition();
-        var parent = CreateHabit("Morning");
-        var child = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, "Water", FrequencyUnit.Day, 1, Today,
+        var parent = CreateHabit(title);
+        var child = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, subTitle, FrequencyUnit.Day, 1, Today,
             ParentHabitId: parent.Id)).Value;
-        var twin = CreateHabit("Morning");
+        var twin = CreateHabit(title);
         SetupOfferHabits(parent, child, twin);
         _habitRepo.FindOneTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
             Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>()).Returns(parent);
