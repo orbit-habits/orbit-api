@@ -17,6 +17,8 @@ public static partial class ErrorCopy
         (ValidationErrorCodes.ApiKeyScopesRequired, "API key scopes must be non-empty strings.", "As permissões da chave de API não podem estar vazias."),
         (ValidationErrorCodes.ApiKeyScopeInvalid, "API key scope '{PropertyValue}' is not a recognized scope.", "A permissão '{PropertyValue}' da chave de API não é reconhecida."),
         (ValidationErrorCodes.ApiKeyExpiryFuture, "API key expiry must be in the future.", "A validade da chave de API deve estar no futuro."),
+        (ValidationErrorCodes.BulkApiKeyIdsRequired, "Provide at least one API key id", "Informe pelo menos um ID de chave de API"),
+        (ValidationErrorCodes.BulkApiKeyLimit, $"Cannot revoke more than {AppConstants.MaxBulkOperationSize} API keys at once", $"Não é possível revogar mais de {AppConstants.MaxBulkOperationSize} chaves de API de uma vez"),
         (ValidationErrorCodes.LanguageSupported, $"Language must be one of: {string.Join(", ", AppConstants.SupportedLanguages)}", $"O idioma deve ser um destes: {string.Join(", ", AppConstants.SupportedLanguages)}"),
         (ValidationErrorCodes.RefreshTokenFormat, "Refresh token format is invalid.", "O formato do token de atualização é inválido."),
         (ValidationErrorCodes.DesktopHandoffInvalid, "Invalid or expired desktop handoff.", "Transferência para o desktop inválida ou expirada."),

@@ -11,6 +11,8 @@ public static class ValidationErrorCodes
     public const string ApiKeyScopesRequired = "VALIDATION_API_KEY_SCOPES_REQUIRED";
     public const string ApiKeyScopeInvalid = "VALIDATION_API_KEY_SCOPE_INVALID";
     public const string ApiKeyExpiryFuture = "VALIDATION_API_KEY_EXPIRY_FUTURE";
+    public const string BulkApiKeyIdsRequired = "VALIDATION_BULK_API_KEY_IDS_REQUIRED";
+    public const string BulkApiKeyLimit = "VALIDATION_BULK_API_KEY_LIMIT";
     public const string LanguageSupported = "VALIDATION_LANGUAGE_SUPPORTED";
     public const string RefreshTokenFormat = "VALIDATION_REFRESH_TOKEN_FORMAT";
     public const string DesktopHandoffInvalid = "VALIDATION_DESKTOP_HANDOFF_INVALID";

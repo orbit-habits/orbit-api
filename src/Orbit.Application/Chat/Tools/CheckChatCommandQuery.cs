@@ -92,6 +92,12 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
             ? Result.Failure(message, result.ErrorCode, result.ErrorArgs) : result;
     }
 
+    private async Task<Result> CheckApiKeyIdsAsync(BulkRevokeApiKeysCommand command, CancellationToken ct)
+    {
+        var keys = await Repository<ApiKey>().FindAsync(k => k.UserId == command.UserId && command.KeyIds.Contains(k.Id), ct);
+        return OwnershipValidation.AllResolved(command.KeyIds, keys, k => k.Id, ErrorMessages.ApiKeyNotFound);
+    }
+
     private async Task<Result> CheckHabitIdsAsync(Guid userId, IReadOnlyList<Guid> ids, CancellationToken ct)
     {
         var habits = await Repository<Habit>().FindAsync(h => h.UserId == userId && ids.Contains(h.Id), ct);
@@ -222,6 +228,7 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
     {
         CreateApiKeyCommand create => ApiKey.Create(create.UserId, create.Name, create.Scopes, create.IsReadOnly, create.ExpiresAtUtc),
         RevokeApiKeyCommand revoke => await ExistsAsync<ApiKey>(k => k.Id == revoke.KeyId && k.UserId == revoke.UserId, ct),
+        BulkRevokeApiKeysCommand bulkRevoke => await CheckApiKeyIdsAsync(bulkRevoke, ct),
         DismissCalendarSuggestionCommand dismiss => await ExistsAsync<GoogleCalendarSyncSuggestion>(s => s.Id == dismiss.SuggestionId && s.UserId == dismiss.UserId, ct),
         ConfirmAccountDeletionCommand confirm => await CheckDeletionCodeAsync(confirm, ct),
         CreateCheckoutCommand checkout => checkout.Interval is "monthly" or "yearly" ? Result.Success() : Result.Failure("Invalid interval."),
