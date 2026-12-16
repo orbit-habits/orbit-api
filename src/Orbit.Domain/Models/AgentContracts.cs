@@ -433,6 +433,7 @@ public static class AgentCapabilityIds
     public const string ApiKeysManage = "api-keys.manage";
     public const string SupportWrite = "support.write";
     public const string SyncRead = "sync.read";
+    public const string SyncWrite = "sync.write";
     public const string AccountManage = "account.manage";
     public const string AuthManage = "auth.manage";
     public const string MediaUpload = "media.upload";

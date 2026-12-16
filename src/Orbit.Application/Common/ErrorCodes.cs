@@ -144,6 +144,8 @@ public static class ErrorCodes
     public const string ImageFormatUnknown = "IMAGE_FORMAT_UNKNOWN";
     public const string ImageNotAnImage = "IMAGE_NOT_AN_IMAGE";
     public const string SyncWindowExceeded = "SYNC_WINDOW_EXCEEDED";
+    public const string NoMutations = "NO_MUTATIONS";
+    public const string TooManyMutations = "TOO_MANY_MUTATIONS";
     public const string MutationFailed = "MUTATION_FAILED";
     public const string AudioRequired = "AUDIO_REQUIRED";
     public const string AudioTranscriptionFailed = "AUDIO_TRANSCRIPTION_FAILED";

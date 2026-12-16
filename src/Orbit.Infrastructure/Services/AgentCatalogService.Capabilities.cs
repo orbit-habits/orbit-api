@@ -969,7 +969,19 @@ public partial class AgentCatalogService
                 IsMutation: false,
                 IsPhaseOneReadOnly: false,
                 AgentConfirmationRequirement.None,
-                ControllerActionKeys: ["SyncController.GetChangesV2", "EventsController.Stream", "EventsController.CreateTicket"])
+                ControllerActionKeys: ["SyncController.GetChangesV2", "EventsController.Stream", "EventsController.CreateTicket"]),
+
+            new AgentCapability(
+                AgentCapabilityIds.SyncWrite,
+                "Write Sync Data",
+                "Processes sync mutations from first-party clients.",
+                "sync",
+                AgentScopes.WriteSync,
+                AgentRiskClass.Destructive,
+                IsMutation: true,
+                IsPhaseOneReadOnly: false,
+                AgentConfirmationRequirement.FreshConfirmation,
+                ControllerActionKeys: ["SyncController.ProcessBatch"])
         ];
     }
 

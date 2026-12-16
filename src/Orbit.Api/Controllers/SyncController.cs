@@ -1,4 +1,6 @@
 using Asp.Versioning;
+using MediatR;
+using Orbit.Application.Sync.Commands;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -15,7 +17,7 @@ namespace Orbit.Api.Controllers;
 [ApiVersion(1.0)]
 [ApiVersion(2.0)]
 [Route("api/[controller]")]
-public partial class SyncController(OrbitDbContext dbContext, ILogger<SyncController> logger) : ControllerBase
+public partial class SyncController(OrbitDbContext dbContext, ILogger<SyncController> logger, ISender sender) : ControllerBase
 {
     private static readonly TimeSpan MaxSyncWindow = TimeSpan.FromDays(AppConstants.MaxSyncWindowDays);
 
@@ -115,6 +117,24 @@ public partial class SyncController(OrbitDbContext dbContext, ILogger<SyncContro
         DateTime CreatedAtUtc,
         DateTime UpdatedAtUtc);
 
+    public record SyncBatchRequest(IReadOnlyList<SyncMutation> Mutations);
+
+    public record SyncMutation(
+        string Entity,
+        string Action,
+        Guid? Id,
+        Dictionary<string, object?>? Data);
+
+    public record SyncBatchResponse(
+        int Processed,
+        int Failed,
+        IReadOnlyList<SyncMutationResult> Results);
+
+    public record SyncMutationResult(
+        int Index,
+        string Status,
+        string? Error = null);
+
     /// <summary>
     /// Returns the redacted sync DTOs modified since the given timestamp. The response projects to
     /// dedicated DTOs and never serializes EF entities directly. Returns 410 Gone if since &gt; 30 days old.
@@ -208,6 +228,33 @@ public partial class SyncController(OrbitDbContext dbContext, ILogger<SyncContro
 
         LogSyncChanges(logger, userId, since);
         return Ok(response);
+    }
+
+    /// <summary>
+    /// Accepts an array of mutations, processes in order with server-wins conflict resolution.
+    /// </summary>
+    [HttpPost("batch")]
+    [Obsolete("No client calls POST /api/sync/batch. A follow-up part of ticket 2804 removes it.")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> ProcessBatch(
+        [FromBody] SyncBatchRequest request,
+        CancellationToken cancellationToken)
+    {
+        var userId = HttpContext.GetUserId();
+
+        if (request.Mutations.Count == 0)
+            return BadRequest(ErrorMessages.NoMutations.ToErrorBody());
+
+        if (request.Mutations.Count > 100)
+            return BadRequest(ErrorMessages.TooManyMutations.Format(100).ToErrorBody());
+
+        var result = await sender.Send(new ProcessSyncBatchCommand(userId,
+            request.Mutations.Select(m => new Orbit.Application.Sync.Commands.SyncMutation(m.Entity, m.Action, m.Id, m.Data)).ToList()), cancellationToken);
+        if (result.IsFailure) return result.ToErrorResult();
+        return Ok(new SyncBatchResponse(result.Value.Processed, result.Value.Failed,
+            result.Value.Results.Select(r => new SyncMutationResult(r.Index, r.Status, r.Error)).ToList()));
     }
 
     private static SyncHabitDto MapHabit(Habit habit)

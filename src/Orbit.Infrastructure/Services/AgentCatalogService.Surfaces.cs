@@ -197,10 +197,10 @@ public partial class AgentCatalogService
                 "sync",
                 "Offline Sync",
                 "Provides versioned incremental sync for first-party clients.",
-                ["Call sync changes with a recent timestamp.", "Process redacted DTOs."],
+                ["Call sync changes with a recent timestamp.", "Process redacted DTOs.", "Send mutations in batch for server-wins resolution."],
                 ["Version 2 payloads are curated and redacted.", "The legacy raw sync payload remains for compatibility during migration."],
-                [AgentCapabilityIds.SyncRead],
-                ["SyncController.GetChangesV2", "EventsController.Stream", "EventsController.CreateTicket"])
+                [AgentCapabilityIds.SyncRead, AgentCapabilityIds.SyncWrite],
+                ["SyncController.GetChangesV2", "SyncController.ProcessBatch", "EventsController.Stream", "EventsController.CreateTicket"])
         ];
     }
 }
