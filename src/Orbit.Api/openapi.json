@@ -22219,6 +22219,17 @@
               ],
               "format": "int32"
             }
+          },
+          "startDate": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date"
+          },
+          "slipAlertEnabled": {
+            "type": "boolean",
+            "default": false
           }
         }
       },
@@ -22722,6 +22733,13 @@
               "string"
             ],
             "format": "date"
+          },
+          "skipId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
           }
         }
       },
