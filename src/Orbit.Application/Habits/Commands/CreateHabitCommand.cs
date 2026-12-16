@@ -115,14 +115,9 @@ public partial class CreateHabitCommandHandler(
         var habit = habitResult.Value;
         if (startDate.HasValue)
         {
-            if (habit.Schedule != HabitSchedule.Flexible)
-            {
-                var catchUp = habit.CatchUpDueDate(today, weekStartDay);
-                if (catchUp.IsFailure)
-                    return catchUp.PropagateError<Guid>();
-            }
-            else if (habit.NextDueDate < today)
-                habit.PostponeTo(today);
+            var catchUp = HabitScheduleService.CatchUpToToday(habit, today, weekStartDay);
+            if (catchUp.IsFailure)
+                return catchUp.PropagateError<Guid>();
         }
 
         var featureGate = await HabitCreationGates.CheckAsync(habit, payGate, cancellationToken);

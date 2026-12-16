@@ -1,6 +1,7 @@
 using System.Text.Json;
 using MediatR;
 using Orbit.Application.Chat.Tools;
+using Orbit.Application.Habits.Commands;
 using Orbit.Application.Notifications.Commands;
 using Orbit.Application.Notifications.Queries;
 using Orbit.Domain.Common;
@@ -44,6 +45,7 @@ public class UpdateNotificationsTool(IMediator mediator) : IPreparedIntentTool, 
                 @enum = new[] { "mark_read", "mark_all_read", "subscribe_push", "unsubscribe_push", "test_push" }
             },
             notification_id = new { type = new[] { JsonSchemaTypes.String, "null" } },
+            notification_ids = NotificationIdArguments.Schema,
             endpoint = new { type = new[] { JsonSchemaTypes.String, "null" }, sensitive = true },
             p256dh = new { type = new[] { JsonSchemaTypes.String, "null" }, sensitive = true },
             auth = new { type = new[] { JsonSchemaTypes.String, "null" }, sensitive = true },
@@ -93,6 +95,16 @@ public class UpdateNotificationsTool(IMediator mediator) : IPreparedIntentTool, 
 
     private async Task<ToolResult> MarkReadAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
+        if (args.TryGetProperty("notification_ids", out var listed) && listed.ValueKind != JsonValueKind.Null)
+        {
+            var (ids, error) = NotificationIdArguments.Parse(args);
+            return error is not null
+                ? new ToolResult(false, Error: error)
+                : await NotificationIdArguments.RunBulkAsync(mediator,
+                    new BulkMarkNotificationsReadCommand(userId, ids!), userId, "Marked {0} notifications as read",
+                    ct, checkOnly);
+        }
+
         var notificationId = JsonArgumentParser.GetOptionalString(args, "notification_id");
         if (!Guid.TryParse(notificationId, out var parsedId))
             return new ToolResult(false, Error: "notification_id must be a valid GUID.");
@@ -180,7 +192,7 @@ public class DeleteNotificationsTool(IMediator mediator) : IPreparedIntentTool, 
         {
             action = new { type = JsonSchemaTypes.String, @enum = new[] { "delete_one", "delete_all", "delete_selected" } },
             notification_id = new { type = new[] { JsonSchemaTypes.String, "null" } },
-            notification_ids = new { type = new[] { JsonSchemaTypes.Array, "null" }, items = new { type = JsonSchemaTypes.String } }
+            notification_ids = NotificationIdArguments.Schema
         },
         required = new[] { "action" }
     };
@@ -217,37 +229,11 @@ public class DeleteNotificationsTool(IMediator mediator) : IPreparedIntentTool, 
 
     private async Task<ToolResult> DeleteSelectedAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
-        if (!args.TryGetProperty("notification_ids", out var values)
-            || values.ValueKind != JsonValueKind.Array || values.GetArrayLength() == 0)
-            return new ToolResult(false, Error: "notification_ids must be a non-empty array.");
-        var ids = new List<Guid>();
-        foreach (var value in values.EnumerateArray())
-        {
-            if (value.ValueKind != JsonValueKind.String
-                || !Guid.TryParse(value.GetString(), out var id) || ids.Contains(id))
-                return new ToolResult(false, Error: "notification_ids contains an invalid ID.");
-            ids.Add(id);
-        }
-        var prepared = new List<object>();
-        foreach (var id in ids)
-        {
-            var command = new DeleteNotificationCommand(userId, id);
-            if (checkOnly)
-            {
-                var check = await ChatToolArgumentCheck.CheckCommandAsync(mediator, command, ct);
-                if (!check.Success)
-                    return check;
-                prepared.Add(command);
-                continue;
-            }
-
-            var result = await mediator.Send(command, ct);
-            if (result.IsFailure)
-                return ToolResult.FromFailure(result);
-        }
-        return checkOnly ? ChatToolArgumentCheck.PreparedCommands(prepared)
-            : new ToolResult(true, EntityId: userId.ToString(),
-                EntityName: $"Deleted {ids.Count} notifications");
+        var (ids, error) = NotificationIdArguments.Parse(args);
+        return error is not null
+            ? new ToolResult(false, Error: error)
+            : await NotificationIdArguments.RunBulkAsync(mediator, new BulkDeleteNotificationsCommand(userId, ids!),
+                userId, "Deleted {0} notifications", ct, checkOnly);
     }
 
     private async Task<ToolResult> DeleteOneAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
@@ -263,5 +249,52 @@ public class DeleteNotificationsTool(IMediator mediator) : IPreparedIntentTool, 
             "Deleted notification",
             new { action = "delete_one", notificationId },
             ct, checkOnly);
+    }
+}
+
+/// <summary>Parses and runs the <c>notification_ids</c> argument of the notification tools as one bulk command.</summary>
+internal static class NotificationIdArguments
+{
+    public static readonly object Schema = new
+    {
+        type = new[] { JsonSchemaTypes.Array, "null" },
+        items = new { type = JsonSchemaTypes.String },
+        maxItems = Orbit.Application.Common.AppConstants.MaxBulkOperationSize
+    };
+
+    public static (IReadOnlyList<Guid>? Ids, string? Error) Parse(JsonElement args)
+    {
+        if (!args.TryGetProperty("notification_ids", out var values)
+            || values.ValueKind != JsonValueKind.Array || values.GetArrayLength() == 0)
+            return (null, "notification_ids must be a non-empty array.");
+        if (values.GetArrayLength() > Orbit.Application.Common.AppConstants.MaxBulkOperationSize)
+            return (null, $"notification_ids must hold at most {Orbit.Application.Common.AppConstants.MaxBulkOperationSize} IDs.");
+        var ids = new List<Guid>();
+        foreach (var value in values.EnumerateArray())
+        {
+            if (value.ValueKind != JsonValueKind.String
+                || !Guid.TryParse(value.GetString(), out var id) || ids.Contains(id))
+                return (null, "notification_ids contains an invalid ID.");
+            ids.Add(id);
+        }
+        return (PreparedToolIntent.Values(ids), null);
+    }
+
+    public static async Task<ToolResult> RunBulkAsync<TCommand>(IMediator mediator, TCommand command, Guid userId,
+        string nameFormat, CancellationToken ct, bool checkOnly)
+        where TCommand : IRequest<Result<BulkNotificationResult>>, IBulkNotificationCommand
+    {
+        if (checkOnly)
+            return await ChatToolArgumentCheck.CheckCommandAsync(mediator, command, ct);
+
+        var result = await mediator.Send(command, ct);
+        if (result.IsFailure)
+            return ToolResult.FromFailure(result);
+        var applied = result.Value.Results.Count(item => item.Status == BulkItemStatus.Success);
+        return applied == 0
+            ? new ToolResult(false, Error: BulkNotificationApplier.NotFoundError, Payload: result.Value)
+            : new ToolResult(true, EntityId: userId.ToString(),
+                EntityName: string.Format(System.Globalization.CultureInfo.InvariantCulture, nameFormat, applied),
+                Payload: result.Value);
     }
 }

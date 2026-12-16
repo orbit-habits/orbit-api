@@ -17,23 +17,44 @@ public class BulkCreateHabitsTreeLimitTests
     }
 
     [Theory]
-    [InlineData(100, true)]
-    [InlineData(101, false)]
-    public void TotalAcrossThreeRoots_IncludesEveryDescendant(int count, bool valid)
+    [InlineData(500, true)]
+    [InlineData(501, false)]
+    public void TotalAcrossAllRoots_IncludesEveryDescendant(int count, bool valid)
     {
         var roots = new List<BulkHabitItem>();
-        var remaining = count - 3;
-        for (var root = 0; root < 3; root++)
+        var remaining = count;
+        while (remaining > 0)
         {
+            remaining--;
             var children = new List<BulkHabitItem>();
-            while (remaining > 0 && children.Count < 2)
+            while (remaining > 0 && children.Count < 20)
             {
-                var leaves = Math.Min(remaining - 1, 20);
+                remaining--;
+                var leaves = Math.Min(remaining, 20);
+                remaining -= leaves;
                 children.Add(Node(Enumerable.Range(0, leaves).Select(_ => Node()).ToArray()));
-                remaining -= 1 + leaves;
             }
             roots.Add(Node(children));
         }
-        new BulkCreateHabitsCommandValidator().Validate(new BulkCreateHabitsCommand(Guid.NewGuid(), roots)).IsValid.Should().Be(valid);
+        var result = new BulkCreateHabitsCommandValidator().Validate(new BulkCreateHabitsCommand(Guid.NewGuid(), roots));
+        result.IsValid.Should().Be(valid);
+        if (!valid)
+            result.Errors[0].ErrorCode.Should().Be(ValidationErrorCodes.BulkCreateNodeLimit);
+    }
+
+    [Fact]
+    public void EightyRootsWithOneChildEach_ArePassed()
+    {
+        var roots = Enumerable.Range(0, 80).Select(_ => Node([Node()])).ToArray();
+        new BulkCreateHabitsCommandValidator().Validate(new BulkCreateHabitsCommand(Guid.NewGuid(), roots)).IsValid.Should().BeTrue();
+    }
+
+    [Fact]
+    public void HundredAndOneRoots_AreRefusedWholeWithTheRootLimitCode()
+    {
+        var roots = Enumerable.Range(0, 101).Select(_ => Node()).ToArray();
+        var result = new BulkCreateHabitsCommandValidator().Validate(new BulkCreateHabitsCommand(Guid.NewGuid(), roots));
+        result.IsValid.Should().BeFalse();
+        result.Errors[0].ErrorCode.Should().Be(ValidationErrorCodes.BulkCreateLimit);
     }
 }

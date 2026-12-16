@@ -209,7 +209,7 @@ public sealed class ReviewSkipBaselineTests
                 .Handle(new SkipHabitCommand(userId, habitId, SkipId: skipId), default);
 
         var result = await new BulkSkipHabitsCommandHandler(new GenericRepository<Habit>(context),
-            new GenericRepository<HabitLog>(context), Dates(userId, today), unit, cache, new GenericRepository<Notification>(context))
+            new GenericRepository<HabitLog>(context), Dates(userId, today), unit, cache, new GenericRepository<Notification>(context), Substitute.For<IGenericRepository<HabitSkipUndo>>())
             .Handle(new BulkSkipHabitsCommand(userId, [new BulkSkipItem(habitId)]), default);
         if (result.IsFailure)
             return result;

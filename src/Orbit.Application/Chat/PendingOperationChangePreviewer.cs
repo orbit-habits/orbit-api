@@ -63,7 +63,7 @@ public sealed partial class PendingOperationChangePreviewer(
     {
         if (operationId == AccountChangeSet.OperationName)
             return Result.Success(await PreviewChangeSetAsync(userId, arguments, clientContext, cancellationToken));
-        if (!arguments.TryGetProperty("revised_items", out _) && toolRegistry.GetTool(operationId) is { } tool)
+        if (!BulkItemsArgument.TryGet(operationId, arguments, out _) && toolRegistry.GetTool(operationId) is { } tool)
             arguments = tool is BulkCreateHabitsTool bulk
                 ? bulk.PrepareArguments(arguments)
                 : OptionalToolArguments.OmitOptionalNulls(arguments, tool.GetParameterSchema());
@@ -110,7 +110,7 @@ public sealed partial class PendingOperationChangePreviewer(
     private async Task<bool> HasMissingSearchAsync(Guid userId, string operationId, JsonElement arguments,
         CancellationToken ct)
     {
-        if (!BulkNoChangesOutcome.Supports(operationId) || arguments.TryGetProperty("revised_items", out _))
+        if (!BulkNoChangesOutcome.Supports(operationId) || BulkItemsArgument.TryGet(operationId, arguments, out _))
             return false;
         var (filter, error) = BulkHabitToolArguments.ParseRequiredFilter(arguments);
         if (error is not null || string.IsNullOrWhiteSpace(filter?.Search))
@@ -139,7 +139,7 @@ public sealed partial class PendingOperationChangePreviewer(
         if (operationId == "delete_habit")
             return await PreviewSingleHabitAsync(userId, arguments, cancellationToken);
 
-        var isRevised = arguments.TryGetProperty("revised_items", out var revisedItems);
+        var isRevised = BulkItemsArgument.TryGet(operationId, arguments, out var revisedItems);
         var revisedChanges = new Dictionary<Guid, BulkHabitChanges>();
         var (filter, filterError) = ResolveFilter(operationId, arguments,
             isRevised, revisedItems, revisedChanges);
@@ -158,24 +158,26 @@ public sealed partial class PendingOperationChangePreviewer(
         var today = await userDateService.GetUserTodayAsync(userId, cancellationToken);
         if (IsDatedRevision(operationId, isRevised))
             return PreviewDatedItems(operationId, arguments, habits);
+        var hasLinks = isRevised && operationId == "bulk_update_habits" && HasLinks(revisedItems);
+        var linked = hasLinks ? await LoadEntryRecordsAsync(userId, revisedItems, cancellationToken) : null;
+        if (linked is not null && !revisedItems.EnumerateArray().All(linked.Holds))
+            return null;
         var rows = new List<PendingOperationChange>();
         var items = new List<PendingOperationItem>();
         foreach (var habit in habits)
         {
             var fields = new List<PendingOperationChange>();
+            var fingerprint = FingerprintHabit(habit);
             var actualChangeCount = 0;
             var itemChanges = isRevised ? revisedChanges.GetValueOrDefault(habit.Id) : changes;
             if (itemChanges is not null)
             {
-                var update = HabitUpdateValidation.ResolveUpdate(habit, itemChanges, today);
-                if (update.IsFailure)
+                if (PreviewHabit(habit, itemChanges, today) is not { } effective)
                     return null;
-                var preview = habit.PreviewUpdate(update.Value);
-                if (preview.IsFailure)
-                    return null;
-                AddChanges(fields, habit, preview.Value, itemChanges);
+                AddChanges(fields, habit, effective, itemChanges);
+                fingerprint = AddLinks(fields, habit, revisedItems, linked, fingerprint);
                 actualChangeCount = fields.Count;
-                AddProposedFields(fields, habit, preview.Value, itemChanges,
+                AddProposedFields(fields, habit, effective, itemChanges,
                     operationId, arguments, isRevised, revisedItems);
             }
             else
@@ -185,20 +187,36 @@ public sealed partial class PendingOperationChangePreviewer(
                 actualChangeCount = fields.Count;
             }
 
-            if (operationId == "bulk_update_habit_emojis"
-                && fields.All(field => string.Equals(field.OldValue, field.NewValue, StringComparison.Ordinal)))
+            if (KeepsEmoji(operationId, fields))
                 continue;
 
             fields = fields.Select(field => field with { EntityEmoji = habit.Emoji }).ToList();
             items.Add(new PendingOperationItem(habit.Id.ToString(), habit.Id, habit.Title,
-                fields, FingerprintHabit(habit), RemovesData: operationId == "bulk_delete_habits",
+                fields, fingerprint, RemovesData: operationId == "bulk_delete_habits",
                 EntityEmoji: habit.Emoji));
             if (items.Count <= 10)
                 rows.AddRange(fields.Take(actualChangeCount));
         }
 
-        var result = BuildPreview(operationId, rows, items);
-        return result is not null && operationId == "bulk_update_habit_emojis"
+        return WithEmojiArguments(BuildPreview(operationId, rows, items), operationId, items);
+    }
+
+    private static bool KeepsEmoji(string operationId, List<PendingOperationChange> fields) =>
+        operationId == "bulk_update_habit_emojis"
+        && fields.All(field => string.Equals(field.OldValue, field.NewValue, StringComparison.Ordinal));
+
+    private static Habit? PreviewHabit(Habit habit, BulkHabitChanges changes, DateOnly today)
+    {
+        var update = HabitUpdateValidation.ResolveUpdate(habit, changes, today);
+        if (update.IsFailure)
+            return null;
+        var preview = habit.PreviewUpdate(update.Value);
+        return preview.IsFailure ? null : preview.Value;
+    }
+
+    private static PendingOperationChangePreview? WithEmojiArguments(PendingOperationChangePreview? result,
+        string operationId, List<PendingOperationItem> items) =>
+        result is not null && operationId == "bulk_update_habit_emojis"
             ? result with
             {
                 ExecutionArguments = JsonSerializer.SerializeToElement(new
@@ -208,7 +226,6 @@ public sealed partial class PendingOperationChangePreviewer(
                 })
             }
             : result;
-    }
 
     private static bool HasMissingRevisedHabits(string operationId, bool isRevised, int expectedCount, int actualCount) =>
         isRevised && operationId is ("bulk_update_habits" or "bulk_reschedule_habits") && expectedCount != actualCount;
@@ -264,6 +281,13 @@ public sealed partial class PendingOperationChangePreviewer(
     {
         if (destructivePreviewer is not null && destructivePreviewer.Handles(operationId))
             return await destructivePreviewer.PreviewAsync(userId, operationId, arguments, ct);
+        if (operationId is "create_goal" or "update_goal" or "update_goal_progress" or "update_goal_status"
+            && GoalBulkToolItems.HasItems(arguments))
+            return await PreviewGoalItemsAsync(userId, operationId, arguments, ct);
+        if (operationId is "restore_habits" or "restore_tags")
+            return await PreviewRestoreAsync(userId, operationId, arguments, ct);
+        if (EntriesField(operationId, arguments) is { } entriesField)
+            return await PreviewEntriesAsync(userId, operationId, arguments.GetProperty(entriesField), ct);
         if (operationId == "update_checklist" && arguments.TryGetProperty("item_to_add", out _))
             return await PreviewChecklistAppendAsync(userId, arguments, ct);
         if (operationId == "assign_tags" && arguments.TryGetProperty("habit_ids", out _))
@@ -294,6 +318,48 @@ public sealed partial class PendingOperationChangePreviewer(
             return null;
         var built = AgentArgumentPreview.Build(operationId, arguments, target, EditableSchema(operationId));
         return await BindDependenciesAsync(userId, operationId, arguments, built, ct);
+    }
+
+    private async Task<PendingOperationChangePreview?> PreviewGoalItemsAsync(Guid userId, string operationId,
+        JsonElement arguments, CancellationToken ct)
+    {
+        var entries = arguments.GetProperty("items");
+        if (entries.ValueKind != JsonValueKind.Array)
+            return null;
+        var goalIds = new List<Guid>();
+        if (operationId != "create_goal")
+        {
+            foreach (var entry in entries.EnumerateArray())
+            {
+                if (!TryReadId(entry, "goal_id", out var goalId))
+                    return null;
+                goalIds.Add(goalId);
+            }
+        }
+
+        var distinct = goalIds.Distinct().ToList();
+        var goals = distinct.Count == 0 ? [] : await goalRepository.FindAsync(
+            goal => goal.UserId == userId && distinct.Contains(goal.Id), ct);
+        if (goals.Count != distinct.Count)
+            return null;
+        var items = new List<PendingOperationItem>();
+        var index = 0;
+        foreach (var entry in entries.EnumerateArray())
+        {
+            var goal = operationId == "create_goal" ? null : goals.Single(candidate => candidate.Id == goalIds[index]);
+            var target = goal is null ? null : new AgentPreviewTarget(goal.Id, goal.Title, GoalValues(goal), FingerprintGoal(goal));
+            var preview = AgentArgumentPreview.Build(operationId, entry, target, default);
+            if (preview?.Items is not { Count: 1 } built)
+                return null;
+            items.Add(built[0] with
+            {
+                ItemId = goal is null ? index.ToString(CultureInfo.InvariantCulture) : goal.Id.ToString(),
+                Fields = built[0].Fields.Select(field => field with { IsEditable = false }).ToList()
+            });
+            index++;
+        }
+
+        return BuildPreview(operationId, items.Take(10).SelectMany(item => item.Fields).ToList(), items);
     }
 
     private async Task<PendingOperationChangePreview?> BindDependenciesAsync(Guid userId, string operationId,
@@ -419,8 +485,7 @@ public sealed partial class PendingOperationChangePreviewer(
             var tags = await tagRepository.FindAsync(
                 item => item.Id == tagId && item.UserId == userId, cancellationToken);
             var tag = tags.FirstOrDefault();
-            return tag is null ? null : new AgentPreviewTarget(
-                tag.Id, tag.Name, TagValues(tag), FingerprintTag(tag));
+            return tag is null ? null : TargetTag(tag);
         }
 
         if (templateRepository is not null && TryReadId(arguments, "template_id", out var templateId))
@@ -428,17 +493,21 @@ public sealed partial class PendingOperationChangePreviewer(
             var templates = await templateRepository.FindAsync(
                 item => item.Id == templateId && item.UserId == userId, cancellationToken);
             var template = templates.FirstOrDefault();
-            return template is null ? null : new AgentPreviewTarget(template.Id, template.Name,
-                new Dictionary<string, string?>
-                {
-                    ["name"] = template.Name,
-                    ["items"] = JsonSerializer.Serialize(template.Items)
-                }, AgentOperationFingerprint.Compute(template.Id.ToString(),
-                    JsonSerializer.Serialize(new { template.Name, template.Items, template.UpdatedAtUtc })));
+            return template is null ? null : TargetTemplate(template);
         }
 
         return null;
     }
+
+    private static AgentPreviewTarget TargetTag(Tag tag) => new(tag.Id, tag.Name, TagValues(tag), FingerprintTag(tag));
+
+    private static AgentPreviewTarget TargetTemplate(ChecklistTemplate template) => new(template.Id, template.Name,
+        new Dictionary<string, string?>
+        {
+            ["name"] = template.Name,
+            ["items"] = JsonSerializer.Serialize(template.Items)
+        }, AgentOperationFingerprint.Compute(template.Id.ToString(),
+            JsonSerializer.Serialize(new { template.Name, template.Items, template.UpdatedAtUtc })));
 
     private static AgentPreviewTarget TargetHabit(Habit habit, bool readsTags)
     {
@@ -655,11 +724,9 @@ public sealed partial class PendingOperationChangePreviewer(
         {
             if (item.ValueKind != JsonValueKind.Object
                 || !item.TryGetProperty(HabitId, out var idElement)
-                || !Guid.TryParse(idElement.GetString(), out var id)
-                || !item.TryGetProperty("updates", out var updates))
+                || !Guid.TryParse(idElement.GetString(), out var id))
                 return (null, "invalid_revised_items");
-            var parsed = BulkHabitToolArguments.ParseChanges(
-                JsonDocument.Parse($"{{\"updates\":{updates.GetRawText()}}}").RootElement);
+            var parsed = BulkHabitToolArguments.ParseChanges(item);
             if (parsed.Error is not null || parsed.Changes is null || !changes.TryAdd(id, parsed.Changes))
                 return (null, "invalid_revised_items");
             ids.Add(id);

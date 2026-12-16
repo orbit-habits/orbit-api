@@ -369,7 +369,7 @@ public class IdempotencyBehaviorDbTests : IDisposable
         var context = new StubIdempotencyContext(true, _userId, "shared-http-key", trackOrdinals: true);
         if (skip)
         {
-            var handler = new BulkSkipHabitsCommandHandler(habitRepository, logRepository, dateService, _unitOfWork, cache, new GenericRepository<Notification>(_dbContext));
+            var handler = new BulkSkipHabitsCommandHandler(habitRepository, logRepository, dateService, _unitOfWork, cache, new GenericRepository<Notification>(_dbContext), Substitute.For<IGenericRepository<HabitSkipUndo>>());
             var behavior = new IdempotencyBehavior<BulkSkipHabitsCommand, Result<BulkSkipResult>>(context, _store, _unitOfWork);
             mediator.Send(Arg.Any<BulkSkipHabitsCommand>(), Arg.Any<CancellationToken>())
                 .Returns(call =>
@@ -450,7 +450,7 @@ public class IdempotencyBehaviorDbTests : IDisposable
         var interrupt = true;
         if (skip)
         {
-            var handler = new BulkSkipHabitsCommandHandler(habitRepository, logRepository, dateService, _unitOfWork, cache, new GenericRepository<Notification>(_dbContext));
+            var handler = new BulkSkipHabitsCommandHandler(habitRepository, logRepository, dateService, _unitOfWork, cache, new GenericRepository<Notification>(_dbContext), Substitute.For<IGenericRepository<HabitSkipUndo>>());
             var behavior = new IdempotencyBehavior<BulkSkipHabitsCommand, Result<BulkSkipResult>>(context, _store, _unitOfWork);
             mediator.Send(Arg.Any<BulkSkipHabitsCommand>(), Arg.Any<CancellationToken>())
                 .Returns(call =>
@@ -904,7 +904,7 @@ public class IdempotencyBehaviorDbTests : IDisposable
         using var cache = new MemoryCache(new MemoryCacheOptions());
         var handler = new BulkSkipHabitsCommandHandler(
             new GenericRepository<Habit>(_dbContext), new GenericRepository<HabitLog>(_dbContext),
-            CreateUserDateService(today), _unitOfWork, cache, new GenericRepository<Notification>(_dbContext));
+            CreateUserDateService(today), _unitOfWork, cache, new GenericRepository<Notification>(_dbContext), Substitute.For<IGenericRepository<HabitSkipUndo>>());
         var context = new StubIdempotencyContext(true, _userId, "identical-skip-invocations", trackOrdinals: true);
         var behavior = new IdempotencyBehavior<BulkSkipHabitsCommand, Result<BulkSkipResult>>(
             context, _store, _unitOfWork);
@@ -1139,7 +1139,7 @@ public class IdempotencyBehaviorDbTests : IDisposable
         using var cache = new MemoryCache(new MemoryCacheOptions());
         var handler = new BulkSkipHabitsCommandHandler(
             new GenericRepository<Habit>(_dbContext), new GenericRepository<HabitLog>(_dbContext),
-            dateService, _unitOfWork, cache, new GenericRepository<Notification>(_dbContext));
+            dateService, _unitOfWork, cache, new GenericRepository<Notification>(_dbContext), Substitute.For<IGenericRepository<HabitSkipUndo>>());
         var command = new BulkSkipHabitsCommand(_userId, habits.Select(h => new BulkSkipItem(h.Id)).ToList());
         var behavior = CreateBehavior<BulkSkipHabitsCommand, Result<BulkSkipResult>>();
         RequestHandlerDelegate<Result<BulkSkipResult>> next = ct =>
@@ -1173,7 +1173,7 @@ public class IdempotencyBehaviorDbTests : IDisposable
         using var cache = new MemoryCache(new MemoryCacheOptions());
         var handler = new BulkSkipHabitsCommandHandler(
             new GenericRepository<Habit>(_dbContext), new GenericRepository<HabitLog>(_dbContext),
-            CreateUserDateService(today), _unitOfWork, cache, new GenericRepository<Notification>(_dbContext));
+            CreateUserDateService(today), _unitOfWork, cache, new GenericRepository<Notification>(_dbContext), Substitute.For<IGenericRepository<HabitSkipUndo>>());
         var command = new BulkSkipHabitsCommand(_userId, [new BulkSkipItem(habit.Id, today)]);
         var context = new StubIdempotencyContext(true, _userId, "legacy-skip-key", trackOrdinals: true);
         var behavior = new IdempotencyBehavior<BulkSkipHabitsCommand, Result<BulkSkipResult>>(
@@ -1270,7 +1270,7 @@ public class IdempotencyBehaviorDbTests : IDisposable
         using var cache = new MemoryCache(new MemoryCacheOptions());
         var handler = new BulkSkipHabitsCommandHandler(
             new GenericRepository<Habit>(_dbContext), new GenericRepository<HabitLog>(_dbContext),
-            CreateUserDateService(today), _unitOfWork, cache, new GenericRepository<Notification>(_dbContext));
+            CreateUserDateService(today), _unitOfWork, cache, new GenericRepository<Notification>(_dbContext), Substitute.For<IGenericRepository<HabitSkipUndo>>());
         var firstCommand = new BulkSkipHabitsCommand(_userId, [new BulkSkipItem(habits[0].Id)]);
         var secondCommand = new BulkSkipHabitsCommand(_userId, [new BulkSkipItem(habits[1].Id)]);
         var firstBehavior = CreateBehavior<BulkSkipHabitsCommand, Result<BulkSkipResult>>(key: "chunk-1");

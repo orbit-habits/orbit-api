@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Orbit.Application.Chat.Commands;
+using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Habits.Commands;
 using Orbit.Domain.Models;
 
@@ -28,14 +29,18 @@ internal static class ToolResultMessages
         var args = call.Args;
         var operation = String(args, "action");
         var enabled = Boolean(args, "enabled") == true ? "enabled" : "disabled";
+        if (BulkItemKeys.TryGetValue(call.Name, out var itemsKey) && HabitItemsArgument.Has(args))
+            return Bulk(itemsKey, payload);
         return call.Name switch
         {
+            "move_habit_parent" or "move_habit" when ArrayLength(args, "items") is not null => Bulk("movedHabits", payload),
             "bulk_update_habit_emojis" => Bulk("updatedEmojis", payload),
             "bulk_update_habits" => Bulk("updatedHabits", payload),
             "bulk_reschedule_habits" => Bulk("rescheduledHabits", payload),
             "bulk_log_habits" => Bulk("loggedHabits", payload),
             "bulk_skip_habits" => Bulk("skippedHabits", payload),
             "bulk_delete_habits" => Bulk("deletedHabits", payload),
+            "restore_habits" => Bulk("restoredHabits", payload),
             "bulk_create_habits" when payload is BulkCreateResult created => ("createdHabits", new(
                 Count: created.Results.Count(item => item.Status == BulkItemStatus.Success),
                 TotalCount: ArrayLength(args, "habits"))),
@@ -61,6 +66,10 @@ internal static class ToolResultMessages
                 "run_sync" => "calendarSyncRequested",
                 _ => "completed"
             }, new()),
+            "update_notifications" when operation == "mark_read" && ArrayLength(args, "notification_ids") is not null =>
+                ("notificationsRead", new(Count: AppliedNotifications(payload) ?? ArrayLength(args, "notification_ids"))),
+            "delete_notifications" when operation == "delete_selected" =>
+                ("notificationsDeleted", new(Count: AppliedNotifications(payload) ?? ArrayLength(args, "notification_ids"))),
             "update_notifications" => (operation switch
             {
                 "mark_read" => "notificationRead",
@@ -74,9 +83,8 @@ internal static class ToolResultMessages
             {
                 "delete_one" => "notificationDeleted",
                 "delete_all" => "allNotificationsDeleted",
-                "delete_selected" => "notificationsDeleted",
                 _ => "completed"
-            }, operation == "delete_selected" ? new(Count: ArrayLength(args, "notification_ids")) : new()),
+            }, new()),
             "manage_api_keys" when operation == "revoke" => ("apiKeyRevoked", new()),
             "manage_api_keys" => ("apiKeyCreated", new(EntityName: action.EntityName)),
             "delete_tag" => ("tagDeleted", new()),
@@ -86,6 +94,15 @@ internal static class ToolResultMessages
             _ => (EntityKey(call.Name), new(EntityName: action.EntityName))
         };
     }
+
+    private static readonly Dictionary<string, string> BulkItemKeys = new()
+    {
+        ["unlog_habit"] = "unloggedHabits",
+        ["undo_skip_habit"] = "undidSkipHabits",
+        ["duplicate_habit"] = "duplicatedHabits",
+        ["update_checklist"] = "updatedChecklists",
+        ["link_goals_to_habit"] = "linkedGoals"
+    };
 
     private static (string, ToolResultMessageParams) Bulk(string key, object? payload)
     {
@@ -136,6 +153,7 @@ internal static class ToolResultMessages
         "assign_tags" => "assignedTags",
         "create_tag" => "createdTag",
         "update_tag" => "updatedTag",
+        "restore_tags" => "restoredTags",
         "create_checklist_template" => "createdChecklistTemplate",
         "update_checklist_template" => "updatedChecklistTemplate",
         _ => "completed"
@@ -155,6 +173,9 @@ internal static class ToolResultMessages
 
     private static bool? Boolean(JsonElement element, string name) =>
         TryProperty(element, name, out var value) && value.ValueKind is JsonValueKind.True or JsonValueKind.False ? value.GetBoolean() : null;
+
+    private static int? AppliedNotifications(object? payload) => payload is Orbit.Application.Notifications.Commands.BulkNotificationResult result
+        ? result.Results.Count(item => item.Status == BulkItemStatus.Success) : null;
 
     private static int? ArrayLength(JsonElement element, string name) =>
         TryProperty(element, name, out var value) && value.ValueKind == JsonValueKind.Array ? value.GetArrayLength() : null;

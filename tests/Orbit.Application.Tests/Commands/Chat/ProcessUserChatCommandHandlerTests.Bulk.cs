@@ -21,7 +21,7 @@ public partial class ProcessUserChatCommandHandlerTests
     public async Task Handle_RejectedWritesAcrossRounds_DoNotCountTowardRepeatGuard(bool sameHabit)
     {
         SetupUserAndPayGate();
-        var habits = Enumerable.Range(1, BulkToolRepeatGuard.Threshold)
+        var habits = Enumerable.Range(1, BulkToolRepeatGuard.RepeatAcrossRounds)
             .Select(index => CreateHabit($"Habit {index}")).ToArray();
         _habitRepo.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
                 Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>())
@@ -34,8 +34,8 @@ public partial class ProcessUserChatCommandHandlerTests
             .Returns(_ => new AgentExecuteOperationResponse(new AgentOperationResult(
                 "update_habit", AgentCapabilityIds.HabitsWrite, AgentRiskClass.Low,
                 AgentConfirmationRequirement.None,
-                ++dispatched < BulkToolRepeatGuard.Threshold ? AgentOperationStatus.Denied : AgentOperationStatus.Succeeded,
-                "Update", PolicyReason: dispatched < BulkToolRepeatGuard.Threshold ? "denied" : null)));
+                ++dispatched < BulkToolRepeatGuard.RepeatAcrossRounds ? AgentOperationStatus.Denied : AgentOperationStatus.Succeeded,
+                "Update", PolicyReason: dispatched < BulkToolRepeatGuard.RepeatAcrossRounds ? "denied" : null)));
         AiResponse Round(int index) => ToolResponse("update_habit", $"retry_{index}",
             JsonSerializer.Serialize(new
             {
@@ -69,7 +69,7 @@ public partial class ProcessUserChatCommandHandlerTests
     public async Task Handle_RepeatedUpdatesAcrossRounds_BlocksAtThresholdAndAllowsDistinctChanges(bool distinctChanges)
     {
         SetupUserAndPayGate();
-        var habits = Enumerable.Range(1, BulkToolRepeatGuard.Threshold)
+        var habits = Enumerable.Range(1, BulkToolRepeatGuard.RepeatAcrossRounds)
             .Select(index => CreateHabit($"Habit {index}")).ToArray();
         _habitRepo.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
                 Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>())
@@ -101,8 +101,8 @@ public partial class ProcessUserChatCommandHandlerTests
         var result = await handler.Handle(new ProcessUserChatCommand(UserId, "Change these descriptions"), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        forwarded.Should().HaveCount(BulkToolRepeatGuard.Threshold);
-        forwarded.Take(BulkToolRepeatGuard.Threshold - 1).Should().OnlyContain(item => item.Success);
+        forwarded.Should().HaveCount(BulkToolRepeatGuard.RepeatAcrossRounds);
+        forwarded.Take(BulkToolRepeatGuard.RepeatAcrossRounds - 1).Should().OnlyContain(item => item.Success);
         forwarded[^1].Success.Should().Be(distinctChanges);
         if (!distinctChanges)
             forwarded[^1].Error.Should().Contain("bulk_update_habits");

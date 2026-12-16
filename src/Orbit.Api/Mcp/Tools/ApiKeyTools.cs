@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Security.Claims;
 using ModelContextProtocol.Server;
+using Orbit.Application.ApiKeys.Commands;
 using Orbit.Application.ApiKeys.Queries;
 using ModelContextProtocol.Protocol;
 using System.Text.Json;
@@ -44,6 +45,7 @@ public class ApiKeyTools(McpExecutorBridge executorBridge)
         ClaimsPrincipal user,
         [Description("Action to perform: create or revoke")] string action,
         [Description("For revoke: the API key ID (GUID)")] string? keyId = null,
+        [Description("For revoke: comma-separated API key IDs (GUIDs), at most 100, revoked in one call instead of keyId")] string? keyIds = null,
         [Description("For create: the key name")] string? name = null,
         [Description("For create: comma-separated scope names")] string? scopes = null,
         [Description("For create: whether the key is read-only")] bool? isReadOnly = null,
@@ -55,9 +57,15 @@ public class ApiKeyTools(McpExecutorBridge executorBridge)
         {
             _ = McpInputParser.ParseOptionalGuid(keyId, "keyId");
             var scopeList = scopes?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            var result = await executorBridge.ExecuteAsync(user, "manage_api_keys", new { action, key_id = keyId, name, scopes = scopeList, is_read_only = isReadOnly, expires_at_utc = expiresAtUtc }, confirmationToken, cancellationToken);
+            var idList = string.IsNullOrWhiteSpace(keyIds) ? null : McpToolHelpers.ParseGuidCsv(keyIds, "keyIds").Select(id => id.ToString()).ToList();
+            var result = await executorBridge.ExecuteAsync(user, "manage_api_keys", new { action, key_id = keyId, key_ids = idList, name, scopes = scopeList, is_read_only = isReadOnly, expires_at_utc = expiresAtUtc }, confirmationToken, cancellationToken);
             if (!result.Succeeded)
                 return McpToolHelpers.Error(result.Message);
+            if (idList is not null && result.Payload is BulkRevokeApiKeysResult bulk)
+            {
+                var lines = bulk.Results.Where(item => item.Status != BulkRevokeStatuses.Success).Select(item => $"- {item.Status}: {item.KeyId} - {item.Error}");
+                return McpToolHelpers.Text($"Revoked {bulk.Results.Count(item => item.Status == BulkRevokeStatuses.Success)} of {bulk.Results.Count} API keys." + string.Concat(lines.Select(line => "\n" + line)));
+            }
             return action == "create" ? McpToolHelpers.Text($"Created API key '{result.TargetName}' (id: {result.TargetId})") : McpToolHelpers.Text($"Revoked API key {keyId}.");
         }
         catch (ArgumentException ex)

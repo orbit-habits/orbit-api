@@ -156,7 +156,7 @@ public sealed partial class HabitEffectPostgresTests
     {
         services.ConfigureDbContext<OrbitDbContext>(options => options.AddInterceptors(_faults, _saves));
         services.AddSingleton<IPipelineBehavior<UpdateHabitFieldsCommand, Result<string>>>(_failingUpdate);
-        services.AddSingleton<IPipelineBehavior<DeleteNotificationCommand, Result>>(_failingDeletion);
+        services.AddSingleton<IPipelineBehavior<BulkDeleteNotificationsCommand, Result<BulkNotificationResult>>>(_failingDeletion);
         services.AddScoped<IPushNotificationService>(provider => new TransactionRecordingPush(
             provider.GetRequiredService<IUnitOfWork>(), _pushTransactions));
         services.AddScoped<IHabitEmojiInferenceService>(provider => new TransactionRecordingInference(

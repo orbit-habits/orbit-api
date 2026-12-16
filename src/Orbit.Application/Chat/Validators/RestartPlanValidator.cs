@@ -11,7 +11,7 @@ internal sealed record RestartPlanProposal(JsonElement Arguments, DateOnly Today
 internal sealed class RestartPlanValidator : AbstractValidator<RestartPlanProposal>
 {
     internal const string FreshReadRequired = "Restart plans require a successful query_habits for the complete remaining due and overdue set in this turn. Read date=today with include_overdue=true, is_completed=false, for_selection=false and orbit_read_complete=false, including every page, then retry the complete plan.";
-    internal const string InvalidItems = "Restart plans require revised_items with a unique habit_id and only updates.due_date in YYYY-MM-DD format for every habit.";
+    internal const string InvalidItems = "Restart plans require items with a unique habit_id and only updates.due_date in YYYY-MM-DD format for every habit.";
     internal const string SmallerToday = "Restart plans must keep strictly fewer habits today than the complete remaining due and overdue set.";
     internal const string DateWindow = "Restart dates must be today or within the next seven days, using the account's local today.";
 
@@ -53,7 +53,7 @@ internal sealed class RestartPlanValidator : AbstractValidator<RestartPlanPropos
     private static bool TryReadDates(JsonElement arguments, out Dictionary<Guid, DateOnly> dates)
     {
         dates = [];
-        if (!arguments.TryGetProperty("revised_items", out var items)
+        if (!BulkItemsArgument.TryGet("bulk_reschedule_habits", arguments, out var items)
             || items.ValueKind != JsonValueKind.Array || items.GetArrayLength() == 0)
             return false;
         foreach (var item in items.EnumerateArray())

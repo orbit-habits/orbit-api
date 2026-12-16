@@ -27,13 +27,17 @@ public class UpdateGoalTool(
             description = new { type = new[] { JsonSchemaTypes.String, "null" }, description = "Description; clear via clear_fields." },
             target_value = new { type = "number" },
             unit = new { type = JsonSchemaTypes.String },
-            deadline = new { type = new[] { JsonSchemaTypes.String, "null" }, description = "YYYY-MM-DD deadline; clear via clear_fields." }
+            deadline = new { type = new[] { JsonSchemaTypes.String, "null" }, description = "YYYY-MM-DD deadline; clear via clear_fields." },
+            items = GoalBulkToolItems.Schema("update_goal")
         },
-        required = new[] { "goal_id" }
+        required = Array.Empty<string>()
     };
 
     public async Task<Orbit.Domain.Common.Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct)
     {
+        if (GoalBulkToolItems.HasItems(args))
+            return await GoalBulkToolItems.CheckAsync(mediator, Name, args, userId, ct);
+
         var (resolvedArgs, argumentError) = OptionalToolArguments.ResolveClears(args, OptionalToolArguments.GoalClearFields);
         if (argumentError is not null)
             return Orbit.Domain.Common.Result.Failure(argumentError);
@@ -57,6 +61,9 @@ public class UpdateGoalTool(
 
     public async Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct)
     {
+        if (GoalBulkToolItems.HasItems(args))
+            return await GoalBulkToolItems.RunAsync(mediator, Name, args, userId, false, ct);
+
         var (resolvedArgs, argumentError) = OptionalToolArguments.ResolveClears(args, OptionalToolArguments.GoalClearFields);
         if (argumentError is not null)
             return new ToolResult(false, Error: argumentError);

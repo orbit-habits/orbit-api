@@ -36,7 +36,7 @@ public sealed partial class ReminderDoneTests
         var unit = new UnitOfWork(db, new DatabaseConnectionSettings());
         if (bulk)
         {
-            var handler = new BulkSkipHabitsCommandHandler(habits, logs, _dates, unit, _cache, notifications);
+            var handler = new BulkSkipHabitsCommandHandler(habits, logs, _dates, unit, _cache, notifications, Substitute.For<IGenericRepository<HabitSkipUndo>>());
             var result = await handler.Handle(new(habit.UserId, [new(habit.Id)]), default);
             result.Value.Results.Single().Status.Should().Be(BulkItemStatus.Success);
         }

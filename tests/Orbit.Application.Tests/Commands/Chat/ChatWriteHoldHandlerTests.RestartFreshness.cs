@@ -27,7 +27,7 @@ public sealed partial class ChatWriteHoldHandlerTests
         schema.GetProperty("properties").GetProperty("restart_plan").GetProperty("description").GetString().Should().Be(
             "True for a restart plan covering every remaining due and overdue habit after a fresh query_habits in this turn. False for ordinary rescheduling.");
         tool.Description.Should().Contain(RestartPlanInstructions.FreshLookup).And.Contain(
-            "Call bulk_reschedule_habits once with restart_plan=true and revised_items containing every habit in the complete set and its proposed due_date, including today's choices.");
+            "Call bulk_reschedule_habits once with restart_plan=true and items containing every habit in the complete set and its proposed due_date, including today's choices.");
     }
 
     [Theory]
@@ -112,7 +112,7 @@ public sealed partial class ChatWriteHoldHandlerTests
         var habits = await SetupFreshRestartAsync(capture);
         var calls = FreshRestartCalls(capture, habits);
         var arguments = JsonNode.Parse(calls[1].Args.GetRawText())!.AsObject();
-        var items = arguments["revised_items"]!.AsArray();
+        var items = arguments["items"]!.AsArray();
         var extra = RestartHabit("Future appointment", FreshRestartToday.AddDays(10));
         _dbContext.Habits.Add(extra);
         await _dbContext.SaveChangesAsync();
@@ -147,7 +147,7 @@ public sealed partial class ChatWriteHoldHandlerTests
                 "extra" => extra.Title,
                 "all_today" => "fewer",
                 "outside_week" => "seven days",
-                _ => "revised_items"
+                _ => "items"
             });
             _pendingOperationStore.GetAwaiting(_userId).Should().BeEmpty();
             return FreshRestartResponse(calls[1] with { Id = "corrected-set" });
@@ -179,7 +179,7 @@ public sealed partial class ChatWriteHoldHandlerTests
                 Args = JsonSerializer.SerializeToElement(new
                 {
                     restart_plan = false,
-                    revised_items = new[] { new { habit_id = habits[0].Id, updates = new { due_date = "2026-11-20" } } },
+                    items = new[] { new { habit_id = habits[0].Id, updates = new { due_date = "2026-11-20" } } },
                     orbit_write_complete = false
                 })
             };
@@ -255,7 +255,7 @@ public sealed partial class ChatWriteHoldHandlerTests
         var calls = FreshRestartCalls(capture, habits);
         var added = RestartHabit("New due habit", FreshRestartToday);
         var corrected = JsonNode.Parse(calls[1].Args.GetRawText())!.AsObject();
-        corrected["revised_items"]!.AsArray().Add(JsonSerializer.SerializeToNode(new
+        corrected["items"]!.AsArray().Add(JsonSerializer.SerializeToNode(new
         {
             habit_id = added.Id,
             updates = new { due_date = "2026-10-31" }
@@ -318,8 +318,11 @@ public sealed partial class ChatWriteHoldHandlerTests
         capture.GetProperty("toolCalls").EnumerateArray().Select((call, index) =>
         {
             var arguments = JsonNode.Parse(call.GetProperty("arguments").GetRawText())!.AsObject();
-            if (arguments["revised_items"] is JsonArray items)
+            if (arguments["revised_items"] is JsonArray)
             {
+                var items = (JsonArray)arguments["revised_items"]!;
+                arguments.Remove("revised_items");
+                arguments["items"] = items;
                 arguments["restart_plan"] = true;
                 for (var item = 0; item < items.Count; item++)
                     items[item]!["habit_id"] = habits[item].Id.ToString();

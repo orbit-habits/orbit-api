@@ -66,7 +66,7 @@ public sealed class BadHabitParentSlipTests : IAsyncDisposable
         mediator.Send(Arg.Any<LogHabitCommand>(), Arg.Any<CancellationToken>())
             .Returns(call => _single.Handle(call.Arg<LogHabitCommand>(), call.Arg<CancellationToken>()));
         _logTool = new LogHabitTool(mediator, _habits, _dates);
-        _unlogTool = new UnlogHabitTool(_habits, _dates, _work, payGate, _streaks, _goals);
+        _unlogTool = new UnlogHabitTool(_habits, _dates, _work, payGate, _streaks, _goals, mediator);
     }
 
     [Theory]

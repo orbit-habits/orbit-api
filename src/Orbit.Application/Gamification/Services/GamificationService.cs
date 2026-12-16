@@ -252,26 +252,26 @@ public partial class GamificationService(
         return xp;
     }
 
-    public async Task ProcessHabitCreated(Guid userId, CancellationToken ct = default)
+    public async Task ProcessHabitCreated(Guid userId, CancellationToken ct = default, int createdRoots = 1)
     {
         await ProcessGamificationEventAsync(userId, async (user, earned, newAchievements) =>
         {
             if (!earned.Contains(AchievementDefinitions.FirstOrbit))
             {
                 var habitCount = await repos.HabitRepository.CountAsync(h => h.UserId == userId && h.ParentHabitId == null, ct);
-                if (habitCount == 1)
+                if (habitCount > 0 && habitCount <= createdRoots)
                     AchievementChecks.TryGrant(AchievementDefinitions.FirstOrbit, user, earned, newAchievements);
             }
         }, ct);
     }
 
-    public async Task ProcessGoalCreated(Guid userId, CancellationToken ct = default)
+    public async Task ProcessGoalCreated(Guid userId, CancellationToken ct = default, int createdGoals = 1)
     {
         await ProcessGamificationEventAsync(userId, async (user, earned, newAchievements) =>
         {
             var goalCount = await repos.GoalRepository.CountAsync(g => g.UserId == userId, ct);
 
-            if (!earned.Contains(AchievementDefinitions.MissionControl) && goalCount == 1)
+            if (!earned.Contains(AchievementDefinitions.MissionControl) && goalCount > 0 && goalCount <= createdGoals)
                 AchievementChecks.TryGrant(AchievementDefinitions.MissionControl, user, earned, newAchievements);
 
             if (!earned.Contains(AchievementDefinitions.GoalSetter) && goalCount >= 3)

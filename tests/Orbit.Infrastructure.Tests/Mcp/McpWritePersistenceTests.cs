@@ -39,7 +39,7 @@ public partial class McpWritePersistenceTests
         typeof(BulkRescheduleHabitsTool), typeof(BulkLogHabitsTool), typeof(BulkSkipHabitsTool), typeof(ReorderHabitsTool),
         typeof(MoveHabitParentTool), typeof(LinkGoalsToHabitTool), typeof(CreateGoalTool), typeof(UpdateGoalTool),
         typeof(DeleteGoalTool), typeof(UpdateGoalProgressTool), typeof(UpdateGoalStatusTool), typeof(ReorderGoalsTool),
-        typeof(LinkHabitsToGoalTool), typeof(CreateTagTool), typeof(UpdateTagTool), typeof(DeleteTagTool), typeof(AssignTagsTool),
+        typeof(LinkHabitsToGoalTool), typeof(CreateTagTool), typeof(UpdateTagTool), typeof(DeleteTagTool), typeof(RestoreTagsTool), typeof(AssignTagsTool),
         typeof(CreateChecklistTemplateTool), typeof(UpdateChecklistTemplateTool), typeof(DeleteChecklistTemplateTool)];
 
     [Theory]

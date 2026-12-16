@@ -61,4 +61,12 @@ public class BulkSkipHabitsCommandValidatorTests
         var result = _validator.TestValidate(command);
         result.Errors.Should().Contain(e => e.PropertyName.Contains("HabitId"));
     }
+
+    [Fact]
+    public void Validate_ItemWithEmptySkipId_HasError()
+    {
+        var command = ValidCommand() with { Items = [new BulkSkipItem(Guid.NewGuid(), SkipId: Guid.Empty)] };
+        var result = _validator.TestValidate(command);
+        result.Errors.Should().Contain(e => e.PropertyName.Contains("SkipId"));
+    }
 }

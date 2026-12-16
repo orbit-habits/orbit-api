@@ -1,6 +1,8 @@
 using static Orbit.Application.Chat.Tools.ToolArgumentNames;
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using Orbit.Application.Common;
 using Orbit.Application.Habits.Commands;
 using Orbit.Domain.Enums;
 
@@ -36,6 +38,59 @@ internal static class BulkHabitToolArguments
         }
         return (items, null);
     }
+
+    /// <summary>
+    /// Adds the per-habit <c>items</c> form beside the filter form. Each item takes the same <c>updates</c> object, and a
+    /// call holds one of the two forms.
+    /// </summary>
+    public static JsonObject WithItems(object filterFormSchema, bool withLinks = false)
+    {
+        var schema = JsonSerializer.SerializeToNode(filterFormSchema)!.AsObject();
+        var properties = schema["properties"]!.AsObject();
+        var itemProperties = new JsonObject
+        {
+            ["habit_id"] = new JsonObject { ["type"] = JsonSchemaTypes.String },
+            ["updates"] = properties["updates"]!.DeepClone()
+        };
+        if (withLinks)
+        {
+            itemProperties["tag_ids"] = IdListSchema("Replaces the tags of this habit. [] clears them. Omit to keep them.", AppConstants.MaxTagsPerHabit);
+            itemProperties["goal_ids"] = IdListSchema("Replaces the goals of this habit. [] clears them. Omit to keep them.", AppConstants.MaxGoalsPerHabit);
+            itemProperties["parent_habit_id"] = new JsonObject
+            {
+                ["type"] = JsonSchemaTypes.String,
+                ["description"] = "Existing habit ID to move this habit under. Moves in one call apply in order."
+            };
+            itemProperties["clear_parent"] = new JsonObject
+            {
+                ["type"] = JsonSchemaTypes.Boolean,
+                ["description"] = "true makes this habit a top-level habit."
+            };
+        }
+        properties["items"] = new JsonObject
+        {
+            ["type"] = JsonSchemaTypes.Array,
+            ["description"] = "Per-habit form: one entry for each habit, each with its own updates. Use it, and omit filter and updates, when habits differ.",
+            ["minItems"] = 1,
+            ["maxItems"] = AppConstants.MaxBulkOperationSize,
+            ["items"] = new JsonObject
+            {
+                ["type"] = JsonSchemaTypes.Object,
+                ["properties"] = itemProperties,
+                ["required"] = new JsonArray("habit_id", "updates")
+            }
+        };
+        schema.Remove("required");
+        return schema;
+    }
+
+    private static JsonObject IdListSchema(string description, int maxItems) => new()
+    {
+        ["type"] = JsonSchemaTypes.Array,
+        ["description"] = description,
+        ["maxItems"] = maxItems,
+        ["items"] = new JsonObject { ["type"] = JsonSchemaTypes.String }
+    };
 
     public static (BulkHabitFilter? Filter, string? Error) ParseRequiredFilter(JsonElement args)
     {

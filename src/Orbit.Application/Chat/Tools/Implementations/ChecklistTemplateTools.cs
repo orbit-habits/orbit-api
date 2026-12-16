@@ -42,7 +42,7 @@ public class GetChecklistTemplatesTool(IMediator mediator) : IAiTool
 public class CreateChecklistTemplateTool(IMediator mediator) : IAiTool, IArgumentCheckTool, ITransactionalAiTool
 {
     public string Name => "create_checklist_template";
-    public string Description => "Create a reusable checklist template.";
+    public string Description => "Create a reusable checklist template, or many in one call with templates.";
 
     public object GetParameterSchema() => new
     {
@@ -54,9 +54,19 @@ public class CreateChecklistTemplateTool(IMediator mediator) : IAiTool, IArgumen
             {
                 type = JsonSchemaTypes.Array,
                 items = new { type = JsonSchemaTypes.String }
-            }
+            },
+            templates = ChecklistTemplateBulkArguments.Schema(new
+            {
+                type = JsonSchemaTypes.Object,
+                properties = new
+                {
+                    name = new { type = JsonSchemaTypes.String },
+                    items = new { type = JsonSchemaTypes.Array, items = new { type = JsonSchemaTypes.String } }
+                },
+                required = new[] { "name", "items" }
+            })
         },
-        required = new[] { "name", "items" }
+        required = Array.Empty<string>()
     };
 
     public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
@@ -67,6 +77,9 @@ public class CreateChecklistTemplateTool(IMediator mediator) : IAiTool, IArgumen
 
     private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
+        if (ChecklistTemplateBulkArguments.IsBulk(args))
+            return await ChecklistTemplateBulkArguments.RunAsync(mediator, args, userId, ["name", "items"],
+                ChecklistTemplateBulkArguments.BuildCreate, checkOnly, ct);
         var name = JsonArgumentParser.GetOptionalString(args, "name");
         var items = JsonArgumentParser.ParseStringArray(args, "items");
 
@@ -87,7 +100,7 @@ public class CreateChecklistTemplateTool(IMediator mediator) : IAiTool, IArgumen
 public class UpdateChecklistTemplateTool(IMediator mediator) : IAiTool, IArgumentCheckTool, ITransactionalAiTool
 {
     public string Name => "update_checklist_template";
-    public string Description => "Update a reusable checklist template's name, items, or both. Omitted fields stay unchanged.";
+    public string Description => "Update a reusable checklist template's name, items, or both. Omitted fields stay unchanged. Many templates change in one call with templates.";
 
     public object GetParameterSchema() => new
     {
@@ -96,9 +109,20 @@ public class UpdateChecklistTemplateTool(IMediator mediator) : IAiTool, IArgumen
         {
             template_id = new { type = JsonSchemaTypes.String },
             name = new { type = new[] { JsonSchemaTypes.String, "null" } },
-            items = new { type = new[] { JsonSchemaTypes.Array, "null" }, items = new { type = JsonSchemaTypes.String } }
+            items = new { type = new[] { JsonSchemaTypes.Array, "null" }, items = new { type = JsonSchemaTypes.String } },
+            templates = ChecklistTemplateBulkArguments.Schema(new
+            {
+                type = JsonSchemaTypes.Object,
+                properties = new
+                {
+                    template_id = new { type = JsonSchemaTypes.String },
+                    name = new { type = new[] { JsonSchemaTypes.String, "null" } },
+                    items = new { type = new[] { JsonSchemaTypes.Array, "null" }, items = new { type = JsonSchemaTypes.String } }
+                },
+                required = new[] { "template_id" }
+            })
         },
-        required = new[] { "template_id" }
+        required = Array.Empty<string>()
     };
 
     public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
@@ -109,6 +133,9 @@ public class UpdateChecklistTemplateTool(IMediator mediator) : IAiTool, IArgumen
 
     private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
+        if (ChecklistTemplateBulkArguments.IsBulk(args))
+            return await ChecklistTemplateBulkArguments.RunAsync(mediator, args, userId, ["template_id", "name", "items"],
+                ChecklistTemplateBulkArguments.BuildUpdate, checkOnly, ct);
         if (!Guid.TryParse(JsonArgumentParser.GetOptionalString(args, "template_id"), out var templateId))
             return new ToolResult(false, Error: "template_id must be a valid GUID.");
         var name = JsonArgumentParser.GetOptionalString(args, "name");
@@ -137,16 +164,22 @@ public class UpdateChecklistTemplateTool(IMediator mediator) : IAiTool, IArgumen
 public class DeleteChecklistTemplateTool(IMediator mediator) : IAiTool, IArgumentCheckTool, ITransactionalAiTool
 {
     public string Name => "delete_checklist_template";
-    public string Description => "Delete a checklist template by ID.";
+    public string Description => "Delete a checklist template by ID, or many in one call with templates.";
 
     public object GetParameterSchema() => new
     {
         type = JsonSchemaTypes.Object,
         properties = new
         {
-            template_id = new { type = JsonSchemaTypes.String }
+            template_id = new { type = JsonSchemaTypes.String },
+            templates = ChecklistTemplateBulkArguments.Schema(new
+            {
+                type = JsonSchemaTypes.Object,
+                properties = new { template_id = new { type = JsonSchemaTypes.String } },
+                required = new[] { "template_id" }
+            })
         },
-        required = new[] { "template_id" }
+        required = Array.Empty<string>()
     };
 
     public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
@@ -157,6 +190,9 @@ public class DeleteChecklistTemplateTool(IMediator mediator) : IAiTool, IArgumen
 
     private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
+        if (ChecklistTemplateBulkArguments.IsBulk(args))
+            return await ChecklistTemplateBulkArguments.RunAsync(mediator, args, userId, ["template_id"],
+                ChecklistTemplateBulkArguments.BuildDelete, checkOnly, ct);
         var templateId = JsonArgumentParser.GetOptionalString(args, "template_id");
         if (!Guid.TryParse(templateId, out var parsedId))
             return new ToolResult(false, Error: "template_id must be a valid GUID.");

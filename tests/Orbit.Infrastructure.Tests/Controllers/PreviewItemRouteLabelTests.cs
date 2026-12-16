@@ -34,6 +34,7 @@ public sealed class PreviewItemRouteLabelTests
         ["ChatController.Transcribe"] = NoItems,
         ["ChatController.GetConversationImage"] = NoItems,
         ["ChatController.DeleteConversation"] = NoItems,
+        ["ChatController.DeleteConversations"] = NoItems,
         ["ChatController.RefreshGamificationReadBlock"] = NoItems,
         ["ChatController.RefineHabitSuggestion"] = NoItems,
         ["ChatController.QueryHabitRanking"] = NoItems,

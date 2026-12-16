@@ -28,6 +28,7 @@ public static partial class ReferenceArguments
             ["notification_id"] = ReferenceRecordType.Notification,
             ["notification_ids"] = ReferenceRecordType.Notification,
             ["key_id"] = ReferenceRecordType.ApiKey,
+            ["key_ids"] = ReferenceRecordType.ApiKey,
             ["skip_id"] = ReferenceRecordType.Skip,
             ["pending_operation_id"] = ReferenceRecordType.PendingOperation,
             ["item_id"] = ReferenceRecordType.PreviewItem,
@@ -41,7 +42,7 @@ public static partial class ReferenceArguments
     /// card are the exception that <see cref="AskRecordType"/> names.
     /// </summary>
     public static IReadOnlySet<string> Unreferenced { get; } =
-        new HashSet<string>(["suggestion_id", "calendar_ids", "draft_call_id", "id"], StringComparer.Ordinal);
+        new HashSet<string>(["suggestion_id", "suggestion_ids", "calendar_ids", "draft_call_id", "id"], StringComparer.Ordinal);
 
     /// <summary>
     /// The record type of an option <c>id</c> and of a pickList item <c>id</c> of an ask card, and of each entry of

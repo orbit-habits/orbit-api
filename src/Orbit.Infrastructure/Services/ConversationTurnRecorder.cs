@@ -260,30 +260,44 @@ public sealed partial class ConversationTurnRecorder(
         return new(new VerifiedConversationImageStream(stream, row.ImageSha256!), row.ImageContentType!);
     }
 
-    public async Task<bool> DeleteAsync(Guid userId, Guid conversationId, CancellationToken cancellationToken = default)
+    public async Task<bool> DeleteAsync(Guid userId, Guid conversationId, CancellationToken cancellationToken = default) =>
+        (await DeleteManyAsync(userId, [conversationId], cancellationToken)).Count > 0;
+
+    public async Task<IReadOnlyList<Guid>> DeleteManyAsync(Guid userId, IReadOnlyList<Guid> conversationIds, CancellationToken cancellationToken = default)
     {
+        var requested = conversationIds.Distinct().ToList();
         var deleted = await work.ExecuteInTransactionAsync(async token =>
         {
             await work.AcquireUserRowLockAsync(userId, token);
-            var query = db.ConversationTurns.Where(row => row.UserId == userId && row.ConversationId == conversationId);
-            var cleanup = await db.ConversationObjectCleanups.SingleOrDefaultAsync(
-                row => row.UserId == userId && row.ConversationId == conversationId, token);
-            if (!await query.AnyAsync(token)) return cleanup is not null;
-            if (cleanup is null)
-                db.ConversationObjectCleanups.Add(ConversationObjectCleanup.Create(userId, conversationId));
+            var query = db.ConversationTurns.Where(row => row.UserId == userId && requested.Contains(row.ConversationId!.Value));
+            var withTurns = await query.Select(row => row.ConversationId!.Value).Distinct().ToListAsync(token);
+            var cleanups = await db.ConversationObjectCleanups
+                .Where(row => row.UserId == userId && requested.Contains(row.ConversationId))
+                .Select(row => row.ConversationId).ToListAsync(token);
+            if (withTurns.Count == 0) return cleanups;
+            db.ConversationObjectCleanups.AddRange(withTurns.Except(cleanups).Select(id => ConversationObjectCleanup.Create(userId, id)));
             var turnIds = query.Select(row => row.TurnId);
             await db.ChatTurns.Where(row => row.UserId == userId && turnIds.Contains(row.Id)).ExecuteDeleteAsync(token);
             await query.ExecuteDeleteAsync(token);
-            await db.ConversationOffers.Where(row => row.UserId == userId && row.ConversationId == conversationId).ExecuteDeleteAsync(token);
-            await db.PendingAgentOperations.Where(row => row.UserId == userId && row.ConversationId == conversationId).ExecuteDeleteAsync(token);
+            await db.ConversationOffers.Where(row => row.UserId == userId && requested.Contains(row.ConversationId)).ExecuteDeleteAsync(token);
+            await db.PendingAgentOperations.Where(row => row.UserId == userId && requested.Contains(row.ConversationId!.Value)).ExecuteDeleteAsync(token);
             await work.SaveChangesAsync(token);
-            return true;
+            return withTurns.Union(cleanups).ToList();
         }, cancellationToken);
-        if (deleted)
+        var cleaned = new List<Guid>();
+        try
         {
-            await storage.DeleteConversationObjectsAsync(userId, conversationId, CancellationToken.None);
-            await db.ConversationObjectCleanups.Where(row => row.UserId == userId && row.ConversationId == conversationId)
-                .ExecuteDeleteAsync(CancellationToken.None);
+            foreach (var conversationId in deleted)
+            {
+                await storage.DeleteConversationObjectsAsync(userId, conversationId, CancellationToken.None);
+                cleaned.Add(conversationId);
+            }
+        }
+        finally
+        {
+            if (cleaned.Count > 0)
+                await db.ConversationObjectCleanups.Where(row => row.UserId == userId && cleaned.Contains(row.ConversationId))
+                    .ExecuteDeleteAsync(CancellationToken.None);
         }
         return deleted;
     }

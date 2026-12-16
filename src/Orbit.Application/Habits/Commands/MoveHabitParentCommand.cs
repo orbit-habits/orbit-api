@@ -85,21 +85,45 @@ public class MoveHabitParentCommandHandler(
     internal static async Task<Result> ValidateMoveAsync(MoveHabitParentCommand request, Habit habit, Habit? parent,
         IGenericRepository<Habit> repository, IAppConfigService config, CancellationToken ct, bool? finalIsGeneral = null)
     {
-        if (request.ParentId == request.HabitId)
-            return Result.Failure(ErrorMessages.SelfParent);
-        if (request.ParentId == Guid.Empty || parent is null || parent.IsDeleted || parent.UserId != request.UserId)
-            return Result.Failure(ErrorMessages.TargetParentNotFound);
-
-        if ((parent.Schedule == HabitSchedule.General) != (finalIsGeneral ?? habit.Schedule == HabitSchedule.General))
+        var early = ValidateMoveTarget(request, parent);
+        if (early.IsFailure)
+            return early;
+        var isGeneral = finalIsGeneral ?? habit.Schedule == HabitSchedule.General;
+        if ((parent!.Schedule == HabitSchedule.General) != isGeneral)
             return Result.Failure(ErrorMessages.GeneralMismatchWithParent);
 
         var allHabits = await repository.FindAsync(h => h.UserId == request.UserId, ct);
         var parentsById = allHabits.ToDictionary(h => h.Id, h => h.ParentHabitId);
+        var maxDepth = await config.GetAsync(AppConfigKeys.MaxHabitDepth, AppConstants.MaxHabitDepth, ct);
+        return ValidateMoveCore(request, habit, parent, isGeneral, parent.Schedule == HabitSchedule.General,
+            parentsById, maxDepth);
+    }
 
-        if (HabitHierarchy.WouldCreateCycle(request.HabitId, parent.Id, parentsById))
+    private static Result ValidateMoveTarget(MoveHabitParentCommand request, Habit? parent)
+    {
+        if (request.ParentId == request.HabitId)
+            return Result.Failure(ErrorMessages.SelfParent);
+        if (request.ParentId == Guid.Empty || parent is null || parent.IsDeleted || parent.UserId != request.UserId)
+            return Result.Failure(ErrorMessages.TargetParentNotFound);
+        return Result.Success();
+    }
+
+    /// <summary>
+    /// The move rules over a habit tree that the caller holds: the target, the general match, the cycle and the depth.
+    /// A bulk call passes its own tree, with the moves of the items before it applied.
+    /// </summary>
+    internal static Result ValidateMoveCore(MoveHabitParentCommand request, Habit habit, Habit? parent,
+        bool finalIsGeneral, bool parentIsGeneral, IReadOnlyDictionary<Guid, Guid?> parentsById, int maxDepth)
+    {
+        var target = ValidateMoveTarget(request, parent);
+        if (target.IsFailure)
+            return target;
+        if (parentIsGeneral != finalIsGeneral)
+            return Result.Failure(ErrorMessages.GeneralMismatchWithParent);
+
+        if (HabitHierarchy.WouldCreateCycle(request.HabitId, parent!.Id, parentsById))
             return Result.Failure(ErrorMessages.CircularReference);
 
-        var maxDepth = await config.GetAsync(AppConfigKeys.MaxHabitDepth, AppConstants.MaxHabitDepth, ct);
         var parentDepth = HabitHierarchy.GetDepth(parent.Id, parentsById);
         var subtreeHeight = HabitHierarchy.GetSubtreeHeight(request.HabitId, parentsById);
         if (parentDepth + 1 + subtreeHeight > maxDepth - 1)

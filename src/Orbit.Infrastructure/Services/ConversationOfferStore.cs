@@ -44,20 +44,22 @@ public sealed class ConversationOfferStore(OrbitDbContext db, IEncryptionService
 
     public async Task DismissAsync(Guid userId, Guid conversationId, IReadOnlyList<string> keys, CancellationToken ct)
     {
-        if (!await db.ConversationTurns.AnyAsync(turn => turn.UserId == userId && turn.ConversationId == conversationId, ct)
-            && !await db.ConversationOffers.AnyAsync(offer => offer.UserId == userId && offer.ConversationId == conversationId, ct))
-            return;
-        foreach (var key in keys.Distinct(StringComparer.Ordinal))
+        var offers = keys.Distinct(StringComparer.Ordinal).Select(key =>
         {
             var created = ConversationOffer.Create(userId, conversationId, key);
-            if (created.IsFailure) throw new ArgumentException(created.Error);
-            var offer = created.Value;
-            var definition = encryption.Encrypt(offer.DefinitionJson);
-            await db.Database.ExecuteSqlInterpolatedAsync($"""
-                INSERT INTO "ConversationOffers" ("Id", "UserId", "ConversationId", "OfferKey", "DefinitionJson", "Dismissed")
-                VALUES ({offer.Id}, {offer.UserId}, {offer.ConversationId}, {offer.OfferKey}, {definition}, TRUE)
-                ON CONFLICT ("UserId", "ConversationId", "OfferKey") DO UPDATE SET "Dismissed" = TRUE
-                """, ct);
-        }
+            return created.IsFailure ? throw new ArgumentException(created.Error) : created.Value;
+        }).ToList();
+        if (offers.Count == 0) return;
+        var ids = offers.Select(offer => offer.Id).ToArray();
+        var offerKeys = offers.Select(offer => offer.OfferKey).ToArray();
+        var definition = encryption.Encrypt(offers[0].DefinitionJson);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "ConversationOffers" ("Id", "UserId", "ConversationId", "OfferKey", "DefinitionJson", "Dismissed")
+            SELECT item."Id", {userId}, {conversationId}, item."OfferKey", {definition}, TRUE
+            FROM unnest({ids}, {offerKeys}) AS item("Id", "OfferKey")
+            WHERE EXISTS (SELECT 1 FROM "ConversationTurns" turn WHERE turn."UserId" = {userId} AND turn."ConversationId" = {conversationId})
+                OR EXISTS (SELECT 1 FROM "ConversationOffers" existing WHERE existing."UserId" = {userId} AND existing."ConversationId" = {conversationId})
+            ON CONFLICT ("UserId", "ConversationId", "OfferKey") DO UPDATE SET "Dismissed" = TRUE
+            """, ct);
     }
 }

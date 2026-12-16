@@ -68,9 +68,10 @@ public class AccountChangeSetRegressionTests
         var habits = Substitute.For<IGenericRepository<Habit>>();
         habits.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<CancellationToken>()).Returns(new[] { habit });
         habits.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>>(), Arg.Any<CancellationToken>()).Returns(new[] { habit });
+        habits.FindTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<CancellationToken>()).Returns(new[] { habit });
+        habits.FindTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>()).Returns(new[] { habit });
         var dates = Substitute.For<IUserDateService>();
         dates.GetUserTodayAsync(userId, Arg.Any<CancellationToken>()).Returns(new DateOnly(2026, 4, 3));
-        var mediator = Substitute.For<IMediator>();
         var tags = Substitute.For<IGenericRepository<Tag>>();
         tags.FindTrackedAsync(Arg.Any<Expression<Func<Tag, bool>>>(), Arg.Any<CancellationToken>()).Returns(new[] { newTag });
         tags.FindAsync(Arg.Any<Expression<Func<Tag, bool>>>(), Arg.Any<CancellationToken>()).Returns(new[] { newTag });
@@ -79,15 +80,8 @@ public class AccountChangeSetRegressionTests
         var work = Substitute.For<IUnitOfWork>();
         work.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<Result<string>>>>(), Arg.Any<CancellationToken>())
             .Returns(call => call.ArgAt<Func<CancellationToken, Task<Result<string>>>>(0)(call.ArgAt<CancellationToken>(1)));
-        using var cache = new MemoryCache(new MemoryCacheOptions());
-        var config = Substitute.For<IAppConfigService>();
-        config.GetAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(call => call.ArgAt<int>(1));
-        var handler = new UpdateHabitCommandHandler(habits, Substitute.For<IGenericRepository<SentReminder>>(),
-            Substitute.For<IGenericRepository<Goal>>(), Substitute.For<IPayGateService>(), Substitute.For<IGoalCompletionService>(),
-            dates, work, cache, tags, config);
-        UpdateHabitFieldsCommand? sent = null;
-        mediator.Send(Arg.Do<UpdateHabitFieldsCommand>(command => sent = command), Arg.Any<CancellationToken>())
-            .Returns(call => handler.Handle(call.Arg<UpdateHabitFieldsCommand>(), call.Arg<CancellationToken>()));
+        var mediator = Orbit.Tests.Shared.HabitToolCommandMediator.Create(habits, tags,
+            Substitute.For<IGenericRepository<Goal>>(), dates, Substitute.For<IPayGateService>(), work);
         var tool = new BulkCreateHabitsTool(mediator);
         var previewer = new PendingOperationChangePreviewer(habits, Substitute.For<IGenericRepository<Goal>>(),
             tags, dates, new AiToolRegistry(new[] { tool }));
@@ -101,9 +95,9 @@ public class AccountChangeSetRegressionTests
         var preview = await previewer.PreviewAsync(userId, tool.Name, args);
         preview.Value!.Items!.Single().Fields.Single(field => field.Field == "tag_ids").OldValue.Should().Contain("Old");
         preview.Value.Items!.Single().Fields.Single(field => field.Field == "tag_ids").NewValue.Should().Contain("New");
-        (await tool.ExecuteAsync(args, userId, default)).Success.Should().BeTrue();
-        sent!.TagIds.Should().Equal(newTag.Id);
-        habit.Tags.Should().NotContain(oldTag);
+        var executed = await tool.ExecuteAsync(args, userId, default);
+        executed.Success.Should().BeTrue(executed.Error);
+        habit.Tags.Should().Equal(newTag);
     }
 
     [Theory]
@@ -119,13 +113,15 @@ public class AccountChangeSetRegressionTests
         db.SaveChanges();
         var email = Substitute.For<IEmailService>();
         var supportHandler = new SendSupportCommandHandler(email, new GenericRepository<User>(db));
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<CheckChatCommandQuery>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
-        mediator.Send(Arg.Any<CreateHabitCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success(Guid.NewGuid()));
-        mediator.Send(Arg.Any<SendSupportCommand>(), Arg.Any<CancellationToken>())
-            .Returns(call => supportHandler.Handle(call.Arg<SendSupportCommand>(), call.Arg<CancellationToken>()));
         var dates = Substitute.For<IUserDateService>();
         dates.GetUserTodayAsync(user.Id, Arg.Any<CancellationToken>()).Returns(new DateOnly(2026, 4, 3));
+        var habitRepository = Substitute.For<IGenericRepository<Habit>>();
+        var gate = Substitute.For<IPayGateService>();
+        gate.CanCreateHabits(user.Id, Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
+        var mediator = effectKind == "support" ? SupportMediator(supportHandler)
+            : Orbit.Tests.Shared.HabitToolCommandMediator.Create(habitRepository, Substitute.For<IGenericRepository<Tag>>(),
+                Substitute.For<IGenericRepository<Goal>>(), dates, gate, new UnitOfWork(db, new DatabaseConnectionSettings()),
+                configureTransactions: false);
         IAiTool effect = effectKind switch
         {
             "habit" => new CreateHabitTool(dates, mediator),
@@ -183,12 +179,20 @@ public class AccountChangeSetRegressionTests
         {
             result.Operation.PolicyReason.Should().Be("unsupported_by_policy");
             failure.Executions.Should().Be(0);
-            await mediator.DidNotReceive().Send(Arg.Any<CreateHabitCommand>(), Arg.Any<CancellationToken>());
             return;
         }
         result.Operation.Status.Should().Be(AgentOperationStatus.Failed);
         failure.Executions.Should().BePositive();
-        await mediator.Received(failure.Executions).Send(Arg.Any<CreateHabitCommand>(), Arg.Any<CancellationToken>());
+        await habitRepository.Received(failure.Executions).AddAsync(Arg.Any<Habit>(), Arg.Any<CancellationToken>());
+    }
+
+    private static IMediator SupportMediator(SendSupportCommandHandler supportHandler)
+    {
+        var mediator = Substitute.For<IMediator>();
+        mediator.Send(Arg.Any<CheckChatCommandQuery>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
+        mediator.Send(Arg.Any<SendSupportCommand>(), Arg.Any<CancellationToken>())
+            .Returns(call => supportHandler.Handle(call.Arg<SendSupportCommand>(), call.Arg<CancellationToken>()));
+        return mediator;
     }
 
     private sealed class ProbeTool(string name, bool succeeds) : IAiTool, ITransactionalAiTool

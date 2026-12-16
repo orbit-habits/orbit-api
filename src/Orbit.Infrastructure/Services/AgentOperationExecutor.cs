@@ -569,8 +569,10 @@ public partial class AgentOperationExecutor(
                 ? value.GetString() : null;
         return operationId switch
         {
-            "bulk_reschedule_habits" => arguments.TryGetProperty("revised_items", out _),
-            "update_checklist" or "update_checklist_template" or "assign_tags" => true,
+            "bulk_reschedule_habits" => BulkItemsArgument.TryGet(operationId, arguments, out _),
+            "update_checklist_template" => !(arguments.TryGetProperty("templates", out var templates)
+                && templates.ValueKind != JsonValueKind.Null),
+            "update_checklist" or "assign_tags" => true,
             "update_profile_preferences" => action == "set_name",
             "manage_calendar_sync" => action == "set_selected_calendars",
             _ => false
@@ -778,7 +780,7 @@ public partial class AgentOperationExecutor(
         public AgentPolicyDecision? Decision { get; set; }
     }
 
-    private sealed record OperationExecutionContext(
+    internal sealed record OperationExecutionContext(
         AgentExecuteOperationRequest Request,
         AgentOperation Operation,
         AgentCapability Capability,

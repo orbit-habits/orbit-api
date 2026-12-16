@@ -201,7 +201,7 @@ public partial class ProcessUserChatCommandHandler
                 {
                     if (!candidate.TryGetProperty(property.Name, out var value) || !JsonElement.DeepEquals(property.Value, value)) return false;
                 }
-                if (property.Name is "habits" or "sub_habits" or "revised_items" && property.Value.ValueKind == JsonValueKind.Array)
+                if (property.Name is "habits" or "sub_habits" or BulkItemsArgument.StoredName or BulkItemsArgument.Name && (property.Name != BulkItemsArgument.Name || BulkItemsArgument.Applies(operationId)) && property.Value.ValueKind == JsonValueKind.Array)
                 {
                     if (!candidate.TryGetProperty(property.Name, out var items) || items.ValueKind != JsonValueKind.Array
                         || items.GetArrayLength() != property.Value.GetArrayLength()

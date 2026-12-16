@@ -11,6 +11,8 @@ public static class ValidationErrorCodes
     public const string ApiKeyScopesRequired = "VALIDATION_API_KEY_SCOPES_REQUIRED";
     public const string ApiKeyScopeInvalid = "VALIDATION_API_KEY_SCOPE_INVALID";
     public const string ApiKeyExpiryFuture = "VALIDATION_API_KEY_EXPIRY_FUTURE";
+    public const string BulkApiKeyIdsRequired = "VALIDATION_BULK_API_KEY_IDS_REQUIRED";
+    public const string BulkApiKeyLimit = "VALIDATION_BULK_API_KEY_LIMIT";
     public const string LanguageSupported = "VALIDATION_LANGUAGE_SUPPORTED";
     public const string RefreshTokenFormat = "VALIDATION_REFRESH_TOKEN_FORMAT";
     public const string DesktopHandoffInvalid = "VALIDATION_DESKTOP_HANDOFF_INVALID";
@@ -22,6 +24,7 @@ public static class ValidationErrorCodes
     public const string AudioSizeLimit = "VALIDATION_AUDIO_SIZE_LIMIT";
     public const string AudioFormat = "VALIDATION_AUDIO_FORMAT";
     public const string TemplateItemLimit = "VALIDATION_TEMPLATE_ITEM_LIMIT";
+    public const string BulkTemplateLimit = "VALIDATION_BULK_TEMPLATE_LIMIT";
     public const string TemplateItemRequired = "VALIDATION_TEMPLATE_ITEM_REQUIRED";
     public const string TemplateItemLength = "VALIDATION_TEMPLATE_ITEM_LENGTH";
     public const string PeriodSupported = "VALIDATION_PERIOD_SUPPORTED";
@@ -41,15 +44,24 @@ public static class ValidationErrorCodes
     public const string GoalHabitLimit = "VALIDATION_GOAL_HABIT_LIMIT";
     public const string BulkHabitsRequired = "VALIDATION_BULK_HABITS_REQUIRED";
     public const string BulkCreateLimit = "VALIDATION_BULK_CREATE_LIMIT";
+    public const string BulkCreateNodeLimit = "VALIDATION_BULK_CREATE_NODE_LIMIT";
     public const string FrequencyQuantityRequired = "VALIDATION_FREQUENCY_QUANTITY_REQUIRED";
     public const string BulkTagLimit = "VALIDATION_BULK_TAG_LIMIT";
     public const string BulkHabitIdsRequired = "VALIDATION_BULK_HABIT_IDS_REQUIRED";
     public const string BulkDeleteHabitLimit = "VALIDATION_BULK_DELETE_HABIT_LIMIT";
+    public const string BulkSuggestionIdsRequired = "VALIDATION_BULK_SUGGESTION_IDS_REQUIRED";
+    public const string BulkDismissSuggestionLimit = "VALIDATION_BULK_DISMISS_SUGGESTION_LIMIT";
     public const string HabitIdRequired = "VALIDATION_HABIT_ID_REQUIRED";
+    public const string GoalIdRequired = "VALIDATION_GOAL_ID_REQUIRED";
     public const string BulkItemsRequired = "VALIDATION_BULK_ITEMS_REQUIRED";
     public const string BulkTagItemsLimit = "VALIDATION_BULK_TAG_ITEMS_LIMIT";
+    public const string BulkGoalLimit = "VALIDATION_BULK_GOAL_LIMIT";
     public const string BulkFilterRequired = "VALIDATION_BULK_FILTER_REQUIRED";
     public const string BulkChangesRequired = "VALIDATION_BULK_CHANGES_REQUIRED";
+    public const string BulkUpdateLimit = "VALIDATION_BULK_UPDATE_LIMIT";
+    public const string BulkItemsUnique = "VALIDATION_BULK_ITEMS_UNIQUE";
+    public const string BulkConversationIdsRequired = "VALIDATION_BULK_CONVERSATION_IDS_REQUIRED";
+    public const string BulkDeleteConversationLimit = "VALIDATION_BULK_DELETE_CONVERSATION_LIMIT";
     public const string RecurringQuantityPositive = "VALIDATION_RECURRING_QUANTITY_POSITIVE";
     public const string SubHabitLimit = "VALIDATION_SUB_HABIT_LIMIT";
     public const string SubHabitTitleRequired = "VALIDATION_SUB_HABIT_TITLE_REQUIRED";
@@ -95,5 +107,13 @@ public static class ValidationErrorCodes
     public const string WaitlistLanguageSupported = "VALIDATION_WAITLIST_LANGUAGE_SUPPORTED";
     public const string BulkLogLimit = "VALIDATION_BULK_LOG_LIMIT";
     public const string BulkMoveParentLimit = "VALIDATION_BULK_MOVE_PARENT_LIMIT";
+    public const string BulkRestoreHabitLimit = "VALIDATION_BULK_RESTORE_HABIT_LIMIT";
     public const string BulkSkipLimit = "VALIDATION_BULK_SKIP_LIMIT";
+    public const string BulkUnlogLimit = "VALIDATION_BULK_UNLOG_LIMIT";
+    public const string BulkUndoSkipLimit = "VALIDATION_BULK_UNDO_SKIP_LIMIT";
+    public const string BulkNotificationIdsRequired = "VALIDATION_BULK_NOTIFICATION_IDS_REQUIRED";
+    public const string BulkNotificationLimit = "VALIDATION_BULK_NOTIFICATION_LIMIT";
+    public const string BulkDuplicateLimit = "VALIDATION_BULK_DUPLICATE_LIMIT";
+    public const string BulkChecklistLimit = "VALIDATION_BULK_CHECKLIST_LIMIT";
+    public const string BulkLinkGoalsLimit = "VALIDATION_BULK_LINK_GOALS_LIMIT";
 }

@@ -116,7 +116,7 @@ public partial class ProcessUserChatCommandHandler
 
     private static bool ResolveSearchFilter(string operationId, JsonObject arguments, ToolExecutionAccumulator results)
     {
-        if (!BulkNoChangesOutcome.Supports(operationId) || arguments["revised_items"] is not null
+        if (!BulkNoChangesOutcome.Supports(operationId) || BulkItemsArgument.Get(operationId, arguments) is not null
             || arguments["filter"] is not JsonObject)
             return true;
         var (filter, error) = BulkHabitToolArguments.ParseRequiredFilter(JsonSerializer.SerializeToElement(arguments));
@@ -349,43 +349,6 @@ public partial class ProcessUserChatCommandHandler
             if (resolvedCalls[call.Id] is not null)
                 results.MergedCallIds.Add(call.Id);
             resolvedCalls[call.Id] = null;
-        }
-    }
-
-    private static void CoalesceTagCalls(Dictionary<string, AiToolCall?> calls, ToolExecutionAccumulator results)
-    {
-        var tags = calls.Values.OfType<AiToolCall>().Where(call => call.Name == "assign_tags" && call.Args.ValueKind == JsonValueKind.Object)
-            .GroupBy(call =>
-            {
-                var arguments = JsonNode.Parse(call.Args.GetRawText())!.AsObject();
-                arguments.Remove(HabitId);
-                arguments.Remove("habit_ids");
-                return Orbit.Domain.Common.AgentOperationFingerprint.Compute("tags", arguments.ToJsonString());
-            });
-        foreach (var group in tags.Select(group => group.ToList()).ToList())
-        {
-            if (group.Count < 2)
-                continue;
-            var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var call in group)
-            {
-                if (call.Args.TryGetProperty(HabitId, out var id) && id.ValueKind == JsonValueKind.String)
-                    ids.Add(id.GetString()!);
-                if (call.Args.TryGetProperty("habit_ids", out var values) && values.ValueKind == JsonValueKind.Array)
-                    foreach (var value in values.EnumerateArray())
-                        if (value.ValueKind == JsonValueKind.String)
-                            ids.Add(value.GetString()!);
-            }
-            var first = group[0];
-            var arguments = JsonNode.Parse(first.Args.GetRawText())!.AsObject();
-            arguments.Remove(HabitId);
-            arguments["habit_ids"] = new JsonArray(ids.Order(StringComparer.Ordinal).Select(id => (JsonNode?)JsonValue.Create(id)).ToArray());
-            calls[first.Id] = first with { Args = JsonSerializer.SerializeToElement(arguments) };
-            foreach (var call in group.Skip(1))
-            {
-                results.MergedCallIds.Add(call.Id);
-                calls[call.Id] = null;
-            }
         }
     }
 

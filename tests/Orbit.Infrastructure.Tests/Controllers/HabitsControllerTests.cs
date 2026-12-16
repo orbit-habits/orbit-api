@@ -676,6 +676,80 @@ public class HabitsControllerTests
     }
 
     [Fact]
+    public async Task BulkUpdate_EachItemKeepsItsOwnChangesInOneCommand()
+    {
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        BulkUpdateHabitsCommand? sent = null;
+        _mediator.Send(Arg.Do<BulkUpdateHabitsCommand>(command => sent = command), Arg.Any<CancellationToken>())
+            .Returns(Result.Success(new BulkHabitMutationResult(2, 2, 0, false)));
+        using var one = System.Text.Json.JsonDocument.Parse("{\"title\":\"One\"}");
+        using var two = System.Text.Json.JsonDocument.Parse("{\"due_date\":\"2026-12-20\"}");
+
+        var result = await _controller.BulkUpdate(new HabitsController.BulkUpdateHabitsRequest(
+            [new(first, one.RootElement.Clone()), new(second, two.RootElement.Clone())], RequireAll: true), CancellationToken.None);
+
+        result.Should().BeOfType<OkObjectResult>();
+        await _mediator.Received(1).Send(Arg.Any<BulkUpdateHabitsCommand>(), Arg.Any<CancellationToken>());
+        sent!.RequireAll.Should().BeTrue();
+        sent.Items!.Select(item => item.HabitId).Should().Equal(first, second);
+        sent.Items![0].Changes.Title.Should().Be("One");
+        sent.Items![1].Changes.DueDate.Should().Be(new DateOnly(2026, 12, 20));
+    }
+
+    [Fact]
+    public async Task BulkUpdate_TheLinkFieldsReachTheCommand()
+    {
+        var habit = Guid.NewGuid();
+        var tag = Guid.NewGuid();
+        var goal = Guid.NewGuid();
+        var parent = Guid.NewGuid();
+        BulkUpdateHabitsCommand? sent = null;
+        _mediator.Send(Arg.Do<BulkUpdateHabitsCommand>(command => sent = command), Arg.Any<CancellationToken>())
+            .Returns(Result.Success(new BulkHabitMutationResult(1, 1, 0, false)));
+        using var start = System.Text.Json.JsonDocument.Parse("{\"start_date\":\"2026-12-20\"}");
+
+        var result = await _controller.BulkUpdate(new HabitsController.BulkUpdateHabitsRequest(
+            [new(habit, start.RootElement.Clone(), [tag], [goal], parent, null), new(Guid.NewGuid(), default, [], [], null, true)]),
+            CancellationToken.None);
+
+        result.Should().BeOfType<OkObjectResult>();
+        var first = sent!.Items![0];
+        first.TagIds.Should().Equal(tag);
+        first.GoalIds.Should().Equal(goal);
+        first.ParentHabitId.Should().Be(parent);
+        first.Changes.StartDate.Should().Be(new DateOnly(2026, 12, 20));
+        sent.Items![1].TagIds.Should().BeEmpty();
+        sent.Items![1].GoalIds.Should().BeEmpty();
+        sent.Items![1].ClearParent.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task BulkUpdate_AnItemWithoutChanges_ReturnsBadRequestWithoutACommand()
+    {
+        using var empty = System.Text.Json.JsonDocument.Parse("{}");
+
+        var result = await _controller.BulkUpdate(new HabitsController.BulkUpdateHabitsRequest(
+            [new(Guid.NewGuid(), empty.RootElement.Clone())]), CancellationToken.None);
+
+        result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(400);
+        await _mediator.DidNotReceive().Send(Arg.Any<BulkUpdateHabitsCommand>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task BulkUpdate_Failure_ReturnsBadRequest()
+    {
+        _mediator.Send(Arg.Any<BulkUpdateHabitsCommand>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Failure<BulkHabitMutationResult>("Error"));
+        using var changes = System.Text.Json.JsonDocument.Parse("{\"title\":\"One\"}");
+
+        var result = await _controller.BulkUpdate(new HabitsController.BulkUpdateHabitsRequest(
+            [new(Guid.NewGuid(), changes.RootElement.Clone())]), CancellationToken.None);
+
+        result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(400);
+    }
+
+    [Fact]
     public async Task BulkSkip_Success_ReturnsOk()
     {
         _mediator.Send(Arg.Any<BulkSkipHabitsCommand>(), Arg.Any<CancellationToken>())
@@ -772,5 +846,28 @@ public class HabitsControllerTests
         _mediator.Send(Arg.Any<LinkGoalsToHabitCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Failure("Error"));
         var result = await _controller.LinkGoals(Guid.NewGuid(), new HabitsController.LinkGoalsRequest([Guid.NewGuid()]), CancellationToken.None);
         result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(400);
+    }
+
+    [Fact]
+    public async Task BulkCreate_StartDateAndSlipAlertEnabled_ReachTheCommand()
+    {
+        BulkCreateHabitsCommand? captured = null;
+        _mediator.Send(Arg.Any<BulkCreateHabitsCommand>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                captured = call.Arg<BulkCreateHabitsCommand>();
+                return Result.Success(new BulkCreateResult([]));
+            });
+
+        var request = DeserializeBulkRequest("""
+            {"habits":[{"title":"Quit","frequencyUnit":"Day","frequencyQuantity":1,"isBadHabit":true,
+              "startDate":"2026-05-04","slipAlertEnabled":true}]}
+            """);
+
+        await _controller.BulkCreate(request, CancellationToken.None);
+
+        var item = captured!.Habits.Should().ContainSingle().Which;
+        item.StartDate.Should().Be(new DateOnly(2026, 5, 4));
+        item.SlipAlertEnabled.Should().BeTrue();
     }
 }

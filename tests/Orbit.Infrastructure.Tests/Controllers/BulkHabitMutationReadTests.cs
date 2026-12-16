@@ -80,7 +80,7 @@ public class BulkHabitMutationReadTests
         using var cache = new MemoryCache(new MemoryCacheOptions());
         using var unit = new UnitOfWork(db, new DatabaseConnectionSettings());
         var result = await new BulkSkipHabitsCommandHandler(new GenericRepository<Habit>(db), new GenericRepository<HabitLog>(db),
-            dates, unit, cache, new GenericRepository<Notification>(db)).Handle(new(user.Id, [new(habit.Id)]), default);
+            dates, unit, cache, new GenericRepository<Notification>(db), Substitute.For<IGenericRepository<HabitSkipUndo>>()).Handle(new(user.Id, [new(habit.Id)]), default);
 
         if (pendingChanges)
         {

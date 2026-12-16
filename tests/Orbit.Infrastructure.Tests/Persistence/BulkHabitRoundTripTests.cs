@@ -2,6 +2,7 @@ using FluentAssertions;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using Orbit.Application.Common;
 using Orbit.Application.Goals.Services;
 using Orbit.Application.Habits.Commands;
 using Orbit.Domain.Entities;
@@ -20,6 +21,7 @@ public class BulkHabitRoundTripTests
     [InlineData("log", 2)]
     [InlineData("skip", 1)]
     [InlineData("update", 1)]
+    [InlineData("update-items", 1)]
     [InlineData("delete", 1)]
     [InlineData("move", 1)]
     public async Task Batch_SelectCountIsConstantAndWritesMatchTheMutatedRows(string operation, int writesPerHabit)
@@ -28,6 +30,15 @@ public class BulkHabitRoundTripTests
         var large = await Run(operation, 50);
         large.Selects.Should().Be(small.Selects);
         (large.Writes - small.Writes).Should().Be(writesPerHabit * 48);
+    }
+
+    [Fact]
+    public async Task PerHabitUpdate_EightyTitlesRunTheSameSelectsAsTen()
+    {
+        var ten = await Run("update-items", 10);
+        var eighty = await Run("update-items", 80);
+        eighty.Selects.Should().Be(ten.Selects);
+        (eighty.Writes - ten.Writes).Should().Be(70);
     }
 
     private static async Task<(int Selects, int Writes)> Run(string operation, int count)
@@ -64,7 +75,7 @@ public class BulkHabitRoundTripTests
         }
         else if (operation == "skip")
         {
-            var result = await new BulkSkipHabitsCommandHandler(repository, logs, dates, unit, cache, notifications)
+            var result = await new BulkSkipHabitsCommandHandler(repository, logs, dates, unit, cache, notifications, Substitute.For<IGenericRepository<HabitSkipUndo>>())
                 .Handle(new(user.Id, habits.Select(h => new BulkSkipItem(h.Id)).ToList()), default);
             result.Value.Results.Should().OnlyContain(item => item.Status == BulkItemStatus.Success);
         }
@@ -85,9 +96,23 @@ public class BulkHabitRoundTripTests
         }
         else
         {
-            var result = await new BulkUpdateHabitsCommandHandler(repository, dates, Substitute.For<IPayGateService>(), unit,
-                cache, NullLogger<BulkUpdateHabitsCommandHandler>.Instance).Handle(new(user.Id,
-                    new(false, habits.Select(h => h.Id).ToList()), new(HasDescription: true, Description: "Changed")), default);
+            var configs = Substitute.For<IAppConfigService>();
+            configs.GetAsync(AppConfigKeys.FreeMaxHabits, AppConstants.DefaultFreeMaxHabits, Arg.Any<CancellationToken>()).Returns(1000);
+            var payGate = new PayGateService(repository, new GenericRepository<User>(db), configs, dates,
+                Substitute.For<IFeatureFlagService>());
+            var handler = new BulkUpdateHabitsCommandHandler(repository, dates, payGate, unit,
+                cache, NullLogger<BulkUpdateHabitsCommandHandler>.Instance,
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Tag>>(),
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Goal>>(),
+            HabitCreationServices.Over(db, unit, dates).Goals,
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IAppConfigService>(),
+            new GenericRepository<Orbit.Domain.Entities.SentReminder>(db));
+            var command = operation == "update-items"
+                ? BulkUpdateHabitsCommand.ForItems(user.Id, habits.Select((h, index) =>
+                    new BulkHabitItemChanges(h.Id, new(HasTitle: true, Title: $"Title {index}"))).ToList())
+                : new BulkUpdateHabitsCommand(user.Id, new(false, habits.Select(h => h.Id).ToList()),
+                    new(HasDescription: true, Description: "Changed"));
+            var result = await handler.Handle(command, default);
             result.IsSuccess.Should().BeTrue();
             result.Value.AppliedCount.Should().Be(count);
         }

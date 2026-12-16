@@ -27,6 +27,12 @@ public class RestoreTagCommandHandler(
         if (tag is null || !tag.IsDeleted)
             return Result.Failure(ErrorMessages.TagNotFound);
 
+        var liveTags = await tagRepository.FindAsync(
+            t => t.UserId == request.UserId && t.Name == tag.Name,
+            cancellationToken);
+        if (liveTags.Count > 0)
+            return Result.Failure(ErrorMessages.DuplicateTagName);
+
         tag.Restore();
         await unitOfWork.SaveChangesAsync(cancellationToken);
 

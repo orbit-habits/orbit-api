@@ -25,8 +25,12 @@ public class CreateGoalToolTests
         _tool = new CreateGoalTool(Orbit.Tests.Shared.GoalToolCommandMediator.Create(_goalRepo, _unitOfWork, habits: _habitRepo));
     }
 
+    /// <summary>One goal needs its title, so a null title is an error there. Only the array form omits it.</summary>
+    public static IEnumerable<object[]> OptionalFieldsOfOneGoal =>
+        OptionalParameterCases.Fields(typeof(CreateGoalTool), "").Where(row => (string)row[0] != "title");
+
     [Theory]
-    [MemberData(nameof(OptionalParameterCases.Fields), typeof(CreateGoalTool), "", MemberType = typeof(OptionalParameterCases))]
+    [MemberData(nameof(OptionalFieldsOfOneGoal))]
     public async Task OptionalNull_CreatesSameGoalAsAbsent(string field)
     {
         var saved = new List<Goal>();

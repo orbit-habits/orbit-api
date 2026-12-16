@@ -38,7 +38,6 @@ public sealed partial class ChatWriteHoldHandlerTests
         var approved = await _executor.ExecuteAsync(new(_userId, execution.OperationId, execution.Arguments,
             execution.Surface, AgentAuthMethod.Jwt, ConfirmationToken: confirmation.ConfirmationToken));
 
-        await _mediator.DidNotReceive().Send(Arg.Any<AppendChecklistItemCommand>(), Arg.Any<CancellationToken>());
         approved.Operation.Status.Should().Be(AgentOperationStatus.Succeeded);
         await _habitRepo.Received(1).AddAsync(Arg.Is<Habit>(habit => habit.ParentHabitId == parents[0].Id
             && habit.Title == "Take vitamin D" && habit.FrequencyUnit == FrequencyUnit.Week
@@ -366,12 +365,6 @@ public sealed partial class ChatWriteHoldHandlerTests
         var parents = new[] { "Post Lunch", "Before Bed" }.Select(title => Habit.Create(new HabitCreateParams(HabitSchedule.Recurring,
             _userId, title, FrequencyUnit.Day, 1, Today)).Value).ToArray();
         UseParentHabits(parents);
-        var config = Substitute.For<Orbit.Domain.Interfaces.IAppConfigService>();
-        config.GetAsync(AppConfigKeys.MaxHabitDepth, AppConstants.MaxHabitDepth, Arg.Any<CancellationToken>()).Returns(AppConstants.MaxHabitDepth);
-        var childHandler = new CreateSubHabitCommandHandler(_habitRepo, _tagRepo, _userDateService,
-            _unitOfWork, config, _payGate, _flagCache);
-        _mediator.Send(Arg.Any<CreateSubHabitCommand>(), Arg.Any<CancellationToken>())
-            .Returns(call => childHandler.Handle(call.Arg<CreateSubHabitCommand>(), call.Arg<CancellationToken>()));
         _mediator.Send(Arg.Any<Orbit.Application.Chat.Tools.CheckChatCommandQuery>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
         return parents;
     }
@@ -390,5 +383,7 @@ public sealed partial class ChatWriteHoldHandlerTests
         _habitRepo.FindOneTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
             Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>())
             .Returns(call => habits.FirstOrDefault(call.Arg<Expression<Func<Habit, bool>>>().Compile()));
+        _habitRepo.FindTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => habits.Where(call.Arg<Expression<Func<Habit, bool>>>().Compile()).ToList());
     }
 }

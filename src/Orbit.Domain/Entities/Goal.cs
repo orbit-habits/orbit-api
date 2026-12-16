@@ -119,9 +119,12 @@ public class Goal : Entity, ITimestamped, ISoftDeletable
         if (p.UserId == Guid.Empty)
             return Result.Failure<Goal>(DomainErrors.UserIdRequired);
 
-        var coreFieldsValidation = GoalInvariants.ValidateCoreFields(p.Title, p.TargetValue, p.Unit);
+        var coreFieldsValidation = GoalInvariants.ValidateCoreFields(p.Title, p.TargetValue, p.Unit, p.Description);
         if (coreFieldsValidation is not null)
             return Result.Failure<Goal>(coreFieldsValidation);
+
+        if (!Enum.IsDefined(p.Type))
+            return Result.Failure<Goal>(DomainErrors.GoalTypeInvalid);
 
         return Result.Success(new Goal
         {
@@ -236,7 +239,7 @@ public class Goal : Entity, ITimestamped, ISoftDeletable
 
     public Result<GoalEditTransition> Update(string title, string? description, decimal targetValue, string unit, DateOnly? deadline)
     {
-        var coreFieldsValidation = GoalInvariants.ValidateCoreFields(title, targetValue, unit);
+        var coreFieldsValidation = GoalInvariants.ValidateCoreFields(title, targetValue, unit, description);
         if (coreFieldsValidation is not null)
             return Result.Failure<GoalEditTransition>(coreFieldsValidation);
 

@@ -88,6 +88,15 @@ public class CreateHabitCommandHandlerTests
             && habit.NextDueDate == selected.AddDays(2) && habit.ScheduledStartDate == selected), Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task Handle_StartInThePast_CatchesUpToTheNextDueDate()
+    {
+        var command = new CreateHabitCommand(UserId, "Read", null, FrequencyUnit.Week, 1, StartDate: Today.AddDays(-14));
+        (await _handler.Handle(command, CancellationToken.None)).IsSuccess.Should().BeTrue();
+        await _habitRepo.Received(1).AddAsync(Arg.Is<Habit>(habit => habit.StartDate == Today.AddDays(-14)
+            && habit.NextDueDate == Today), Arg.Any<CancellationToken>());
+    }
+
     [Theory]
     [InlineData(26, false)]
     [InlineData(12, false)]

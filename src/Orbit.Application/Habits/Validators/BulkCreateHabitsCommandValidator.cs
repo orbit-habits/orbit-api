@@ -27,13 +27,18 @@ public class BulkCreateHabitsCommandValidator : AbstractValidator<BulkCreateHabi
                     });
             });
 
-        RuleForEach(x => x.Habits).SetValidator(new BulkHabitItemValidator(isRoot: true));
+        RuleForEach(x => x.Habits).SetValidator(new BulkHabitItemValidator(isRoot: true, scheduleRules: false));
     }
 }
 
 internal sealed class BulkHabitItemValidator : AbstractValidator<BulkHabitItem>
 {
-    internal BulkHabitItemValidator(bool isRoot)
+    /// <param name="isRoot">True for an item that a request lists. A child of an item takes false.</param>
+    /// <param name="scheduleRules">
+    /// True to add the schedule rules of the single create command (see <see cref="SharedHabitRules.AddCreateScheduleRules{T}"/>).
+    /// The command validator takes false: a schedule fault of one item fails that item, as the domain guard does, so the other items still write.
+    /// </param>
+    internal BulkHabitItemValidator(bool isRoot, bool scheduleRules = true)
     {
         SharedHabitRules.AddTitleRules(RuleFor(h => h.Title));
         SharedHabitRules.AddRepeatReminderRules(RuleFor(h => h.RepeatReminder));
@@ -58,8 +63,17 @@ internal sealed class BulkHabitItemValidator : AbstractValidator<BulkHabitItem>
                 .When(h => h.FrequencyUnit is not null);
 
         SharedHabitRules.AddIntervalWeeksRules(RuleFor(h => h.IntervalWeeks));
-        SharedHabitRules.AddMonthDaysRangeRules(RuleFor(h => h.MonthDays), allowEmpty: false);
+        if (scheduleRules)
+            SharedHabitRules.AddCreateScheduleRules(this, new SharedHabitRules.CreateScheduleSelectors<BulkHabitItem>(
+                h => h.FrequencyUnit, h => h.FrequencyQuantity, h => h.Days, h => h.MonthDays, h => h.StartDate,
+                h => h.EndDate, h => h.DueDate, h => h.IsFlexible, h => h.IsGeneral, h => h.IsBadHabit,
+                h => h.ScheduledReminders, h => h.ReminderTimes), isRoot);
+        else
+            SharedHabitRules.AddMonthDaysRangeRules(RuleFor(h => h.MonthDays), allowEmpty: false);
         SharedHabitRules.AddRelativeReminderRules(RuleFor(h => h.RelativeReminders));
+
+        SharedHabitRules.AddTagIdsRules(this, h => h.TagIds);
+        SharedHabitRules.AddGoalIdsRules(this, h => h.GoalIds);
 
         RuleFor(h => h.Tags)
             .Must(tags => tags!.Count <= AppConstants.MaxTagsPerHabit)

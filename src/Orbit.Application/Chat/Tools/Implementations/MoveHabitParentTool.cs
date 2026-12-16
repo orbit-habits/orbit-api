@@ -21,9 +21,10 @@ public class MoveHabitParentTool(
         properties = new
         {
             habit_id = new { type = JsonSchemaTypes.String },
-            parent_id = new { type = new[] { JsonSchemaTypes.String, "null" } }
+            parent_id = new { type = new[] { JsonSchemaTypes.String, "null" } },
+            items = MoveHabitItems.ItemsSchema("parent_id")
         },
-        required = new[] { "habit_id" }
+        required = Array.Empty<string>()
     };
 
     public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
@@ -34,6 +35,16 @@ public class MoveHabitParentTool(
 
     private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
+        if (MoveHabitItems.HasItems(args))
+        {
+            var (bulk, error) = MoveHabitItems.Parse(args, userId, "parent_id");
+            if (bulk is null)
+                return new ToolResult(false, Error: error);
+            return checkOnly
+                ? await ChatToolArgumentCheck.CheckCommandAsync(mediator, bulk, ct)
+                : await MoveHabitItems.ExecuteAsync(mediator, bulk, ct);
+        }
+
         if (!args.TryGetProperty("habit_id", out var habitIdEl) ||
             !Guid.TryParse(habitIdEl.GetString(), out var habitId))
             return new ToolResult(false, Error: "habit_id is required and must be a valid GUID.");

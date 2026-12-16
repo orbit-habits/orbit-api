@@ -41,7 +41,7 @@ public partial class ProcessUserChatCommandHandlerTests
         using var fixture = BrainDumpCapture("reuse-" + language + "-r" + repeat, existing.Id);
         var calls = BrainDumpCalls(fixture);
         var query = new QueryHabitsTool(_habitRepo, _userRepo, _userDateService, _scheduleLogReader);
-        var bulk = new BulkCreateHabitsTool(_mediator);
+        var bulk = new BulkCreateHabitsTool(HabitCommands);
         var handler = CreateHandler(query, bulk);
         var held = HoldBrainDumpWithReads(bulk, query);
         var write = new AiResponse { ToolCalls = calls.Where(call => call.Name == bulk.Name).ToArray(), ConversationContext = new() };
@@ -98,7 +98,7 @@ public partial class ProcessUserChatCommandHandlerTests
         using var fixture = BrainDumpCapture("reuse-pt-BR-r1", Guid.NewGuid());
         var calls = BrainDumpCalls(fixture);
         var query = new QueryHabitsTool(_habitRepo, _userRepo, _userDateService, _scheduleLogReader);
-        var bulk = new BulkCreateHabitsTool(_mediator);
+        var bulk = new BulkCreateHabitsTool(HabitCommands);
         var handler = CreateHandler(query, bulk);
         var held = HoldBrainDumpWithReads(bulk, query);
         SetupAiResponse(new AiResponse { ToolCalls = calls, ConversationContext = new() });
@@ -152,7 +152,7 @@ public partial class ProcessUserChatCommandHandlerTests
         using var mixed = BrainDumpCapture("reuse-pt-BR-r1", existing.Id);
         using var complete = BrainDumpCapture("reuse-pt-BR-r3", existing.Id);
         var query = new QueryHabitsTool(_habitRepo, _userRepo, _userDateService, _scheduleLogReader);
-        var bulk = new BulkCreateHabitsTool(_mediator);
+        var bulk = new BulkCreateHabitsTool(HabitCommands);
         var handler = CreateHandler(query, bulk);
         var held = HoldBrainDumpWithReads(bulk, query);
         SetupAiResponse(new AiResponse { ToolCalls = BrainDumpCalls(mixed), ConversationContext = new() });

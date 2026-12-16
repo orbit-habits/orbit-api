@@ -159,7 +159,7 @@ public partial class ReminderSchedulerServiceTests
                 (await skip.Handle(new(habit.UserId, habit.Id, date), default)).IsSuccess.Should().BeTrue();
                 break;
             case "bulk-skip":
-                var bulkSkip = new BulkSkipHabitsCommandHandler(habits, logs, dates, unit, cache, notifications);
+                var bulkSkip = new BulkSkipHabitsCommandHandler(habits, logs, dates, unit, cache, notifications, Substitute.For<IGenericRepository<HabitSkipUndo>>());
                 (await bulkSkip.Handle(new(habit.UserId, [new(habit.Id, date)]), default)).Value.Results.Single()
                     .Status.Should().Be(BulkItemStatus.Success);
                 break;
