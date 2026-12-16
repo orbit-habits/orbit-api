@@ -1,11 +1,13 @@
 using System.Linq.Expressions;
 using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Orbit.Application.Common;
 using Orbit.Application.Habits.Commands;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
+using Orbit.Domain.Interfaces;
 using Orbit.Domain.ValueObjects;
 
 namespace Orbit.Application.Tests.Commands.Habits;
@@ -20,6 +22,19 @@ public partial class BulkCreateHabitsCommandHandlerTests
         Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, title, FrequencyUnit.Day, 1, Today,
             ParentHabitId: parentId, Position: position)).Value;
 
+    /// <summary>The handler with the real plan gate, for a free account that already holds every top-level habit of its plan.</summary>
+    private BulkCreateHabitsCommandHandler HandlerAtTheFreeLimit()
+    {
+        var users = Substitute.For<IGenericRepository<User>>();
+        users.GetByIdAsync(UserId, Arg.Any<CancellationToken>()).Returns(User.Create("Free", "free@example.test").Value);
+        _habitRepo.CountAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns(AppConstants.DefaultFreeMaxHabits);
+        var gate = new PayGateService(_habitRepo, users, _config, _userDateService, Substitute.For<IFeatureFlagService>());
+        var services = HabitCreationServices.OverEmptyPorts(_unitOfWork, _userDateService, _goalRepo);
+        return new BulkCreateHabitsCommandHandler(Repositories, gate, _userDateService, _unitOfWork, _cache, _config,
+            services.Goals, services.Gamification, NullLogger<BulkCreateHabitsCommandHandler>.Instance);
+    }
+
     [Fact]
     public async Task Handle_ExistingParent_AddsChildrenAfterTheLastSiblingWithoutTakingARootSlot()
     {
@@ -32,7 +47,7 @@ public partial class BulkCreateHabitsCommandHandlerTests
             new("Second", null, null, null, ParentHabitId: parent.Id, SubHabits: [new("Leaf", null, null, null)])
         };
 
-        var result = await _handler.Handle(new(UserId, items), CancellationToken.None);
+        var result = await HandlerAtTheFreeLimit().Handle(new(UserId, items), CancellationToken.None);
 
         result.Value.AppliedCount.Should().Be(2);
         added.Select(habit => (habit.Title, habit.ParentHabitId, habit.Position)).Should().BeEquivalentTo(
@@ -40,7 +55,6 @@ public partial class BulkCreateHabitsCommandHandlerTests
             ("First", (Guid?)parent.Id, (int?)4), ("Second", (Guid?)parent.Id, (int?)5), ("Leaf", (Guid?)added[1].Id, (int?)0)
         ]);
         added.Single(habit => habit.Title == "First").NextDueDate.Should().Be(Today);
-        await _payGate.DidNotReceive().CanCreateHabits(Arg.Any<Guid>(), Arg.Any<int>(), Arg.Any<CancellationToken>());
         await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
@@ -61,19 +75,55 @@ public partial class BulkCreateHabitsCommandHandlerTests
         added.Should().BeEmpty();
     }
 
-    [Fact]
-    public async Task Handle_NewParentPlacement_CreatesARootAndTakesARootSlot()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Handle_NewParentPlacement_CreatesARootAndTakesARootSlot(bool atTheLimit)
     {
         var added = CaptureAddedHabits();
         var parent = Existing("Parent");
         ExistingHabits(parent);
 
-        await _handler.Handle(new(UserId,
+        var result = await (atTheLimit ? HandlerAtTheFreeLimit() : _handler).Handle(new(UserId,
             [new("Own root", null, FrequencyUnit.Day, 1, ParentHabitId: parent.Id, Placement: HabitPlacement.NewParent)]),
             CancellationToken.None);
 
-        added.Should().ContainSingle().Which.ParentHabitId.Should().BeNull();
-        await _payGate.Received(1).CanCreateHabits(UserId, 1, Arg.Any<CancellationToken>());
+        result.ErrorCode.Should().Be(atTheLimit ? ErrorMessages.HabitLimitReached.Code : null);
+        added.Select(habit => (habit.Title, habit.ParentHabitId)).Should().Equal(
+            atTheLimit ? [] : [("Own root", (Guid?)null)]);
+    }
+
+    [Fact]
+    public async Task Handle_ChildWithNoDateUnderAnOverdueParent_StartsToday()
+    {
+        var added = CaptureAddedHabits();
+        var parent = Habit.Create(new HabitCreateParams(
+            HabitSchedule.Recurring, UserId, "Overdue", FrequencyUnit.Day, 1, Today.AddDays(-9))).Value;
+        ExistingHabits(parent);
+
+        await _handler.Handle(new(UserId, [new("Child", null, null, null, ParentHabitId: parent.Id)]), CancellationToken.None);
+
+        added.Should().ContainSingle().Which.NextDueDate.Should().Be(Today);
+    }
+
+    [Fact]
+    public async Task Handle_ChecklistItemsPastTheLimitOfTheParent_FailOnlyTheItemThatDoesNotFit()
+    {
+        CaptureAddedHabits();
+        var parent = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, "Parent", FrequencyUnit.Day, 1, Today,
+            ChecklistItems: [.. Enumerable.Range(1, DomainConstants.MaxChecklistItems - 1)
+                .Select(index => new ChecklistItem($"Item {index}", false))])).Value;
+        ExistingHabits(parent);
+
+        var result = await _handler.Handle(new(UserId,
+            [.. new[] { "Fits", "Too many" }.Select(title =>
+                new BulkHabitItem(title, null, null, null, ParentHabitId: parent.Id, Placement: HabitPlacement.ChecklistItem))]),
+            CancellationToken.None);
+
+        result.Value.Results.Select(item => (item.Status, item.ErrorCode)).Should().Equal(
+            (BulkItemStatus.Success, null), (BulkItemStatus.Failed, DomainErrors.ChecklistFull.Code));
+        parent.ChecklistItems.Should().HaveCount(DomainConstants.MaxChecklistItems);
+        parent.ChecklistItems[^1].Text.Should().Be("Fits");
     }
 
     [Fact]

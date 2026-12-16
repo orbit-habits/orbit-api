@@ -53,28 +53,44 @@ internal sealed class BulkHabitLinks
         return links;
     }
 
-    internal Result Check(IReadOnlyList<BulkHabitSubtree.Node> nodes, int maxTags)
+    /// <summary>The first broken link of an item. A sub-habit is named in the error, as every other failure of a sub-habit is.</summary>
+    internal Result Check(IReadOnlyList<BulkHabitSubtree.Node> nodes, int maxTags, out string? field)
     {
+        field = null;
         foreach (var node in nodes)
         {
-            var tagIds = node.TagIds.Distinct().ToList();
-            if (tagIds.Any(id => !_tagsById.TryGetValue(id, out var tag) || tag.IsDeleted))
-                return Result.Failure(ErrorMessages.TagNotFound);
-            if (node.Tags.Any(tag => _ambiguousNames.Contains(tag.Name)))
-                return Result.Failure("tag_choice_required");
-            var resolved = tagIds.ToHashSet();
-            var extra = node.Tags
-                .Where(tag => !_tagsByName.TryGetValue(tag.Name, out var found) || !resolved.Contains(found.Id))
-                .Select(tag => tag.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count();
-            if (tagIds.Count + extra > maxTags)
-                return Result.Failure(ErrorMessages.MaxTagsPerHabit.Format(maxTags));
-            if (node.GoalIds.Any(id => !_goalsById.ContainsKey(id)))
-                return Result.Failure(ErrorMessages.GoalNotFound);
+            var check = CheckNode(node, maxTags, out field);
+            if (check.IsSuccess)
+                continue;
+            if (node == nodes[0])
+                return check;
+            field = "SubHabits";
+            return BulkHabitSubtree.SubHabitFailure(check, node.Habit.Title);
         }
         return Result.Success();
     }
 
-    internal static string FieldOf(Result failure) => failure.ErrorCode == ErrorMessages.GoalNotFound.Code ? "GoalIds" : "TagIds";
+    private Result CheckNode(BulkHabitSubtree.Node node, int maxTags, out string? field)
+    {
+        field = "TagIds";
+        var tagIds = node.TagIds.Distinct().ToList();
+        if (tagIds.Any(id => !_tagsById.TryGetValue(id, out var tag) || tag.IsDeleted))
+            return Result.Failure(ErrorMessages.TagNotFound);
+        field = "Tags";
+        if (node.Tags.Any(tag => _ambiguousNames.Contains(tag.Name)))
+            return Result.Failure("tag_choice_required");
+        var resolved = tagIds.ToHashSet();
+        var extra = node.Tags
+            .Where(tag => !_tagsByName.TryGetValue(tag.Name, out var found) || !resolved.Contains(found.Id))
+            .Select(tag => tag.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        if (tagIds.Count + extra > maxTags)
+            return Result.Failure(ErrorMessages.MaxTagsPerHabit.Format(maxTags));
+        field = "GoalIds";
+        if (node.GoalIds.Any(id => !_goalsById.ContainsKey(id)))
+            return Result.Failure(ErrorMessages.GoalNotFound);
+        field = null;
+        return Result.Success();
+    }
 
     internal async Task AttachAsync(
         BulkHabitSubtree.Node node, IGenericRepository<Tag> tagRepository, CancellationToken ct)

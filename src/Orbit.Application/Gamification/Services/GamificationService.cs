@@ -252,14 +252,14 @@ public partial class GamificationService(
         return xp;
     }
 
-    public async Task ProcessHabitCreated(Guid userId, CancellationToken ct = default)
+    public async Task ProcessHabitCreated(Guid userId, CancellationToken ct = default, int createdRoots = 1)
     {
         await ProcessGamificationEventAsync(userId, async (user, earned, newAchievements) =>
         {
             if (!earned.Contains(AchievementDefinitions.FirstOrbit))
             {
                 var habitCount = await repos.HabitRepository.CountAsync(h => h.UserId == userId && h.ParentHabitId == null, ct);
-                if (habitCount == 1)
+                if (habitCount > 0 && habitCount <= createdRoots)
                     AchievementChecks.TryGrant(AchievementDefinitions.FirstOrbit, user, earned, newAchievements);
             }
         }, ct);

@@ -42,9 +42,10 @@ public partial class ProcessUserChatCommandHandlerTests
         var saved = new List<Habit>();
         await _habitRepo.AddAsync(Arg.Do<Habit>(saved.Add), Arg.Any<CancellationToken>());
         using var cache = new MemoryCache(new MemoryCacheOptions());
+        var services = HabitCreationServices.OverEmptyPorts(_unitOfWork, _userDateService);
         var bulkHandler = new BulkCreateHabitsCommandHandler(
             new(_habitRepo, Substitute.For<IGenericRepository<GoogleCalendarSyncSuggestion>>(), _tagRepo, Substitute.For<IGenericRepository<Goal>>()),
-            _payGate, _userDateService, _unitOfWork, cache, _appConfig, Substitute.For<IGoalCompletionService>(), Substitute.For<IGamificationService>(), NullLogger<BulkCreateHabitsCommandHandler>.Instance);
+            _payGate, _userDateService, _unitOfWork, cache, _appConfig, services.Goals, services.Gamification, NullLogger<BulkCreateHabitsCommandHandler>.Instance);
         var mediator = Substitute.For<IMediator>();
         mediator.Send(Arg.Any<BulkCreateHabitsCommand>(), Arg.Any<CancellationToken>())
             .Returns(call => bulkHandler.Handle(call.Arg<BulkCreateHabitsCommand>(), call.Arg<CancellationToken>()));

@@ -128,8 +128,9 @@ public partial class ReminderInputContractTests
             var update = new UpdateHabitCommandHandler(_habits, Substitute.For<IGenericRepository<SentReminder>>(),
                 goals, payGate, goalCompletion, _dates, UnitOfWork, _cache, tags, config);
             var sub = new CreateSubHabitCommandHandler(_habits, tags, _dates, UnitOfWork, config, payGate, _cache);
+            var services = HabitCreationServices.OverEmptyPorts(UnitOfWork, _dates);
             var bulk = new BulkCreateHabitsCommandHandler(new(_habits, Substitute.For<IGenericRepository<GoogleCalendarSyncSuggestion>>(), tags, Substitute.For<IGenericRepository<Goal>>()),
-                payGate, _dates, UnitOfWork, _cache, config, Substitute.For<IGoalCompletionService>(), Substitute.For<IGamificationService>(), NullLogger<BulkCreateHabitsCommandHandler>.Instance);
+                payGate, _dates, UnitOfWork, _cache, config, services.Goals, services.Gamification, NullLogger<BulkCreateHabitsCommandHandler>.Instance);
             var mediator = Substitute.For<IMediator>();
             mediator.Send(Arg.Any<CreateHabitCommand>(), Arg.Any<CancellationToken>()).Returns(call =>
             {
