@@ -236,7 +236,7 @@ internal sealed class ChatToolPipeline : IDisposable
         repository.FindAsync(Arg.Any<Expression<Func<T, bool>>>(), Arg.Any<CancellationToken>())
             .Returns(call => Matching(call.Arg<Expression<Func<T, bool>>>()));
         repository.FindAsync(Arg.Any<Expression<Func<T, bool>>>(), Arg.Any<Func<IQueryable<T>, IQueryable<T>>?>(), Arg.Any<CancellationToken>())
-            .Returns(call => call.Arg<Func<IQueryable<T>, IQueryable<T>>>()(Matching(call.Arg<Expression<Func<T, bool>>>()).AsQueryable()).ToList());
+            .Returns(call => (call.Arg<Func<IQueryable<T>, IQueryable<T>>?>() is { } include ? include(Matching(call.Arg<Expression<Func<T, bool>>>()).AsQueryable()) : Matching(call.Arg<Expression<Func<T, bool>>>()).AsQueryable()).ToList());
         repository.FindTrackedAsync(Arg.Any<Expression<Func<T, bool>>>(), Arg.Any<CancellationToken>())
             .Returns(call => Matching(call.Arg<Expression<Func<T, bool>>>()));
         repository.FindTrackedAsync(Arg.Any<Expression<Func<T, bool>>>(), Arg.Any<Func<IQueryable<T>, IQueryable<T>>?>(), Arg.Any<CancellationToken>())
