@@ -42,8 +42,9 @@ public partial class ProcessUserChatCommandHandler
         public int FailedChangeLists { get; set; }
 
         /// <summary>
-        /// The records (with their hierarchy) that an issued <c>ask</c> of this turn named. A question refused as
-        /// <c>preview_asks_approval</c>, or an <c>ask</c> that failed before it issued a card, does not count.
+        /// The records (with their hierarchy) that an issued <c>ask</c> of this turn named, or that a <c>repeated_decision</c>
+        /// refusal named. A question refused as <c>preview_asks_approval</c>, or an <c>ask</c> that failed before it issued a
+        /// card, does not count.
         /// </summary>
         public HashSet<Guid> AskedRecords { get; } = [];
 
@@ -55,6 +56,12 @@ public partial class ProcessUserChatCommandHandler
 
         /// <summary>The same-title records whose split <c>check_split</c> returned once in this turn. The next list on them is held.</summary>
         public HashSet<Guid> CheckedSplits { get; } = [];
+
+        /// <summary>The changes of the last incomplete change list, which the next list takes when it leaves them out.</summary>
+        public IReadOnlyList<ProposedChange> KeptChanges { get; set; } = [];
+
+        /// <summary>The turn returned a change list once because it only lacked an action. The next one is a failed list.</summary>
+        public bool MissingActionReturned { get; set; }
 
         /// <summary>The last change list of the turn failed, so the turn holds no preview of it.</summary>
         public bool ChangesNotPrepared { get; set; }

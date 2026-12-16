@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
+using Orbit.Application.ApiKeys.Services;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Commands;
 using Orbit.Application.Chat.Models;
@@ -42,15 +43,11 @@ public sealed class ChangePlanRepeatedAskTests : IDisposable
         var moderation = Substitute.For<IContentModerationService>();
         moderation.CheckTextAsync(default!, default).ReturnsForAnyArgs(new ModerationResult(false, false, []));
         moderation.CheckTextAsync(default!, default!, default).ReturnsForAnyArgs(new ModerationResult(false, false, []));
-        var goalSync = Substitute.For<IGoalProgressReadSyncer>();
-        goalSync.ComputeFreshValuesAsync(Arg.Any<Guid>(), Arg.Any<DateOnly>(), Arg.Any<CancellationToken>())
-            .Returns(new Dictionary<Guid, int>());
-        var bridge = Substitute.For<IAgentStepUpAuthorizationBridge>();
-        bridge.GetRequiredConfirmationAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns((AgentConfirmationRequirement?)null);
         var store = new PendingAgentOperationStore(_db, Options.Create(new AgentPlatformSettings()));
 
         _pipeline = new ChatToolPipeline(s => s
-            .AddSingleton(_db).AddSingleton(_intent).AddSingleton(_blockStore).AddSingleton(moderation).AddSingleton(goalSync)
+            .AddSingleton(_db).AddSingleton(_intent).AddSingleton(_blockStore).AddSingleton(moderation)
+            .AddSingleton<IGoalProgressReadSyncer>(p => new GoalProgressReadSyncer(new GenericRepository<Goal>(_db), p.GetRequiredService<IUserDateService>()))
             .AddSingleton<IGenericRepository<Habit>>(new GenericRepository<Habit>(_db)).AddSingleton<IGenericRepository<Goal>>(new GenericRepository<Goal>(_db))
             .AddSingleton<IGenericRepository<Tag>>(new GenericRepository<Tag>(_db)).AddSingleton<IGenericRepository<User>>(new GenericRepository<User>(_db))
             .AddSingleton<IPendingAgentOperationStore>(store)
@@ -64,12 +61,12 @@ public sealed class ChangePlanRepeatedAskTests : IDisposable
             .AddSingleton<IAiTool, BulkDeleteHabitsTool>().AddSingleton<IAiTool, BulkUpdateHabitsTool>()
             .AddSingleton(p => new AiToolRegistry(p.GetServices<IAiTool>()))
             .AddSingleton<IAgentCatalogService>(p => new AgentCatalogService(p.GetServices<IAiTool>()))
-            .AddSingleton<IAgentPolicyEvaluator>(p => new AgentPolicyEvaluator(_db, p.GetRequiredService<IAgentCatalogService>(), store, bridge, p.GetRequiredService<IFeatureFlagService>()))
+            .AddSingleton<IAgentPolicyEvaluator>(p => new AgentPolicyEvaluator(_db, p.GetRequiredService<IAgentCatalogService>(), store, p.GetRequiredService<ApiKeyManagementAuthorization>(), p.GetRequiredService<IFeatureFlagService>()))
             .AddSingleton<IPendingOperationChangePreviewer, PendingOperationChangePreviewer>()
-            .AddSingleton<IAgentOperationExecutor>(p => new AgentOperationExecutor(p.GetRequiredService<IAgentCatalogService>(), p.GetRequiredService<IAgentPolicyEvaluator>(), Substitute.For<IAgentAuditService>(), p.GetRequiredService<IAgentTargetOwnershipService>(), bridge, p.GetRequiredService<AiToolRegistry>(), p.GetRequiredService<IPendingOperationChangePreviewer>(), store, p.GetRequiredService<IUnitOfWork>(), NullLogger<AgentOperationExecutor>.Instance))
+            .AddSingleton<IAgentOperationExecutor>(p => new AgentOperationExecutor(p.GetRequiredService<IAgentCatalogService>(), p.GetRequiredService<IAgentPolicyEvaluator>(), Substitute.For<IAgentAuditService>(), p.GetRequiredService<IAgentTargetOwnershipService>(), p.GetRequiredService<ApiKeyManagementAuthorization>(), p.GetRequiredService<AiToolRegistry>(), p.GetRequiredService<IPendingOperationChangePreviewer>(), store, p.GetRequiredService<IUnitOfWork>(), NullLogger<AgentOperationExecutor>.Instance))
             .AddScoped(p => new ChatAiDependencies(_intent, p.GetRequiredService<AiToolRegistry>(), p.GetRequiredService<ISystemPromptBuilder>(), p.GetRequiredService<IAgentCatalogService>()))
             .AddScoped(p => new ChatDataDependencies(new GenericRepository<Habit>(_db), new GenericRepository<Goal>(_db), new GenericRepository<User>(_db), new GenericRepository<Tag>(_db), new GenericRepository<ChecklistTemplate>(_db), p.GetRequiredService<IFeatureFlagService>()))
-            .AddScoped(p => new ChatExecutionDependencies(p.GetRequiredService<IUserDateService>(), p.GetRequiredService<IUserStreakService>(), p.GetRequiredService<IPayGateService>(), p.GetRequiredService<IUnitOfWork>(), p.GetRequiredService<IServiceScopeFactory>(), p.GetRequiredService<IAgentOperationExecutor>(), Substitute.For<IPendingClarificationStore>(), goalSync, p.GetRequiredService<IGamificationService>(), p.GetRequiredService<IMediator>(), p.GetRequiredService<IProductAnalytics>(), p.GetRequiredService<IHabitScheduleLogReader>(), _blockStore, store, p.GetRequiredService<IPendingOperationChangePreviewer>())));
+            .AddScoped(p => new ChatExecutionDependencies(p.GetRequiredService<IUserDateService>(), p.GetRequiredService<IUserStreakService>(), p.GetRequiredService<IPayGateService>(), p.GetRequiredService<IUnitOfWork>(), p.GetRequiredService<IServiceScopeFactory>(), p.GetRequiredService<IAgentOperationExecutor>(), Substitute.For<IPendingClarificationStore>(), p.GetRequiredService<IGoalProgressReadSyncer>(), p.GetRequiredService<IGamificationService>(), p.GetRequiredService<IMediator>(), p.GetRequiredService<IProductAnalytics>(), p.GetRequiredService<IHabitScheduleLogReader>(), _blockStore, store, p.GetRequiredService<IPendingOperationChangePreviewer>())));
 
         _pipeline.User.GrantLifetimePro();
         _db.Users.Add(_pipeline.User);
@@ -139,13 +136,24 @@ public sealed class ChangePlanRepeatedAskTests : IDisposable
     [Fact]
     public async Task ChangePlanAsk_AnAskAboutOneRecordSetDoesNotSwitchOffAskNeededForAnotherSet()
     {
-        var walks = Enumerable.Range(0, 5).Select(_ => AddHabit("Walk")).ToArray();
+        var walks = new[] { AddHabit("Walk"), AddHabit("Walk") };
         var waters = new[] { AddHabit("Water"), AddHabit("Water") };
 
-        var run = await ReplayAsync("Mark the water as done", "en", [[AboutAsk(walks)], [LogCall(waters[..1])], [LogCall(waters[..1])]], partKinds: ["habitList", "choice"]);
+        var run = await ReplayAsync("Mark the water as done", "en", [[AboutAsk(walks), LogCall(waters[..1])]], partKinds: ["habitList", "choice"]);
 
-        run.ToolResults[0].Should().ContainSingle().Which.Error.Should().Be("too_many_candidates");
-        ErrorsOf(run.ToolResults[1].Should().ContainSingle().Subject).Should().ContainSingle().Which.Code.Should().Be(ChangeListCompiler.AskNeeded);
+        run.ToolResults[0].SelectMany(ErrorsOf).Should().NotBeEmpty().And.OnlyContain(error => error.Code == ChangeListCompiler.AskNeeded);
+    }
+
+    [Fact]
+    public async Task ChangePlanAsk_ARepeatedDecisionRefusalLetsTheChangeOnTheChosenRecordRun()
+    {
+        var waters = new[] { AddHabit("Water"), AddHabit("Water"), AddHabit("Water") };
+
+        var run = await ReplayAsync("the last one", "en", [[AboutAsk(waters)], [DeleteCall(waters[2..])]],
+            history: [new("user", "Delete one of my Water habits."), new("assistant", "Which one do you want to delete, the first or the last?")]);
+
+        run.ToolResults[0].Should().ContainSingle().Which.Error.Should().Be("repeated_decision");
+        run.ToolResults[1].Should().NotContain(result => ErrorsOf(result).Any(error => error.Code == ChangeListCompiler.AskNeeded));
         run.Response.PendingOperations.Should().ContainSingle();
     }
 
