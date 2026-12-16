@@ -148,6 +148,7 @@ public static partial class ServiceCollectionExtensions
         builder.Services.AddScoped<IAiTool, CreateTagTool>();
         builder.Services.AddScoped<IAiTool, UpdateTagTool>();
         builder.Services.AddScoped<IAiTool, DeleteTagTool>();
+        builder.Services.AddScoped<IAiTool, RestoreTagsTool>();
         builder.Services.AddScoped<IAiTool, ReorderGoalsTool>();
         builder.Services.AddScoped<IAiTool, GetReferralCodeTool>();
         builder.Services.AddScoped<IAiTool, ManageFeatureFlagsTool>();

@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Security.Claims;
 using MediatR;
 using ModelContextProtocol.Server;
+using Orbit.Application.Tags.Commands;
 using Orbit.Application.Tags.Queries;
 using ModelContextProtocol.Protocol;
 using System.Text.Json;
@@ -131,6 +132,24 @@ public class TagTools(IMediator mediator, McpExecutorBridge executorBridge)
         }
     }
 
+    [McpServerTool(Name = "restore_tags"), Description("Restore deleted tags in one call. At most 100 tag IDs; a call with more is refused whole.")]
+    public async Task<CallToolResult> RestoreTags(
+        ClaimsPrincipal user,
+        [Description("Comma-separated IDs (GUIDs) of the deleted tags to restore. At most 100.")] string tagIds,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var ids = McpToolHelpers.ParseGuidCsv(tagIds, "tagIds");
+            var result = await executorBridge.ExecuteAsync(user, "restore_tags", new { tag_ids = ids.Select(id => id.ToString()) }, confirmationToken: null, cancellationToken);
+            return FormatBulk(result, "Restored");
+        }
+        catch (ArgumentException ex)
+        {
+            return McpToolHelpers.Error(ex.Message);
+        }
+    }
+
     [McpServerTool(Name = "assign_tags"), Description("Assign tags to a habit. Pass the full list of tag IDs (replaces existing tags on the habit).")]
     public async Task<CallToolResult> AssignTags(
         ClaimsPrincipal user,
@@ -160,5 +179,7 @@ public class TagTools(IMediator mediator, McpExecutorBridge executorBridge)
     private static CallToolResult FormatBulk(McpExecutorResult result, string verb) =>
         result.Succeeded
             ? McpToolHelpers.Text($"{verb} tags. Results: {JsonSerializer.Serialize(result.Payload)}")
-            : McpToolHelpers.Error(result.Message);
+            : McpToolHelpers.Error(result.Payload is BulkTagResult
+                ? $"{result.Message} Results: {JsonSerializer.Serialize(result.Payload)}"
+                : result.Message);
 }

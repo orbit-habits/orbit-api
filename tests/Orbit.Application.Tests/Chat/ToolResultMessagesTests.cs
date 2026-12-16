@@ -36,6 +36,7 @@ public class ToolResultMessagesTests
     [InlineData("assign_tags", "assignedTags")]
     [InlineData("create_tag", "createdTag")]
     [InlineData("update_tag", "updatedTag")]
+    [InlineData("restore_tags", "restoredTags")]
     [InlineData("create_checklist_template", "createdChecklistTemplate")]
     public void EntityCard_PreservesUserContent(string tool, string key)
     {

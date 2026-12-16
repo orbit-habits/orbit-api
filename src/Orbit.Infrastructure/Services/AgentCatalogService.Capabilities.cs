@@ -463,8 +463,8 @@ public partial class AgentCatalogService
                 IsMutation: true,
                 IsPhaseOneReadOnly: false,
                 AgentConfirmationRequirement.None,
-                ChatToolNames: ["assign_tags", "create_tag", "update_tag"],
-                McpToolNames: ["create_tag", "update_tag", "assign_tags"],
+                ChatToolNames: ["assign_tags", "create_tag", "update_tag", "restore_tags"],
+                McpToolNames: ["create_tag", "update_tag", "assign_tags", "restore_tags"],
                 ControllerActionKeys: ["TagsController.CreateTag", "TagsController.UpdateTag", "TagsController.AssignTags", "TagsController.SuggestTags", "TagsController.RestoreTag", "TagsController.BulkCreateTags", "TagsController.BulkUpdateTags", "TagsController.BulkRestoreTags"]),
 
             new AgentCapability(

@@ -32,6 +32,7 @@ public sealed class ChangeKindActionsTests
     private static readonly KindActionRow[] Rows =
     [
         new("assign_tags", ["edit"], "edit changes a stored record"),
+        new("restore_tags", ["edit"], "an undo"),
         new("bulk_create_habits", ["create"], "create"),
         new("bulk_delete_habits", ["delete"], "delete removes a whole record"),
         new("bulk_log_habits", ["log"], "log and skip record a day"),

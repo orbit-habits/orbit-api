@@ -1,5 +1,6 @@
 using System.Text.Json;
 using MediatR;
+using Orbit.Application.Common;
 using Orbit.Application.Tags.Commands;
 using Orbit.Application.Tags.Queries;
 
@@ -59,9 +60,9 @@ public class CreateTagTool(IMediator mediator) : IAiTool, IArgumentCheckTool, IT
         {
             if (BulkTagArguments.MixesSingleArguments(args, "name", "color"))
                 return new ToolResult(false, Error: BulkTagArguments.MixedError);
-            var (elements, elementError) = BulkTagArguments.Elements(args);
+            var (elements, refusal) = BulkTagArguments.Elements(args);
             if (elements is null)
-                return new ToolResult(false, Error: elementError);
+                return refusal!;
             var bulk = new BulkCreateTagsCommand(userId, elements.Select(e => new BulkCreateTagItem(
                 JsonArgumentParser.GetOptionalString(e, "name") ?? string.Empty,
                 JsonArgumentParser.GetOptionalString(e, "color") ?? string.Empty)).ToList());
@@ -121,9 +122,9 @@ public class UpdateTagTool(IMediator mediator) : IAiTool, IArgumentCheckTool, IT
         {
             if (BulkTagArguments.MixesSingleArguments(args, "tag_id", "name", "color"))
                 return new ToolResult(false, Error: BulkTagArguments.MixedError);
-            var (elements, elementError) = BulkTagArguments.Elements(args);
+            var (elements, refusal) = BulkTagArguments.Elements(args);
             if (elements is null)
-                return new ToolResult(false, Error: elementError);
+                return refusal!;
             var (ids, idError) = BulkTagArguments.TagIds(elements);
             if (ids is null)
                 return new ToolResult(false, Error: idError);
@@ -183,9 +184,9 @@ public class DeleteTagTool(IMediator mediator) : IAiTool, IArgumentCheckTool, IT
         {
             if (BulkTagArguments.MixesSingleArguments(args, "tag_id"))
                 return new ToolResult(false, Error: BulkTagArguments.MixedError);
-            var (elements, elementError) = BulkTagArguments.Elements(args);
+            var (elements, refusal) = BulkTagArguments.Elements(args);
             if (elements is null)
-                return new ToolResult(false, Error: elementError);
+                return refusal!;
             var (ids, idError) = BulkTagArguments.TagIds(elements);
             if (ids is null)
                 return new ToolResult(false, Error: idError);
@@ -207,6 +208,58 @@ public class DeleteTagTool(IMediator mediator) : IAiTool, IArgumentCheckTool, IT
         return result.IsSuccess
             ? new ToolResult(true, EntityId: tagId.ToString(), EntityName: "Deleted tag")
             : ToolResult.FromFailure(result);
+    }
+}
+
+public class RestoreTagsTool(IMediator mediator) : IAiTool, IArgumentCheckTool, ITransactionalAiTool
+{
+    public string Name => "restore_tags";
+    public string Description => "Restore deleted tags in one call, up to 100 tag IDs.";
+
+    public object GetParameterSchema() => new
+    {
+        type = JsonSchemaTypes.Object,
+        properties = new
+        {
+            tag_ids = new
+            {
+                type = JsonSchemaTypes.Array,
+                items = new { type = JsonSchemaTypes.String },
+                maxItems = AppConstants.MaxBulkOperationSize
+            }
+        },
+        required = new[] { "tag_ids" }
+    };
+
+    public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
+        ExecuteCoreAsync(args, userId, ct, checkOnly: false);
+
+    public Task<Orbit.Domain.Common.Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct) =>
+        ChatToolArgumentCheck.CheckAsync(this, args, () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
+
+    private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
+    {
+        if (args.ValueKind != JsonValueKind.Object || !args.TryGetProperty("tag_ids", out var idsElement)
+            || idsElement.ValueKind != JsonValueKind.Array)
+            return new ToolResult(false, Error: "tag_ids must be an array of tag IDs.");
+        var elements = idsElement.EnumerateArray().ToList();
+        if (elements.Count == 0)
+            return BulkTagArguments.Refuse(ValidationErrorCodes.BulkItemsRequired);
+        if (elements.Count > AppConstants.MaxBulkOperationSize)
+            return BulkTagArguments.Refuse(ValidationErrorCodes.BulkTagItemsLimit);
+
+        var ids = new List<Guid>();
+        foreach (var element in elements)
+        {
+            if (element.ValueKind != JsonValueKind.String || !Guid.TryParse(element.GetString(), out var id))
+                return new ToolResult(false, Error: "tag_ids must contain only valid tag IDs.");
+            ids.Add(id);
+        }
+
+        var command = new BulkRestoreTagsCommand(userId, ids);
+        if (checkOnly)
+            return await ChatToolArgumentCheck.CheckCommandAsync(mediator, command, ct);
+        return BulkTagArguments.ToToolResult(await mediator.Send(command, ct), "Restored");
     }
 }
 
@@ -234,12 +287,23 @@ internal static class BulkTagArguments
         }
     };
 
-    public static (List<JsonElement>? Items, string? Error) Elements(JsonElement args)
+    /// <summary>Refuses an empty or over-limit list whole, with the typed code, before a command is built.</summary>
+    public static (List<JsonElement>? Items, ToolResult? Refusal) Elements(JsonElement args)
     {
         var elements = args.GetProperty(Items).EnumerateArray().ToList();
+        if (elements.Count == 0)
+            return (null, Refuse(ValidationErrorCodes.BulkItemsRequired));
+        if (elements.Count > Orbit.Application.Common.AppConstants.MaxBulkOperationSize)
+            return (null, Refuse(ValidationErrorCodes.BulkTagItemsLimit));
         return elements.Any(e => e.ValueKind != JsonValueKind.Object)
-            ? (null, "Each item must be an object.")
+            ? (null, new ToolResult(false, Error: "Each item must be an object."))
             : (elements, null);
+    }
+
+    public static ToolResult Refuse(string code)
+    {
+        ErrorCopy.TryResolve(code, isPtBr: false, [], out var message);
+        return new ToolResult(false, Error: message, ErrorCode: code);
     }
 
     public static (List<Guid>? Ids, string? Error) TagIds(List<JsonElement> elements)

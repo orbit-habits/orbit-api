@@ -143,6 +143,10 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
         UpdateTagCommand update => (await ExistsAsync<Tag>(t => t.Id == update.TagId && t.UserId == update.UserId, ct)) is { IsFailure: true } failure
             ? failure : await CheckTagNameAsync(update.UserId, update.TagId, update.Name, update.Color, ct),
         DeleteTagCommand delete => await ExistsAsync<Tag>(t => t.Id == delete.TagId && t.UserId == delete.UserId, ct),
+        BulkCreateTagsCommand create => CheckBulkTagRules(create.Items.Select(i => (i.Name, i.Color))),
+        BulkUpdateTagsCommand update => await CheckBulkTagUpdateAsync(update, ct),
+        BulkDeleteTagsCommand delete => await CheckTagIdsAsync(delete.UserId, delete.TagIds, deleted: false, ct),
+        BulkRestoreTagsCommand restore => await CheckTagIdsAsync(restore.UserId, restore.TagIds, deleted: true, ct),
         CreateChecklistTemplateCommand create => ChecklistTemplate.Create(create.UserId, create.Name, create.Items),
         UpdateChecklistTemplateCommand update => await CheckTemplateUpdateAsync(update, ct),
         DeleteChecklistTemplateCommand delete => await ExistsAsync<ChecklistTemplate>(t => t.Id == delete.TemplateId && t.UserId == delete.UserId, ct),
@@ -156,6 +160,28 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
         var template = templates.FirstOrDefault();
         return template is null ? Result.Failure(ErrorMessages.TemplateNotFound)
             : ChecklistTemplate.Create(command.UserId, command.Name ?? template.Name, command.Items ?? template.Items);
+    }
+
+    private static Result CheckBulkTagRules(IEnumerable<(string Name, string Color)> items)
+    {
+        foreach (var (name, color) in items)
+            if (BulkTagRules.Validate(name, color) is { } code)
+                return ErrorCopy.TryResolve(code, isPtBr: false, [], out var message)
+                    ? Result.Failure(message, code) : Result.Failure(code, code);
+        return Result.Success();
+    }
+
+    private async Task<Result> CheckBulkTagUpdateAsync(BulkUpdateTagsCommand command, CancellationToken ct)
+    {
+        var owned = await CheckTagIdsAsync(command.UserId, command.Items.Select(i => i.TagId).ToList(), deleted: false, ct);
+        return owned.IsFailure ? owned : CheckBulkTagRules(command.Items.Select(i => (i.Name, i.Color)));
+    }
+
+    private async Task<Result> CheckTagIdsAsync(Guid userId, IReadOnlyList<Guid> ids, bool deleted, CancellationToken ct)
+    {
+        var tags = await Repository<Tag>().FindIgnoringFiltersAsync(
+            t => t.UserId == userId && t.IsDeleted == deleted && ids.Contains(t.Id), cancellationToken: ct);
+        return OwnershipValidation.AllResolved(ids, tags, t => t.Id, ErrorMessages.TagNotFound);
     }
 
     private async Task<Result> CheckTagNameAsync(Guid userId, Guid? tagId, string name, string color, CancellationToken ct)
