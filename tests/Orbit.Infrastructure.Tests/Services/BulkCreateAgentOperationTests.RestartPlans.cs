@@ -15,7 +15,7 @@ public sealed partial class BulkCreateAgentOperationTests
     [InlineData("cancel")]
     [InlineData("failure")]
     [InlineData("partial")]
-    public async Task RestartPlan_SecondWriteFailure_RollsBackAllDatesAndApprovalThenRetries(string failure)
+    public async Task RestartPlan_WriteFailure_LeavesEveryDateAndTheApprovalForARetry(string failure)
     {
         var today = new DateOnly(2026, 3, 20);
         var first = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, _userId, "Read",
@@ -60,7 +60,7 @@ public sealed partial class BulkCreateAgentOperationTests
         else
             (await execute()).Operation.Status.Should().Be(AgentOperationStatus.Failed);
 
-        _rescheduleFailure.CompletedWrites.Should().Be(1);
+        _rescheduleFailure.CompletedWrites.Should().Be(0, "the whole plan is one command");
         ReadDates().Should().BeEquivalentTo(original, "every proposed date must roll back together");
         using (var verify = _factory.CreateContext())
             verify.PendingAgentOperations.Single().ConsumedAtUtc.Should().BeNull();
@@ -97,7 +97,7 @@ public sealed partial class BulkCreateAgentOperationTests
         public async Task<Result<BulkHabitMutationResult>> Handle(BulkUpdateHabitsCommand request,
             RequestHandlerDelegate<Result<BulkHabitMutationResult>> next, CancellationToken cancellationToken)
         {
-            if (Failure is not null && request.Filter.HabitIds.Contains(Target))
+            if (Failure is not null && request.Items!.Any(item => item.HabitId == Target))
             {
                 if (Failure == "cancel")
                 {

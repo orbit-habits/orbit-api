@@ -20,7 +20,7 @@ public sealed class BulkRescheduleHabitsToolTests
         var (keep, move) = (keepHabit.Id, moveHabit.Id);
         var args = JsonSerializer.SerializeToElement(new
         {
-            revised_items = new[]
+            items = new[]
             {
                 new { habit_id = keep, updates = new { due_date = "2026-04-03" } },
                 new { habit_id = move, updates = new { due_date = "2026-04-04" } }
@@ -45,7 +45,7 @@ public sealed class BulkRescheduleHabitsToolTests
     public async Task InvalidPlan_IsRejectedBeforeAnyWrite(string items)
     {
         using var pipeline = new ChatToolPipeline();
-        var args = JsonDocument.Parse("{\"revised_items\":" + items + "}").RootElement;
+        var args = JsonDocument.Parse("{\"items\":" + items + "}").RootElement;
 
         var result = await new BulkRescheduleHabitsTool(pipeline.Mediator).CheckArgumentsAsync(args, pipeline.User.Id, default);
 

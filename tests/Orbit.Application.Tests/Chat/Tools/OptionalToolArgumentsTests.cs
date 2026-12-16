@@ -37,10 +37,10 @@ public sealed class OptionalToolArgumentsTests
         result.GetProperty("filter").GetProperty("unknown").ValueKind.Should().Be(JsonValueKind.Null);
         result.GetProperty("filter").TryGetProperty("tag", out _).Should().BeFalse();
         result.GetProperty("updates").TryGetProperty("title", out _).Should().BeFalse();
-        var required = OptionalToolArguments.OmitOptionalNulls(
+        var forms = OptionalToolArguments.OmitOptionalNulls(
             JsonSerializer.Deserialize<JsonElement>("""{"filter":null,"updates":null}"""), schema);
-        required.GetProperty("filter").ValueKind.Should().Be(JsonValueKind.Null);
-        required.GetProperty("updates").ValueKind.Should().Be(JsonValueKind.Null);
+        forms.TryGetProperty("filter", out _).Should().BeFalse();
+        forms.TryGetProperty("updates", out _).Should().BeFalse();
     }
 
     [Theory]
@@ -115,10 +115,10 @@ public sealed class OptionalToolArgumentsTests
     public void ExternalBulkRevisions_KeepExplicitClears()
     {
         var arguments = JsonSerializer.Deserialize<JsonElement>("""
-            {"revised_items":[{"emoji":null},{"description":null,"clear_fields":["due_time"]}]}
+            {"items":[{"emoji":null},{"description":null,"clear_fields":["due_time"]}]}
             """);
         var external = OptionalToolArguments.NormalizeExternalClears("bulk_update_habits", arguments);
-        var items = external.GetProperty("revised_items").EnumerateArray().ToArray();
+        var items = external.GetProperty("items").EnumerateArray().ToArray();
         var first = OptionalToolArguments.ResolveClears(items[0], OptionalToolArguments.BulkHabitClearFields);
         var second = OptionalToolArguments.ResolveClears(items[1], OptionalToolArguments.BulkHabitClearFields);
 
