@@ -75,7 +75,7 @@ public class BulkHabitRoundTripTests
         }
         else if (operation == "skip")
         {
-            var result = await new BulkSkipHabitsCommandHandler(repository, logs, dates, unit, cache, notifications)
+            var result = await new BulkSkipHabitsCommandHandler(repository, logs, dates, unit, cache, notifications, Substitute.For<IGenericRepository<HabitSkipUndo>>())
                 .Handle(new(user.Id, habits.Select(h => new BulkSkipItem(h.Id)).ToList()), default);
             result.Value.Results.Should().OnlyContain(item => item.Status == BulkItemStatus.Success);
         }

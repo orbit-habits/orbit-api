@@ -17,7 +17,10 @@ public record BulkCreateHabitsCommand(
     Guid UserId,
     IReadOnlyList<BulkHabitItem> Habits,
     bool FromSyncReview = false,
-    bool RequireAll = false) : IRequest<Result<BulkCreateResult>>;
+    bool RequireAll = false) : IRequest<Result<BulkCreateResult>>, IIdempotentCommand, IIdempotencyFingerprint
+{
+    public string IdempotencyFingerprint => $"{FromSyncReview}:{RequireAll}:{BulkItemsFingerprint.Of(Habits)}";
+}
 
 public record BulkHabitItem(
     string Title,

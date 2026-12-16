@@ -35,6 +35,8 @@ public sealed class BulkCommandIdempotencyTests : IDisposable
         dates.GetUserTodayAsync(_user.Id, Arg.Any<CancellationToken>()).Returns(Today);
         var payGate = Substitute.For<IPayGateService>();
         payGate.CanCreateHabits(_user.Id, Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
+        var config = Substitute.For<IAppConfigService>();
+        config.GetAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(call => call.ArgAt<int>(1));
         _services = new ServiceCollection()
             .AddLogging()
             .AddMediatR(config =>
@@ -54,6 +56,8 @@ public sealed class BulkCommandIdempotencyTests : IDisposable
             .AddSingleton<GoalRepositories>(provider => new GoalRepositories(
                 provider.GetRequiredService<IGenericRepository<Goal>>(), provider.GetRequiredService<IGenericRepository<GoalProgressLog>>()))
             .AddSingleton<IGoalCompletionService, GoalCompletionService>()
+            .AddSingleton<BulkCreateHabitsRepositories>()
+            .AddSingleton(config)
             .BuildServiceProvider();
     }
 
@@ -112,6 +116,23 @@ public sealed class BulkCommandIdempotencyTests : IDisposable
         _context.NewRequest();
         await Send(command);
 
+        (await _factory.Context.Habits.AsNoTracking().CountAsync()).Should().Be(2);
+    }
+
+    [Fact]
+    public async Task BulkCreateHabits_RetryWithTheSameKeyCreatesEachHabitOnceAndAnswersTheSameIds()
+    {
+        await SeedAsync<object>(db => null);
+        var command = new BulkCreateHabitsCommand(_user.Id, [.. new[] { "Read", "Walk" }
+            .Select(title => new BulkHabitItem(title, null, FrequencyUnit.Day, 1, DueDate: Today))]);
+        var mediator = _services.GetRequiredService<IMediator>();
+
+        var first = await mediator.Send(command);
+        _context.NewRequest();
+        var second = await mediator.Send(command);
+
+        first.IsSuccess.Should().BeTrue(first.Error);
+        second.Value.Results.Select(item => item.HabitId).Should().Equal(first.Value.Results.Select(item => item.HabitId));
         (await _factory.Context.Habits.AsNoTracking().CountAsync()).Should().Be(2);
     }
 

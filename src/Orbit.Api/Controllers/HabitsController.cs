@@ -624,7 +624,7 @@ public partial class HabitsController(IMediator mediator, ILogger<HabitsControll
         [FromBody] BulkSkipHabitsRequest request,
         CancellationToken cancellationToken)
     {
-        var items = request.Items.Select(i => new BulkSkipItem(i.HabitId, i.Date)).ToList();
+        var items = request.Items.Select(i => new BulkSkipItem(i.HabitId, i.Date, i.SkipId)).ToList();
         var command = new BulkSkipHabitsCommand(
             HttpContext.GetUserId(),
             items);

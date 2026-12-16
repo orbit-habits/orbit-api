@@ -135,6 +135,75 @@ public class BulkUnlogUndoSkipRoundTripTests
         return (scenario.Counter.SelectCommandCount, scenario.Counter.WriteCommandCount - count * 2);
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(40)]
+    public async Task BulkSkip_WithSkipIds_IsUndoneByTheBulkUndoInAConstantNumberOfReads(int count)
+    {
+        using var scenario = new Scenario();
+        var items = Enumerable.Range(0, count)
+            .Select(index => new BulkSkipItem(scenario.Live($"Habit {index}").Id, Today, Guid.NewGuid())).ToArray();
+
+        var skipped = await scenario.BulkSkip(items);
+        var selects = scenario.Counter.SelectCommandCount;
+        var due = (await scenario.Reload(items[^1].HabitId)).NextDueDate;
+        var undone = await scenario.UndoSkip([.. items.Select(item => (item.HabitId, item.SkipId!.Value))]);
+
+        skipped.Value.Results.Should().OnlyContain(item => item.Status == BulkItemStatus.Success);
+        selects.Should().BeLessThan(16, "the receipts take one read for the whole call");
+        due.Should().BeAfter(Today, "the skip moved the habit");
+        undone.Value.Results.Should().OnlyContain(item => item.Status == BulkItemStatus.Success);
+        (await scenario.Reload(items[^1].HabitId)).NextDueDate.Should().Be(Today);
+    }
+
+    [Fact]
+    public async Task BulkSkip_TheSameSkipIdsAgain_SucceedAndSkipNothingMore()
+    {
+        using var scenario = new Scenario();
+        var item = new BulkSkipItem(scenario.Live("Read").Id, Today, Guid.NewGuid());
+        await scenario.BulkSkip(item);
+        var due = (await scenario.Reload(item.HabitId)).NextDueDate;
+
+        var again = await scenario.BulkSkip(item);
+
+        again.Value.Results.Should().ContainSingle().Which.Status.Should().Be(BulkItemStatus.Success);
+        (await scenario.Reload(item.HabitId)).NextDueDate.Should().Be(due);
+    }
+
+    [Fact]
+    public async Task BulkSkip_ASkipIdOfAnotherHabit_FailsAlone()
+    {
+        using var scenario = new Scenario();
+        var first = new BulkSkipItem(scenario.Live("Read").Id, Today, Guid.NewGuid());
+        var other = scenario.Live("Walk");
+        await scenario.BulkSkip(first);
+
+        var result = await scenario.BulkSkip(new BulkSkipItem(other.Id, Today, first.SkipId));
+
+        var failed = result.Value.Results.Should().ContainSingle().Subject;
+        failed.Status.Should().Be(BulkItemStatus.Failed);
+        failed.ErrorCode.Should().Be(DomainErrors.SkipUndoConflict.Code);
+        (await scenario.Reload(other.Id)).NextDueDate.Should().Be(Today);
+    }
+
+    [Fact]
+    public async Task BulkSkip_TwoDaysOfOneHabit_OnlyTheLastSkipCanBeUndone()
+    {
+        using var scenario = new Scenario();
+        var habit = scenario.Overdue("Read");
+        var first = new BulkSkipItem(habit.Id, Today.AddDays(-1), Guid.NewGuid());
+        var second = new BulkSkipItem(habit.Id, Today, Guid.NewGuid());
+        var skipped = await scenario.BulkSkip(first, second);
+
+        var early = await scenario.UndoSkip((habit.Id, first.SkipId!.Value));
+        var last = await scenario.UndoSkip((habit.Id, second.SkipId!.Value));
+
+        skipped.Value.Results.Should().OnlyContain(item => item.Status == BulkItemStatus.Success);
+        early.Value.Results.Single().ErrorCode.Should().Be(DomainErrors.SkipUndoConflict.Code);
+        last.Value.Results.Single().Status.Should().Be(BulkItemStatus.Success);
+        (await scenario.Reload(habit.Id)).NextDueDate.Should().Be(Today);
+    }
+
     private sealed class Scenario : IDisposable
     {
         private readonly SqliteOrbitDbContextFactory _factory;
@@ -165,6 +234,14 @@ public class BulkUnlogUndoSkipRoundTripTests
             return habit;
         }
 
+        public Habit Overdue(string title)
+        {
+            var habit = Habit.Create(new HabitCreateParams(
+                HabitSchedule.Recurring, User.Id, title, FrequencyUnit.Day, 1, Today.AddDays(-1))).Value;
+            _factory.Context.Add(habit);
+            return habit;
+        }
+
         public Habit Logged(string title, Guid? owner = null)
         {
             var habit = Live(title, owner);
@@ -189,6 +266,15 @@ public class BulkUnlogUndoSkipRoundTripTests
                 services.Streaks, services.Goals, services.Work, _memory);
             Counter.Reset();
             return await handler.Handle(new BulkUnlogHabitsCommand(User.Id, items), default);
+        }
+
+        public async Task<Result<BulkSkipResult>> BulkSkip(params BulkSkipItem[] items)
+        {
+            var services = await Prepare();
+            var handler = new BulkSkipHabitsCommandHandler(services.Habits, services.Logs, services.Dates, services.Work, _memory,
+                services.Repositories.Notifications, services.Repositories.SkipUndos);
+            Counter.Reset();
+            return await handler.Handle(new BulkSkipHabitsCommand(User.Id, items), default);
         }
 
         public async Task<Guid[]> Skip(params Habit[] habits)
