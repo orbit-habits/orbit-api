@@ -20,6 +20,7 @@ public class BulkHabitRoundTripTests
     [InlineData("log", 2)]
     [InlineData("skip", 1)]
     [InlineData("update", 1)]
+    [InlineData("update-items", 1)]
     [InlineData("delete", 1)]
     [InlineData("move", 1)]
     public async Task Batch_SelectCountIsConstantAndWritesMatchTheMutatedRows(string operation, int writesPerHabit)
@@ -28,6 +29,15 @@ public class BulkHabitRoundTripTests
         var large = await Run(operation, 50);
         large.Selects.Should().Be(small.Selects);
         (large.Writes - small.Writes).Should().Be(writesPerHabit * 48);
+    }
+
+    [Fact]
+    public async Task PerHabitUpdate_EightyTitlesRunTheSameSelectsAsTen()
+    {
+        var ten = await Run("update-items", 10);
+        var eighty = await Run("update-items", 80);
+        eighty.Selects.Should().Be(ten.Selects);
+        (eighty.Writes - ten.Writes).Should().Be(70);
     }
 
     private static async Task<(int Selects, int Writes)> Run(string operation, int count)
@@ -85,9 +95,14 @@ public class BulkHabitRoundTripTests
         }
         else
         {
-            var result = await new BulkUpdateHabitsCommandHandler(repository, dates, Substitute.For<IPayGateService>(), unit,
-                cache, NullLogger<BulkUpdateHabitsCommandHandler>.Instance).Handle(new(user.Id,
-                    new(false, habits.Select(h => h.Id).ToList()), new(HasDescription: true, Description: "Changed")), default);
+            var handler = new BulkUpdateHabitsCommandHandler(repository, dates, Substitute.For<IPayGateService>(), unit,
+                cache, NullLogger<BulkUpdateHabitsCommandHandler>.Instance);
+            var command = operation == "update-items"
+                ? BulkUpdateHabitsCommand.ForItems(user.Id, habits.Select((h, index) =>
+                    new BulkHabitItemChanges(h.Id, new(HasTitle: true, Title: $"Title {index}"))).ToList())
+                : new BulkUpdateHabitsCommand(user.Id, new(false, habits.Select(h => h.Id).ToList()),
+                    new(HasDescription: true, Description: "Changed"));
+            var result = await handler.Handle(command, default);
             result.IsSuccess.Should().BeTrue();
             result.Value.AppliedCount.Should().Be(count);
         }
