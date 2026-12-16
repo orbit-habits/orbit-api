@@ -13,8 +13,6 @@ namespace Orbit.Application.Chat.Tools.Implementations;
 /// </summary>
 internal static class GoalBulkToolItems
 {
-    private static readonly string[] SingleFormKeys = ["title", "goal_id", "goal_name"];
-
     public static bool HasItems(JsonElement args) =>
         args.ValueKind == JsonValueKind.Object && args.TryGetProperty("items", out var items) && items.ValueKind != JsonValueKind.Null;
 
@@ -67,7 +65,7 @@ internal static class GoalBulkToolItems
     public static async Task<ToolResult> RunAsync(
         IMediator mediator, string tool, JsonElement args, Guid userId, bool checkOnly, CancellationToken ct)
     {
-        if (SingleFormKeys.Any(key => args.TryGetProperty(key, out var value) && value.ValueKind != JsonValueKind.Null))
+        if (SingleFormKeys(tool).Any(key => args.TryGetProperty(key, out var value) && value.ValueKind != JsonValueKind.Null))
             return new ToolResult(false, Error: "Send either the single goal arguments or items, never both.");
         var items = args.GetProperty("items");
         if (items.ValueKind != JsonValueKind.Array || items.GetArrayLength() == 0)
@@ -88,6 +86,11 @@ internal static class GoalBulkToolItems
         return new ToolResult(applied > 0, EntityName: $"{applied} goals", Payload: result.Value,
             Error: applied > 0 ? null : result.Value.Results.FirstOrDefault()?.Error ?? "No goal changed.");
     }
+
+    /// <summary>The single-form arguments of a tool: the properties that its own item schema names, plus the goal name.</summary>
+    private static IEnumerable<string> SingleFormKeys(string tool) =>
+        JsonSerializer.SerializeToElement(Schema(tool)).GetProperty("items").GetProperty("properties")
+            .EnumerateObject().Select(property => property.Name).Append("goal_name");
 
     public static async Task<Result> CheckAsync(IMediator mediator, string tool, JsonElement args, Guid userId, CancellationToken ct)
     {

@@ -6,6 +6,7 @@ using NSubstitute;
 using Orbit.Application.Goals.Commands;
 using Orbit.Application.Goals.Services;
 using Orbit.Domain.Entities;
+using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
 using Orbit.Infrastructure.Configuration;
 using Orbit.Infrastructure.Persistence;
@@ -26,8 +27,9 @@ public class BulkGoalRoundTripTests
         var small = await Run(operation, 10);
         var large = await Run(operation, 80);
 
-        small.Saves.Should().Be(1);
-        large.Saves.Should().Be(1);
+        var expectedSaves = operation == "create" ? 2 : 1;
+        small.Saves.Should().Be(expectedSaves);
+        large.Saves.Should().Be(expectedSaves);
         large.Selects.Should().Be(small.Selects);
         (large.Writes - small.Writes).Should().Be(writesPerGoal * 70);
     }
@@ -76,17 +78,99 @@ public class BulkGoalRoundTripTests
 
         var result = await world.Handle(new BulkUpdateGoalsCommand(world.User.Id,
         [
-            new BulkGoalUpdateItem(world.Goals[0].Id, Status: Orbit.Domain.Enums.GoalStatus.Completed),
+            new BulkGoalUpdateItem(world.Goals[0].Id, Status: GoalStatus.Completed),
             new BulkGoalUpdateItem(world.Goals[1].Id, CurrentValue: 10m),
             new BulkGoalUpdateItem(world.Goals[2].Id, CurrentValue: 3m, Note: "Partway")
         ]));
 
         result.AppliedCount.Should().Be(3);
-        await world.Completion.Received(1).SaveCompletedGoalsAsync(world.User.Id,
-            Arg.Is<IReadOnlyCollection<Guid>>(ids => ids.Count == 2
-                && ids.Contains(world.Goals[0].Id) && ids.Contains(world.Goals[1].Id)), Arg.Any<CancellationToken>());
-        world.Saves.Should().Be(0);
+        var goals = (await world.GoalsAsync()).ToDictionary(g => g.Id);
+        goals[world.Goals[0].Id].Status.Should().Be(GoalStatus.Completed);
+        goals[world.Goals[1].Id].Status.Should().Be(GoalStatus.Completed);
+        goals[world.Goals[2].Id].Status.Should().Be(GoalStatus.Active);
+        goals[world.Goals[2].Id].CurrentValue.Should().Be(3m);
+        (await world.CompletionAwardsAsync(world.Goals[0].Id)).Should().Be(1);
+        (await world.CompletionAwardsAsync(world.Goals[1].Id)).Should().Be(1);
+        (await world.CompletionAwardsAsync(world.Goals[2].Id)).Should().Be(0);
     }
+
+    [Theory]
+    [InlineData(GoalStatus.Active)]
+    [InlineData(GoalStatus.Abandoned)]
+    public async Task Update_ProgressThenAStatusThatLeavesCompletedSavesWithoutAnAward(GoalStatus status)
+    {
+        using var world = await World.CreateAsync(2);
+
+        var result = await world.Handle(new BulkUpdateGoalsCommand(world.User.Id,
+        [
+            new BulkGoalUpdateItem(world.Goals[0].Id, CurrentValue: 10m, Status: status),
+            new BulkGoalUpdateItem(world.Goals[1].Id, Title: "Renamed")
+        ]));
+
+        result.Results.Select(r => r.Status).Should().OnlyContain(s => s == BulkGoalStatus.Success);
+        var goals = (await world.GoalsAsync()).ToDictionary(g => g.Id);
+        goals[world.Goals[0].Id].Status.Should().Be(status);
+        goals[world.Goals[1].Id].Title.Should().Be("Renamed");
+        (await world.CompletionAwardsAsync(world.Goals[0].Id)).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Update_FieldEditThatCompletesThenAStatusThatReopensSavesWithoutAnAward()
+    {
+        using var world = await World.CreateAsync(1);
+        await world.Handle(new BulkUpdateGoalsCommand(world.User.Id, [new BulkGoalUpdateItem(world.Goals[0].Id, CurrentValue: 5m)]));
+
+        var result = await world.Handle(new BulkUpdateGoalsCommand(world.User.Id,
+            [new BulkGoalUpdateItem(world.Goals[0].Id, TargetValue: 5m, Status: GoalStatus.Active)]));
+
+        result.AppliedCount.Should().Be(1);
+        (await world.GoalsAsync()).Single().Status.Should().Be(GoalStatus.Active);
+        (await world.CompletionAwardsAsync(world.Goals[0].Id)).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Update_RejectedItemChangesNothingAndTheValidItemNextToItStillSaves()
+    {
+        using var world = await World.CreateAsync(2);
+        await world.Handle(new BulkUpdateGoalsCommand(world.User.Id, [new BulkGoalUpdateItem(world.Goals[0].Id, CurrentValue: 5m)]));
+
+        var result = await world.Handle(new BulkUpdateGoalsCommand(world.User.Id,
+        [
+            new BulkGoalUpdateItem(world.Goals[0].Id, TargetValue: 5m, CurrentValue: 7m),
+            new BulkGoalUpdateItem(world.Goals[1].Id, Title: "Fine"),
+            new BulkGoalUpdateItem(world.Goals[1].Id, Status: (GoalStatus)99)
+        ]));
+
+        result.Results.Select(r => r.Status).Should().Equal(BulkGoalStatus.Invalid, BulkGoalStatus.Success, BulkGoalStatus.Invalid);
+        var goals = (await world.GoalsAsync()).ToDictionary(g => g.Id);
+        goals[world.Goals[0].Id].TargetValue.Should().Be(10m);
+        goals[world.Goals[0].Id].Status.Should().Be(GoalStatus.Active);
+        goals[world.Goals[1].Id].Title.Should().Be("Fine");
+        (await world.CompletionAwardsAsync(world.Goals[0].Id)).Should().Be(0);
+    }
+
+    [Theory]
+    [MemberData(nameof(BadItems))]
+    public async Task Update_RefusesAnItemOverALimitOrWithAClearFlagBesideItsValue(BulkGoalUpdateItem template)
+    {
+        using var world = await World.CreateAsync(2);
+
+        var result = await world.Handle(new BulkUpdateGoalsCommand(world.User.Id,
+            [template with { GoalId = world.Goals[0].Id }, new BulkGoalUpdateItem(world.Goals[1].Id, Title: "Fine")]));
+
+        result.Results.Select(r => r.Status).Should().Equal(BulkGoalStatus.Invalid, BulkGoalStatus.Success);
+        (await world.TitlesAsync())[world.Goals[0].Id].Should().Be("Goal 0");
+    }
+
+    public static TheoryData<BulkGoalUpdateItem> BadItems => new()
+    {
+        new BulkGoalUpdateItem(Guid.Empty, Title: new string('t', 201)),
+        new BulkGoalUpdateItem(Guid.Empty, Unit: new string('u', 51)),
+        new BulkGoalUpdateItem(Guid.Empty, Description: new string('d', 501)),
+        new BulkGoalUpdateItem(Guid.Empty, CurrentValue: 1m, Note: new string('n', 501)),
+        new BulkGoalUpdateItem(Guid.Empty, Description: "Text", ClearDescription: true),
+        new BulkGoalUpdateItem(Guid.Empty, Deadline: Today.AddDays(5), ClearDeadline: true)
+    };
 
     [Fact]
     public async Task Create_ReportsAGoalOverTheHabitLimitAndCreatesTheRest()
@@ -104,6 +188,51 @@ public class BulkGoalRoundTripTests
         result.Results.Select(r => r.Status).Should().Equal(
             BulkGoalStatus.Invalid, BulkGoalStatus.Success, BulkGoalStatus.Invalid);
         (await world.TitlesAsync()).Values.Should().BeEquivalentTo(["Fine"]);
+    }
+
+    [Fact]
+    public async Task Create_RefusesAnItemOverALimitOrOfAnUnknownTypeAndCreatesTheRest()
+    {
+        using var world = await World.CreateAsync(0);
+
+        var result = await world.Handle(new BulkCreateGoalsCommand(world.User.Id,
+        [
+            new BulkGoalCreateItem("Run", null, 5, new string('u', 51)),
+            new BulkGoalCreateItem(new string('t', 201), null, 5, "km"),
+            new BulkGoalCreateItem("Long", new string('d', 501), 5, "km"),
+            new BulkGoalCreateItem("Typed", null, 5, "km", Type: (GoalType)99),
+            new BulkGoalCreateItem("Read", null, 3, "books")
+        ]));
+
+        result.Results.Select(r => r.Status).Should().Equal(
+            BulkGoalStatus.Invalid, BulkGoalStatus.Invalid, BulkGoalStatus.Invalid, BulkGoalStatus.Invalid, BulkGoalStatus.Success);
+        (await world.TitlesAsync()).Values.Should().BeEquivalentTo(["Read"]);
+    }
+
+    [Fact]
+    public async Task Create_SavesGoalsThatLinkHabitsAndRefusesAPastDeadlineAndAnotherAccountsHabit()
+    {
+        using var world = await World.CreateAsync(0);
+        var own = await world.AddHabitAsync(world.User.Id);
+        var other = User.Create("Other", $"other-{Guid.NewGuid():N}@example.com").Value;
+        world.Db.Users.Add(other);
+        await world.Db.SaveChangesAsync();
+        var foreignHabit = await world.AddHabitAsync(other.Id);
+
+        var result = await world.Handle(new BulkCreateGoalsCommand(world.User.Id,
+        [
+            new BulkGoalCreateItem("Linked", null, 5, "times", HabitIds: [own]),
+            new BulkGoalCreateItem("Past", null, 5, "times", Deadline: Today.AddDays(-1)),
+            new BulkGoalCreateItem("Foreign", null, 5, "times", HabitIds: [foreignHabit]),
+            new BulkGoalCreateItem("Plain", null, 5, "times")
+        ]));
+
+        result.Results.Select(r => r.Status).Should().Equal(
+            BulkGoalStatus.Success, BulkGoalStatus.Invalid, BulkGoalStatus.Invalid, BulkGoalStatus.Success);
+        world.Db.ChangeTracker.Clear();
+        (await world.Db.Goals.Select(g => g.Title).ToListAsync()).Should().BeEquivalentTo(["Linked", "Plain"]);
+        var linked = await world.Db.Goals.Include(g => g.Habits).SingleAsync(g => g.Title == "Linked");
+        linked.Habits.Select(h => h.Id).Should().Equal(own);
     }
 
     [Fact]
@@ -150,14 +279,15 @@ public class BulkGoalRoundTripTests
             User = user;
             Goals = goals;
             _unit = new UnitOfWork(Db, new DatabaseConnectionSettings());
+            Completion = RealGoalCompletion.Create(Db, _unit, _dates);
             _dates.GetUserTodayAsync(user.Id, Arg.Any<CancellationToken>()).Returns(Today);
             Db.SavedChanges += (_, _) => Saves++;
         }
 
         public OrbitDbContext Db => _factory.Context;
+        public IGoalCompletionService Completion { get; }
         public User User { get; }
         public List<Goal> Goals { get; }
-        public IGoalCompletionService Completion { get; } = Substitute.For<IGoalCompletionService>();
         public int Saves { get; private set; }
 
         public static async Task<World> CreateAsync(int count, CountingDbCommandInterceptor? counter = null, bool deleted = false)
@@ -173,6 +303,15 @@ public class BulkGoalRoundTripTests
             await factory.Context.SaveChangesAsync();
             factory.Context.ChangeTracker.Clear();
             return new World(factory, user, goals);
+        }
+
+        public async Task<Guid> AddHabitAsync(Guid userId)
+        {
+            var habit = Habit.Create(new HabitCreateParams(HabitSchedule.OneTime, userId, "Read", null, null, Today)).Value;
+            Db.Habits.Add(habit);
+            await Db.SaveChangesAsync();
+            Db.ChangeTracker.Clear();
+            return habit.Id;
         }
 
         public async Task<Guid> AddForeignGoalAsync()
@@ -204,7 +343,7 @@ public class BulkGoalRoundTripTests
 
         public async Task<BulkGoalsResult> Handle(BulkCreateGoalsCommand command) =>
             (await new BulkCreateGoalsCommandHandler(new GenericRepository<Goal>(Db), new GenericRepository<Habit>(Db),
-                _dates, Substitute.For<IGamificationService>(), Completion, _unit, _cache,
+                _dates, RealGoalCompletion.CreateGamification(Db, _unit, _dates), Completion, _unit, _cache,
                 NullLogger<BulkCreateGoalsCommandHandler>.Instance).Handle(command, default)).Value;
 
         public async Task<List<Guid>> DeletedIdsAsync()
@@ -217,6 +356,18 @@ public class BulkGoalRoundTripTests
         {
             Db.ChangeTracker.Clear();
             return await Db.Goals.IgnoreQueryFilters().ToDictionaryAsync(g => g.Id, g => g.Title);
+        }
+
+        public async Task<List<Goal>> GoalsAsync()
+        {
+            Db.ChangeTracker.Clear();
+            return await Db.Goals.IgnoreQueryFilters().AsNoTracking().ToListAsync();
+        }
+
+        public async Task<int> CompletionAwardsAsync(Guid goalId)
+        {
+            Db.ChangeTracker.Clear();
+            return await Db.XpAwardLogs.CountAsync(a => a.Source == XpAwardSource.GoalCompleted && a.SourceId == goalId);
         }
 
         public void Dispose()

@@ -326,6 +326,9 @@ public sealed partial class PendingOperationRevisionService(
             root["habit_ids"] = new JsonArray(selected.Select(item => (JsonNode?)JsonValue.Create(item.ItemId)).ToArray());
             return true;
         }
+        if (operationId is "create_goal" or "update_goal" or "delete_goal" or "update_goal_progress" or "update_goal_status"
+            && root["items"] is JsonArray goalItems)
+            return KeepSelectedGoalItems(root, goalItems, operationId, selected);
         if (operationId is "delete_goal" or "delete_tag" or "delete_checklist_template")
             return selected.Count == 1 && !HasEdits(selected[0]);
         if (operationId == "manage_calendar_sync")
@@ -339,6 +342,27 @@ public sealed partial class PendingOperationRevisionService(
         }
         if (selected.Count != 1 || !ApplyEdits(root, selected[0].Edits, operationId)) return false;
         ApplyPlacement(root, selected[0]);
+        return true;
+    }
+
+    private static bool KeepSelectedGoalItems(JsonObject root, JsonArray goalItems, string operationId,
+        IReadOnlyList<RevisedPendingOperationItem> selected)
+    {
+        if (selected.Count == 0 || selected.Any(HasEdits))
+            return false;
+        var kept = new JsonArray();
+        for (var index = 0; index < goalItems.Count; index++)
+        {
+            var key = operationId == "create_goal"
+                ? index.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                : (goalItems[index] as JsonObject)?["goal_id"]?.ToString();
+            if (selected.Any(item => string.Equals(item.ItemId, key, StringComparison.OrdinalIgnoreCase)))
+                kept.Add(goalItems[index]!.DeepClone());
+        }
+
+        if (kept.Count != selected.Count)
+            return false;
+        root["items"] = kept;
         return true;
     }
 

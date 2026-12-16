@@ -61,6 +61,8 @@ public class BulkUpdateGoalsCommandHandler(
             }
 
             var error = await ApplyAsync(goal, item, today, completedIds, cancellationToken);
+            if (goal.Status != GoalStatus.Completed)
+                completedIds.Remove(goal.Id);
             results.Add(error is null
                 ? BulkGoalItemResult.Ok(index, item.GoalId)
                 : BulkGoalItemResult.Rejected(index, item.GoalId, error));
@@ -77,6 +79,23 @@ public class BulkUpdateGoalsCommandHandler(
 
         await CacheInvalidationHelper.InvalidateUserAiCachesAsync(cache, request.UserId, today);
         return Result.Success(result);
+    }
+
+    /// <summary>The chat check: every goal belongs to the user and is not deleted, and each item passes the same rules as the handler.</summary>
+    internal static async Task<Result> CheckArgumentsAsync(
+        BulkUpdateGoalsCommand command, IGenericRepository<Goal> goalRepository, IUserDateService userDateService, CancellationToken ct)
+    {
+        var ids = command.Items.Select(item => item.GoalId).Distinct().ToList();
+        var goals = await goalRepository.FindAsync(g => g.UserId == command.UserId && !g.IsDeleted && ids.Contains(g.Id), ct);
+        var resolved = OwnershipValidation.AllResolved(ids, goals, g => g.Id, ErrorMessages.GoalNotFound);
+        if (resolved.IsFailure)
+            return resolved;
+        var today = await userDateService.GetUserTodayAsync(command.UserId, ct);
+        var byId = goals.ToDictionary(g => g.Id);
+        foreach (var item in command.Items)
+            if (Validate(byId[item.GoalId], item, today) is { } error)
+                return Result.Failure(error);
+        return Result.Success();
     }
 
     private async Task<string?> ApplyAsync(
@@ -116,19 +135,54 @@ public class BulkUpdateGoalsCommandHandler(
         return item.Status is { } target && goal.Status != target ? ApplyStatus(goal, target, completedIds) : null;
     }
 
-    private static string? Validate(Goal goal, BulkGoalUpdateItem item, DateOnly today)
+    /// <summary>Runs every check that can fail before the first change, so a rejected item leaves its goal untouched.</summary>
+    internal static string? Validate(Goal goal, BulkGoalUpdateItem item, DateOnly today)
     {
         if (!item.HasFields && item.CurrentValue is null && item.Status is null)
             return "Provide a field, a progress value or a status to change.";
+        if (item.Description is not null && item.ClearDescription)
+            return "Send a description or clearDescription, never both.";
+        if (item.Deadline is not null && item.ClearDeadline)
+            return "Send a deadline or clearDeadline, never both.";
+        if (item.Title is { Length: > AppConstants.MaxGoalTitleLength })
+            return DomainErrors.GoalTitleTooLong.Message;
+        if (item.Unit is { Length: > AppConstants.MaxGoalUnitLength })
+            return DomainErrors.GoalUnitTooLong.Message;
+        if (item.Description is { Length: > AppConstants.MaxGoalDescriptionLength })
+            return DomainErrors.GoalDescriptionTooLong.Message;
+        if (item.Note is { Length: > AppConstants.MaxGoalProgressNoteLength })
+            return $"Keep the progress note to {AppConstants.MaxGoalProgressNoteLength} characters.";
+        if (item.Status is { } defined && !Enum.IsDefined(defined))
+            return ErrorMessages.InvalidGoalStatus.Message;
         if (item.Deadline is { } deadline && deadline < today)
             return ErrorMessages.DeadlineInPast.Message;
 
-        var progressCheck = item.CurrentValue is { } value ? goal.CheckProgress(value) : Result.Success();
-        if (progressCheck.IsFailure)
-            return progressCheck.Error;
+        var statusAfterFields = StatusAfterFields(goal, item);
+        if (item.CurrentValue is { } value)
+        {
+            if (statusAfterFields != goal.Status)
+                return "Change the fields and the progress of a goal in separate items.";
+            var progressCheck = goal.CheckProgress(value);
+            if (progressCheck.IsFailure)
+                return progressCheck.Error;
+        }
+
         var statusCheck = item.Status is { } status && !item.HasFields && item.CurrentValue is null
             ? goal.CheckStatusChange(status) : Result.Success();
         return statusCheck.IsFailure ? statusCheck.Error : null;
+    }
+
+    private static GoalStatus StatusAfterFields(Goal goal, BulkGoalUpdateItem item)
+    {
+        if (!item.HasFields)
+            return goal.Status;
+        var target = item.TargetValue ?? goal.TargetValue;
+        return goal.Status switch
+        {
+            GoalStatus.Active when goal.CurrentValue >= target => GoalStatus.Completed,
+            GoalStatus.Completed when goal.CurrentValue < target => GoalStatus.Active,
+            _ => goal.Status
+        };
     }
 
     private static string? ApplyStatus(Goal goal, GoalStatus target, HashSet<Guid> completedIds)
