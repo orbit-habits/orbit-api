@@ -80,6 +80,7 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
         BulkLogHabitsCommand log => await CheckBulkLogsAsync(log, ct),
         BulkSkipHabitsCommand skip => await CheckBulkSkipsAsync(skip, ct),
         BulkDeleteHabitsCommand delete => await CheckHabitIdsAsync(delete.UserId, delete.HabitIds, ct),
+        BulkRestoreHabitsCommand restore => await CheckDeletedHabitIdsAsync(restore.UserId, restore.HabitIds, ct),
         _ => null
     };
 
@@ -100,6 +101,13 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
     private async Task<Result> CheckHabitIdsAsync(Guid userId, IReadOnlyList<Guid> ids, CancellationToken ct)
     {
         var habits = await Repository<Habit>().FindAsync(h => h.UserId == userId && ids.Contains(h.Id), ct);
+        return OwnershipValidation.AllResolved(ids, habits, h => h.Id, ErrorMessages.HabitNotFound);
+    }
+
+    private async Task<Result> CheckDeletedHabitIdsAsync(Guid userId, IReadOnlyList<Guid> ids, CancellationToken ct)
+    {
+        var habits = await Repository<Habit>().FindIgnoringFiltersAsync(
+            h => h.UserId == userId && h.IsDeleted && ids.Contains(h.Id), cancellationToken: ct);
         return OwnershipValidation.AllResolved(ids, habits, h => h.Id, ErrorMessages.HabitNotFound);
     }
 

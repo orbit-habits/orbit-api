@@ -55,6 +55,7 @@ public class ToolResultMessagesTests
     [InlineData("bulk_log_habits", "Logged", "loggedHabits")]
     [InlineData("bulk_skip_habits", "Skipped", "skippedHabits")]
     [InlineData("bulk_delete_habits", "Deleted", "deletedHabits")]
+    [InlineData("restore_habits", "Restored", "restoredHabits")]
     public void BulkCard_UsesActualFormatterPayloadAndPreservesLegacyText(string tool, string verb, string key)
     {
         foreach (var applied in new[] { 0, 1, 185 })

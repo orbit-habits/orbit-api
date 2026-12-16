@@ -223,7 +223,7 @@ public partial class AgentCatalogService
                 IsMutation: true,
                 IsPhaseOneReadOnly: false,
                 AgentConfirmationRequirement.None,
-                ChatToolNames: ["create_habit", "update_habit", "bulk_update_habit_emojis", "create_sub_habit", "duplicate_habit", "move_habit", "move_habit_parent", "log_habit", "unlog_habit", "skip_habit", "undo_skip_habit", "update_checklist", "reorder_habits", "link_goals_to_habit"],
+                ChatToolNames: ["create_habit", "update_habit", "bulk_update_habit_emojis", "create_sub_habit", "duplicate_habit", "move_habit", "move_habit_parent", "log_habit", "unlog_habit", "skip_habit", "undo_skip_habit", "update_checklist", "reorder_habits", "link_goals_to_habit", "restore_habits"],
                 McpToolNames:
                 [
                     "create_habit",
@@ -237,7 +237,8 @@ public partial class AgentCatalogService
                     "duplicate_habit",
                     "reorder_habits",
                     "move_habit_parent",
-                    "link_goals_to_habit"
+                    "link_goals_to_habit",
+                    "restore_habits"
                 ],
                 ControllerActionKeys:
                 [
@@ -257,7 +258,8 @@ public partial class AgentCatalogService
                     "HabitsController.DuplicateHabit",
                     "HabitsController.CreateSubHabit",
                     "HabitsController.LinkGoals",
-                    "HabitsController.RestoreHabit"
+                    "HabitsController.RestoreHabit",
+                    "HabitsController.BulkRestore"
                 ]),
 
             new AgentCapability(
