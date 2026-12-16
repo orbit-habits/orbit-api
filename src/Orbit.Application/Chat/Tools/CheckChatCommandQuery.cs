@@ -149,10 +149,29 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
         BulkCreateChecklistTemplatesCommand create => create.Templates
             .Select(item => (Result)ChecklistTemplate.Create(create.UserId, item.Name ?? "", item.Items ?? []))
             .FirstOrDefault(result => result.IsFailure) ?? Result.Success(),
-        BulkUpdateChecklistTemplatesCommand update => await CheckTemplatesBulkAsync(update.UserId, update.Templates.Select(t => t.TemplateId), ct),
+        BulkUpdateChecklistTemplatesCommand update => await CheckBulkTemplateUpdateAsync(update, ct),
         BulkDeleteChecklistTemplatesCommand delete => await CheckTemplatesBulkAsync(delete.UserId, delete.TemplateIds, ct),
         _ => null
     };
+
+    /// <summary>The first failure of the rules that the bulk handler applies to each item.</summary>
+    private async Task<Result> CheckBulkTemplateUpdateAsync(BulkUpdateChecklistTemplatesCommand command, CancellationToken ct)
+    {
+        var ids = command.Templates.Select(t => t.TemplateId).ToHashSet();
+        var owned = (await Repository<ChecklistTemplate>().FindAsync(t => ids.Contains(t.Id) && t.UserId == command.UserId, ct))
+            .ToDictionary(t => t.Id);
+        foreach (var item in command.Templates)
+        {
+            if (!owned.TryGetValue(item.TemplateId, out var template))
+                return Result.Failure(ErrorMessages.TemplateNotFound);
+            if (item.Name is null && item.Items is null)
+                return Result.Failure("Provide a template name, items, or both.");
+            var check = ChecklistTemplate.Create(command.UserId, item.Name ?? template.Name, item.Items ?? template.Items);
+            if (check.IsFailure)
+                return check;
+        }
+        return Result.Success();
+    }
 
     private async Task<Result> CheckTemplatesBulkAsync(Guid userId, IEnumerable<Guid> templateIds, CancellationToken ct)
     {

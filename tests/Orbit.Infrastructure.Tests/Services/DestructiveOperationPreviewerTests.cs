@@ -155,4 +155,22 @@ public sealed class DestructiveOperationPreviewerTests
 
         preview.Should().BeNull();
     }
+
+    [Fact]
+    public async Task DeleteChecklistTemplate_WithTemplates_PreviewsEveryOwnedTemplateOfTheCall()
+    {
+        var userId = Guid.NewGuid();
+        var options = new DbContextOptionsBuilder<OrbitDbContext>()
+            .UseInMemoryDatabase($"DestructivePreview_{Guid.NewGuid()}").Options;
+        await using var db = new OrbitDbContext(options);
+        var own = Enumerable.Range(0, 2).Select(i => ChecklistTemplate.Create(userId, $"Template {i}", ["a"]).Value).ToList();
+        db.ChecklistTemplates.AddRange(own);
+        await db.SaveChangesAsync();
+        var args = JsonDocument.Parse($$"""{"templates":[{{string.Join(",", own.Select(t => $$"""{"template_id":"{{t.Id}}"}"""))}}]}""").RootElement.Clone();
+
+        var preview = await new DestructiveOperationPreviewer(db).PreviewAsync(userId, "delete_checklist_template", args);
+
+        preview!.ChangeTargetCount.Should().Be(2);
+        preview.Items!.Select(item => item.EntityId).Should().BeEquivalentTo(own.Select(t => (Guid?)t.Id));
+    }
 }

@@ -34,6 +34,12 @@ internal static class ChecklistTemplateBulkArguments
         if (args.GetProperty(Key).ValueKind != JsonValueKind.Array)
             return new ToolResult(false, Error: "templates must be an array.");
 
+        var count = args.GetProperty(Key).GetArrayLength();
+        if (count == 0)
+            return Refuse(ValidationErrorCodes.BulkItemsRequired);
+        if (count > AppConstants.MaxBulkOperationSize)
+            return Refuse(ValidationErrorCodes.BulkTemplateLimit);
+
         var (command, error) = build(args.GetProperty(Key), userId);
         if (command is null)
             return new ToolResult(false, Error: error);
@@ -41,6 +47,13 @@ internal static class ChecklistTemplateBulkArguments
             return await ChatToolArgumentCheck.CheckCommandAsync(mediator, command, ct);
 
         return ToToolResult(await mediator.Send(command, ct));
+    }
+
+    /// <summary>Refuses an empty or over-limit list whole, with the typed code, before a command is built.</summary>
+    private static ToolResult Refuse(string code)
+    {
+        ErrorCopy.TryResolve(code, isPtBr: false, [], out var message);
+        return new ToolResult(false, Error: message, ErrorCode: code);
     }
 
     public static (IRequest<Result<BulkTemplateResult>>?, string?) BuildCreate(JsonElement array, Guid userId)

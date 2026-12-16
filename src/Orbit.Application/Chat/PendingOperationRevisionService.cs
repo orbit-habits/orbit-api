@@ -326,6 +326,14 @@ public sealed partial class PendingOperationRevisionService(
             root["habit_ids"] = new JsonArray(selected.Select(item => (JsonNode?)JsonValue.Create(item.ItemId)).ToArray());
             return true;
         }
+        if (operationId == "delete_checklist_template" && root["templates"] is JsonArray)
+        {
+            if (selected.Any(HasEdits))
+                return false;
+            root["templates"] = new JsonArray(selected.Select(item =>
+                (JsonNode?)new JsonObject { ["template_id"] = item.ItemId }).ToArray());
+            return true;
+        }
         if (operationId is "delete_goal" or "delete_tag" or "delete_checklist_template")
             return selected.Count == 1 && !HasEdits(selected[0]);
         if (operationId == "manage_calendar_sync")

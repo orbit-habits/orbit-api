@@ -70,17 +70,47 @@ public sealed class ChecklistTemplateBulkToolTests : IDisposable
         await app.UnitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
-    [Fact]
-    public async Task Create_RefusesOneHundredAndOneTemplatesWholeAndWritesNothing()
+    [Theory]
+    [InlineData("create")]
+    [InlineData("update")]
+    [InlineData("delete")]
+    public async Task AnEmptyOrOverLimitList_IsRefusedWholeWithTheTypedCodeAndWritesNothing(string tool)
     {
-        var templates = string.Join(",", Enumerable.Range(0, 101).Select(i => $$"""{"name":"T{{i}}","items":["a"]}"""));
+        IAiTool target = tool switch
+        {
+            "create" => new CreateChecklistTemplateTool(app.Mediator),
+            "update" => new UpdateChecklistTemplateTool(app.Mediator),
+            _ => new DeleteChecklistTemplateTool(app.Mediator)
+        };
+        var over = string.Join(",", Enumerable.Range(0, 101).Select(i =>
+            $$"""{"template_id":"{{Guid.NewGuid()}}","name":"T{{i}}","items":["a"]}"""));
 
-        var refuse = () => new CreateChecklistTemplateTool(app.Mediator)
-            .ExecuteAsync(Parse($$"""{"templates":[{{templates}}]}"""), UserId, CancellationToken.None);
+        var tooMany = await target.ExecuteAsync(Parse($$"""{"templates":[{{over}}]}"""), UserId, CancellationToken.None);
+        var empty = await target.ExecuteAsync(Parse("""{"templates":[]}"""), UserId, CancellationToken.None);
 
-        await refuse.Should().ThrowAsync<FluentValidation.ValidationException>();
+        tooMany.ErrorCode.Should().Be("VALIDATION_BULK_TEMPLATE_LIMIT");
+        tooMany.Error.Should().Contain("100");
+        empty.ErrorCode.Should().Be("VALIDATION_BULK_ITEMS_REQUIRED");
         app.ChecklistTemplates.Should().BeEmpty();
         await app.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task BulkUpdateCheck_RunsTheEntityGuardsOfTheHandler_AndTheExecuteCheckIsSkippedForTemplates()
+    {
+        var own = Seed("Morning");
+        var update = new UpdateChecklistTemplateTool(app.Mediator);
+        var tooLong = string.Join(",", Enumerable.Range(0, 51).Select(i => $"\"t{i}\""));
+
+        (await update.CheckArgumentsAsync(Parse($$"""{"templates":[{"template_id":"{{own.Id}}","name":"Night"}]}"""), UserId, default)).IsSuccess.Should().BeTrue();
+        (await update.CheckArgumentsAsync(Parse($$"""{"templates":[{"template_id":"{{own.Id}}","items":[{{tooLong}}]}]}"""), UserId, default)).IsFailure.Should().BeTrue();
+        (await update.CheckArgumentsAsync(Parse($$"""{"templates":[{"template_id":"{{own.Id}}","name":" "}]}"""), UserId, default)).IsFailure.Should().BeTrue();
+        (await update.CheckArgumentsAsync(Parse($$"""{"templates":[{"template_id":"{{own.Id}}"}]}"""), UserId, default)).IsFailure.Should().BeTrue();
+        (await update.CheckArgumentsAsync(Parse($$"""{"templates":[{"template_id":"{{Guid.NewGuid()}}","name":"X"}]}"""), UserId, default)).IsFailure.Should().BeTrue();
+        (await new DeleteChecklistTemplateTool(app.Mediator).CheckArgumentsAsync(
+            Parse($$"""{"templates":[{"template_id":"{{own.Id}}"}]}"""), UserId, default)).IsSuccess.Should().BeTrue();
+        (await new CreateChecklistTemplateTool(app.Mediator).CheckArgumentsAsync(
+            Parse("""{"templates":[{"name":"A","items":["a"]}]}"""), UserId, default)).IsSuccess.Should().BeTrue();
     }
 
     [Fact]

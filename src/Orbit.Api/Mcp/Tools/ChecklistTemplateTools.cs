@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Security.Claims;
 using MediatR;
 using ModelContextProtocol.Server;
+using Orbit.Application.ChecklistTemplates.Commands;
 using Orbit.Application.ChecklistTemplates.Queries;
 using ModelContextProtocol.Protocol;
 using System.Text.Json;
@@ -128,6 +129,8 @@ public class ChecklistTemplateTools(IMediator mediator, McpExecutorBridge execut
         var result = await executorBridge.ExecuteAsync(user, operationId, new { templates }, confirmationToken, cancellationToken);
         return result.Succeeded
             ? McpToolHelpers.Text(JsonSerializer.Serialize(result.Payload))
-            : McpToolHelpers.Error(result.Message);
+            : McpToolHelpers.Error(result.Payload is BulkTemplateResult
+                ? $"{result.Message} Results: {JsonSerializer.Serialize(result.Payload)}"
+                : result.Message);
     }
 }
