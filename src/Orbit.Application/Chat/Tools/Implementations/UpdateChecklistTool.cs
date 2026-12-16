@@ -156,7 +156,7 @@ public class UpdateChecklistTool(
                 return (null, "Each item needs item_to_add or a checklist_items array, never both.");
             if (hasItems)
                 return items.Count == 1 ? ReadFullList(item, list, habit)
-                    : (null, "A habit with a checklist_items array may appear once in items.");
+                    : (null, $"A habit with a checklist_items array may appear once in items. {item.GetProperty("habit_id").GetString()} repeats.");
             if (append.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(append.GetString()))
                 return (null, "item_to_add must be a text that is not empty.");
             added.Add(new ChecklistItem(append.GetString()!, false));

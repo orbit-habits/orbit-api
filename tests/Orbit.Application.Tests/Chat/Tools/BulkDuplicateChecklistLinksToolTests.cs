@@ -117,6 +117,20 @@ public sealed class BulkDuplicateChecklistLinksToolTests : IDisposable
     }
 
     [Fact]
+    public async Task Checklist_ManyItemsToAddForOneHabit_AreAllKeptInOrder()
+    {
+        var habit = AddHabits(1)[0];
+        habit.UpdateChecklist([new ChecklistItem("Stretch", true)]);
+        var args = JsonSerializer.SerializeToElement(new { items = new[] { "Milk", "Eggs" }.Select(text => new { habit_id = habit.Id, item_to_add = text }) });
+
+        var result = await Tool("update_checklist").ExecuteAsync(args, UserId, CancellationToken.None);
+
+        result.Success.Should().BeTrue(result.Error);
+        habit.ChecklistItems.Select(item => (item.Text, item.IsChecked)).Should().Equal(("Stretch", true), ("Milk", false), ("Eggs", false));
+        await _pipeline.UnitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task Checklist_ALongerListThatDropsAStoredState_IsRefusedAndNamesTheHabit()
     {
         var habit = AddHabits(1)[0];

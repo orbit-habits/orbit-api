@@ -199,6 +199,9 @@ public static class WriteArrayForms
         return true;
     }
 
+    /// <summary>
+    /// The record that an entry names. Two texts added to one checklist are two records, so both join and neither replaces the other.
+    /// </summary>
     private static string? KeyOf(JsonNode entry, ArrayShape shape)
     {
         if (shape == ArrayShape.Ids)

@@ -805,7 +805,7 @@ public partial class ProcessUserChatCommandHandler
             return;
         foreach (var (id, previous) in results.PendingWriteCalls.ToArray())
         {
-            if (id == replacement.Id || !BulkToolRepeatGuard.IsBulkAlternative(previous.ToolName, tool.Name)
+            if (id == replacement.Id || !IsOneKind(previous.ToolName, tool.Name)
                 || !CoversPendingChanges(replacement, previous.Preview))
                 continue;
             var stored = execution.PendingOperationStore.GetExecution(userId, id);
@@ -823,6 +823,10 @@ public partial class ProcessUserChatCommandHandler
         }
         results.PendingWriteCalls[replacement.Id] = (tool.Name, replacement);
     }
+
+    private static bool IsOneKind(string previous, string current) =>
+        BulkToolRepeatGuard.IsBulkAlternative(previous, current)
+        || WriteArrayForms.KindOf(previous) == WriteArrayForms.KindOf(current);
 
     private static bool CoversPendingChanges(PendingAgentOperation replacement, PendingAgentOperation previous)
     {
