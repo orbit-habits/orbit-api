@@ -127,4 +127,20 @@ public class BulkChecklistTemplateRoundTripTests
         rig.Context.ChangeTracker.Clear();
         (await rig.Context.ChecklistTemplates.FirstAsync(t => t.Id == rows[0].Id)).Items.Should().Equal("a", "b");
     }
+
+    [Fact]
+    public async Task ANullChecklistItem_IsInvalidForThatTemplateOnly_AndTheRestSave()
+    {
+        using var rig = new Rig();
+        var seeded = rig.Seed(rig.Owner, 1);
+
+        var created = await rig.Create(new BulkTemplateCreateItem("Bad", ["a", null!]), new BulkTemplateCreateItem("Good", ["a"]));
+        var updated = await rig.Update(new BulkTemplateUpdateItem(seeded[0].Id, Items: [null!]));
+
+        created.Results.Select(r => r.Status).Should().Equal(BulkTemplateStatus.Invalid, BulkTemplateStatus.Success);
+        updated.Results.Should().ContainSingle().Which.Status.Should().Be(BulkTemplateStatus.Invalid);
+        rig.Context.ChangeTracker.Clear();
+        (await rig.Context.ChecklistTemplates.AsNoTracking().Select(t => t.Name).ToListAsync())
+            .Should().BeEquivalentTo(["Seed 0", "Good"]);
+    }
 }

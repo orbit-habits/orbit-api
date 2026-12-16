@@ -76,7 +76,7 @@ public partial class ChecklistTemplatesController(IMediator mediator, ILogger<Ch
         CancellationToken cancellationToken)
     {
         var command = new BulkCreateChecklistTemplatesCommand(HttpContext.GetUserId(),
-            request.Items.Select(item => new BulkTemplateCreateItem(item.Name, item.Items)).ToList());
+            request.Items.Select(item => new BulkTemplateCreateItem(item?.Name, item?.Items)).ToList());
         var result = await mediator.Send(command, cancellationToken);
         return result.ToPayGateAwareResult(v => Ok(v));
     }
@@ -90,7 +90,7 @@ public partial class ChecklistTemplatesController(IMediator mediator, ILogger<Ch
         CancellationToken cancellationToken)
     {
         var command = new BulkUpdateChecklistTemplatesCommand(HttpContext.GetUserId(),
-            request.Items.Select(item => new BulkTemplateUpdateItem(item.Id, item.Name, item.Items)).ToList());
+            request.Items.Select(item => new BulkTemplateUpdateItem(item?.Id ?? Guid.Empty, item?.Name, item?.Items)).ToList());
         var result = await mediator.Send(command, cancellationToken);
         return result.ToPayGateAwareResult(v => Ok(v));
     }
@@ -104,7 +104,7 @@ public partial class ChecklistTemplatesController(IMediator mediator, ILogger<Ch
         CancellationToken cancellationToken)
     {
         var command = new BulkDeleteChecklistTemplatesCommand(HttpContext.GetUserId(),
-            request.Items.Select(item => item.Id).ToList());
+            request.Items.Select(item => item?.Id ?? Guid.Empty).ToList());
         var result = await mediator.Send(command, cancellationToken);
         return result.ToPayGateAwareResult(v => Ok(v));
     }
