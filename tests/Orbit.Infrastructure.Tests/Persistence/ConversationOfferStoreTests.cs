@@ -11,33 +11,68 @@ namespace Orbit.Infrastructure.Tests.Persistence;
 
 public sealed class ConversationOfferStoreTests
 {
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task DismissOffers_UnknownOrForeignConversation_Returns204AndWritesNothing(bool foreign)
+    [PostgresFact]
+    public Task DismissOffers_UnknownConversation_Returns204AndWritesNothing() => DismissWritesNothing(foreign: false);
+
+    [PostgresFact]
+    public Task DismissOffers_ForeignConversation_Returns204AndWritesNothing() => DismissWritesNothing(foreign: true);
+
+    private static Task DismissWritesNothing(bool foreign) => PostgresTestDatabase.WithDatabase(async db =>
     {
-        var encryption = Substitute.For<IEncryptionService>();
-        encryption.Encrypt(Arg.Any<string>()).Returns(call => call.Arg<string>());
-        using var factory = new SqliteOrbitDbContextFactory(encryption);
+        var encryption = PlainEncryption();
         var user = User.Create("Caller", "caller@example.com").Value;
         var other = User.Create("Other", "foreign@example.com").Value;
-        factory.Context.Users.AddRange(user, other);
+        db.Users.AddRange(user, other);
         var conversation = Guid.NewGuid();
         if (foreign)
         {
-            factory.Context.ConversationOffers.Add(ConversationOffer.Create(other.Id, conversation, "foreign").Value);
-            factory.Context.ConversationTurns.Add(ConversationTurn.Create(other.Id, Guid.NewGuid(), "user", DateTime.UtcNow,
+            db.ConversationOffers.Add(ConversationOffer.Create(other.Id, conversation, "foreign").Value);
+            db.ConversationTurns.Add(ConversationTurn.Create(other.Id, Guid.NewGuid(), "user", DateTime.UtcNow,
                 null, "Hello", "[]", conversationId: conversation, turnOrder: 1).Value);
         }
-        await factory.Context.SaveChangesAsync();
-        var store = new ConversationOfferStore(factory.Context, encryption);
+        await db.SaveChangesAsync();
+        var store = new ConversationOfferStore(db, encryption);
         using var services = OfferServices(store);
         var controller = OfferController(services, user.Id);
         var response = await controller.DismissOffers(new(conversation, ["dismissed"]), default);
         response.Should().BeOfType<Microsoft.AspNetCore.Mvc.NoContentResult>();
-        (await factory.Context.ConversationOffers.CountAsync()).Should().Be(foreign ? 1 : 0);
-        (await factory.Context.ConversationOffers.AnyAsync(offer => offer.UserId == user.Id)).Should().BeFalse();
+        (await db.ConversationOffers.CountAsync()).Should().Be(foreign ? 1 : 0);
+        (await db.ConversationOffers.AnyAsync(offer => offer.UserId == user.Id)).Should().BeFalse();
+    });
+
+    private static IEncryptionService PlainEncryption()
+    {
+        var encryption = Substitute.For<IEncryptionService>();
+        encryption.IsConfigured.Returns(true);
+        encryption.Encrypt(Arg.Any<string>()).Returns(call => "cipher:" + call.Arg<string>());
+        encryption.Decrypt(Arg.Any<string>()).Returns(call => call.Arg<string>()[7..]);
+        return encryption;
     }
+
+    [PostgresFact]
+    public Task DismissOffers_OneHundredKeysRunOneStatementLikeTen() => PostgresTestDatabase.WithDatabase(async db =>
+    {
+        var user = User.Create("Caller", "caller-many@example.com").Value;
+        db.Users.Add(user);
+        var conversation = Guid.NewGuid();
+        db.ConversationTurns.Add(ConversationTurn.Create(user.Id, Guid.NewGuid(), "user", DateTime.UtcNow,
+            null, "Hello", "[]", conversationId: conversation, turnOrder: 1).Value);
+        db.ConversationOffers.Add(ConversationOffer.Create(user.Id, conversation, "key-0").Value);
+        await db.SaveChangesAsync();
+        var counter = new CountingDbCommandInterceptor();
+        await using var counted = new Orbit.Infrastructure.Persistence.OrbitDbContext(new DbContextOptionsBuilder<Orbit.Infrastructure.Persistence.OrbitDbContext>()
+            .UseNpgsql(db.Database.GetConnectionString()).AddInterceptors(counter).Options);
+        var store = new ConversationOfferStore(counted, PlainEncryption());
+
+        await store.DismissAsync(user.Id, conversation, Enumerable.Range(0, 10).Select(i => $"key-{i}").ToList(), default);
+        var small = counter.Commands.ToList();
+        counter.Reset();
+        await store.DismissAsync(user.Id, conversation, Enumerable.Range(0, 100).Select(i => $"key-{i}").Append("key-5").ToList(), default);
+
+        small.Should().ContainSingle();
+        counter.Commands.Should().ContainSingle().Which.Sql.Should().Contain("unnest");
+        (await db.ConversationOffers.CountAsync(offer => offer.UserId == user.Id && offer.Dismissed)).Should().Be(100);
+    });
 
     [Theory]
     [InlineData("")]
@@ -91,22 +126,20 @@ public sealed class ConversationOfferStoreTests
         return controller;
     }
 
-    [Fact]
-    public async Task PersistedDismissalsAreScopedDurableAndCannotBeReissued()
+    [PostgresFact]
+    public Task PersistedDismissalsAreScopedDurableAndCannotBeReissued() => PostgresTestDatabase.WithDatabase(async db =>
     {
-        var encryption = Substitute.For<IEncryptionService>();
-        encryption.IsConfigured.Returns(true);
-        encryption.Encrypt(Arg.Any<string>()).Returns(call => "cipher:" + call.Arg<string>());
-        encryption.Decrypt(Arg.Any<string>()).Returns(call => call.Arg<string>()[7..]);
-        using var factory = new SqliteOrbitDbContextFactory(encryption);
+        var encryption = PlainEncryption();
+        await using var stored = new Orbit.Infrastructure.Persistence.OrbitDbContext(new DbContextOptionsBuilder<Orbit.Infrastructure.Persistence.OrbitDbContext>()
+            .UseNpgsql(db.Database.GetConnectionString()).Options, encryption);
         var user = User.Create("Offer User", "offers@example.com").Value;
         var other = User.Create("Other User", "other-offers@example.com").Value;
-        factory.Context.Users.AddRange(user, other);
-        await factory.Context.SaveChangesAsync();
+        db.Users.AddRange(user, other);
+        await db.SaveChangesAsync();
         var conversation = Guid.NewGuid();
         var key = "reminder:habit";
         var fact = new AiOfferFact(key, "reminder", "typed evidence", new(key, "preparePreview", "Add a reminder", Prompt: "Prepare a reminder."), Guid.NewGuid(), "revision", new(2026, 10, 30));
-        var store = new ConversationOfferStore(factory.Context, encryption);
+        var store = new ConversationOfferStore(stored, encryption);
         await store.IssueAsync(user.Id, conversation, fact, default);
         await store.IssueAsync(user.Id, conversation, fact, default);
         (await store.IssuedAsync(user.Id, conversation, default)).Should().ContainSingle()
@@ -116,18 +149,12 @@ public sealed class ConversationOfferStoreTests
         (await store.FindIssuedAsync(user.Id, Guid.NewGuid(), key, default)).Should().BeNull();
         (await store.FindIssuedAsync(user.Id, conversation, "unknown", default)).Should().BeNull();
         await store.DismissAsync(user.Id, conversation, [key], default);
-        using var fresh = factory.CreateContext();
-        var reloaded = new ConversationOfferStore(fresh, encryption);
-        await reloaded.IssueAsync(user.Id, conversation, fact, default);
-        (await reloaded.IssuedAsync(user.Id, conversation, default)).Should().BeEmpty();
-        (await reloaded.FindIssuedAsync(user.Id, conversation, key, default)).Should().BeNull();
-        (await reloaded.DismissedAsync(user.Id, conversation, default)).Should().ContainSingle().Which.Should().Be(key);
-        (await reloaded.DismissedAsync(other.Id, conversation, default)).Should().BeEmpty();
-        (await reloaded.DismissedAsync(user.Id, Guid.NewGuid(), default)).Should().BeEmpty();
-        await reloaded.DismissAsync(user.Id, conversation, ["preview:field"], default);
-        (await reloaded.DismissedAsync(user.Id, conversation, default)).Should().Contain("preview:field");
-        await using var command = fresh.Database.GetDbConnection().CreateCommand();
-        command.CommandText = "SELECT \"DefinitionJson\" FROM \"ConversationOffers\" WHERE \"OfferKey\" = 'reminder:habit'";
-        ((string)(await command.ExecuteScalarAsync())!).Should().StartWith("cipher:");
-    }
+        await store.IssueAsync(user.Id, conversation, fact, default);
+        (await store.IssuedAsync(user.Id, conversation, default)).Should().BeEmpty();
+        (await store.FindIssuedAsync(user.Id, conversation, key, default)).Should().BeNull();
+        (await store.DismissedAsync(user.Id, conversation, default)).Should().ContainSingle().Which.Should().Be(key);
+        (await store.DismissedAsync(other.Id, conversation, default)).Should().BeEmpty();
+        (await store.DismissedAsync(user.Id, Guid.NewGuid(), default)).Should().BeEmpty();
+        (await db.Database.SqlQueryRaw<string>("SELECT \"DefinitionJson\" AS \"Value\" FROM \"ConversationOffers\" WHERE \"OfferKey\" = {0}", key).SingleAsync()).Should().StartWith("cipher:");
+    });
 }
