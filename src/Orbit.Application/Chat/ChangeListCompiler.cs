@@ -18,6 +18,14 @@ namespace Orbit.Application.Chat;
 public sealed record ProposedChange(string Id, string Kind, JsonElement Arguments,
     IReadOnlyList<string>? Actions = null, IReadOnlyList<int>? Places = null, IReadOnlyList<int>? KeptPlaces = null);
 
+/// <summary>One habit that a refusal gives to the model, so the next call needs no lookup.</summary>
+public sealed record NamedHabit(
+    [property: JsonPropertyName("id")] string Id,
+    [property: JsonPropertyName("title")] string Title)
+{
+    internal static NamedHabit Of(Habit habit) => new(habit.Id.ToString(), habit.Title);
+}
+
 /// <summary>
 /// One typed error of a change list. <see cref="Change"/> is the id of the change, <see cref="Path"/> the argument that
 /// the error names, or an empty text when the error names the whole change.
@@ -28,7 +36,8 @@ public sealed record ChangeError(
     [property: JsonPropertyName("code")] string Code,
     [property: JsonPropertyName("message")] string Message,
     [property: JsonPropertyName("allowed"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Allowed = null,
-    [property: JsonPropertyName("candidates"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Candidates = null);
+    [property: JsonPropertyName("candidates"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Candidates = null,
+    [property: JsonPropertyName("records"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<NamedHabit>? Records = null);
 
 /// <summary>
 /// The result of one change after its write tool ran: the preview that it prepared, or its error. A change that the turn
