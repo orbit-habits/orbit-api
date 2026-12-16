@@ -234,6 +234,7 @@ public partial class SyncController(OrbitDbContext dbContext, ILogger<SyncContro
     /// Accepts an array of mutations, processes in order with server-wins conflict resolution.
     /// </summary>
     [HttpPost("batch")]
+    [Obsolete("No released client calls this route. A later release removes it.")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
