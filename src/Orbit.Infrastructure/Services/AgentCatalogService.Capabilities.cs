@@ -801,7 +801,15 @@ public partial class AgentCatalogService
                 FeatureFlagKeys: ["checklist_templates"],
                 ChatToolNames: ["create_checklist_template", "update_checklist_template", "delete_checklist_template"],
                 McpToolNames: ["create_checklist_template", "update_checklist_template", "delete_checklist_template"],
-                ControllerActionKeys: ["ChecklistTemplatesController.CreateTemplate", "ChecklistTemplatesController.DeleteTemplate"])
+                ControllerActionKeys:
+                [
+                    "ChecklistTemplatesController.CreateTemplate",
+                    "ChecklistTemplatesController.UpdateTemplate",
+                    "ChecklistTemplatesController.DeleteTemplate",
+                    "ChecklistTemplatesController.BulkCreateTemplates",
+                    "ChecklistTemplatesController.BulkUpdateTemplates",
+                    "ChecklistTemplatesController.BulkDeleteTemplates"
+                ])
         ];
     }
 
