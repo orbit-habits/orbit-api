@@ -47,6 +47,7 @@ public static partial class ErrorCopy
         (ValidationErrorCodes.GoalHabitLimit, $"Link up to {AppConstants.MaxHabitsPerGoal} habits to this goal.", $"Vincule até {AppConstants.MaxHabitsPerGoal} hábitos a esta meta."),
         (ValidationErrorCodes.BulkHabitsRequired, "Habits list must not be empty", "A lista de hábitos não pode estar vazia"),
         (ValidationErrorCodes.BulkCreateLimit, $"Cannot create more than {AppConstants.MaxBulkOperationSize} habits at once", $"Não é possível criar mais de {AppConstants.MaxBulkOperationSize} hábitos de uma vez"),
+        (ValidationErrorCodes.BulkCreateNodeLimit, $"Cannot create more than {AppConstants.MaxBulkCreateNodes} habits and sub-habits at once", $"Não é possível criar mais de {AppConstants.MaxBulkCreateNodes} hábitos e sub-hábitos de uma vez"),
         (ValidationErrorCodes.FrequencyQuantityRequired, "Set how often the habit repeats", "Defina com que frequência o hábito se repete"),
         (ValidationErrorCodes.BulkTagLimit, $"Select up to {AppConstants.MaxTagsPerHabit} tags for this habit", $"Escolha até {AppConstants.MaxTagsPerHabit} tags para este hábito"),
         (ValidationErrorCodes.BulkHabitIdsRequired, "HabitIds list must not be empty", "A lista de IDs dos hábitos não pode estar vazia"),

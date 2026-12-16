@@ -27,8 +27,8 @@ internal static class BulkHabitSubtree
             var children = next.Item.SubHabits ?? [];
             if (children.Count > AppConstants.MaxSubHabits)
                 return Result.Failure(ErrorCopy.English(ValidationErrorCodes.SubHabitLimit), ValidationErrorCodes.SubHabitLimit);
-            if (count + pending.Count + children.Count > AppConstants.MaxBulkOperationSize)
-                return Result.Failure(ErrorCopy.English(ValidationErrorCodes.BulkCreateLimit), ValidationErrorCodes.BulkCreateLimit);
+            if (count + pending.Count + children.Count > AppConstants.MaxBulkCreateNodes)
+                return Result.Failure(ErrorCopy.English(ValidationErrorCodes.BulkCreateNodeLimit), ValidationErrorCodes.BulkCreateNodeLimit);
             foreach (var child in children)
                 pending.Push((child, next.Depth + 1));
         }

@@ -223,6 +223,34 @@ public class BulkSubtreePersistenceTests
         (await readback.Tags.CountAsync()).Should().Be(1);
     }
 
+    [Fact]
+    public async Task TagIdsAndOneChildForEachItem_DoNotIncreaseTheSelectsWithTheItemCount()
+    {
+        var selects = new List<int>();
+        foreach (var count in new[] { 10, 80 })
+        {
+            var counter = new CountingDbCommandInterceptor();
+            using var fixture = new Fixture(counter);
+            var tag = Tag.Create(fixture.UserId, "Health", "#123456").Value;
+            fixture.Database.Context.Tags.Add(tag);
+            await fixture.Database.Context.SaveChangesAsync();
+            fixture.Database.Context.ChangeTracker.Clear();
+            var items = Enumerable.Range(0, count).Select(index => new BulkHabitItem($"Habit {index}", null, FrequencyUnit.Day, 1,
+                TagIds: [tag.Id], SubHabits: [new($"Step {index}", null, null, null, TagIds: [tag.Id])])).ToList();
+            counter.Reset();
+
+            var result = await fixture.Handler().Handle(new(fixture.UserId, items), CancellationToken.None);
+
+            result.IsSuccess.Should().BeTrue(result.Error);
+            result.Value.AppliedCount.Should().Be(count);
+            selects.Add(counter.SelectCommandCount);
+            using var readback = fixture.Database.CreateContext();
+            (await readback.Habits.CountAsync()).Should().Be(count * 2);
+            (await readback.Habits.CountAsync(habit => habit.Tags.Any(linked => linked.Id == tag.Id))).Should().Be(count * 2);
+        }
+        selects[1].Should().Be(selects[0]);
+    }
+
     private sealed class Fixture : IDisposable
     {
         public SqliteOrbitDbContextFactory Database { get; }
