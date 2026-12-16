@@ -30,6 +30,7 @@ public partial class SesEmailService(
         }
 
         var request = CreateRequest(to, subject, html, null, _settings.MarketingFromEmail, _settings.MarketingConfigurationSet);
+        request.ReplyToAddresses = [_settings.SupportEmail];
         request.Content.Simple.Headers =
         [
             new Amazon.SimpleEmailV2.Model.MessageHeader { Name = "List-Unsubscribe", Value = $"<{unsubscribeUrl}>" },

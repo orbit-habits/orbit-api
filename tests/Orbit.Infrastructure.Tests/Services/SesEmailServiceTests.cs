@@ -138,6 +138,7 @@ public sealed class SesEmailServiceTests
         const string url = "https://api.useorbit.org/api/marketing/unsubscribe?token=abc";
         await _service.SendMarketingEmailAsync("recipient@example.com", "News", "<p>Update</p>", "en", url);
         var request = _requests.Should().ContainSingle().Which;
+        request.ReplyToAddresses.Should().Equal("support@useorbit.org");
         request.FromEmailAddress.Should().Be("Orbit <news@updates.useorbit.org>");
         request.Destination.ToAddresses.Should().ContainSingle().Which.Should().Be("recipient@example.com");
         request.ConfigurationSetName.Should().Be("orbit-marketing");
