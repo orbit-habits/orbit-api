@@ -123,6 +123,9 @@ public class Goal : Entity, ITimestamped, ISoftDeletable
         if (coreFieldsValidation is not null)
             return Result.Failure<Goal>(coreFieldsValidation);
 
+        if (!Enum.IsDefined(p.Type))
+            return Result.Failure<Goal>(DomainErrors.GoalTypeInvalid);
+
         return Result.Success(new Goal
         {
             UserId = p.UserId,

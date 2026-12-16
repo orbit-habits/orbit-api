@@ -27,8 +27,9 @@ public class BulkGoalRoundTripTests
         var small = await Run(operation, 10);
         var large = await Run(operation, 80);
 
-        small.Saves.Should().Be(1);
-        large.Saves.Should().Be(1);
+        var expectedSaves = operation == "create" ? 2 : 1;
+        small.Saves.Should().Be(expectedSaves);
+        large.Saves.Should().Be(expectedSaves);
         large.Selects.Should().Be(small.Selects);
         (large.Writes - small.Writes).Should().Be(writesPerGoal * 70);
     }
@@ -190,6 +191,51 @@ public class BulkGoalRoundTripTests
     }
 
     [Fact]
+    public async Task Create_RefusesAnItemOverALimitOrOfAnUnknownTypeAndCreatesTheRest()
+    {
+        using var world = await World.CreateAsync(0);
+
+        var result = await world.Handle(new BulkCreateGoalsCommand(world.User.Id,
+        [
+            new BulkGoalCreateItem("Run", null, 5, new string('u', 51)),
+            new BulkGoalCreateItem(new string('t', 201), null, 5, "km"),
+            new BulkGoalCreateItem("Long", new string('d', 501), 5, "km"),
+            new BulkGoalCreateItem("Typed", null, 5, "km", Type: (GoalType)99),
+            new BulkGoalCreateItem("Read", null, 3, "books")
+        ]));
+
+        result.Results.Select(r => r.Status).Should().Equal(
+            BulkGoalStatus.Invalid, BulkGoalStatus.Invalid, BulkGoalStatus.Invalid, BulkGoalStatus.Invalid, BulkGoalStatus.Success);
+        (await world.TitlesAsync()).Values.Should().BeEquivalentTo(["Read"]);
+    }
+
+    [Fact]
+    public async Task Create_SavesGoalsThatLinkHabitsAndRefusesAPastDeadlineAndAnotherAccountsHabit()
+    {
+        using var world = await World.CreateAsync(0);
+        var own = await world.AddHabitAsync(world.User.Id);
+        var other = User.Create("Other", $"other-{Guid.NewGuid():N}@example.com").Value;
+        world.Db.Users.Add(other);
+        await world.Db.SaveChangesAsync();
+        var foreignHabit = await world.AddHabitAsync(other.Id);
+
+        var result = await world.Handle(new BulkCreateGoalsCommand(world.User.Id,
+        [
+            new BulkGoalCreateItem("Linked", null, 5, "times", HabitIds: [own]),
+            new BulkGoalCreateItem("Past", null, 5, "times", Deadline: Today.AddDays(-1)),
+            new BulkGoalCreateItem("Foreign", null, 5, "times", HabitIds: [foreignHabit]),
+            new BulkGoalCreateItem("Plain", null, 5, "times")
+        ]));
+
+        result.Results.Select(r => r.Status).Should().Equal(
+            BulkGoalStatus.Success, BulkGoalStatus.Invalid, BulkGoalStatus.Invalid, BulkGoalStatus.Success);
+        world.Db.ChangeTracker.Clear();
+        (await world.Db.Goals.Select(g => g.Title).ToListAsync()).Should().BeEquivalentTo(["Linked", "Plain"]);
+        var linked = await world.Db.Goals.Include(g => g.Habits).SingleAsync(g => g.Title == "Linked");
+        linked.Habits.Select(h => h.Id).Should().Equal(own);
+    }
+
+    [Fact]
     public async Task Restore_ReportsAGoalThatIsNotDeleted()
     {
         using var world = await World.CreateAsync(2);
@@ -259,6 +305,15 @@ public class BulkGoalRoundTripTests
             return new World(factory, user, goals);
         }
 
+        public async Task<Guid> AddHabitAsync(Guid userId)
+        {
+            var habit = Habit.Create(new HabitCreateParams(HabitSchedule.OneTime, userId, "Read", null, null, Today)).Value;
+            Db.Habits.Add(habit);
+            await Db.SaveChangesAsync();
+            Db.ChangeTracker.Clear();
+            return habit.Id;
+        }
+
         public async Task<Guid> AddForeignGoalAsync()
         {
             var other = User.Create("Other", $"other-{Guid.NewGuid():N}@example.com").Value;
@@ -288,7 +343,7 @@ public class BulkGoalRoundTripTests
 
         public async Task<BulkGoalsResult> Handle(BulkCreateGoalsCommand command) =>
             (await new BulkCreateGoalsCommandHandler(new GenericRepository<Goal>(Db), new GenericRepository<Habit>(Db),
-                _dates, Substitute.For<IGamificationService>(), Completion, _unit, _cache,
+                _dates, RealGoalCompletion.CreateGamification(Db, _unit, _dates), Completion, _unit, _cache,
                 NullLogger<BulkCreateGoalsCommandHandler>.Instance).Handle(command, default)).Value;
 
         public async Task<List<Guid>> DeletedIdsAsync()

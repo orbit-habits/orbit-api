@@ -126,6 +126,7 @@ public static partial class ErrorCopy
         (DomainErrors.GoalTitleTooLong.Code, "Keep the goal title to 200 characters.", "Mantenha o título da meta em até 200 caracteres."),
         (DomainErrors.GoalUnitTooLong.Code, "Keep the unit to 50 characters.", "Mantenha a unidade em até 50 caracteres."),
         (DomainErrors.GoalDescriptionTooLong.Code, "Keep the goal description to 500 characters.", "Mantenha a descrição da meta em até 500 caracteres."),
+        (DomainErrors.GoalTypeInvalid.Code, "Choose a valid goal type.", "Escolha um tipo de meta válido."),
         (DomainErrors.GoalNotActive.Code, "Only an active goal takes progress. Reopen it first.", "Só uma meta ativa recebe progresso. Reabra a meta primeiro."),
         (DomainErrors.ProgressValueNegative.Code, "Progress cannot go below 0.", "O progresso não pode ficar abaixo de 0."),
         (DomainErrors.GoalProgressDerived.Code, "This goal counts progress from its linked habits, so it cannot be set by hand.", "Esta meta conta o progresso pelos hábitos ligados, então ela não pode ser ajustada à mão."),
