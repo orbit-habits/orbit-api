@@ -58,6 +58,7 @@ public sealed class ChangeKindActionsTests
         new("move_habit_parent", ["edit"], "a move"),
         new("reorder_goals", ["edit"], "edit changes a stored record"),
         new("reorder_habits", ["edit"], "edit changes a stored record"),
+        new("restore_habits", ["edit"], "an undo"),
         new("send_support_request", [ChangeDeclarations.OtherAction], "other is any action that is none of these"),
         new("set_ai_summary", ["edit"], "edit changes a stored record"),
         new("set_proactive_astra", ["edit"], "edit changes a stored record"),

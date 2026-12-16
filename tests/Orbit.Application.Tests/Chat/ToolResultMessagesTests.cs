@@ -55,6 +55,7 @@ public class ToolResultMessagesTests
     [InlineData("bulk_log_habits", "Logged", "loggedHabits")]
     [InlineData("bulk_skip_habits", "Skipped", "skippedHabits")]
     [InlineData("bulk_delete_habits", "Deleted", "deletedHabits")]
+    [InlineData("restore_habits", "Restored", "restoredHabits")]
     public void BulkCard_UsesActualFormatterPayloadAndPreservesLegacyText(string tool, string verb, string key)
     {
         foreach (var applied in new[] { 0, 1, 185 })
@@ -301,7 +302,7 @@ public class ToolResultMessagesTests
             .Where(type => type.IsClass && !type.IsAbstract && typeof(IAiTool).IsAssignableFrom(type))
             .Select(type => (IAiTool)RuntimeHelpers.GetUninitializedObject(type));
         var registry = new AiToolRegistry(tools);
-        var writes = registry.GetAll().Where(tool => !tool.IsReadOnly && tool.Name != "restore_habits").ToList();
+        var writes = registry.GetAll().Where(tool => !tool.IsReadOnly).ToList();
         writes.Should().NotBeEmpty();
         foreach (var tool in writes)
         {

@@ -4,6 +4,7 @@ using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Caching.Memory;
 using NSubstitute;
 using Orbit.Application.Common;
+using Orbit.Application.Gamification.Services;
 using Orbit.Application.Goals.Services;
 using Orbit.Application.Habits.Commands;
 using Orbit.Application.Habits.Services;
@@ -162,8 +163,16 @@ public class BulkRestoreRoundTripTests
             var streaks = new UserStreakService(new UserStreakRepositories(users,
                 new GenericRepository<HabitLog>(db), new GenericRepository<StreakFreeze>(db)),
                 dates, new HabitScheduleSnapshotStore(habits));
-            var goals = new GoalCompletionService(new GenericRepository<Goal>(db),
-                Substitute.For<IGamificationService>(), work, dates);
+            var gamification = new GamificationService(
+                new GamificationRepositories(users, habits, new GenericRepository<HabitLog>(db),
+                    new GenericRepository<Goal>(db), new GenericRepository<UserAchievement>(db),
+                    new GenericRepository<Notification>(db), new GenericRepository<XpAwardLog>(db),
+                    new FoundingAchievementReader(db)),
+                Substitute.For<Hangfire.IBackgroundJobClient>(), dates, new XpAwarder(new GenericRepository<XpAwardLog>(db)),
+                work, Substitute.For<IFeatureFlagService>(),
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<GamificationService>.Instance,
+                new HabitScheduleSnapshotStore(habits));
+            var goals = new GoalCompletionService(new GenericRepository<Goal>(db), gamification, work, dates);
             Counter.Reset();
             return await new BulkRestoreHabitsCommandHandler(habits, gate, streaks, goals, work, dates, _memory)
                 .Handle(new BulkRestoreHabitsCommand(User.Id, ids), default);

@@ -30,7 +30,7 @@ public class WriteKindAtomicityTests
         using var registered = RegisteredTools.Create();
         var writeKinds = registered.Tools.Where(tool => !tool.IsReadOnly).ToList();
 
-        writeKinds.Should().HaveCount(47);
+        writeKinds.Should().HaveCount(48);
         foreach (var tool in writeKinds)
         {
             var labels = new List<string>();
