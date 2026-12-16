@@ -59,6 +59,8 @@ public class ChecklistTemplate : Entity, ITimestamped, ISoftDeletable
 
     private static Result ValidateItems(IReadOnlyList<string> items)
     {
+        if (items.Any(item => item is null))
+            return Result.Failure(DomainErrors.TemplateItemsRequired);
         if (items.Count == 0 || items.All(string.IsNullOrWhiteSpace))
             return Result.Failure(DomainErrors.TemplateItemsRequired);
         if (items.Count > DomainConstants.MaxChecklistItems)
