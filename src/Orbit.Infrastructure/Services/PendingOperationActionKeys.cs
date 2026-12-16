@@ -64,7 +64,7 @@ public static class PendingOperationActionKeys
             "set_proactive_astra" => "setProactiveAstra",
             "update_notifications" => action switch
             {
-                "mark_read" => "markNotificationRead",
+                "mark_read" => HasList(argumentsJson, "notification_ids") ? "markNotificationsRead" : "markNotificationRead",
                 "mark_all_read" => "markAllNotificationsRead",
                 "subscribe_push" => "subscribePush",
                 "unsubscribe_push" => "unsubscribePush",
@@ -95,6 +95,21 @@ public static class PendingOperationActionKeys
             },
             _ => throw new InvalidOperationException($"Pending operation '{operationId}' has no action key.")
         };
+    }
+
+    private static bool HasList(string argumentsJson, string property)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(argumentsJson);
+            return document.RootElement.ValueKind == JsonValueKind.Object &&
+                document.RootElement.TryGetProperty(property, out var value) &&
+                value.ValueKind == JsonValueKind.Array;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     private static string? GetAction(string argumentsJson)

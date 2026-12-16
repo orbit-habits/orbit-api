@@ -1,8 +1,11 @@
 using System.Text.Json;
 using FluentAssertions;
 using NSubstitute;
+using Orbit.Application.Chat;
+using Orbit.Application.Chat.Commands;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
+using Orbit.Domain.Models;
 using Orbit.Domain.Entities;
 
 namespace Orbit.Application.Tests.Chat.Tools;
@@ -136,7 +139,45 @@ public class BulkNotificationToolTests
     }
 
     [Fact]
-    public void Schemas_ListNotificationIdsWithAMaximumOfOneHundred()
+    public async Task MarkRead_SingleIdWithNullList_MarksTheSingleNotification()
+    {
+        using var pipeline = new ChatToolPipeline();
+        var row = Seed(pipeline, 1)[0];
+
+        var result = await new UpdateNotificationsTool(pipeline.Mediator).ExecuteAsync(
+            JsonSerializer.SerializeToElement(new { action = "mark_read", notification_id = row.Id, notification_ids = (string[]?)null }),
+            pipeline.User.Id, CancellationToken.None);
+
+        result.Success.Should().BeTrue(result.Error);
+        row.IsRead.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ResultCard_OfAListCountsTheItemsThatApplied()
+    {
+        using var pipeline = new ChatToolPipeline();
+        var rows = Seed(pipeline, 3);
+        var ids = rows.Select(r => r.Id).Append(Guid.NewGuid());
+
+        foreach (var (tool, name, action, key) in new (IAiTool, string, string, string)[]
+                 {
+                     (new UpdateNotificationsTool(pipeline.Mediator), "update_notifications", "mark_read", "notificationsRead"),
+                     (new DeleteNotificationsTool(pipeline.Mediator), "delete_notifications", "delete_selected", "notificationsDeleted")
+                 })
+        {
+            var args = Args(new { action, notification_ids = ids });
+            var result = await tool.ExecuteAsync(args, pipeline.User.Id, CancellationToken.None);
+
+            var card = new ActionResult(name, ActionStatus.Success)
+                .WithToolResultMessage(new AiToolCall(name, "call", args), result.Payload);
+
+            card.MessageKey.Should().Be("chat.toolResult." + key);
+            card.Params.Should().Be(new ToolResultMessageParams(Count: 3));
+        }
+    }
+
+    [Fact]
+    public void Schema_ListsNotificationIdsWithAMaximumOfOneHundred()
     {
         using var pipeline = new ChatToolPipeline();
 

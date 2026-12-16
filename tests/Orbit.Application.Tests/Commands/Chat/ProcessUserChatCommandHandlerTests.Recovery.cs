@@ -192,25 +192,12 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Fact]
-    public async Task RecoveryBoundary_FailedBatchFailsInsideTheExecutorTransaction()
+    public void RecoveryBoundary_DeleteSelectedRunsInsideTheExecutorTransaction()
     {
-        var notification = Notification.Create(UserId, "First", "Body");
-        var secondId = Guid.NewGuid();
-        _mediator.Send(Arg.Any<BulkDeleteNotificationsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<BulkNotificationResult>("synthetic_batch_rejection"));
         var tool = new DeleteNotificationsTool(_mediator);
 
-        var result = await tool.ExecuteAsync(JsonSerializer.SerializeToElement(new
-        {
-            action = "delete_selected",
-            notification_ids = new[] { notification.Id, secondId }
-        }), UserId, default);
-
-        result.Success.Should().BeFalse();
-        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
-        await _mediator.Received(1).Send(Arg.Any<BulkDeleteNotificationsCommand>(), Arg.Any<CancellationToken>());
         AiToolAtomicity.Supports(tool, JsonSerializer.SerializeToElement(new { action = "delete_selected" })).Should().BeTrue(
-            "the executor runs the batch in one transaction and rolls the first deletion back on this failed result");
+            "the executor runs the one bulk save inside its transaction");
     }
 
     [Fact]

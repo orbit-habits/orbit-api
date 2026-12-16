@@ -95,14 +95,14 @@ public class UpdateNotificationsTool(IMediator mediator) : IPreparedIntentTool, 
 
     private async Task<ToolResult> MarkReadAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
-        if (args.TryGetProperty("notification_ids", out _))
+        if (args.TryGetProperty("notification_ids", out var listed) && listed.ValueKind != JsonValueKind.Null)
         {
             var (ids, error) = NotificationIdArguments.Parse(args);
             return error is not null
                 ? new ToolResult(false, Error: error)
                 : await NotificationIdArguments.RunBulkAsync(mediator,
                     new BulkMarkNotificationsReadCommand(userId, ids!), userId, "Marked {0} notifications as read",
-                    "mark_read", ct, checkOnly);
+                    ct, checkOnly);
         }
 
         var notificationId = JsonArgumentParser.GetOptionalString(args, "notification_id");
@@ -233,7 +233,7 @@ public class DeleteNotificationsTool(IMediator mediator) : IPreparedIntentTool, 
         return error is not null
             ? new ToolResult(false, Error: error)
             : await NotificationIdArguments.RunBulkAsync(mediator, new BulkDeleteNotificationsCommand(userId, ids!),
-                userId, "Deleted {0} notifications", "delete_selected", ct, checkOnly);
+                userId, "Deleted {0} notifications", ct, checkOnly);
     }
 
     private async Task<ToolResult> DeleteOneAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
@@ -281,7 +281,7 @@ internal static class NotificationIdArguments
     }
 
     public static async Task<ToolResult> RunBulkAsync<TCommand>(IMediator mediator, TCommand command, Guid userId,
-        string nameFormat, string action, CancellationToken ct, bool checkOnly)
+        string nameFormat, CancellationToken ct, bool checkOnly)
         where TCommand : IRequest<Result<BulkNotificationResult>>, IBulkNotificationCommand
     {
         if (checkOnly)
@@ -291,11 +291,10 @@ internal static class NotificationIdArguments
         if (result.IsFailure)
             return ToolResult.FromFailure(result);
         var applied = result.Value.Results.Count(item => item.Status == BulkItemStatus.Success);
-        var payload = new { action, results = result.Value.Results };
         return applied == 0
-            ? new ToolResult(false, Error: BulkNotificationApplier.NotFoundError, Payload: payload)
+            ? new ToolResult(false, Error: BulkNotificationApplier.NotFoundError, Payload: result.Value)
             : new ToolResult(true, EntityId: userId.ToString(),
                 EntityName: string.Format(System.Globalization.CultureInfo.InvariantCulture, nameFormat, applied),
-                Payload: payload);
+                Payload: result.Value);
     }
 }

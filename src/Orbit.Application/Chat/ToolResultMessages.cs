@@ -61,6 +61,10 @@ internal static class ToolResultMessages
                 "run_sync" => "calendarSyncRequested",
                 _ => "completed"
             }, new()),
+            "update_notifications" when operation == "mark_read" && ArrayLength(args, "notification_ids") is not null =>
+                ("notificationsRead", new(Count: AppliedNotifications(payload) ?? ArrayLength(args, "notification_ids"))),
+            "delete_notifications" when operation == "delete_selected" =>
+                ("notificationsDeleted", new(Count: AppliedNotifications(payload) ?? ArrayLength(args, "notification_ids"))),
             "update_notifications" => (operation switch
             {
                 "mark_read" => "notificationRead",
@@ -74,9 +78,8 @@ internal static class ToolResultMessages
             {
                 "delete_one" => "notificationDeleted",
                 "delete_all" => "allNotificationsDeleted",
-                "delete_selected" => "notificationsDeleted",
                 _ => "completed"
-            }, operation == "delete_selected" ? new(Count: ArrayLength(args, "notification_ids")) : new()),
+            }, new()),
             "manage_api_keys" when operation == "revoke" => ("apiKeyRevoked", new()),
             "manage_api_keys" => ("apiKeyCreated", new(EntityName: action.EntityName)),
             "delete_tag" => ("tagDeleted", new()),
@@ -155,6 +158,9 @@ internal static class ToolResultMessages
 
     private static bool? Boolean(JsonElement element, string name) =>
         TryProperty(element, name, out var value) && value.ValueKind is JsonValueKind.True or JsonValueKind.False ? value.GetBoolean() : null;
+
+    private static int? AppliedNotifications(object? payload) => payload is Orbit.Application.Notifications.Commands.BulkNotificationResult result
+        ? result.Results.Count(item => item.Status == BulkItemStatus.Success) : null;
 
     private static int? ArrayLength(JsonElement element, string name) =>
         TryProperty(element, name, out var value) && value.ValueKind == JsonValueKind.Array ? value.GetArrayLength() : null;
