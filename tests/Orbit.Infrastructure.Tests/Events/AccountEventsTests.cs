@@ -237,6 +237,7 @@ public class AccountEventsTests
     }
 
     [Fact]
+    [Obsolete("Covers the deprecated POST /api/sync/batch route that ticket 2804 removes.")]
     public async Task SyncBatch_NotificationRead_PublishesCommittedChange()
     {
         var bus = new InMemoryAccountEventBus();

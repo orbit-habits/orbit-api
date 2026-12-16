@@ -207,6 +207,7 @@ public class SyncControllerTests : IDisposable
     }
 
     [Fact]
+    [Obsolete("Covers the deprecated POST /api/sync/batch route that ticket 2804 removes.")]
     public async Task ProcessBatch_NoMutations_ReturnsBadRequest()
     {
         var result = await _controller.ProcessBatch(new SyncController.SyncBatchRequest([]), CancellationToken.None);
@@ -215,6 +216,7 @@ public class SyncControllerTests : IDisposable
     }
 
     [Fact]
+    [Obsolete("Covers the deprecated POST /api/sync/batch route that ticket 2804 removes.")]
     public async Task ProcessBatch_TooManyMutations_ReturnsBadRequest()
     {
         var mutations = Enumerable.Range(0, 101)
@@ -227,6 +229,7 @@ public class SyncControllerTests : IDisposable
     }
 
     [Fact]
+    [Obsolete("Covers the deprecated POST /api/sync/batch route that ticket 2804 removes.")]
     public async Task ProcessBatch_ProcessesSupportedMutations()
     {
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
@@ -261,6 +264,7 @@ public class SyncControllerTests : IDisposable
     }
 
     [Fact]
+    [Obsolete("Covers the deprecated POST /api/sync/batch route that ticket 2804 removes.")]
     public async Task ProcessBatch_MissingAndForeignDeletes_AreSuccessfulReplaysWithoutChangingForeignRows()
     {
         var foreign = Habit.Create(new HabitCreateParams(HabitSchedule.OneTime, Guid.NewGuid(), "Foreign", null, null, DueDate: new DateOnly(2026, 1, 1))).Value;
@@ -277,6 +281,7 @@ public class SyncControllerTests : IDisposable
     }
 
     [Fact]
+    [Obsolete("Covers the deprecated POST /api/sync/batch route that ticket 2804 removes.")]
     public async Task ProcessBatch_InvalidMutations_ReportFailuresAndContinue()
     {
         var notification = Notification.Create(UserId, "Reminder", "Drink water");
