@@ -105,7 +105,8 @@ public class BulkHabitRoundTripTests
             NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Tag>>(),
             NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Goal>>(),
             HabitCreationServices.Over(db, unit, dates).Goals,
-            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IAppConfigService>());
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IAppConfigService>(),
+            new GenericRepository<Orbit.Domain.Entities.SentReminder>(db));
             var command = operation == "update-items"
                 ? BulkUpdateHabitsCommand.ForItems(user.Id, habits.Select((h, index) =>
                     new BulkHabitItemChanges(h.Id, new(HasTitle: true, Title: $"Title {index}"))).ToList())

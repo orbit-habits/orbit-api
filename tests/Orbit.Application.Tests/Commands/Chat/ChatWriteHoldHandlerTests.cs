@@ -321,6 +321,14 @@ public sealed partial class ChatWriteHoldHandlerTests : IDisposable
         _pendingOperationStore.GetExecution(_userId, bulk.Id).Should().NotBeNull();
     }
 
+    private static Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.SentReminder> NoSentReminders()
+    {
+        var repository = NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.SentReminder>>();
+        repository.FindAsync(NSubstitute.Arg.Any<Expression<Func<Orbit.Domain.Entities.SentReminder, bool>>>(), NSubstitute.Arg.Any<CancellationToken>())
+            .Returns(new List<Orbit.Domain.Entities.SentReminder>());
+        return repository;
+    }
+
     private Habit[] SetupUpdateHabits()
     {
         var habits = new[] { "A", "B", "C" }.Select(title => Habit.Create(new HabitCreateParams(HabitSchedule.OneTime,
@@ -341,7 +349,8 @@ public sealed partial class ChatWriteHoldHandlerTests : IDisposable
             NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Tag>>(),
             NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Goal>>(),
             HabitCreationServices.OverEmptyPorts(_unitOfWork, _userDateService).Goals,
-            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IAppConfigService>());
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IAppConfigService>(),
+            NoSentReminders());
         _mediator.Send(Arg.Any<BulkUpdateHabitsCommand>(), Arg.Any<CancellationToken>())
             .Returns(call => bulkHandler.Handle(call.Arg<BulkUpdateHabitsCommand>(), call.Arg<CancellationToken>()));
         return habits;

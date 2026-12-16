@@ -46,6 +46,18 @@ public class GoalBulkToolTests
     }
 
     [Fact]
+    public async Task ReorderGoalsTool_RefusesMoreThanOneHundredPositionsWhole()
+    {
+        using var host = await Host.CreateAsync(1);
+        var positions = Enumerable.Range(0, 101).Select(index => $"{{\"goal_id\":\"{Guid.NewGuid()}\",\"position\":{index}}}");
+
+        var result = await host.Reorder.ExecuteAsync(Json($"{{\"positions\":[{string.Join(",", positions)}]}}"), host.User.Id, default);
+
+        result.Success.Should().BeFalse();
+        result.Error.Should().Contain("100");
+    }
+
+    [Fact]
     public async Task DeleteGoalTool_DeletesManyGoalsFromOneItemsCall()
     {
         using var host = await Host.CreateAsync(3);
@@ -271,6 +283,7 @@ public class GoalBulkToolTests
             var mediator = _services.GetRequiredService<IMediator>();
             var goalRepository = _services.GetRequiredService<IGenericRepository<Goal>>();
             Delete = new DeleteGoalTool(mediator);
+            Reorder = new ReorderGoalsTool(mediator);
             Status = new UpdateGoalStatusTool(goalRepository, mediator);
             Create = new CreateGoalTool(mediator);
             Update = new UpdateGoalTool(goalRepository, mediator);
@@ -282,6 +295,7 @@ public class GoalBulkToolTests
         public User User { get; }
         public List<Goal> Goals { get; }
         public DeleteGoalTool Delete { get; }
+        public ReorderGoalsTool Reorder { get; }
         public UpdateGoalStatusTool Status { get; }
         public CreateGoalTool Create { get; }
         public UpdateGoalTool Update { get; }

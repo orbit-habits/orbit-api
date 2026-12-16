@@ -265,13 +265,13 @@ public partial class GamificationService(
         }, ct);
     }
 
-    public async Task ProcessGoalCreated(Guid userId, CancellationToken ct = default)
+    public async Task ProcessGoalCreated(Guid userId, CancellationToken ct = default, int createdGoals = 1)
     {
         await ProcessGamificationEventAsync(userId, async (user, earned, newAchievements) =>
         {
             var goalCount = await repos.GoalRepository.CountAsync(g => g.UserId == userId, ct);
 
-            if (!earned.Contains(AchievementDefinitions.MissionControl) && goalCount == 1)
+            if (!earned.Contains(AchievementDefinitions.MissionControl) && goalCount > 0 && goalCount <= createdGoals)
                 AchievementChecks.TryGrant(AchievementDefinitions.MissionControl, user, earned, newAchievements);
 
             if (!earned.Contains(AchievementDefinitions.GoalSetter) && goalCount >= 3)

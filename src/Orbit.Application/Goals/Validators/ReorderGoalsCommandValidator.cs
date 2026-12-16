@@ -8,6 +8,6 @@ public class ReorderGoalsCommandValidator : AbstractValidator<ReorderGoalsComman
     public ReorderGoalsCommandValidator()
     {
         RuleFor(x => x.UserId).NotEmpty();
-        RuleFor(x => x.Positions).MustFitBulkCall();
+        RuleFor(x => x.Positions).NotEmpty();
     }
 }

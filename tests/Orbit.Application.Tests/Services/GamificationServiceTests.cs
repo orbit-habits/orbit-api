@@ -532,6 +532,24 @@ public class GamificationServiceTests
             Arg.Any<CancellationToken>());
     }
 
+    [Theory]
+    [InlineData(2, 2, 1)]
+    [InlineData(5, 5, 1)]
+    [InlineData(4, 2, 0)]
+    [InlineData(0, 2, 0)]
+    public async Task ProcessGoalCreated_SeveralGoalsAtOnce_GrantsMissionControlOnlyWhenNoneExistedBefore(
+        int goals, int createdGoals, int grants)
+    {
+        SetupUserLookup(CreateProUser());
+        SetupNoEarnedAchievements();
+        SetupGoalCount(goals);
+
+        await _sut.ProcessGoalCreated(UserId, default, createdGoals);
+
+        await _achievementRepo.Received(grants).AddAsync(
+            Arg.Is<UserAchievement>(a => a.AchievementId == AchievementDefinitions.MissionControl), Arg.Any<CancellationToken>());
+    }
+
     [Fact]
     public async Task ProcessGoalCreated_ThirdGoal_GrantsGoalSetter()
     {

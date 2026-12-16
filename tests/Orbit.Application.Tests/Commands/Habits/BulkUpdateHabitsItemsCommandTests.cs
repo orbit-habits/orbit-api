@@ -39,7 +39,8 @@ public sealed class BulkUpdateHabitsItemsCommandTests
             NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Tag>>(),
             NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Goal>>(),
             HabitCreationServices.OverEmptyPorts(_unitOfWork, _dates).Goals,
-            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IAppConfigService>());
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IAppConfigService>(),
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.SentReminder>>());
     }
 
     [Fact]

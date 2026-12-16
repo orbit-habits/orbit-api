@@ -426,9 +426,9 @@ public class UpdateHabitCommandHandlerTests
         var result = await _handler.Handle(command, CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        _sentReminderRepo.Received(clears ? 1 : 0).Remove(sent);
-        _sentReminderRepo.DidNotReceive().Remove(yesterday);
-        _sentReminderRepo.DidNotReceive().Remove(otherHabit);
+        _sentReminderRepo.Received(clears ? 1 : 0).RemoveRange(Arg.Is<IEnumerable<SentReminder>>(rows => rows.Contains(sent)));
+        _sentReminderRepo.DidNotReceive().RemoveRange(Arg.Is<IEnumerable<SentReminder>>(rows => rows.Contains(yesterday)));
+        _sentReminderRepo.DidNotReceive().RemoveRange(Arg.Is<IEnumerable<SentReminder>>(rows => rows.Contains(otherHabit)));
     }
 
     [Theory]
@@ -457,7 +457,7 @@ public class UpdateHabitCommandHandlerTests
         var result = await _handler.Handle(command, CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        _sentReminderRepo.Received(changed ? 1 : 0).Remove(sent);
+        _sentReminderRepo.Received(changed ? 1 : 0).RemoveRange(Arg.Is<IEnumerable<SentReminder>>(rows => rows.Contains(sent)));
     }
 
     [Fact]
@@ -626,7 +626,7 @@ public class UpdateHabitCommandHandlerTests
         var result = await _handler.Handle(command, CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        _sentReminderRepo.Received(1).Remove(reminder);
+        _sentReminderRepo.Received(1).RemoveRange(Arg.Is<IEnumerable<SentReminder>>(rows => rows.Contains(reminder)));
     }
 
     [Fact]

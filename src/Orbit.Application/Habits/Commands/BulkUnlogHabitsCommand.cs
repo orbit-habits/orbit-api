@@ -76,6 +76,8 @@ public class BulkUnlogHabitsCommandHandler(
             var item = request.Items[index];
             if (!habits.TryGetValue(item.HabitId, out var habit))
                 results[index] = Failed(index, item, Result.Failure(ErrorMessages.HabitNotFound));
+            else if (LogHabitCommandHandler.ValidateDateWindow(habit, item.Date ?? today, today) is { IsFailure: true } window)
+                results[index] = Failed(index, item, window);
             else if (HabitCompletionLogResolver.Resolve(habit, item.Date ?? today) is not { } completion)
                 results[index] = Failed(index, item, Result.Failure(DomainErrors.LogNotFoundForDate));
             else
