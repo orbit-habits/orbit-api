@@ -92,7 +92,12 @@ internal static class McpToolHelpers
         days = dto.Days,
         interval_weeks = dto.IntervalWeeks,
         month_days = dto.MonthDays,
-        slip_alert_enabled = dto.SlipAlertEnabled
+        slip_alert_enabled = dto.SlipAlertEnabled,
+        tag_names = dto.Tags,
+        tag_ids = dto.TagIds,
+        goal_ids = dto.GoalIds,
+        parent_habit_id = dto.ParentHabitId,
+        placement = dto.Placement
     };
 
     public static string FormatHabitLine(HabitLineData data, int indent)
@@ -222,7 +227,12 @@ internal static class McpToolHelpers
         string[]? Days = null,
         int? IntervalWeeks = null,
         int[]? MonthDays = null,
-        bool? SlipAlertEnabled = null);
+        bool? SlipAlertEnabled = null,
+        string[]? Tags = null,
+        string[]? TagIds = null,
+        string[]? GoalIds = null,
+        string? ParentHabitId = null,
+        string? Placement = null);
 
     public sealed record HabitPositionDto(string HabitId, int Position);
 

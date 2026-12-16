@@ -257,6 +257,7 @@ public sealed partial class AiApprovalPathTests : IDisposable
             .AddSingleton(Substitute.For<IFeatureFlagService>())
             .AddSingleton(Substitute.For<IFoundingAchievementReader>())
             .AddSingleton(Substitute.For<Hangfire.IBackgroundJobClient>())
+            .AddTransient<Orbit.Application.Habits.Commands.BulkCreateHabitsRepositories>()
             .AddSingleton<IPayGateService, PayGateService>()
             .AddSingleton<GamificationRepositories>()
             .AddSingleton<IXpAwarder, XpAwarder>()

@@ -1,11 +1,60 @@
+using System.Linq.Expressions;
 using FluentValidation;
 using Orbit.Application.Common;
+using Orbit.Domain.Enums;
 using Orbit.Domain.ValueObjects;
 
 namespace Orbit.Application.Habits.Validators;
 
 public static class SharedHabitRules
 {
+    /// <summary>The fields of a create request that the schedule rules read, whatever the shape of the request is.</summary>
+    public sealed record CreateScheduleSelectors<T>(
+        Expression<Func<T, FrequencyUnit?>> FrequencyUnit,
+        Expression<Func<T, int?>> FrequencyQuantity,
+        Expression<Func<T, IReadOnlyList<DayOfWeek>?>> Days,
+        Expression<Func<T, IReadOnlyList<int>?>> MonthDays,
+        Expression<Func<T, DateOnly?>> StartDate,
+        Expression<Func<T, DateOnly?>> EndDate,
+        Func<T, DateOnly?> DueDate,
+        Func<T, bool> IsFlexible,
+        Func<T, bool> IsGeneral,
+        Expression<Func<T, bool>> IsBadHabit,
+        Expression<Func<T, IReadOnlyList<ScheduledReminderTime>?>> ScheduledReminders,
+        Expression<Func<T, IReadOnlyList<int>?>> ReminderTimes);
+
+    /// <summary>
+    /// The schedule rules that every create of a habit keeps: one method for the single create command and for each item
+    /// of a bulk create. A child (<paramref name="isRoot"/> false) can take its cadence from its parent, so only the rules
+    /// that need no effective cadence apply to it, and the domain guard checks the rest.
+    /// </summary>
+    public static void AddCreateScheduleRules<T>(AbstractValidator<T> validator, CreateScheduleSelectors<T> fields, bool isRoot)
+    {
+        AddScheduledReminderRules(validator.RuleFor(fields.ScheduledReminders));
+        AddReminderTimesRules(validator.RuleFor(fields.ReminderTimes));
+        if (!isRoot)
+        {
+            AddMonthDaysRangeRules(validator.RuleFor(fields.MonthDays), allowEmpty: false);
+            return;
+        }
+
+        var unit = fields.FrequencyUnit.Compile();
+        var days = fields.Days.Compile();
+        var endDate = fields.EndDate.Compile();
+        AddStartDateRules(validator, fields.StartDate, fields.DueDate, fields.IsGeneral, unit);
+        validator.RuleFor(fields.StartDate)
+            .Must((command, date) => !date.HasValue || endDate(command) is not { } end || end >= date.Value)
+            .WithCopy(ValidationErrorCodes.DateRangeOrderLower);
+        AddMonthDaysRules(validator, fields.MonthDays, unit, fields.IsFlexible, days, allowEmpty: false);
+        AddDaysRules(validator, fields.Days, fields.FrequencyQuantity.Compile(), unit, fields.IsFlexible);
+        AddOneTimeTaskEndDateRules(validator, fields.EndDate, unit);
+        AddGeneralHabitRules(validator, fields.IsGeneral, fields.FrequencyUnit, fields.FrequencyQuantity, fields.Days);
+        validator.RuleFor(fields.IsBadHabit)
+            .Equal(false)
+            .When(fields.IsGeneral)
+            .WithCopy(ValidationErrorCodes.GeneralHabitNotBad);
+    }
+
     public static void AddRepeatReminderRules<T>(IRuleBuilder<T, RepeatReminderOptions?> rule) =>
         rule.Must(repeat => repeat is null || repeat.IsValid())
             .WithCopy(Orbit.Domain.Common.DomainErrors.InvalidRepeatReminder.Code);

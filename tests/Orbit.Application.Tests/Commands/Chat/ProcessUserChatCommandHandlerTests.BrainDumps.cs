@@ -38,7 +38,7 @@ public partial class ProcessUserChatCommandHandlerTests
             .Replace("__today__", Today.ToString("yyyy-MM-dd"))
             .Replace("__tomorrow__", Today.AddDays(1).ToString("yyyy-MM-dd")));
         var calls = fixture.RootElement.GetProperty("toolCalls").Deserialize<AiToolCall[]>(JsonSerializerOptions.Web)!;
-        var tool = new BulkCreateHabitsTool(_mediator);
+        var tool = new BulkCreateHabitsTool(HabitCommands);
         var handler = CreateHandler(tool);
         var held = HoldReplayWrites(tool);
         SetupAiResponse(new AiResponse { ToolCalls = calls, ConversationContext = TestConversationContext });

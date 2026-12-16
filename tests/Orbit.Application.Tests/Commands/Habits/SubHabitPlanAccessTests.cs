@@ -51,6 +51,8 @@ public sealed class SubHabitPlanAccessTests : IDisposable
         _habits.FindTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
                 Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>())
             .Returns(call => _stored.Where(call.Arg<Expression<Func<Habit, bool>>>().Compile()).ToList());
+        _habits.FindTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => _stored.Where(call.Arg<Expression<Func<Habit, bool>>>().Compile()).ToList());
         _habits.FindOneTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
                 Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>())
             .Returns(call => _stored.FirstOrDefault(call.Arg<Expression<Func<Habit, bool>>>().Compile()));
@@ -139,9 +141,7 @@ public sealed class SubHabitPlanAccessTests : IDisposable
             case "ai-dedicated":
             case "ai-existing-parent-bulk":
                 var parent = AddExisting("Parent");
-                var mediator = Substitute.For<IMediator>();
-                mediator.Send(Arg.Any<CreateSubHabitCommand>(), Arg.Any<CancellationToken>())
-                    .Returns(call => CreateDedicatedHandler().Handle(call.Arg<CreateSubHabitCommand>(), call.Arg<CancellationToken>()));
+                var mediator = Orbit.Tests.Shared.HabitToolCommandMediator.Create(_habits, _tags, _goals, _dates, _payGate, _unitOfWork);
                 IAiTool tool = path == "ai-dedicated"
                     ? new CreateSubHabitTool(mediator)
                     : new BulkCreateHabitsTool(mediator);
@@ -179,7 +179,7 @@ public sealed class SubHabitPlanAccessTests : IDisposable
             .OnlyContain(habit => habit.ParentHabitId == parentId);
         _added.Should().OnlyContain(habit => habit.UserId == _user.Id);
         _added.Should().OnlyContain(habit => !habit.SlipAlertEnabled);
-        await _unitOfWork.Received(path == "ai" ? 3 : 1).SaveChangesAsync(Arg.Any<CancellationToken>());
+        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Theory]
@@ -251,7 +251,7 @@ public sealed class SubHabitPlanAccessTests : IDisposable
         _added.Where(habit => habit.IsBadHabit).Should().ContainSingle()
             .Which.SlipAlertEnabled.Should().BeTrue();
         _added.Where(habit => !habit.IsBadHabit).Should().OnlyContain(habit => !habit.SlipAlertEnabled);
-        await _unitOfWork.Received(path.StartsWith("ai-", StringComparison.Ordinal) ? 2 : 1).SaveChangesAsync(Arg.Any<CancellationToken>());
+        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Theory]

@@ -847,4 +847,27 @@ public class HabitsControllerTests
         var result = await _controller.LinkGoals(Guid.NewGuid(), new HabitsController.LinkGoalsRequest([Guid.NewGuid()]), CancellationToken.None);
         result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(400);
     }
+
+    [Fact]
+    public async Task BulkCreate_StartDateAndSlipAlertEnabled_ReachTheCommand()
+    {
+        BulkCreateHabitsCommand? captured = null;
+        _mediator.Send(Arg.Any<BulkCreateHabitsCommand>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                captured = call.Arg<BulkCreateHabitsCommand>();
+                return Result.Success(new BulkCreateResult([]));
+            });
+
+        var request = DeserializeBulkRequest("""
+            {"habits":[{"title":"Quit","frequencyUnit":"Day","frequencyQuantity":1,"isBadHabit":true,
+              "startDate":"2026-05-04","slipAlertEnabled":true}]}
+            """);
+
+        await _controller.BulkCreate(request, CancellationToken.None);
+
+        var item = captured!.Habits.Should().ContainSingle().Which;
+        item.StartDate.Should().Be(new DateOnly(2026, 5, 4));
+        item.SlipAlertEnabled.Should().BeTrue();
+    }
 }

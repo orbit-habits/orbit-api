@@ -770,7 +770,9 @@ public partial class HabitsController(IMediator mediator, ILogger<HabitsControll
             IntervalWeeks: request.IntervalWeeks,
             RelativeReminders: request.RelativeReminders,
             RepeatReminder: request.RepeatReminder,
-            MonthDays: request.MonthDays);
+            MonthDays: request.MonthDays,
+            StartDate: request.StartDate,
+            SlipAlertEnabled: request.SlipAlertEnabled);
     }
 }
 

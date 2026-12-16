@@ -298,6 +298,41 @@ public partial class BulkCreateHabitsCommandHandlerTests
         childDates.Should().NotContain(Today.AddDays(3));
     }
 
+    [Theory]
+    [InlineData(true, 0)]
+    [InlineData(false, -14)]
+    public async Task Handle_StartInThePast_CatchesUpOnlyForTheSingleCreateSchedule(bool singleCreate, int offsetDays)
+    {
+        var item = new BulkHabitItem("Read", null, FrequencyUnit.Week, 1, StartDate: Today.AddDays(-14))
+        {
+            SingleCreateSchedule = singleCreate
+        };
+        var addedHabits = new List<Habit>();
+        _habitRepo.AddAsync(Arg.Do<Habit>(addedHabits.Add), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
+
+        (await _handler.Handle(new BulkCreateHabitsCommand(UserId, [item]), CancellationToken.None)).IsSuccess.Should().BeTrue();
+
+        var created = addedHabits.Single();
+        created.StartDate.Should().Be(Today.AddDays(-14));
+        created.NextDueDate.Should().Be(Today.AddDays(offsetDays));
+    }
+
+    [Fact]
+    public async Task Handle_SingleCreateSchedule_LandsOnTheFirstWeekdayAndKeepsChildrenWithTheParent()
+    {
+        var item = new BulkHabitItem("Gym", null, FrequencyUnit.Day, 1, Days: [DayOfWeek.Monday], DueDate: Today,
+            SubHabits: [new("Warm up", null, null, null)])
+        { SingleCreateSchedule = true };
+        var addedHabits = new List<Habit>();
+        _habitRepo.AddAsync(Arg.Do<Habit>(addedHabits.Add), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
+
+        (await _handler.Handle(new BulkCreateHabitsCommand(UserId, [item]), CancellationToken.None)).IsSuccess.Should().BeTrue();
+
+        var parent = addedHabits.Single(habit => habit.ParentHabitId is null);
+        parent.NextDueDate.Should().Be(Today.AddDays(3));
+        addedHabits.Single(habit => habit.ParentHabitId == parent.Id).NextDueDate.Should().Be(parent.NextDueDate);
+    }
+
     [Fact]
     public async Task Handle_WithExplicitWeeklySubHabit_DoesNotInheritParentInterval()
     {

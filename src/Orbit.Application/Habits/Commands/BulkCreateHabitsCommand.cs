@@ -16,7 +16,8 @@ namespace Orbit.Application.Habits.Commands;
 public record BulkCreateHabitsCommand(
     Guid UserId,
     IReadOnlyList<BulkHabitItem> Habits,
-    bool FromSyncReview = false) : IRequest<Result<BulkCreateResult>>;
+    bool FromSyncReview = false,
+    bool RequireAll = false) : IRequest<Result<BulkCreateResult>>;
 
 public record BulkHabitItem(
     string Title,
@@ -51,6 +52,16 @@ public record BulkHabitItem(
     string? Placement = null)
 {
     internal bool InheritParentFrequency { get; init; } = true;
+
+    /// <summary>
+    /// True for a top-level habit of a chat tool call that links habits or creates one habit. It follows the single create
+    /// command: it lands on the first of its weekdays, and a start date in the past moves to the next due date. An item
+    /// that arrives by the HTTP bulk endpoint keeps the plain bulk schedule.
+    /// </summary>
+    internal bool SingleCreateSchedule { get; init; }
+
+    /// <summary>False for a dated child of an AI call: it keeps the cadence of its parent but not the weekdays.</summary>
+    internal bool InheritParentDays { get; init; } = true;
 }
 
 public record BulkCreateResult(IReadOnlyList<BulkCreateItemResult> Results)
@@ -75,7 +86,12 @@ public record BulkCreateItemResult(
     string? Title = null,
     string? Error = null,
     string? Field = null,
-    string? ErrorCode = null);
+    string? ErrorCode = null)
+{
+    /// <summary>The ids of the habits that the item created, in the order of its tree (the item first, then each sub-habit depth first). Never written to a client.</summary>
+    [JsonIgnore]
+    public IReadOnlyList<Guid> NodeIds { get; init; } = [];
+}
 
 public enum BulkItemStatus { Success, Failed }
 
@@ -140,6 +156,8 @@ public partial class BulkCreateHabitsCommandHandler(
             ? 0
             : existingRoots.Max(h => h.Position ?? -1) + 1;
 
+        var weekStartDay = request.Habits.Any(item => item.StartDate.HasValue)
+            ? await userDateService.GetUserWeekStartDayAsync(request.UserId, cancellationToken) : 1;
         var anchors = await BulkHabitAnchors.LoadAsync(
             repos.Habits, request.UserId, request.Habits, tracked: true, cancellationToken);
         var plans = new List<(Result<IReadOnlyList<BulkHabitSubtree.Node>> Subtree, string? Field)>();
@@ -147,7 +165,7 @@ public partial class BulkCreateHabitsCommandHandler(
         {
             cancellationToken.ThrowIfCancellationRequested();
             var subtree = anchors.Plan(request.UserId, request.Habits[i], userToday, rootPositionCursor + i, maxDepth,
-                cancellationToken, out var field);
+                cancellationToken, out var field, weekStartDay);
             plans.Add((subtree, field));
         }
 
@@ -171,8 +189,14 @@ public partial class BulkCreateHabitsCommandHandler(
             }
 
             planned.Add(subtree.Value);
-            results.Add(new(i, BulkItemStatus.Success, subtree.Value.Count > 0 ? subtree.Value[0].Habit.Id : item.ParentHabitId, item.Title));
+            results.Add(new(i, BulkItemStatus.Success, subtree.Value.Count > 0 ? subtree.Value[0].Habit.Id : item.ParentHabitId, item.Title)
+            {
+                NodeIds = subtree.Value.Select(node => node.Habit.Id).ToList()
+            });
         }
+
+        if (request.RequireAll && results.FirstOrDefault(result => result.Status == BulkItemStatus.Failed) is { } refused)
+            return Result.Failure<BulkCreateResult>(refused.Error!, refused.ErrorCode);
 
         var featureGate = await CheckCreationGatesAsync(planned, cancellationToken);
         if (featureGate.IsFailure)
@@ -225,11 +249,13 @@ public partial class BulkCreateHabitsCommandHandler(
         var today = await dates.GetUserTodayAsync(request.UserId, ct);
         var maxDepth = await config.GetAsync(AppConfigKeys.MaxHabitDepth, AppConstants.MaxHabitDepth, ct);
         var maxTags = await config.GetAsync(AppConfigKeys.MaxTagsPerHabit, AppConstants.MaxTagsPerHabit, ct);
+        var weekStartDay = request.Habits.Any(item => item.StartDate.HasValue)
+            ? await dates.GetUserWeekStartDayAsync(request.UserId, ct) : 1;
         var anchors = await BulkHabitAnchors.LoadAsync(repos.Habits, request.UserId, request.Habits, false, ct);
         var planned = new List<IReadOnlyList<BulkHabitSubtree.Node>>();
         foreach (var item in request.Habits)
         {
-            var subtree = anchors.Plan(request.UserId, item, today, 0, maxDepth, ct, out _);
+            var subtree = anchors.Plan(request.UserId, item, today, 0, maxDepth, ct, out _, weekStartDay);
             if (subtree.IsFailure)
                 return subtree;
             planned.Add(subtree.Value);

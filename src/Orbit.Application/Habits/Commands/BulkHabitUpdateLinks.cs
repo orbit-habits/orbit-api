@@ -22,6 +22,9 @@ internal sealed record BulkUpdateLinkPorts(
 internal sealed class BulkHabitUpdateLinks
 {
     private readonly Dictionary<Guid, Tag> _tags = [];
+    private readonly Dictionary<string, Tag> _tagsByName = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _ambiguousNames = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Tag> _newTags = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<Guid, Goal> _goals = [];
     private readonly Dictionary<Guid, Habit> _account = [];
     private readonly Dictionary<Guid, Guid?> _parentOf = [];
@@ -35,17 +38,22 @@ internal sealed class BulkHabitUpdateLinks
         bool tracked, CancellationToken ct)
     {
         var links = new BulkHabitUpdateLinks();
-        if (items.Any(item => item.TagIds is not null))
+        if (items.Any(item => item.HasTagInput))
         {
             links._maxTags = await ports.Config.GetAsync(AppConfigKeys.MaxTagsPerHabit, AppConstants.MaxTagsPerHabit, ct);
             var tagIds = items.SelectMany(item => item.TagIds ?? []).Distinct().ToArray();
-            if (tagIds.Length > 0)
+            var byName = items.Any(item => item.TagNames is { Count: > 0 });
+            if (tagIds.Length > 0 || byName)
             {
                 var tags = tracked
-                    ? await ports.Tags.FindTrackedAsync(tag => tagIds.Contains(tag.Id) && tag.UserId == userId && !tag.IsDeleted, ct)
-                    : await ports.Tags.FindAsync(tag => tagIds.Contains(tag.Id) && tag.UserId == userId && !tag.IsDeleted, ct);
+                    ? await ports.Tags.FindTrackedAsync(tag => tag.UserId == userId && !tag.IsDeleted && (byName || tagIds.Contains(tag.Id)), ct)
+                    : await ports.Tags.FindAsync(tag => tag.UserId == userId && !tag.IsDeleted && (byName || tagIds.Contains(tag.Id)), ct);
                 foreach (var tag in tags)
+                {
                     links._tags[tag.Id] = tag;
+                    if (!links._tagsByName.TryAdd(tag.Name, tag))
+                        links._ambiguousNames.Add(tag.Name);
+                }
             }
         }
 
@@ -90,14 +98,9 @@ internal sealed class BulkHabitUpdateLinks
         if (item.ClearParent && item.ParentHabitId.HasValue)
             return (Result.Failure(ErrorMessages.ValidationError), "clear_parent", null);
 
-        if (item.TagIds is { } tagIds)
-        {
-            var distinct = tagIds.Distinct().ToList();
-            if (distinct.Count > _maxTags)
-                return (Result.Failure(ErrorMessages.MaxTagsPerHabit.Format(_maxTags)), "tag_ids", null);
-            if (distinct.Any(id => !_tags.ContainsKey(id)))
-                return (Result.Failure(ErrorMessages.TagNotFound), "tag_ids", null);
-        }
+        var tagCheck = CheckTags(item, userId);
+        if (tagCheck.Result.IsFailure)
+            return (tagCheck.Result, tagCheck.Field, null);
 
         if (item.GoalIds is { } goalIds)
         {
@@ -164,7 +167,68 @@ internal sealed class BulkHabitUpdateLinks
             ? Result.Failure(ErrorMessages.GeneralMismatchWithChildren)
             : Result.Success();
 
-    internal IReadOnlyList<Tag> Tags(IEnumerable<Guid> ids) => ids.Distinct().Select(id => _tags[id]).ToList();
+    /// <summary>The tags that an item sets: its ids, then its names. A name with no tag yet makes one new tag for the whole call.</summary>
+    internal IReadOnlyList<Tag> Tags(BulkHabitItemChanges item)
+    {
+        var tags = (item.TagIds ?? []).Distinct().Select(id => _tags[id]).ToList();
+        foreach (var name in (item.TagNames ?? []).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var tag = _tagsByName.GetValueOrDefault(name) ?? _newTags[name];
+            if (tags.All(existing => existing.Id != tag.Id))
+                tags.Add(tag);
+        }
+        return tags;
+    }
+
+    /// <summary>The tags that the items created by name, for the handler to add once.</summary>
+    internal IReadOnlyCollection<Tag> NewTags => _newTags.Values;
+
+    private (Result Result, string? Field) CheckTags(BulkHabitItemChanges item, Guid userId)
+    {
+        if (item.TagIds is { } tagIds)
+        {
+            var distinct = tagIds.Distinct().ToList();
+            if (distinct.Count > _maxTags)
+                return (Result.Failure(ErrorMessages.MaxTagsPerHabit.Format(_maxTags)), "tag_ids");
+            if (distinct.Any(id => !_tags.ContainsKey(id)))
+                return (Result.Failure(ErrorMessages.TagNotFound), "tag_ids");
+        }
+        if (item.TagNames is { Count: > 0 } tagNames)
+        {
+            var named = CheckTagNames(item, tagNames, userId);
+            if (named.IsFailure)
+                return (named, "tag_names");
+        }
+        return (Result.Success(), null);
+    }
+
+    private Result CheckTagNames(BulkHabitItemChanges item, IReadOnlyList<string> names, Guid userId)
+    {
+        var distinct = names.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (distinct.Any(name => _ambiguousNames.Contains(name)))
+            return Result.Failure("tag_choice_required");
+        var total = (item.TagIds ?? []).Distinct().ToHashSet();
+        var created = 0;
+        foreach (var name in distinct)
+        {
+            if (_tagsByName.TryGetValue(name, out var existing))
+            {
+                total.Add(existing.Id);
+                continue;
+            }
+            if (!_newTags.ContainsKey(name))
+            {
+                var made = Tag.Create(userId, name, "#7c3aed");
+                if (made.IsFailure)
+                    return made.PropagateError();
+                _newTags[name] = made.Value;
+            }
+            created++;
+        }
+        return total.Count + created > _maxTags
+            ? Result.Failure(ErrorMessages.MaxTagsPerHabit.Format(_maxTags))
+            : Result.Success();
+    }
 
     internal int MaxTags => _maxTags;
 

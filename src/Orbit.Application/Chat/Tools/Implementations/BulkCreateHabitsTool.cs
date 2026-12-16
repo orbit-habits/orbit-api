@@ -5,8 +5,6 @@ using MediatR;
 using Orbit.Application.Common;
 using Orbit.Application.Habits.Commands;
 using Orbit.Application.Habits.Services;
-using Orbit.Application.Tags.Commands;
-using Orbit.Application.Tags.Queries;
 using Orbit.Domain.Enums;
 using Orbit.Domain.ValueObjects;
 
@@ -91,60 +89,104 @@ public partial class BulkCreateHabitsTool(
         if (items.Count == 0)
             return new ToolResult(false, Error: "No habits provided.");
 
-        if (HasExistingParent(args, habitsEl))
-            return await ExecuteWithParentsAsync(args, habitsEl, items, userId, checkOnly, ct);
-
-        if (habitsEl.EnumerateArray().Any(RequiresTreeCommands))
+        var argumentParent = Guid.TryParse(JsonArgumentParser.GetOptionalString(args, ParentHabitId), out var shared) ? shared : (Guid?)null;
+        var entries = new List<(JsonElement Source, BulkHabitItem Item, Guid? Parent)>();
+        for (var index = 0; index < items.Count; index++)
         {
-            var created = new List<BulkCreateItemResult>();
-            for (var index = 0; index < items.Count; index++)
-            {
-                var createdItem = await ExecuteTreeAsync(habitsEl[index], items[index], userId, null, checkOnly, ct);
-                if (!createdItem.Success) return createdItem;
-                created.Add(new(index, BulkItemStatus.Success,
-                    Guid.TryParse(createdItem.EntityId, out var id) ? id : null, items[index].Title));
-            }
-            return new ToolResult(true, Payload: new BulkCreateResult(created));
+            var source = habitsEl[index];
+            var parent = Guid.TryParse(JsonArgumentParser.GetOptionalString(source, ParentHabitId), out var own) ? own : argumentParent;
+            entries.Add((source, items[index], parent));
         }
-        var command = new BulkCreateHabitsCommand(userId, items);
+
+        var applied = await ApplyAsync(entries, userId, checkOnly, false, ct);
+        if (applied.Failure is not null || checkOnly)
+            return applied.Failure ?? applied.Check!;
+
+        var payload = new BulkCreateResult(applied.Results);
+        return new ToolResult(true,
+            EntityName: HasExistingParent(args, habitsEl) ? $"{items.Count} sub-habits" : $"{payload.AppliedCount}/{items.Count} habits created",
+            Payload: payload);
+    }
+
+    private sealed record Applied(ToolResult? Failure, ToolResult? Check, IReadOnlyList<BulkCreateItemResult> Results);
+
+    /// <summary>
+    /// Sends at most one create command and one update command for the whole call. The create runs first, so a reused habit
+    /// that moves under a new parent reads the id of that parent from the create result. A call that links habits refuses
+    /// whole before a write, because both commands then take <c>RequireAll</c>. A call of one habit (<paramref name="single"/>)
+    /// also refuses whole, as the single create command did. A plain call of several habits reports each item.
+    /// </summary>
+    private async Task<Applied> ApplyAsync(IReadOnlyList<(JsonElement Source, BulkHabitItem Item, Guid? Parent)> entries,
+        Guid userId, bool checkOnly, bool single, CancellationToken ct)
+    {
+        var planner = new BulkCreatePlanner();
+        var placed = new List<BulkCreatePlanner.Placed>();
+        foreach (var (source, item, parent) in entries)
+        {
+            var spot = planner.Add(source, item, parent);
+            if (spot is null)
+                return new(planner.Error, null, []);
+            placed.Add(spot.Value);
+        }
+
+        var create = planner.Creates.Count > 0
+            ? new BulkCreateHabitsCommand(userId, planner.CreateRows(single), RequireAll: single || planner.RequiresAll) : null;
         if (checkOnly)
-            return await ChatToolArgumentCheck.CheckCommandAsync(mediator, command, ct);
+            return await CheckPlanAsync(planner, create, userId, ct);
 
-        var result = await mediator.Send(command, ct);
+        BulkCreateResult? created = null;
+        if (create is not null)
+        {
+            var sent = await mediator.Send(create, ct);
+            if (sent.IsFailure)
+                return new(ToolResult.FromFailure(sent), null, []);
+            created = sent.Value;
+        }
+        if (planner.Reuses.Count > 0)
+        {
+            var updates = planner.Reuses.Select(reuse => reuse.Parent is { } node
+                ? reuse.Changes with { ParentHabitId = created!.Results[node.Root].NodeIds[node.Node] }
+                : reuse.Changes).ToList();
+            var changed = await mediator.Send(BulkUpdateHabitsCommand.ForItems(userId, updates, requireAll: true), ct);
+            if (changed.IsFailure)
+                return new(ToolResult.FromFailure(changed), null, []);
+        }
 
-        if (result.IsFailure)
-            return ToolResult.FromFailure(result);
+        var results = new List<BulkCreateItemResult>();
+        for (var index = 0; index < entries.Count; index++)
+        {
+            results.Add(placed[index].CreateIndex is { } createIndex
+                ? created!.Results[createIndex] with { Index = index }
+                : new(index, BulkItemStatus.Success, placed[index].ReusedId, entries[index].Item.Title));
+        }
+        return new(null, null, results);
+    }
 
-        var successCount = result.Value.Results.Count(item => item.Status == BulkItemStatus.Success);
-        return new ToolResult(true, EntityName: $"{successCount}/{items.Count} habits created", Payload: result.Value);
+    private async Task<Applied> CheckPlanAsync(BulkCreatePlanner planner, BulkCreateHabitsCommand? create, Guid userId,
+        CancellationToken ct)
+    {
+        ToolResult? check = null;
+        if (create is not null)
+        {
+            check = await ChatToolArgumentCheck.CheckCommandAsync(mediator, create, ct);
+            if (!check.Success)
+                return new(check, null, []);
+        }
+        var updates = planner.Reuses.Select(reuse => reuse.Changes).Where(changes => changes.HasAnyChange).ToList();
+        if (updates.Count > 0)
+        {
+            var updated = await ChatToolArgumentCheck.CheckCommandAsync(
+                mediator, BulkUpdateHabitsCommand.ForItems(userId, updates, requireAll: true), ct);
+            if (!updated.Success)
+                return new(updated, null, []);
+            check = create is null ? updated : new ToolResult(true);
+        }
+        return new(null, check ?? new ToolResult(true), []);
     }
 
     private static bool HasExistingParent(JsonElement args, JsonElement habits) =>
         args.TryGetProperty(ParentHabitId, out _)
         || habits.EnumerateArray().Any(habit => habit.TryGetProperty(ParentHabitId, out _));
-
-    private async Task<ToolResult> ExecuteWithParentsAsync(JsonElement args, JsonElement habitsEl,
-        List<BulkHabitItem> items, Guid userId, bool checkOnly, CancellationToken ct)
-    {
-        var created = new List<BulkCreateItemResult>();
-        for (var index = 0; index < items.Count; index++)
-        {
-            var source = habitsEl[index];
-            var hasParent = source.TryGetProperty(ParentHabitId, out var value) || args.TryGetProperty(ParentHabitId, out value);
-            if (hasParent && (value.ValueKind != JsonValueKind.String || !Guid.TryParse(value.GetString(), out _)))
-                return new ToolResult(false, Error: "parent_habit_id must be a valid habit ID.");
-            var parent = hasParent ? Guid.Parse(value.GetString()!) : (Guid?)null;
-            var result = await ExecuteTreeAsync(source, items[index], userId, parent, checkOnly, ct);
-            if (!result.Success) return result;
-            created.Add(new(index, BulkItemStatus.Success,
-                Guid.TryParse(result.EntityId, out var id) ? id : null, items[index].Title));
-        }
-        return new ToolResult(true, EntityName: $"{items.Count} sub-habits", Payload: new BulkCreateResult(created));
-    }
-
-    private static bool RequiresTreeCommands(JsonElement item) =>
-        new[] { GoalIds, TagIds, HabitId, HabitPlacementRecommendation.Argument }.Any(field => item.TryGetProperty(field, out _))
-        || item.TryGetProperty(SubHabits, out var children) && children.EnumerateArray().Any(RequiresTreeCommands);
 
     internal async Task<ToolResult> ExecuteSingleAsync(JsonElement source, Guid userId, CancellationToken ct)
     {
@@ -158,7 +200,8 @@ public partial class BulkCreateHabitsTool(
         var item = ParseBulkHabitItem(source, isRoot: parent is null);
         if (item is null) return new ToolResult(false, Error: "A title and valid schedule are required.");
         if (parent is null) item = item with { SlipAlertEnabled = JsonArgumentParser.GetOptionalBool(source, "slip_alert_enabled") ?? item.IsBadHabit };
-        return await ExecuteTreeAsync(source, item, userId, parent, false, ct);
+        var applied = await ApplyAsync([(source, item, parent)], userId, false, true, ct);
+        return applied.Failure ?? new ToolResult(true, EntityId: applied.Results[0].HabitId?.ToString(), EntityName: item.Title);
     }
 
     private static string? ValidateTree(JsonElement source)
@@ -187,148 +230,6 @@ public partial class BulkCreateHabitsTool(
                 return $"{field} must contain valid GUIDs.";
         return null;
     }
-
-    private async Task<ToolResult> ExecuteTreeAsync(JsonElement source, BulkHabitItem item, Guid userId,
-        Guid? parentId, bool checkOnly, CancellationToken ct)
-    {
-        if (source.TryGetProperty(HabitPlacementRecommendation.Argument, out var placement))
-        {
-            if (placement.ValueKind != JsonValueKind.String || HabitPlacement.Validate(placement.GetString(), parentId).IsFailure)
-                return new(false, Error: "invalid_placement");
-            if (placement.GetString() == HabitPlacement.ChecklistItem)
-            {
-                var append = new AppendChecklistItemCommand(userId, parentId!.Value, item.Title);
-                if (checkOnly) return await ChatToolArgumentCheck.CheckCommandAsync(mediator, append, ct);
-                var appended = await mediator.Send(append, ct);
-                return appended.IsFailure ? ToolResult.FromFailure(appended)
-                    : new(true, EntityId: appended.Value.ToString(), EntityName: item.Title);
-            }
-            if (placement.GetString() == HabitPlacement.NewParent) parentId = null;
-        }
-        if (source.TryGetProperty(HabitId, out var existingId))
-            return existingId.ValueKind == JsonValueKind.String && Guid.TryParse(existingId.GetString(), out var reusedId)
-                ? await UpdateExistingTreeAsync(source, item, reusedId, parentId, userId, checkOnly, ct)
-                : new ToolResult(false, Error: "habit_choice_required");
-        if (parentId is null && FoldTopLevelStartDate(item).Conflict)
-            return ToolResult.FromFailure(Orbit.Domain.Common.Result.Failure(
-                ErrorCopy.English(ValidationErrorCodes.StartDateDueDateConflict), ValidationErrorCodes.StartDateDueDateConflict));
-        var command = CreateTreeCommand(source, item, userId, parentId);
-        if (checkOnly)
-        {
-            var checkCommand = command is CreateHabitCommand ? (object)new BulkCreateHabitsCommand(userId, [item]) : command;
-            var check = await ChatToolArgumentCheck.CheckCommandAsync(mediator, checkCommand, ct);
-            if (!check.Success) return check;
-            return new ToolResult(true);
-        }
-        var result = await mediator.Send(command, ct);
-        if (result.IsFailure) return ToolResult.FromFailure(result);
-        var id = result.Value;
-        var tags = await AssignTreeTagsAsync(source, item, userId, id, ct);
-        if (!tags.Success) return tags;
-        if (parentId is not null && JsonArgumentParser.ParseGuidArray(source, GoalIds) is { Count: > 0 } goals)
-        {
-            var linked = await mediator.Send(new LinkGoalsToHabitCommand(userId, id, goals), ct);
-            if (linked.IsFailure) return ToolResult.FromFailure(linked);
-        }
-        return await ExecuteChildrenAsync(source, item, userId, id, ct);
-    }
-
-    private static IRequest<Orbit.Domain.Common.Result<Guid>> CreateTreeCommand(JsonElement source, BulkHabitItem item,
-        Guid userId, Guid? parentId)
-    {
-        if (parentId is null)
-            item = FoldTopLevelStartDate(item).Item;
-        var days = item.Days ?? (source.TryGetProperty("days", out var suppliedDays)
-            && suppliedDays.ValueKind == JsonValueKind.Array
-            || item.DueDate.HasValue && !item.StartDate.HasValue ? [] : null);
-        var options = new HabitCommandOptions(days, item.DueTime, item.DueEndTime,
-            item.ReminderEnabled, item.ReminderTimes, item.SlipAlertEnabled, item.ChecklistItems,
-            item.ScheduledReminders, item.EndDate, item.IsFlexible, item.RelativeReminders, item.RepeatReminder);
-        return parentId is { } parent
-            ? new CreateSubHabitCommand(userId, parent, item.Title, item.Description,
-                item.FrequencyUnit, item.FrequencyQuantity, item.IsBadHabit, item.DueDate, options,
-                TagIds: JsonArgumentParser.ParseGuidArray(source, TagIds),
-                Emoji: item.Emoji, InheritParentFrequency: item.InheritParentFrequency,
-                IntervalWeeks: item.IntervalWeeks, StartDate: item.StartDate, MonthDays: item.MonthDays)
-            : new CreateHabitCommand(userId, item.Title, item.Description, item.FrequencyUnit,
-                item.FrequencyQuantity, item.IsBadHabit, DueDate: item.DueDate, IsGeneral: item.IsGeneral,
-                Options: options, TagIds: JsonArgumentParser.ParseGuidArray(source, TagIds),
-                GoalIds: JsonArgumentParser.ParseGuidArray(source, GoalIds),
-                Emoji: item.Emoji, IntervalWeeks: item.IntervalWeeks, StartDate: item.StartDate,
-                MonthDays: item.MonthDays);
-    }
-
-    /// <summary>
-    /// A one-time task has a due date, so a start date sent for it becomes its due date. The schedule is resolved first,
-    /// so a child that repeats on its parent's weekdays never takes this path. A start date that differs from the due date
-    /// stays apart and the caller refuses it by name.
-    /// </summary>
-    private static (BulkHabitItem Item, bool Conflict) FoldTopLevelStartDate(BulkHabitItem item)
-    {
-        if (item.StartDate is null)
-            return (item, false);
-        var schedule = LegacyHabitSchedule.Resolve(item.IsGeneral, item.IsFlexible, item.FrequencyUnit,
-            item.FrequencyQuantity, item.IsBadHabit, item.Days, item.IntervalWeeks);
-        if (schedule.IsFailure || schedule.Value != HabitSchedule.OneTime)
-            return (item, false);
-        var (startDate, dueDate) = OneTimeStartDate.Stored(schedule.Value, item.StartDate, item.DueDate);
-        return (item with { StartDate = startDate, DueDate = dueDate }, startDate is not null && startDate != DateOnly.MinValue);
-    }
-
-    private async Task<ToolResult> AssignTreeTagsAsync(JsonElement source, BulkHabitItem item, Guid userId, Guid id, CancellationToken ct)
-    {
-        if (item.Tags is not { Count: > 0 } && !source.TryGetProperty(TagNames, out _)) return new(true);
-        var available = await mediator.Send(new GetTagsQuery(userId, BypassCache: true), ct);
-        if (available.IsFailure) return ToolResult.FromFailure(available);
-        var tagIds = new List<Guid>(JsonArgumentParser.ParseGuidArray(source, TagIds) ?? []);
-        foreach (var name in (item.Tags ?? []).Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            var matches = available.Value.Where(tag => string.Equals(tag.Name, name, StringComparison.OrdinalIgnoreCase)).ToArray();
-            if (matches.Length > 1) return new ToolResult(false, Error: "tag_choice_required");
-            if (matches.Length == 1)
-            {
-                tagIds.Add(matches[0].Id);
-                continue;
-            }
-            var added = await mediator.Send(new CreateTagCommand(userId, name, "#7c3aed"), ct);
-            if (added.IsFailure) return ToolResult.FromFailure(added);
-            tagIds.Add(added.Value);
-        }
-        var tags = await mediator.Send(new AssignTagsCommand(userId, id, tagIds), ct);
-        return tags.IsFailure ? ToolResult.FromFailure(tags) : new(true);
-    }
-
-    private async Task<ToolResult> ExecuteChildrenAsync(JsonElement source, BulkHabitItem item, Guid userId, Guid id, CancellationToken ct)
-    {
-        var children = item.SubHabits ?? [];
-        for (var index = 0; index < children.Count; index++)
-        {
-            var result = await ExecuteTreeAsync(source.GetProperty(SubHabits)[index], children[index], userId, id, false, ct);
-            if (!result.Success) return result;
-        }
-        return new ToolResult(true, EntityId: id.ToString(), EntityName: item.Title);
-    }
-
-    private async Task<ToolResult> UpdateExistingTreeAsync(JsonElement source, BulkHabitItem item, Guid habitId,
-        Guid? parentId, Guid userId, bool checkOnly, CancellationToken ct)
-    {
-        var patch = JsonNode.Parse(source.GetRawText())!.AsObject();
-        foreach (var field in new[] { HabitId, ParentHabitId, SubHabits, TagNames, TagIds, GoalIds, "preview_item_id", HabitHeadingParents.SuggestedParentField, HabitHeadingParents.CandidateIdsField, HabitHeadingParents.ExistingCandidatesField }) patch.Remove(field);
-        var (changes, error) = BulkHabitToolArguments.ParseUpdateFields(JsonSerializer.SerializeToElement(patch));
-        if (error is not null) return new(false, Error: error);
-        var command = new UpdateHabitFieldsCommand(userId, habitId, changes!,
-            ReuseAssociationIds(source, GoalIds), ReuseAssociationIds(source, TagIds), parentId);
-        if (checkOnly) return new(true);
-        var updated = await mediator.Send(command, ct);
-        if (updated.IsFailure) return ToolResult.FromFailure(updated);
-        var tags = await AssignTreeTagsAsync(source, item, userId, habitId, ct);
-        if (!tags.Success) return tags;
-        return await ExecuteChildrenAsync(source, item, userId, habitId, ct);
-    }
-
-    private static Guid[]? ReuseAssociationIds(JsonElement source, string field) =>
-        source.TryGetProperty(field, out var ids) && ids.ValueKind == JsonValueKind.Array
-            ? ids.EnumerateArray().Select(id => Guid.Parse(id.GetString()!)).ToArray() : null;
 
     internal static BulkHabitItem? ParseBulkHabitItem(JsonElement el, bool allowEmptyTitle = false, bool isRoot = true)
     {

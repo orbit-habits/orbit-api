@@ -26,6 +26,7 @@ using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
 using Orbit.Infrastructure.AI;
+using Orbit.Infrastructure.Configuration;
 using Orbit.Infrastructure.Persistence;
 using Orbit.Infrastructure.Services;
 using Orbit.Api.Controllers;
@@ -46,13 +47,15 @@ public partial class AgentChatWriteHoldTests
             FrequencyUnit.Day, 1, today, ChecklistItems: [new("Coffee", true)])).Value;
         _dbContext.Habits.Add(parent);
         await _dbContext.SaveChangesAsync();
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<CheckChatCommandQuery>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
-        mediator.Send(Arg.Any<AppendChecklistItemCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success(parent.Id));
-        mediator.Send(Arg.Any<CreateHabitCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success(Guid.NewGuid()));
-        var tools = new AiToolRegistry([new CreateSubHabitTool(mediator)]);
         var dates = Substitute.For<IUserDateService>();
         dates.GetUserTodayAsync(_userId, Arg.Any<CancellationToken>()).Returns(today);
+        var gate = Substitute.For<IPayGateService>();
+        gate.CanCreateHabits(_userId, Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
+        var work = new UnitOfWork(_dbContext, new DatabaseConnectionSettings());
+        var mediator = Orbit.Tests.Shared.HabitToolCommandMediator.Create(new GenericRepository<Habit>(_dbContext),
+            new GenericRepository<Tag>(_dbContext), new GenericRepository<Goal>(_dbContext), dates, gate, work,
+            configureTransactions: false, creation: HabitCreationServices.Over(_dbContext, work, dates));
+        var tools = new AiToolRegistry([new CreateSubHabitTool(mediator)]);
         var previewer = new PendingOperationChangePreviewer(new GenericRepository<Habit>(_dbContext),
             new GenericRepository<Goal>(_dbContext), new GenericRepository<Tag>(_dbContext), dates, tools);
         var executor = CreateExecutor(tools, previewer);
@@ -104,11 +107,15 @@ public partial class AgentChatWriteHoldTests
             stored.Surface, AgentAuthMethod.Jwt, ConfirmationToken: confirmation.ConfirmationToken));
         denied.Operation.Status.Should().Be(AgentOperationStatus.Denied);
         denied.Operation.PolicyReason.Should().Be("placement_not_supported");
-        await mediator.DidNotReceive().Send(Arg.Any<AppendChecklistItemCommand>(), Arg.Any<CancellationToken>());
-        await mediator.DidNotReceive().Send(Arg.Any<CreateHabitCommand>(), Arg.Any<CancellationToken>());
+        _dbContext.Habits.Should().ContainSingle(habit => habit.Id == parent.Id);
+        _dbContext.Habits.Single(habit => habit.Id == parent.Id).ChecklistItems.Should().ContainSingle();
         var approved = (await controller.ExecutePendingOperation(pending.Id, new(confirmation.ConfirmationToken, client), default))
             .Should().BeOfType<OkObjectResult>().Which.Value.Should().BeOfType<AgentExecuteOperationResponse>().Which;
         approved.Operation.Status.Should().Be(AgentOperationStatus.Succeeded, approved.Operation.PolicyReason);
+        if (placement == "checklist_item")
+            _dbContext.Habits.Single(habit => habit.Id == parent.Id).ChecklistItems.Select(item => item.Text).Should().Equal("Coffee", "Stretch");
+        else
+            _dbContext.Habits.Should().ContainSingle(habit => habit.Title == "Stretch" && habit.ParentHabitId == null);
     }
 
     [Theory]

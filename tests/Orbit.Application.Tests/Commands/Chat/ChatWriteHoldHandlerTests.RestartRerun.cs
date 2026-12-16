@@ -17,6 +17,9 @@ namespace Orbit.Application.Tests.Commands.Chat;
 
 public sealed partial class ChatWriteHoldHandlerTests
 {
+    private MediatR.IMediator HabitCommands => Orbit.Tests.Shared.HabitToolCommandMediator.Create(
+        _habitRepo, _tagRepo, _goalRepo, _userDateService, _payGate, _unitOfWork);
+
     [Theory]
     [InlineData("en", "composition-restart-approve-en-r3", false)]
     [InlineData("pt-BR", "composition-restart-approve-pt-BR-r1", false)]
@@ -154,7 +157,7 @@ public sealed partial class ChatWriteHoldHandlerTests
         var planner = new BulkHabitReplayPlanner(Substitute.For<IIdempotencyContext>(),
             Substitute.For<IIdempotencyStore>(), _unitOfWork);
         var tools = new AiToolRegistry([.. _toolRegistry.GetAll(),
-            new AskTool(new BulkCreateHabitsTool(_mediator),
+            new AskTool(new BulkCreateHabitsTool(HabitCommands),
                 new BulkLogHabitsTool(_mediator, _habitRepo, _userDateService, planner),
                 new BulkSkipHabitsTool(_mediator, _habitRepo, _userDateService, planner), _userDateService)]);
         var result = await CreateHandler(tools: tools).Handle(new ProcessUserChatCommand(_userId, message,
