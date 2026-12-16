@@ -173,6 +173,95 @@ public class HandleWebhookCommandHandlerTests
     }
 
     [Theory]
+    [InlineData("unpaid")]
+    [InlineData("no_payment_required")]
+    [InlineData("")]
+    public async Task Handle_CheckoutSessionNotPaid_GrantsNothing(string paymentStatus)
+    {
+        var user = CreateCheckoutUser();
+
+        await SendAsync("checkout.session.completed", BuildCheckoutSessionJson(
+            UserId.ToString(), "sub_test", "cus_test", paymentStatus));
+
+        AssertNothingGranted(user);
+        await _subscriptionService.DidNotReceiveWithAnyArgs().GetAsync(default!, default, default, default);
+        await _processedRepo.Received(1).AddAsync(Arg.Any<ProcessedStripeEvent>(), Arg.Any<CancellationToken>());
+        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Handle_AsyncPaymentSucceededAfterUnpaidCheckout_GrantsProOnce()
+    {
+        var user = CreateCheckoutUser();
+        await SendAsync("checkout.session.completed", BuildCheckoutSessionJson(
+            UserId.ToString(), "sub_test", "cus_test", "unpaid"));
+        var succeeded = BuildSignedEvent("checkout.session.async_payment_succeeded",
+            BuildCheckoutSessionJson(UserId.ToString(), "sub_test", "cus_test"));
+        var command = new HandleWebhookCommand(Encoding.UTF8.GetBytes(succeeded.Json), succeeded.Signature);
+
+        (await _handler.Handle(command, default)).IsSuccess.Should().BeTrue();
+        _processedRepo.AnyAsync(Arg.Any<Expression<Func<ProcessedStripeEvent, bool>>>(), Arg.Any<CancellationToken>()).Returns(true);
+        (await _handler.Handle(command, default)).IsSuccess.Should().BeTrue();
+
+        user.IsPro.Should().BeTrue();
+        user.StripeSubscriptionId.Should().Be("sub_test");
+        user.ReferralCouponId.Should().BeNull();
+        _analytics.Received(1).CaptureUserEvent(user.Id, "subscription_started", "Pro");
+        await _unitOfWork.Received(2).SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Handle_AsyncPaymentFailed_GrantsNothing()
+    {
+        var user = CreateCheckoutUser();
+
+        await SendAsync("checkout.session.async_payment_failed", BuildCheckoutSessionJson(
+            UserId.ToString(), "sub_test", "cus_test", "unpaid"));
+
+        AssertNothingGranted(user);
+    }
+
+    [Fact]
+    public async Task Handle_SubscriptionUpdated_IncompleteExpired_RemovesPro()
+    {
+        var user = CreateCheckoutUser();
+        user.SetStripeSubscription("sub_test", DateTime.UtcNow.AddMonths(1));
+
+        await SendAsync("customer.subscription.updated", BuildSubscriptionJson("sub_test", "incomplete_expired"));
+
+        user.IsPro.Should().BeFalse();
+        user.StripeSubscriptionId.Should().BeNull();
+        user.SubscriptionLapseReason.Should().Be(SubscriptionLapseReason.PaymentFailed);
+    }
+
+    private User CreateCheckoutUser()
+    {
+        var user = User.Create("Alex", "checkout@example.com").Value;
+        user.SetReferralCoupon("coupon_test");
+        _userRepo.FindOneTrackedIgnoringFiltersAsync(Arg.Any<Expression<Func<User, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns(user);
+        _subscriptionService.GetAsync("sub_test", Arg.Any<SubscriptionGetOptions>(), Arg.Any<RequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(CreateMockSubscription("sub_test"));
+        return user;
+    }
+
+    private async Task SendAsync(string eventType, string dataObjectJson)
+    {
+        var (json, signature) = BuildSignedEvent(eventType, dataObjectJson);
+        var result = await _handler.Handle(new(Encoding.UTF8.GetBytes(json), signature), default);
+        result.IsSuccess.Should().BeTrue();
+    }
+
+    private void AssertNothingGranted(User user)
+    {
+        user.Plan.Should().Be(UserPlan.Free);
+        user.IsPro.Should().BeFalse();
+        user.StripeSubscriptionId.Should().BeNull();
+        user.ReferralCouponId.Should().Be("coupon_test");
+        _analytics.DidNotReceive().CaptureUserEvent(Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<string>());
+    }
+
+    [Theory]
     [InlineData(false, false, false)]
     [InlineData(true, false, false)]
     [InlineData(true, true, false)]
@@ -231,6 +320,7 @@ public class HandleWebhookCommandHandlerTests
         {
             Id = "cs_expanded",
             Object = "checkout.session",
+            PaymentStatus = "paid",
             CustomerId = currentCustomer ? "cus_replacement" : "cus_retired",
             Subscription = CreateMockSubscription("sub_event"),
             Metadata = new Dictionary<string, string> { ["userId"] = user.Id.ToString() }
@@ -1257,7 +1347,8 @@ public class HandleWebhookCommandHandlerTests
             }
         };
 
-    private static string BuildCheckoutSessionJson(string? userId, string subscriptionId, string customerId)
+    private static string BuildCheckoutSessionJson(
+        string? userId, string subscriptionId, string customerId, string paymentStatus = "paid")
     {
         var metadata = userId is not null
             ? $$"""{"userId":"{{userId}}"}"""
@@ -1267,6 +1358,7 @@ public class HandleWebhookCommandHandlerTests
         {
             "id": "cs_test_123",
             "object": "checkout.session",
+            "payment_status": "{{paymentStatus}}",
             "subscription": "{{subscriptionId}}",
             "customer": "{{customerId}}",
             "metadata": {{metadata}}
