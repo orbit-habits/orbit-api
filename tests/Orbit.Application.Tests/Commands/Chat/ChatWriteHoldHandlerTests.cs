@@ -81,7 +81,8 @@ public sealed partial class ChatWriteHoldHandlerTests : IDisposable
         _dbContext.Users.Add(_user);
         _dbContext.SaveChanges();
 
-        _createHabitTool = new CreateHabitTool(_userDateService, Orbit.Tests.Shared.HabitToolCommandMediator.Create(_habitRepo, _tagRepo, _goalRepo, _userDateService, _payGate, _unitOfWork));
+        var habitCommands = Orbit.Tests.Shared.HabitToolCommandMediator.Create(_habitRepo, _tagRepo, _goalRepo, _userDateService, _payGate, _unitOfWork);
+        _createHabitTool = new CreateHabitTool(_userDateService, habitCommands);
         var emojiTool = new BulkUpdateHabitEmojisTool(_habitRepo, _emojiInference, _unitOfWork,
             NullLogger<BulkUpdateHabitEmojisTool>.Instance);
         var updateTool = new UpdateHabitTool(_habitRepo, _userDateService, _mediator);
@@ -93,8 +94,8 @@ public sealed partial class ChatWriteHoldHandlerTests : IDisposable
             new RevisePendingChangesTool(revisionServices),
             new QueryHabitsTool(_habitRepo, _userRepo, _userDateService, _scheduleLogReader),
             _createHabitTool,
-            new BulkCreateHabitsTool(_mediator),
-            new CreateSubHabitTool(_mediator),
+            new BulkCreateHabitsTool(habitCommands),
+            new CreateSubHabitTool(habitCommands),
             new LogHabitTool(_mediator, _habitRepo, _userDateService),
             new BulkLogHabitsTool(_mediator, _habitRepo, _userDateService,
                 new BulkHabitReplayPlanner(Substitute.For<IIdempotencyContext>(), Substitute.For<IIdempotencyStore>(), _unitOfWork)),

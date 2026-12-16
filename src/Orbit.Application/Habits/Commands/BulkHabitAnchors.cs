@@ -50,7 +50,7 @@ internal sealed class BulkHabitAnchors
 
     internal Result<IReadOnlyList<BulkHabitSubtree.Node>> Plan(
         Guid userId, BulkHabitItem item, DateOnly today, int rootPosition, int maxDepth,
-        CancellationToken ct, out string? field)
+        CancellationToken ct, out string? field, int weekStartDay = 1)
     {
         field = null;
         if (item.Placement is not null)
@@ -63,7 +63,7 @@ internal sealed class BulkHabitAnchors
             }
         }
         if (!UsesParent(item))
-            return BulkHabitSubtree.Build(userId, item, today, rootPosition, maxDepth, ct, out field);
+            return BulkHabitSubtree.Build(userId, item, today, rootPosition, maxDepth, ct, out field, weekStartDay: weekStartDay);
 
         field = "ParentHabitId";
         if (!_parents.TryGetValue(item.ParentHabitId!.Value, out var parent))
@@ -75,7 +75,7 @@ internal sealed class BulkHabitAnchors
         if (remainingDepth <= 0)
             return Result.Failure<IReadOnlyList<BulkHabitSubtree.Node>>(ErrorMessages.MaxDepthReached.Format(maxDepth));
         var position = _nextPositions[parent.Id]++;
-        return BulkHabitSubtree.Build(userId, item, today, position, remainingDepth, ct, out field, parent);
+        return BulkHabitSubtree.Build(userId, item, today, position, remainingDepth, ct, out field, parent, weekStartDay);
     }
 
     internal void ApplyChecklistAppends()

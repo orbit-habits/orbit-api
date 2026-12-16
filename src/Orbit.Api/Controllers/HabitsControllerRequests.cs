@@ -98,7 +98,9 @@ public partial class HabitsController
         int? IntervalWeeks = null,
         IReadOnlyList<RelativeReminderTime>? RelativeReminders = null,
         RepeatReminderOptions? RepeatReminder = null,
-        IReadOnlyList<int>? MonthDays = null);
+        IReadOnlyList<int>? MonthDays = null,
+        DateOnly? StartDate = null,
+        bool SlipAlertEnabled = false);
 
     public record BulkMoveHabitParentRequest(IReadOnlyList<Guid> HabitIds, Guid? ParentId);
 

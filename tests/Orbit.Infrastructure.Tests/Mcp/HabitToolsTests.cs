@@ -1459,4 +1459,23 @@ public class HabitToolsTests
 
         string.Join(", ", missing).Should().BeEmpty("each field of {0} needs an MCP parameter or an exemption with a reason", operation);
     }
+
+    [Fact]
+    public async Task BulkCreateHabits_CarriesTagsLinksParentAndPlacementToTheTool()
+    {
+        StubExecutor(AgentOperationStatus.Succeeded, payload: new BulkCreateResult([]));
+        var tagId = Guid.NewGuid();
+        var goalId = Guid.NewGuid();
+        var parentId = Guid.NewGuid();
+        var json = $$"""[{"title":"Step","tags":["Health"],"tagIds":["{{tagId}}"],"goalIds":["{{goalId}}"],"parentHabitId":"{{parentId}}","placement":"sub_habit"}]""";
+
+        var request = await CapturedRequestAsync(async () => await _tools.BulkCreateHabits(_user, json));
+
+        var item = request.Arguments.GetProperty("habits")[0];
+        item.GetProperty("tag_names")[0].GetString().Should().Be("Health");
+        item.GetProperty("tag_ids")[0].GetString().Should().Be(tagId.ToString());
+        item.GetProperty("goal_ids")[0].GetString().Should().Be(goalId.ToString());
+        item.GetProperty("parent_habit_id").GetString().Should().Be(parentId.ToString());
+        item.GetProperty("placement").GetString().Should().Be("sub_habit");
+    }
 }

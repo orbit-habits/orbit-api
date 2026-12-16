@@ -41,7 +41,7 @@ internal static class BulkHabitSubtree
 
     internal static Result<IReadOnlyList<Node>> Build(
         Guid userId, BulkHabitItem root, DateOnly today, int rootPosition, int maxDepth,
-        CancellationToken ct, out string? field, Habit? anchor = null)
+        CancellationToken ct, out string? field, Habit? anchor = null, int weekStartDay = 1)
     {
         field = null;
         var limits = CheckLimits([root], maxDepth);
@@ -62,7 +62,7 @@ internal static class BulkHabitSubtree
                 return Result.Failure<IReadOnlyList<Node>>(ErrorMessages.MaxDepthReached.Format(maxDepth));
             }
 
-            var habit = BuildHabit(userId, next.Item, next.Parent, today, next.Position, anchor is not null && next.Parent == anchor);
+            var habit = BuildHabit(userId, next.Item, next.Parent, today, next.Position, anchor is not null && next.Parent == anchor, weekStartDay);
             if (habit.IsFailure)
             {
                 field = next.Parent is null ? DetermineField(habit.ErrorCode, habit.Error) : "SubHabits";
@@ -106,14 +106,15 @@ internal static class BulkHabitSubtree
         new(default, false, $"Sub-habit '{title}' failed: {failure.Error}", failure.ErrorCode, failure.ErrorArgs);
 
     private static Result<Habit> BuildHabit(
-        Guid userId, BulkHabitItem item, Habit? parent, DateOnly today, int position, bool underExistingParent)
+        Guid userId, BulkHabitItem item, Habit? parent, DateOnly today, int position, bool underExistingParent,
+        int weekStartDay)
     {
         var inheritsCadence = !HasExplicitCadence(item) && item.InheritParentFrequency;
         var frequencyUnit = item.FrequencyUnit ?? (item.InheritParentFrequency ? parent?.FrequencyUnit : null);
         var frequencyQuantity = item.FrequencyQuantity ?? (item.InheritParentFrequency ? parent?.FrequencyQuantity : null);
         var days = item.Days;
         if (days is null && frequencyUnit == FrequencyUnit.Day && frequencyQuantity == 1)
-            days = item.InheritParentFrequency ? parent?.Days.ToList() : null;
+            days = item.InheritParentFrequency && item.InheritParentDays ? parent?.Days.ToList() : null;
 
         var schedule = LegacyHabitSchedule.Resolve(parent is null ? item.IsGeneral : parent.Schedule == HabitSchedule.General, item.IsFlexible, frequencyUnit, frequencyQuantity, item.IsBadHabit, days, item.IntervalWeeks);
         if (schedule.IsFailure)
@@ -121,9 +122,10 @@ internal static class BulkHabitSubtree
 
         var (startDate, dueDate) = OneTimeStartDate.Stored(schedule.Value, item.StartDate, item.DueDate);
 
-        return Habit.Create(new HabitCreateParams(schedule.Value,
+        var initialDueDate = InitialDueDate(parent, today, dueDate, startDate, days, underExistingParent);
+        var created = Habit.Create(new HabitCreateParams(schedule.Value,
             userId, item.Title, frequencyUnit, frequencyQuantity,
-            startDate ?? dueDate ?? FallbackDueDate(parent, today, underExistingParent), item.Description,
+            initialDueDate, item.Description,
             Emoji: item.Emoji,
             Days: days,
             IsBadHabit: item.IsBadHabit,
@@ -142,8 +144,17 @@ internal static class BulkHabitSubtree
             Position: position,
             GoogleEventId: item.GoogleEventId,
             IntervalWeeks: item.IntervalWeeks ?? (inheritsCadence ? parent?.IntervalWeeks : null),
-            MonthDays: ResolveMonthDays(item, parent, inheritsCadence)));
+            MonthDays: ResolveMonthDays(item, parent, inheritsCadence),
+            WeekStartDay: weekStartDay));
+        return created;
     }
+
+    /// <summary>A top-level habit lands on the first of its weekdays, as a single create does. A child starts with its parent.</summary>
+    private static DateOnly InitialDueDate(Habit? parent, DateOnly today, DateOnly? dueDate, DateOnly? startDate,
+        IReadOnlyList<DayOfWeek>? days, bool underExistingParent) =>
+        parent is null
+            ? HabitScheduleService.InitialDueDate(today, dueDate, startDate, days)
+            : startDate ?? dueDate ?? FallbackDueDate(parent, today, underExistingParent);
 
     private static DateOnly FallbackDueDate(Habit? parent, DateOnly today, bool underExistingParent) =>
         parent is null ? today

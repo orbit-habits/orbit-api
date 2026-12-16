@@ -46,7 +46,7 @@ public partial class ProcessUserChatCommandHandlerTests
         _mediator.Send(Arg.Any<SuggestHabitDraftsQuery>(), Arg.Any<CancellationToken>())
             .Returns(call => suggestions.Handle(call.Arg<SuggestHabitDraftsQuery>(), call.Arg<CancellationToken>()));
         var suggest = new SuggestHabitsTool(_mediator);
-        var bulk = new BulkCreateHabitsTool(_mediator);
+        var bulk = new BulkCreateHabitsTool(HabitCommands);
         var handler = CreateHandler(suggest, bulk);
         var held = HoldBrainDumpWithReads(bulk, suggest);
         var suggestionCall = BrainDumpCalls(failed).Single(call => call.Name == suggest.Name);

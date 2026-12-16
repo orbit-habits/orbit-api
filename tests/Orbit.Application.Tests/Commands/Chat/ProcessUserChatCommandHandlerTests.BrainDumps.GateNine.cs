@@ -43,7 +43,7 @@ public partial class ProcessUserChatCommandHandlerTests
         using var fixture = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,
             "Fixtures", "BrainDumps", "g9a-brain-dump-" + name + ".json")).Replace("[redacted]", existing.Id.ToString()));
         var calls = BrainDumpCalls(fixture);
-        var bulk = new BulkCreateHabitsTool(_mediator);
+        var bulk = new BulkCreateHabitsTool(HabitCommands);
         var query = new QueryHabitsTool(_habitRepo, _userRepo, _userDateService, _scheduleLogReader);
         var handler = CreateHandler(query, bulk);
         var held = HoldBrainDumpWithReads(bulk, query);
@@ -107,7 +107,7 @@ public partial class ProcessUserChatCommandHandlerTests
             .Returns(call => suggestions.Handle(call.Arg<SuggestHabitDraftsQuery>(), call.Arg<CancellationToken>()));
         var query = new QueryHabitsTool(_habitRepo, _userRepo, _userDateService, _scheduleLogReader);
         var suggest = new SuggestHabitsTool(_mediator);
-        var bulk = new BulkCreateHabitsTool(_mediator);
+        var bulk = new BulkCreateHabitsTool(HabitCommands);
         var handler = CreateHandler(query, suggest, bulk);
         var held = HoldBrainDumpWithReads(bulk, query, suggest);
         var calls = BrainDumpCalls(fixture);

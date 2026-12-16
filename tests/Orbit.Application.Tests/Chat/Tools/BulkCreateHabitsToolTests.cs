@@ -261,6 +261,21 @@ public sealed class BulkCreateHabitsToolTests : IDisposable
         item.FrequencyUnit.Should().Be(Orbit.Domain.Enums.FrequencyUnit.Month);
     }
 
+    [Fact]
+    public async Task OneRefusedLinkedHabit_RefusesTheWholeCallBeforeAnyWrite()
+    {
+        var result = await Execute($$"""
+            {"habits": [
+              {"title": "Morning routine", "frequency_unit": "day", "frequency_quantity": 1},
+              {"title": "Gym", "frequency_unit": "day", "tag_ids": ["{{Guid.NewGuid()}}"]}
+            ]}
+            """);
+
+        result.Success.Should().BeFalse();
+        _pipeline.Habits.Should().BeEmpty();
+        await _pipeline.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+
     private Habit CreateParent(string title) =>
         Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, title, FrequencyUnit.Week, 1, new DateOnly(2026, 10, 26))).Value;
 

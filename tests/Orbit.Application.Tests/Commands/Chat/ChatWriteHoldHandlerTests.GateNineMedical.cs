@@ -49,17 +49,8 @@ public sealed partial class ChatWriteHoldHandlerTests
                 ToolCalls = [new(call.GetProperty("name").GetString()!, "medical", args)],
                 ConversationContext = new()
             }));
-        var written = new List<BulkHabitItem>();
-        _mediator.Send(Arg.Do<BulkCreateHabitsCommand>(value => written.AddRange(value.Habits)), Arg.Any<CancellationToken>())
-            .Returns(request => Result.Success(new BulkCreateResult(request.Arg<BulkCreateHabitsCommand>().Habits
-                .Select((habit, index) => new BulkCreateItemResult(index, BulkItemStatus.Success, Guid.NewGuid(), habit.Title)).ToArray())));
-        _mediator.Send(Arg.Do<CreateHabitCommand>(value => written.Add(new(value.Title, value.Description,
-            value.FrequencyUnit, value.FrequencyQuantity, IsBadHabit: value.IsBadHabit, DueDate: value.DueDate,
-            DueTime: value.Options?.DueTime, DueEndTime: value.Options?.DueEndTime, EndDate: value.Options?.EndDate))),
-            Arg.Any<CancellationToken>()).Returns(Result.Success(Guid.NewGuid()));
-        _mediator.Send(Arg.Any<GetTagsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success<IReadOnlyList<TagResponse>>([]));
-        _mediator.Send(Arg.Any<AssignTagsCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
+        var written = new List<Habit>();
+        _habitRepo.AddAsync(Arg.Do<Habit>(written.Add), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
         var locale = CultureInfo.GetCultureInfo(language == "en" ? "en-US" : language);
         var firstDate = DateOnly.Parse(items[0].GetProperty("due_date").GetString()!, CultureInfo.InvariantCulture).ToString("d", locale);
         var secondDate = eventDate.ToString("d", locale);
@@ -109,22 +100,22 @@ public sealed partial class ChatWriteHoldHandlerTests
         var multivitamins = written[2];
         multivitamins.FrequencyUnit.Should().Be(FrequencyUnit.Day);
         multivitamins.FrequencyQuantity.Should().Be(1);
-        multivitamins.DueDate.Should().Be(eventDate.AddDays(-3));
+        multivitamins.NextDueDate.Should().Be(eventDate.AddDays(-3));
         multivitamins.EndDate.Should().Be(eventDate);
         var restriction = written[3];
         restriction.FrequencyUnit.Should().Be(boundedRestriction ? FrequencyUnit.Day : null);
         restriction.FrequencyQuantity.Should().Be(boundedRestriction ? 1 : null);
-        restriction.DueDate.Should().Be(eventDate.AddDays(-1));
+        restriction.NextDueDate.Should().Be(eventDate.AddDays(-1));
         restriction.EndDate.Should().Be(boundedRestriction ? eventDate : null);
         var fasting = written[4];
         fasting.FrequencyUnit.Should().BeNull();
-        fasting.DueDate.Should().Be(collectionDeadline ? eventDate : eventDate.AddDays(-1));
+        fasting.NextDueDate.Should().Be(collectionDeadline ? eventDate : eventDate.AddDays(-1));
         fasting.DueTime.Should().BeNull();
         fasting.DueEndTime.Should().Be(collectionDeadline ? new TimeOnly(13, 30) : null);
         written.Take(2).Should().OnlyContain(item => item.FrequencyUnit == null && item.EndDate == null);
-        written[0].DueDate.Should().Be(eventDate.AddDays(-4));
+        written[0].NextDueDate.Should().Be(eventDate.AddDays(-4));
         written[0].DueTime.Should().Be(new TimeOnly(15, 50));
-        written[1].DueDate.Should().Be(eventDate);
+        written[1].NextDueDate.Should().Be(eventDate);
         written[1].DueTime.Should().Be(new TimeOnly(13, 30));
     }
 

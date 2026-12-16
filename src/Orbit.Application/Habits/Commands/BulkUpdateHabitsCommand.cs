@@ -73,7 +73,8 @@ public sealed record BulkHabitChanges(
 /// <summary>
 /// One habit of a per-habit bulk update, with its own changes. <paramref name="TagIds"/> and <paramref name="GoalIds"/>
 /// replace the links of the habit: null keeps them and an empty list clears them. <paramref name="ParentHabitId"/> moves the
-/// habit under an existing parent and <paramref name="ClearParent"/> makes it a top-level habit. The start date is
+/// habit under an existing parent and <paramref name="ClearParent"/> makes it a top-level habit. <paramref name="TagNames"/>
+/// add the tags of that name to the tag set: an existing tag is reused and a missing one is created. The start date is
 /// <see cref="BulkHabitChanges.StartDate"/>.
 /// </summary>
 public sealed record BulkHabitItemChanges(
@@ -82,9 +83,11 @@ public sealed record BulkHabitItemChanges(
     IReadOnlyList<Guid>? TagIds = null,
     IReadOnlyList<Guid>? GoalIds = null,
     Guid? ParentHabitId = null,
-    bool ClearParent = false)
+    bool ClearParent = false,
+    IReadOnlyList<string>? TagNames = null)
 {
-    public bool HasLinks => TagIds is not null || GoalIds is not null || ParentHabitId.HasValue || ClearParent;
+    public bool HasLinks => TagIds is not null || TagNames is not null || GoalIds is not null || ParentHabitId.HasValue || ClearParent;
+    internal bool HasTagInput => TagIds is not null || TagNames is not null;
 
     public bool HasAnyChange => Changes.HasAnyChange || HasLinks;
 }
@@ -270,6 +273,8 @@ public sealed partial class BulkUpdateHabitsCommandHandler(
                     ApplyItem(planned, plan.Links, affectedGoalIds);
                     results.Add(new BulkHabitItemResult(planned.Index, planned.Habit.Id, BulkHabitItemStatus.Success));
                 }
+                foreach (var tag in plan.Links.NewTags)
+                    await tagRepository.AddAsync(tag, transactionToken);
                 if (affectedGoalIds.Count > 0)
                     await goalCompletionService.SyncDerivedGoalsAsync(request.UserId, affectedGoalIds, today,
                         cancellationToken: transactionToken);
@@ -291,8 +296,8 @@ public sealed partial class BulkUpdateHabitsCommandHandler(
     private static void ApplyItem(PlannedItem planned, BulkHabitUpdateLinks links, HashSet<Guid> affectedGoalIds)
     {
         var (_, habit, update, item, finalParentId) = planned;
-        if (item.TagIds is not null)
-            habit.Update(update, links.Tags(item.TagIds), links.MaxTags);
+        if (item.HasTagInput)
+            habit.Update(update, links.Tags(item), links.MaxTags);
         else
             habit.Update(update);
         if ((item.ParentHabitId.HasValue || item.ClearParent) && habit.ParentHabitId != finalParentId)
@@ -310,7 +315,7 @@ public sealed partial class BulkUpdateHabitsCommandHandler(
         bool forWrite, CancellationToken cancellationToken)
     {
         var ids = items.Select(item => item.HabitId).Distinct().ToArray();
-        var withTags = items.Any(item => item.TagIds is not null);
+        var withTags = items.Any(item => item.HasTagInput);
         var withGoals = items.Any(item => item.GoalIds is not null);
         Func<IQueryable<Habit>, IQueryable<Habit>> include = query =>
         {
