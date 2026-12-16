@@ -1,7 +1,9 @@
 using MediatR;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging;
 using Orbit.Application.Common;
+using Orbit.Application.Goals.Services;
 using Orbit.Application.Habits.Services;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
@@ -42,7 +44,9 @@ public record BulkHabitItem(
     bool SlipAlertEnabled = false,
     DateOnly? StartDate = null,
     RepeatReminderOptions? RepeatReminder = null,
-    IReadOnlyList<int>? MonthDays = null)
+    IReadOnlyList<int>? MonthDays = null,
+    IReadOnlyList<Guid>? TagIds = null,
+    IReadOnlyList<Guid>? GoalIds = null)
 {
     internal bool InheritParentFrequency { get; init; } = true;
 }
@@ -77,15 +81,19 @@ public enum BulkItemStatus { Success, Failed }
 public record BulkCreateHabitsRepositories(
     IGenericRepository<Habit> Habits,
     IGenericRepository<GoogleCalendarSyncSuggestion> Suggestions,
-    IGenericRepository<Tag> Tags);
+    IGenericRepository<Tag> Tags,
+    IGenericRepository<Goal> Goals);
 
-public class BulkCreateHabitsCommandHandler(
+public partial class BulkCreateHabitsCommandHandler(
     BulkCreateHabitsRepositories repos,
     IPayGateService payGate,
     IUserDateService userDateService,
     IUnitOfWork unitOfWork,
     IMemoryCache cache,
-    IAppConfigService appConfigService) : IRequestHandler<BulkCreateHabitsCommand, Result<BulkCreateResult>>
+    IAppConfigService appConfigService,
+    IGoalCompletionService goalCompletionService,
+    IGamificationService gamificationService,
+    ILogger<BulkCreateHabitsCommandHandler> logger) : IRequestHandler<BulkCreateHabitsCommand, Result<BulkCreateResult>>
 {
     public async Task<Result<BulkCreateResult>> Handle(BulkCreateHabitsCommand request, CancellationToken cancellationToken)
     {
@@ -117,11 +125,8 @@ public class BulkCreateHabitsCommandHandler(
 
         var maxDepth = await appConfigService.GetAsync(
             AppConfigKeys.MaxHabitDepth, AppConstants.MaxHabitDepth, cancellationToken);
-        var featureGate = await CheckCreationGatesAsync(request, userToday, maxDepth, cancellationToken);
-        if (featureGate.IsFailure)
-            return featureGate.PropagateError<BulkCreateResult>();
-
-        var results = new List<BulkCreateItemResult>();
+        var maxTags = await appConfigService.GetAsync(
+            AppConfigKeys.MaxTagsPerHabit, AppConstants.MaxTagsPerHabit, cancellationToken);
 
         var existingRoots = await repos.Habits.FindAsync(
             h => h.UserId == request.UserId && h.ParentHabitId == null && !h.IsDeleted,
@@ -130,118 +135,113 @@ public class BulkCreateHabitsCommandHandler(
             ? 0
             : existingRoots.Max(h => h.Position ?? -1) + 1;
 
-        var tagsByName = new Dictionary<string, Tag>(StringComparer.OrdinalIgnoreCase);
-        var tagsLoaded = false;
-        var createdHabits = new List<Habit>();
-
+        var plans = new List<(Result<IReadOnlyList<BulkHabitSubtree.Node>> Subtree, string? Field)>();
         for (int i = 0; i < request.Habits.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            var subtree = BulkHabitSubtree.Build(request.UserId, request.Habits[i], userToday, rootPositionCursor + i, maxDepth,
+                cancellationToken, out var field);
+            plans.Add((subtree, field));
+        }
+
+        var links = await BulkHabitLinks.LoadAsync(repos, request.UserId,
+            plans.Where(plan => plan.Subtree.IsSuccess).SelectMany(plan => plan.Subtree.Value).ToList(),
+            userToday, cancellationToken);
+        var results = new List<BulkCreateItemResult>();
+        var planned = new List<IReadOnlyList<BulkHabitSubtree.Node>>();
+        for (int i = 0; i < plans.Count; i++)
+        {
             var item = request.Habits[i];
-            var subtree = BulkHabitSubtree.Build(
-                request.UserId, item, userToday, rootPositionCursor + i, maxDepth, cancellationToken,
-                out var field);
-            if (subtree.IsFailure)
+            var (subtree, field) = plans[i];
+            var linked = subtree.IsSuccess ? links.Check(subtree.Value, maxTags) : Result.Success();
+            if (subtree.IsFailure || linked.IsFailure)
             {
-                results.Add(new(i, BulkItemStatus.Failed, Title: item.Title, Error: subtree.Error, Field: field, ErrorCode: subtree.ErrorCode));
+                var failure = subtree.IsFailure ? subtree.PropagateError() : linked;
+                results.Add(new(i, BulkItemStatus.Failed, Title: item.Title, Error: failure.Error,
+                    Field: subtree.IsFailure ? field : BulkHabitLinks.FieldOf(linked), ErrorCode: failure.ErrorCode));
                 continue;
             }
 
-            if (!tagsLoaded && subtree.Value.Any(node => node.Tags.Count > 0))
-            {
-                tagsByName = await LoadTagCacheAsync(request.UserId, cancellationToken);
-                tagsLoaded = true;
-            }
+            planned.Add(subtree.Value);
+            results.Add(new(i, BulkItemStatus.Success, subtree.Value[0].Habit.Id, item.Title));
+        }
 
-            foreach (var node in subtree.Value)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                await AttachTagsAsync(node, tagsByName, cancellationToken);
-                cancellationToken.ThrowIfCancellationRequested();
-                await repos.Habits.AddAsync(node.Habit, cancellationToken);
-                createdHabits.Add(node.Habit);
-            }
+        var featureGate = await CheckCreationGatesAsync(planned, cancellationToken);
+        if (featureGate.IsFailure)
+            return featureGate.PropagateError<BulkCreateResult>();
 
-            var root = subtree.Value[0].Habit;
-            results.Add(new(i, BulkItemStatus.Success, root.Id, root.Title));
+        var createdHabits = new List<Habit>();
+        foreach (var node in planned.SelectMany(nodes => nodes))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await links.AttachAsync(node, repos.Tags, cancellationToken);
+            await repos.Habits.AddAsync(node.Habit, cancellationToken);
+            createdHabits.Add(node.Habit);
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        await unitOfWork.SaveChangesAsync(cancellationToken);
-
         if (request.FromSyncReview)
-        {
             await MarkSyncSuggestionsImported(request.UserId, createdHabits, cancellationToken);
+        if (links.GoalIds.Count > 0)
+            await goalCompletionService.SyncDerivedGoalsAsync(request.UserId, links.GoalIds, userToday,
+                cancellationToken: cancellationToken);
+        else
             await unitOfWork.SaveChangesAsync(cancellationToken);
-        }
+
+        if (createdHabits.Count > 0)
+            await ProcessCreationEffectsAsync(request.UserId, cancellationToken);
 
         return Result.Success(new BulkCreateResult(results));
     }
 
     private async Task<Result> CheckCreationGatesAsync(
-        BulkCreateHabitsCommand request, DateOnly today, int maxDepth, CancellationToken ct)
+        IEnumerable<IReadOnlyList<BulkHabitSubtree.Node>> planned, CancellationToken ct)
     {
-        foreach (var item in request.Habits)
+        foreach (var node in planned.SelectMany(nodes => nodes))
         {
-            var subtree = BulkHabitSubtree.Build(request.UserId, item, today, 0, maxDepth, ct, out _);
-            if (subtree.IsFailure)
-                continue;
-            foreach (var node in subtree.Value)
-            {
-                var gate = await HabitCreationGates.CheckAsync(node.Habit, payGate, ct);
-                if (gate.IsFailure)
-                    return gate;
-            }
+            var gate = await HabitCreationGates.CheckAsync(node.Habit, payGate, ct);
+            if (gate.IsFailure)
+                return gate;
         }
         return Result.Success();
     }
 
     internal static async Task<Result> CheckArgumentsAsync(
-        BulkCreateHabitsCommand request, IUserDateService dates, IAppConfigService config, CancellationToken ct)
+        BulkCreateHabitsCommand request, BulkCreateHabitsRepositories repos, IUserDateService dates,
+        IAppConfigService config, CancellationToken ct)
     {
         var limits = BulkHabitSubtree.CheckLimits(request.Habits);
         if (limits.IsFailure)
             return limits;
         var today = await dates.GetUserTodayAsync(request.UserId, ct);
         var maxDepth = await config.GetAsync(AppConfigKeys.MaxHabitDepth, AppConstants.MaxHabitDepth, ct);
+        var maxTags = await config.GetAsync(AppConfigKeys.MaxTagsPerHabit, AppConstants.MaxTagsPerHabit, ct);
+        var planned = new List<IReadOnlyList<BulkHabitSubtree.Node>>();
         foreach (var item in request.Habits)
         {
             var subtree = BulkHabitSubtree.Build(request.UserId, item, today, 0, maxDepth, ct, out _);
             if (subtree.IsFailure)
                 return subtree;
+            planned.Add(subtree.Value);
         }
-        return Result.Success();
+        var links = await BulkHabitLinks.LoadAsync(
+            repos, request.UserId, planned.SelectMany(nodes => nodes).ToList(), today, ct, tracked: false);
+        return planned.Select(nodes => links.Check(nodes, maxTags)).FirstOrDefault(check => check.IsFailure)
+            ?? Result.Success();
     }
 
-    private async Task<Dictionary<string, Tag>> LoadTagCacheAsync(
-        Guid userId, CancellationToken cancellationToken)
+    private async Task ProcessCreationEffectsAsync(Guid userId, CancellationToken cancellationToken)
     {
-        var tagsByName = new Dictionary<string, Tag>(StringComparer.OrdinalIgnoreCase);
-        var existingTags = await repos.Tags.FindTrackedAsync(t => t.UserId == userId, cancellationToken);
-        foreach (var tag in existingTags)
-            tagsByName[tag.Name] = tag;
-
-        return tagsByName;
+        await BestEffortEffect.RunAsync(unitOfWork,
+            ct => gamificationService.ProcessHabitCreated(userId, ct),
+            exception => LogEffectFailed(logger, exception, userId), cancellationToken);
+        await BestEffortEffect.RunAsync(unitOfWork,
+            ct => gamificationService.ProcessOnboardingChecklistAsync(userId, OnboardingChecklistSignal.HabitCreated, ct),
+            exception => LogEffectFailed(logger, exception, userId), cancellationToken);
     }
 
-    private async Task AttachTagsAsync(
-        BulkHabitSubtree.Node node, Dictionary<string, Tag> tagsByName, CancellationToken cancellationToken)
-    {
-        foreach (var candidate in node.Tags)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!tagsByName.TryGetValue(candidate.Name, out var tag))
-            {
-                tag = candidate;
-                await repos.Tags.AddAsync(tag, cancellationToken);
-                tagsByName[tag.Name] = tag;
-            }
-
-            if (tag.UserId != node.Habit.UserId)
-                throw new InvalidOperationException(ErrorMessages.TagNotFound.Message);
-            node.Habit.AddTag(tag);
-        }
-    }
+    [LoggerMessage(EventId = 1, Level = LogLevel.Warning, Message = "Habit creation effects failed for user {UserId}")]
+    private static partial void LogEffectFailed(ILogger logger, Exception ex, Guid userId);
 
     private async Task MarkSyncSuggestionsImported(
         Guid userId,

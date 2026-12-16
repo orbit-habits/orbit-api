@@ -1,3 +1,4 @@
+using Orbit.Application.Goals.Services;
 using System.Linq.Expressions;
 using System.Security.Claims;
 using System.Text.Json;
@@ -184,7 +185,7 @@ public class BulkSubtreePersistenceTests
         var suggestions = Substitute.For<IGenericRepository<GoogleCalendarSyncSuggestion>>();
         suggestions.FindTrackedAsync(Arg.Any<Expression<Func<GoogleCalendarSyncSuggestion, bool>>>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromException<IReadOnlyList<GoogleCalendarSyncSuggestion>>(new InvalidOperationException("Suggestion transport failure")));
-        var handler = fixture.Handler(new(habits, suggestions, tags));
+        var handler = fixture.Handler(new(habits, suggestions, tags, new GenericRepository<Goal>(fixture.Database.Context)));
         var tree = new BulkHabitItem("Root", null, null, null, SubHabits:
             [new("Child", null, null, null, Tags: ["New"], SubHabits: [new("Leaf", null, null, null, GoogleEventId: "event")])]);
 
@@ -267,7 +268,8 @@ public class BulkSubtreePersistenceTests
 
         public BulkCreateHabitsCommandHandler Handler(BulkCreateHabitsRepositories? repos = null) => new(
             repos ?? new(new GenericRepository<Habit>(Database.Context), new GenericRepository<GoogleCalendarSyncSuggestion>(Database.Context),
-                new GenericRepository<Tag>(Database.Context)), _payGate, Dates, UnitOfWork, _cache, _config);
+                new GenericRepository<Tag>(Database.Context), new GenericRepository<Goal>(Database.Context)), _payGate, Dates, UnitOfWork, _cache, _config,
+            Substitute.For<IGoalCompletionService>(), Substitute.For<IGamificationService>(), NullLogger<BulkCreateHabitsCommandHandler>.Instance);
 
         public async Task<BulkCreateResult> Create(string json)
         {

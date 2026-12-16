@@ -35,7 +35,9 @@ internal static class BulkHabitSubtree
         return Result.Success();
     }
 
-    internal sealed record Node(Habit Habit, IReadOnlyList<Tag> Tags);
+    internal sealed record Node(
+        Habit Habit, IReadOnlyList<Tag> Tags,
+        IReadOnlyList<Guid> TagIds, IReadOnlyList<Guid> GoalIds);
 
     internal static Result<IReadOnlyList<Node>> Build(
         Guid userId, BulkHabitItem root, DateOnly today, int rootPosition, int maxDepth,
@@ -88,7 +90,7 @@ internal static class BulkHabitSubtree
                 tags.Add(tag.Value);
             }
 
-            nodes.Add(new(habit.Value, tags));
+            nodes.Add(new(habit.Value, tags, next.Item.TagIds ?? [], next.Item.GoalIds ?? []));
             var children = next.Item.SubHabits ?? [];
             for (var i = children.Count - 1; i >= 0; i--)
                 pending.Push((children[i], habit.Value, i, next.Depth + 1));

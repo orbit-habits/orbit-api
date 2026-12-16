@@ -1,3 +1,5 @@
+using Orbit.Application.Goals.Services;
+using Microsoft.Extensions.Logging.Abstractions;
 using System.Linq.Expressions;
 using System.Text.Json;
 using FluentAssertions;
@@ -20,10 +22,13 @@ public partial class BulkCreateHabitsCommandHandlerTests
     private readonly IGenericRepository<Habit> _habitRepo = Substitute.For<IGenericRepository<Habit>>();
     private readonly IGenericRepository<GoogleCalendarSyncSuggestion> _suggestionRepo = Substitute.For<IGenericRepository<GoogleCalendarSyncSuggestion>>();
     private readonly IGenericRepository<Tag> _tagRepo = Substitute.For<IGenericRepository<Tag>>();
+    private readonly IGenericRepository<Goal> _goalRepo = Substitute.For<IGenericRepository<Goal>>();
+    private BulkCreateHabitsRepositories Repositories => new(_habitRepo, _suggestionRepo, _tagRepo, _goalRepo);
     private readonly IAppConfigService _config = Substitute.For<IAppConfigService>();
     private readonly IPayGateService _payGate = Substitute.For<IPayGateService>();
     private readonly IUserDateService _userDateService = Substitute.For<IUserDateService>();
     private readonly IUnitOfWork _unitOfWork = Substitute.For<IUnitOfWork>();
+    private readonly IGoalCompletionService _goalCompletion = Substitute.For<IGoalCompletionService>();
     private readonly MemoryCache _cache = new MemoryCache(new MemoryCacheOptions());
     private readonly BulkCreateHabitsCommandHandler _handler;
 
@@ -35,8 +40,8 @@ public partial class BulkCreateHabitsCommandHandlerTests
     public BulkCreateHabitsCommandHandlerTests()
     {
         _handler = new BulkCreateHabitsCommandHandler(
-            new BulkCreateHabitsRepositories(_habitRepo, _suggestionRepo, _tagRepo), _payGate, _userDateService, _unitOfWork, _cache,
-            _config);
+            Repositories, _payGate, _userDateService, _unitOfWork, _cache,
+            _config, _goalCompletion, Substitute.For<IGamificationService>(), NullLogger<BulkCreateHabitsCommandHandler>.Instance);
 
         _config.GetAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(call => call.ArgAt<int>(1));
@@ -239,7 +244,7 @@ public partial class BulkCreateHabitsCommandHandlerTests
 
         if (preflight)
         {
-            var result = await BulkCreateHabitsCommandHandler.CheckArgumentsAsync(command, _userDateService, _config, CancellationToken.None);
+            var result = await BulkCreateHabitsCommandHandler.CheckArgumentsAsync(command, Repositories, _userDateService, _config, CancellationToken.None);
             result.IsFailure.Should().BeTrue();
         }
         else

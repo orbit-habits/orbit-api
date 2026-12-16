@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging.Abstractions;
 using System.Linq.Expressions;
 using System.Text.Json;
 using FluentAssertions;
@@ -108,8 +109,8 @@ public sealed class SubHabitPlanAccessTests : IDisposable
                 break;
             case "bulk":
                 var bulk = await new BulkCreateHabitsCommandHandler(
-                    new BulkCreateHabitsRepositories(_habits, Substitute.For<IGenericRepository<GoogleCalendarSyncSuggestion>>(), _tags),
-                    _payGate, _dates, _unitOfWork, _cache, _config)
+                    new BulkCreateHabitsRepositories(_habits, Substitute.For<IGenericRepository<GoogleCalendarSyncSuggestion>>(), _tags, Substitute.For<IGenericRepository<Goal>>()),
+                    _payGate, _dates, _unitOfWork, _cache, _config, Substitute.For<IGoalCompletionService>(), Substitute.For<IGamificationService>(), NullLogger<BulkCreateHabitsCommandHandler>.Instance)
                     .Handle(new BulkCreateHabitsCommand(_user.Id,
                         [new("Parent", null, FrequencyUnit.Day, 1,
                             SubHabits: [new("Child", null, null, null, IsBadHabit: true), new("Second child", null, null, null)])]), CancellationToken.None);

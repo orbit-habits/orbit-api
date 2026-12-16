@@ -88,8 +88,8 @@ public sealed class ReusedHabitPreviewTests : IDisposable
         var create = new CreateHabitCommandHandler(new(habits, tags, goals), dates, gate,
             Substitute.For<IGamificationService>(), Substitute.For<IGoalCompletionService>(), work, _cache,
             NullLogger<CreateHabitCommandHandler>.Instance);
-        var bulk = new BulkCreateHabitsCommandHandler(new(habits, new GenericRepository<GoogleCalendarSyncSuggestion>(db), tags),
-            gate, dates, work, _cache, config);
+        var bulk = new BulkCreateHabitsCommandHandler(new(habits, new GenericRepository<GoogleCalendarSyncSuggestion>(db), tags, new GenericRepository<Goal>(db)),
+            gate, dates, work, _cache, config, Substitute.For<IGoalCompletionService>(), Substitute.For<IGamificationService>(), NullLogger<BulkCreateHabitsCommandHandler>.Instance);
         mediator.Send(Arg.Any<CreateHabitCommand>(), Arg.Any<CancellationToken>())
             .Returns(call => create.Handle(call.Arg<CreateHabitCommand>(), call.Arg<CancellationToken>()));
         mediator.Send(Arg.Any<BulkCreateHabitsCommand>(), Arg.Any<CancellationToken>())
