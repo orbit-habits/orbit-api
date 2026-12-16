@@ -191,18 +191,14 @@ public class HabitToolsTests
         var today = new DateOnly(2026, 10, 19);
         var parent = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, userId, "Parent", FrequencyUnit.Week, 3, today, IntervalWeeks: 2)).Value;
         var habits = Substitute.For<IGenericRepository<Habit>>();
-        habits.FindOneTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
-            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>()).Returns(parent);
+        habits.FindTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<CancellationToken>()).Returns(new[] { parent });
+        habits.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<CancellationToken>()).Returns(new[] { parent });
         var gate = Substitute.For<IPayGateService>();
-        var config = Substitute.For<IAppConfigService>();
-        config.GetAsync("MaxHabitDepth", 5, Arg.Any<CancellationToken>()).Returns(5);
+        gate.CanCreateHabits(userId, Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
         _userDateService.GetUserTodayAsync(userId, Arg.Any<CancellationToken>()).Returns(today);
-        var handler = new CreateSubHabitCommandHandler(habits, Substitute.For<IGenericRepository<Tag>>(),
-            _userDateService, Substitute.For<IUnitOfWork>(), config, gate,
-            new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()));
-        _mediator.Send(Arg.Any<CreateSubHabitCommand>(), Arg.Any<CancellationToken>())
-            .Returns(call => handler.Handle(call.Arg<CreateSubHabitCommand>(), call.Arg<CancellationToken>()));
-        var tool = new CreateSubHabitTool(_mediator);
+        var mediator = Orbit.Tests.Shared.HabitToolCommandMediator.Create(habits, Substitute.For<IGenericRepository<Tag>>(),
+            Substitute.For<IGenericRepository<Goal>>(), _userDateService, gate, Substitute.For<IUnitOfWork>());
+        var tool = new CreateSubHabitTool(mediator);
         _executor.ExecuteAsync(Arg.Any<AgentExecuteOperationRequest>(), Arg.Any<CancellationToken>()).Returns(async call =>
         {
             var request = call.Arg<AgentExecuteOperationRequest>();
