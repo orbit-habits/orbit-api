@@ -7,8 +7,19 @@ namespace Orbit.Application.Chat.Commands;
 
 public partial class ProcessUserChatCommandHandler
 {
-    private static AiToolCall? ResolveSuggestedHabitCall(AiToolCall call, ToolExecutionAccumulator results) =>
-        BindIssuedSuggestions(call, results) is { } bound ? ResolveHabitCall(bound, results) : null;
+    /// <summary>
+    /// The first step of a write call. A later step rebuilds the arguments of a creation call, so a short form with no
+    /// complete entry of its own is refused here, before its titles can get lost.
+    /// </summary>
+    private static AiToolCall? ResolveSuggestedHabitCall(AiToolCall call, ToolExecutionAccumulator results)
+    {
+        if (SameSettingsEntries.Refusal(call.Name, call.Args) is { } refusal)
+        {
+            results.InvalidCalls[call.Id] = refusal;
+            return null;
+        }
+        return BindIssuedSuggestions(call, results) is { } bound ? ResolveHabitCall(bound, results) : null;
+    }
 
     private static AiToolCall? BindIssuedSuggestions(AiToolCall call, ToolExecutionAccumulator results)
     {

@@ -26,7 +26,7 @@ public sealed class UnlogHabitTool(
     private static readonly UnlogHabitArgumentsValidator Validator = new();
 
     public string Name => "unlog_habit";
-    public string Description => "Undo one habit completion. Completed General tasks use their latest completion; other schedules use the specified date or today. Fails if no completion exists. Use log_habit to mark it again.";
+    public string Description => "Undo the completion of a habit, or of many habits in one call with items. This call alone undoes it; send no update beside it. Completed General tasks use their latest completion; other schedules use the specified date or today. Fails if no completion exists. Use log_habit to mark it again.";
 
     public object GetParameterSchema()
     {

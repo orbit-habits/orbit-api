@@ -32,9 +32,11 @@ public partial class BulkCreateHabitsTool(
             habits = new
             {
                 type = JsonSchemaTypes.Array,
+                maxItems = AppConstants.MaxBulkOperationSize,
                 description = "The complete set of habits to create.",
                 items = HabitItemSchema(Orbit.Application.Common.AppConstants.MaxHabitDepth)
-            }
+            },
+            same_settings = SameSettingsEntries.Schema(Name)
         },
         required = new[] { "habits" }
     };
@@ -63,6 +65,8 @@ public partial class BulkCreateHabitsTool(
     private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
         args = PrepareArguments(args);
+        if (SameSettingsEntries.Refusal(Name, args) is { } refusal)
+            return new ToolResult(false, Error: refusal);
         if (!args.TryGetProperty(ToolArgumentNames.Habits, out var habitsEl) || habitsEl.ValueKind != JsonValueKind.Array)
             return new ToolResult(false, Error: "habits is required and must be an array.");
 

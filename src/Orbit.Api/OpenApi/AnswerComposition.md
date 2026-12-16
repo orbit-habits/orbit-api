@@ -255,3 +255,5 @@ When `astra_conversation_recording` is on, `ChatResponse.conversationId` identif
 A habit tree has at most five levels with the root. A six-level call returns validation feedback and prepares no preview.
 
 An `Incomplete` `max_output_tokens` round with no output usage and no text gets one retry with the same input. A run of 257 whitespace characters in function-call arguments cancels the stream and uses the same one retry. A second failure stays truncated. The server never parses partial arguments.
+
+One answer holds a write call of 100 records: a per-habit entry lists only its changed fields in `set_fields`, and `same_settings` lists the titles that share one new entry.

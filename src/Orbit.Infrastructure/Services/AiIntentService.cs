@@ -4,6 +4,7 @@ using System.Text;
 using System.ClientModel.Primitives;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Orbit.Application.Chat;
 using Orbit.Application.Common;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -568,7 +569,7 @@ public sealed partial class AiIntentService(
             using var argsDoc = JsonDocument.Parse(tc.FunctionArguments);
             if (argsDoc.RootElement.ValueKind != JsonValueKind.Object)
                 throw new JsonException("Tool call arguments must be a JSON object.");
-            return new AiToolCall(tc.FunctionName, tc.CallId, argsDoc.RootElement.Clone());
+            return new AiToolCall(tc.FunctionName, tc.CallId, SameSettingsEntries.Expand(tc.FunctionName, SparseToolObject.Expand(argsDoc.RootElement)));
         }).ToList();
     }
 
