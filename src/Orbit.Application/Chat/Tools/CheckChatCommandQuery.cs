@@ -272,11 +272,19 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
     {
         MarkNotificationReadCommand mark => await ExistsAsync<Notification>(n => n.Id == mark.NotificationId && n.UserId == mark.UserId, ct),
         DeleteNotificationCommand delete => await ExistsAsync<Notification>(n => n.Id == delete.NotificationId && n.UserId == delete.UserId, ct),
+        BulkMarkNotificationsReadCommand bulkMark => await CheckNotificationIdsAsync(bulkMark.UserId, bulkMark.NotificationIds, ct),
+        BulkDeleteNotificationsCommand bulkDelete => await CheckNotificationIdsAsync(bulkDelete.UserId, bulkDelete.NotificationIds, ct),
         SubscribePushCommand subscribe => await CheckPushSubscriptionAsync(subscribe, ct),
         UnsubscribePushCommand => Result.Success(),
         MarkAllNotificationsReadCommand or DeleteAllNotificationsCommand or TestPushNotificationCommand => Result.Success(),
         _ => null
     };
+
+    private async Task<Result> CheckNotificationIdsAsync(Guid userId, IReadOnlyList<Guid> ids, CancellationToken ct)
+    {
+        var owned = await Repository<Notification>().FindAsync(n => n.UserId == userId && ids.Contains(n.Id), ct);
+        return OwnershipValidation.AllResolved(ids, owned, n => n.Id, ErrorMessages.NotificationNotFound);
+    }
 
     private async Task<Result> CheckPushSubscriptionAsync(SubscribePushCommand command, CancellationToken ct)
     {

@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Asp.Versioning;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
@@ -25,6 +26,9 @@ public partial class NotificationController(
         string? P256dh = null,
         string? Auth = null,
         bool ReleaseOtherAccount = false);
+
+    public record BulkNotificationsRequest(
+        [property: JsonPropertyName("notification_ids")] IReadOnlyList<Guid> NotificationIds);
 
     [HttpGet]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -57,6 +61,19 @@ public partial class NotificationController(
         return result.ToPayGateAwareResult(() => NoContent());
     }
 
+    [HttpPut("read")]
+    [ProducesResponseType<BulkNotificationResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> BulkMarkAsRead(
+        [FromBody] BulkNotificationsRequest request,
+        CancellationToken cancellationToken)
+    {
+        var command = new BulkMarkNotificationsReadCommand(HttpContext.GetUserId(), request.NotificationIds);
+        var result = await mediator.Send(command, cancellationToken);
+        return result.ToPayGateAwareResult(v => Ok(v));
+    }
+
     [HttpPut("read-all")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -77,6 +94,19 @@ public partial class NotificationController(
         var command = new DeleteNotificationCommand(HttpContext.GetUserId(), id);
         var result = await mediator.Send(command, cancellationToken);
         return result.ToPayGateAwareResult(() => NoContent());
+    }
+
+    [HttpDelete("bulk")]
+    [ProducesResponseType<BulkNotificationResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> BulkDelete(
+        [FromBody] BulkNotificationsRequest request,
+        CancellationToken cancellationToken)
+    {
+        var command = new BulkDeleteNotificationsCommand(HttpContext.GetUserId(), request.NotificationIds);
+        var result = await mediator.Send(command, cancellationToken);
+        return result.ToPayGateAwareResult(v => Ok(v));
     }
 
     [HttpDelete("all")]

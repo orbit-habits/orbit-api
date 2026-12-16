@@ -40,17 +40,23 @@ public class NotificationTools(IMediator mediator, McpExecutorBridge executorBri
         }
     }
 
-    [McpServerTool(Name = "mark_notification_read"), Description("Mark a single notification as read.")]
+    [McpServerTool(Name = "mark_notification_read"), Description("Mark one notification as read, or up to 100 in one call with items.")]
     public async Task<CallToolResult> MarkNotificationRead(
         ClaimsPrincipal user,
-        [Description("The notification ID (GUID)")] string notificationId,
+        [Description("The notification ID (GUID). Omit when items is provided.")] string? notificationId = null,
+        [Description("JSON array of notification IDs (GUIDs), at most 100, used instead of notificationId")] string? items = null,
         CancellationToken cancellationToken = default)
     {
         try
         {
-            _ = McpInputParser.ParseGuid(notificationId, "notificationId");
-            var result = await executorBridge.ExecuteAsync(user, UpdateNotificationsTool, new { action = "mark_read", notification_id = notificationId }, confirmationToken: null, cancellationToken);
-            return result.Succeeded ? McpToolHelpers.Text($"Marked notification {notificationId} as read.") : McpToolHelpers.Error(result.Message);
+            var ids = ParseNotificationIds(notificationId, items);
+            var arguments = items is null
+                ? (object)new { action = "mark_read", notification_id = notificationId }
+                : new { action = "mark_read", notification_ids = ids };
+            var result = await executorBridge.ExecuteAsync(user, UpdateNotificationsTool, arguments, confirmationToken: null, cancellationToken);
+            return result.Succeeded
+                ? McpToolHelpers.Text(items is null ? $"Marked notification {notificationId} as read." : $"Marked {ids.Count} notifications as read.")
+                : McpToolHelpers.Error(result.Message);
         }
         catch (ArgumentException ex)
         {
@@ -149,18 +155,24 @@ public class NotificationTools(IMediator mediator, McpExecutorBridge executorBri
         }
     }
 
-    [McpServerTool(Name = "delete_notification", Destructive = true), Description("Delete a specific notification." + McpConfirmation.RequiredFlow)]
+    [McpServerTool(Name = "delete_notification", Destructive = true), Description("Delete one notification, or up to 100 in one call with items." + McpConfirmation.RequiredFlow)]
     public async Task<CallToolResult> DeleteNotification(
         ClaimsPrincipal user,
-        [Description("The notification ID (GUID)")] string notificationId,
+        [Description("The notification ID (GUID). Omit when items is provided.")] string? notificationId = null,
         [Description("Confirmation token returned by confirm_agent_operation_v2 (required: deleting a notification is destructive)")] string? confirmationToken = null,
+        [Description("JSON array of notification IDs (GUIDs), at most 100, used instead of notificationId")] string? items = null,
         CancellationToken cancellationToken = default)
     {
         try
         {
-            _ = McpInputParser.ParseGuid(notificationId, "notificationId");
-            var result = await executorBridge.ExecuteAsync(user, "delete_notifications", new { action = "delete_one", notification_id = notificationId }, confirmationToken, cancellationToken);
-            return result.Succeeded ? McpToolHelpers.Text($"Deleted notification {notificationId}.") : McpToolHelpers.Error(result.Message);
+            var ids = ParseNotificationIds(notificationId, items);
+            var arguments = items is null
+                ? (object)new { action = "delete_one", notification_id = notificationId }
+                : new { action = "delete_selected", notification_ids = ids };
+            var result = await executorBridge.ExecuteAsync(user, "delete_notifications", arguments, confirmationToken, cancellationToken);
+            return result.Succeeded
+                ? McpToolHelpers.Text(items is null ? $"Deleted notification {notificationId}." : $"Deleted {ids.Count} notifications.")
+                : McpToolHelpers.Error(result.Message);
         }
         catch (ArgumentException ex)
         {
@@ -170,5 +182,18 @@ public class NotificationTools(IMediator mediator, McpExecutorBridge executorBri
         {
             return McpToolHelpers.Error("Invalid JSON input: " + ex.Message);
         }
+    }
+
+    private static List<Guid> ParseNotificationIds(string? notificationId, string? items)
+    {
+        if (items is not null && notificationId is not null)
+            throw new ArgumentException("Provide notificationId or items, not both.");
+        if (items is null)
+            return notificationId is null ? [] : [McpInputParser.ParseGuid(notificationId, "notificationId")];
+        var ids = McpToolHelpers.DeserializeJson<List<string>>(items)
+            .Select(id => McpInputParser.ParseGuid(id, "items")).ToList();
+        if (ids.Count is 0 or > Orbit.Application.Common.AppConstants.MaxBulkOperationSize)
+            throw new ArgumentException($"items must hold 1 to {Orbit.Application.Common.AppConstants.MaxBulkOperationSize} notification IDs.");
+        return ids;
     }
 }

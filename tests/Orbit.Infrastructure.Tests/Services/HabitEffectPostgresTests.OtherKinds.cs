@@ -423,17 +423,17 @@ public sealed partial class HabitEffectPostgresTests
     }
 
     /// <summary>Fails the deletion of one notification with a typed failure, as a refused item of a batch does.</summary>
-    private sealed class FailOneDeletionBehavior : IPipelineBehavior<DeleteNotificationCommand, Result>
+    private sealed class FailOneDeletionBehavior : IPipelineBehavior<BulkDeleteNotificationsCommand, Result<BulkNotificationResult>>
     {
         public Guid? FailNotificationId { get; set; }
         public int Failures { get; private set; }
 
-        public Task<Result> Handle(DeleteNotificationCommand request, RequestHandlerDelegate<Result> next,
-            CancellationToken cancellationToken)
+        public Task<Result<BulkNotificationResult>> Handle(BulkDeleteNotificationsCommand request,
+            RequestHandlerDelegate<Result<BulkNotificationResult>> next, CancellationToken cancellationToken)
         {
-            if (request.NotificationId != FailNotificationId) return next(cancellationToken);
+            if (FailNotificationId is not { } failId || !request.NotificationIds.Contains(failId)) return next(cancellationToken);
             Failures++;
-            return Task.FromResult(Result.Failure("The second deletion is refused"));
+            return Task.FromResult(Result.Failure<BulkNotificationResult>("The second deletion is refused"));
         }
     }
 

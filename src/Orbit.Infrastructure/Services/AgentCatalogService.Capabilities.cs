@@ -630,6 +630,7 @@ public partial class AgentCatalogService
                 ControllerActionKeys:
                 [
                     "NotificationController.MarkAsRead",
+                    "NotificationController.BulkMarkAsRead",
                     "NotificationController.MarkAllAsRead",
                     "NotificationController.Subscribe",
                     "NotificationController.Unsubscribe",
@@ -639,7 +640,7 @@ public partial class AgentCatalogService
             new AgentCapability(
                 AgentCapabilityIds.NotificationsDelete,
                 "Delete Notifications",
-                "Deletes one or all notifications.",
+                "Deletes one, many or all notifications.",
                 NotificationsDomain,
                 AgentScopes.DeleteNotifications,
                 AgentRiskClass.Destructive,
@@ -648,7 +649,7 @@ public partial class AgentCatalogService
                 AgentConfirmationRequirement.FreshConfirmation,
                 ChatToolNames: ["delete_notifications"],
                 McpToolNames: ["delete_notification"],
-                ControllerActionKeys: ["NotificationController.Delete", "NotificationController.DeleteAll"])
+                ControllerActionKeys: ["NotificationController.Delete", "NotificationController.BulkDelete", "NotificationController.DeleteAll"])
         ];
     }
 
