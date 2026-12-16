@@ -76,6 +76,9 @@ public class ToolResultMessagesTests
     [Theory]
     [InlineData("unlog_habit", 3, 3, "unloggedHabits")]
     [InlineData("undo_skip_habit", 2, 3, "undidSkipHabitsPartial")]
+    [InlineData("duplicate_habit", 3, 3, "duplicatedHabits")]
+    [InlineData("update_checklist", 1, 3, "updatedChecklistsPartial")]
+    [InlineData("link_goals_to_habit", 3, 3, "linkedGoals")]
     public void ItemsOfUnlogAndUndoSkip_UseTheBulkCardKeyAndTheCounts(string tool, int applied, int total, string key)
     {
         var result = BulkUpdateHabitsTool.BuildResult(
