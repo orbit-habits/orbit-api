@@ -48,6 +48,8 @@ internal sealed class ChatToolPipeline : IDisposable
     public List<ApiKey> ApiKeys { get; } = [];
     public List<Habit> Habits { get; } = [];
     public List<HabitLog> HabitLogs { get; } = [];
+    public List<HabitSkipUndo> SkipUndos { get; } = [];
+    public IHabitSkipUndoWriter SkipUndoWriter { get; } = Substitute.For<IHabitSkipUndoWriter>();
     public IGenericRepository<Habit> HabitRepository { get; }
     public List<Goal> Goals { get; } = [];
     public IGenericRepository<Goal> GoalRepository { get; }
@@ -98,10 +100,16 @@ internal sealed class ChatToolPipeline : IDisposable
         Run(UnitOfWork, default(Result<LogHabitCommandHandler.PersistedLog>));
         Run(UnitOfWork, default(Result<LogHabitResponse>));
         Run(UnitOfWork, default(Result<SkipHabitResponse>));
+        Run(UnitOfWork, default(Result<string>));
         UnitOfWork.ExecuteInSavepointAsync(Arg.Any<Func<CancellationToken, Task<int>>>(), Arg.Any<CancellationToken>()).Returns(c => c.Arg<Func<CancellationToken, Task<int>>>()(c.Arg<CancellationToken>()));
         UserList = [User];
         Users = Repository(UserList);
         HabitRepository = Repository(Habits);
+        var habitLogs = Repository(HabitLogs);
+        habitLogs.ProjectAsync(Arg.Any<Expression<Func<HabitLog, bool>>>(),
+                Arg.Any<Func<IQueryable<HabitLog>, IQueryable<SkipUndoLogState.LogState>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<Func<IQueryable<HabitLog>, IQueryable<SkipUndoLogState.LogState>>>()(
+                HabitLogs.Where(call.Arg<Expression<Func<HabitLog, bool>>>().Compile()).AsQueryable()).ToList());
         GoalRepository = Repository(Goals);
         GoalRepository.ProjectAsync(Arg.Any<Expression<Func<Goal, bool>>>(),
                 Arg.Any<Func<IQueryable<Goal>, IQueryable<GoalStandardCompletionCount>>>(), Arg.Any<CancellationToken>())
@@ -176,8 +184,9 @@ internal sealed class ChatToolPipeline : IDisposable
             .AddSingleton(Options.Create(Stripe))
             .AddSingleton<IPriceResolver, PriceResolver>()
             .AddSingleton(Repository(UserAchievements))
-            .AddSingleton(Repository(HabitLogs))
-            .AddSingleton(Repository(new List<HabitSkipUndo>()))
+            .AddSingleton(habitLogs)
+            .AddSingleton(Repository(SkipUndos))
+            .AddSingleton(SkipUndoWriter)
             .AddSingleton(Repository(new List<SentReminder>()))
             .AddSingleton(GoalRepository)
             .AddSingleton(Repository(new List<XpAwardLog>()))

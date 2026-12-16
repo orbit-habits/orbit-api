@@ -1,43 +1,51 @@
 using System.Text.Json;
 using FluentAssertions;
-using MediatR;
 using NSubstitute;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Habits.Commands;
 using Orbit.Domain.Common;
+using Orbit.Domain.Entities;
+using Orbit.Domain.Enums;
 
 namespace Orbit.Application.Tests.Chat.Tools;
 
 public sealed class UndoSkipHabitToolTests
 {
+    private static readonly DateOnly Today = new(2026, 5, 1);
+
     [Fact]
     public async Task Undo_DispatchesTheSharedCommandWithCallerAndSkipId()
     {
-        var mediator = Substitute.For<IMediator>();
-        var userId = Guid.NewGuid();
-        var habitId = Guid.NewGuid();
-        var skipId = Guid.NewGuid();
-        mediator.Send(Arg.Any<UndoSkipHabitCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
-        var args = JsonSerializer.SerializeToElement(new { habit_id = habitId, skip_id = skipId });
+        using var pipeline = new ChatToolPipeline();
+        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, pipeline.User.Id, "Water", FrequencyUnit.Day, 1, Today)).Value;
+        pipeline.Habits.Add(habit);
+        var skipped = await pipeline.Mediator.Send(new SkipHabitCommand(pipeline.User.Id, habit.Id), CancellationToken.None);
+        var args = JsonSerializer.SerializeToElement(new { habit_id = habit.Id, skip_id = skipped.Value.SkipId });
 
-        var result = await new UndoSkipHabitTool(mediator).ExecuteAsync(args, userId, CancellationToken.None);
+        var result = await new UndoSkipHabitTool(pipeline.Mediator).ExecuteAsync(args, pipeline.User.Id, CancellationToken.None);
 
         result.Success.Should().BeTrue();
-        await mediator.Received(1).Send(new UndoSkipHabitCommand(userId, habitId, skipId), CancellationToken.None);
+        result.EntityId.Should().Be(habit.Id.ToString());
+        habit.NextDueDate.Should().Be(Today);
+        pipeline.SkipUndos.Should().ContainSingle().Which.IsUndone.Should().BeTrue();
+        await pipeline.SkipUndoWriter.Received(1).SaveAsync(habit, Arg.Any<DateTime>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task Undo_PropagatesConflict()
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<UndoSkipHabitCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure(DomainErrors.SkipUndoConflict));
-        var args = JsonSerializer.SerializeToElement(new { habit_id = Guid.NewGuid(), skip_id = Guid.NewGuid() });
+        using var pipeline = new ChatToolPipeline();
+        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, pipeline.User.Id, "Water", FrequencyUnit.Day, 1, Today)).Value;
+        pipeline.Habits.Add(habit);
+        var skipped = await pipeline.Mediator.Send(new SkipHabitCommand(pipeline.User.Id, habit.Id), CancellationToken.None);
+        pipeline.HabitLogs.Add(habit.Log(Today.AddDays(1)).Value);
+        var args = JsonSerializer.SerializeToElement(new { habit_id = habit.Id, skip_id = skipped.Value.SkipId });
 
-        var result = await new UndoSkipHabitTool(mediator).ExecuteAsync(args, Guid.NewGuid(), CancellationToken.None);
+        var result = await new UndoSkipHabitTool(pipeline.Mediator).ExecuteAsync(args, pipeline.User.Id, CancellationToken.None);
 
         result.Success.Should().BeFalse();
         result.ErrorCode.Should().Be(DomainErrors.SkipUndoConflict.Code);
+        pipeline.SkipUndos.Should().ContainSingle().Which.IsUndone.Should().BeFalse();
     }
 
     [Theory]
@@ -47,10 +55,10 @@ public sealed class UndoSkipHabitToolTests
     [InlineData("{\"habit_id\":\"55555555-5555-5555-5555-555555555555\",\"skip_id\":\"00000000-0000-0000-0000-000000000000\"}")]
     public async Task Undo_InvalidArguments_DoesNotDispatch(string json)
     {
-        var mediator = Substitute.For<IMediator>();
-        var result = await new UndoSkipHabitTool(mediator).ExecuteAsync(
-            JsonDocument.Parse(json).RootElement, Guid.NewGuid(), CancellationToken.None);
+        using var pipeline = new ChatToolPipeline();
+        var result = await new UndoSkipHabitTool(pipeline.Mediator).ExecuteAsync(
+            JsonDocument.Parse(json).RootElement, pipeline.User.Id, CancellationToken.None);
         result.Success.Should().BeFalse();
-        mediator.ReceivedCalls().Should().BeEmpty();
+        await pipeline.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 }
