@@ -25,7 +25,7 @@ public sealed class DestructiveOperationPreviewer(OrbitDbContext dbContext) : ID
             : operationId switch
             {
                 "delete_goal" => LoadAsync(dbContext.Goals, userId, operationId,
-                    ReadIds(arguments, "goal_id"), goal => goal.Title,
+                    ReadGoalIds(arguments), goal => goal.Title,
                     goal => new { goal.Title, goal.Description, goal.UpdatedAtUtc, goal.IsDeleted }, cancellationToken),
                 "delete_tag" => LoadAsync(dbContext.Tags, userId, operationId,
                     ReadIds(arguments, "tag_id"), tag => tag.Name,
@@ -145,6 +145,20 @@ public sealed class DestructiveOperationPreviewer(OrbitDbContext dbContext) : ID
         var fingerprint = AgentOperationFingerprint.Compute(operationId, JsonSerializer.Serialize(items));
         return new PendingOperationChangePreview(items.Take(10).SelectMany(item => item.Fields).ToList(),
             items.Count, items, fingerprint);
+    }
+
+    private static IReadOnlyList<Guid>? ReadGoalIds(JsonElement arguments)
+    {
+        if (!arguments.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
+            return ReadIds(arguments, "goal_id");
+        var ids = new List<Guid>();
+        foreach (var item in items.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object || ReadIds(item, "goal_id") is not { Count: 1 } single)
+                return [];
+            ids.Add(single[0]);
+        }
+        return ids.Distinct().ToList();
     }
 
     private static IReadOnlyList<Guid>? ReadIds(JsonElement arguments, params string[] keys)

@@ -29,6 +29,8 @@ public static class AppConstants
     public const int MaxBulkOperationSize = 100;
     public const int MaxGoalsPerHabit = 10;
     public const int MaxHabitsPerGoal = 20;
+    public const int MaxGoalTitleLength = 200;
+    public const int MaxGoalUnitLength = 50;
     public const int MaxGoalDescriptionLength = 500;
     public const int MaxGoalProgressNoteLength = 500;
     public const int ReferralDiscountPercent = 10;

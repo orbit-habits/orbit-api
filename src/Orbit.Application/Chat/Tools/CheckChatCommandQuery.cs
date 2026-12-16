@@ -114,9 +114,32 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
         LinkHabitsToGoalCommand link => (await ExistsAsync<Goal>(g => g.Id == link.GoalId && g.UserId == link.UserId, ct)) is { IsFailure: true } failure
             ? failure : await CheckHabitIdsAsync(link.UserId, link.HabitIds, ct),
         ReorderGoalsCommand reorder => await CheckGoalPositionsAsync(reorder, ct),
-        BulkCreateGoalsCommand or BulkUpdateGoalsCommand or BulkDeleteGoalsCommand => Result.Success(),
+        BulkCreateGoalsCommand create => await CheckBulkGoalCreationAsync(create, ct),
+        BulkUpdateGoalsCommand update => await BulkUpdateGoalsCommandHandler.CheckArgumentsAsync(update,
+            Repository<Goal>(), services.GetRequiredService<IUserDateService>(), ct),
+        BulkDeleteGoalsCommand delete => await CheckBulkGoalDeleteAsync(delete, ct),
         _ => null
     };
+
+    private async Task<Result> CheckBulkGoalDeleteAsync(BulkDeleteGoalsCommand command, CancellationToken ct)
+    {
+        var ids = command.GoalIds.Distinct().ToList();
+        var goals = await Repository<Goal>().FindAsync(g => g.UserId == command.UserId && !g.IsDeleted && ids.Contains(g.Id), ct);
+        return OwnershipValidation.AllResolved(ids, goals, g => g.Id, ErrorMessages.GoalNotFound);
+    }
+
+    private async Task<Result> CheckBulkGoalCreationAsync(BulkCreateGoalsCommand command, CancellationToken ct)
+    {
+        foreach (var item in command.Items)
+        {
+            var result = await CheckGoalCreationAsync(new CreateGoalCommand(command.UserId, item.Title, item.Description,
+                item.TargetValue, item.Unit, item.Deadline, Type: item.Type, HabitIds: item.HabitIds), ct);
+            if (result.IsFailure)
+                return result;
+        }
+
+        return Result.Success();
+    }
 
     private async Task<Result> CheckGoalCreationAsync(CreateGoalCommand command, CancellationToken ct)
     {

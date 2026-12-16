@@ -81,6 +81,23 @@ public class BulkUpdateGoalsCommandHandler(
         return Result.Success(result);
     }
 
+    /// <summary>The chat check: every goal belongs to the user and is not deleted, and each item passes the same rules as the handler.</summary>
+    internal static async Task<Result> CheckArgumentsAsync(
+        BulkUpdateGoalsCommand command, IGenericRepository<Goal> goalRepository, IUserDateService userDateService, CancellationToken ct)
+    {
+        var ids = command.Items.Select(item => item.GoalId).Distinct().ToList();
+        var goals = await goalRepository.FindAsync(g => g.UserId == command.UserId && !g.IsDeleted && ids.Contains(g.Id), ct);
+        var resolved = OwnershipValidation.AllResolved(ids, goals, g => g.Id, ErrorMessages.GoalNotFound);
+        if (resolved.IsFailure)
+            return resolved;
+        var today = await userDateService.GetUserTodayAsync(command.UserId, ct);
+        var byId = goals.ToDictionary(g => g.Id);
+        foreach (var item in command.Items)
+            if (Validate(byId[item.GoalId], item, today) is { } error)
+                return Result.Failure(error);
+        return Result.Success();
+    }
+
     private async Task<string?> ApplyAsync(
         Goal goal, BulkGoalUpdateItem item, DateOnly today, HashSet<Guid> completedIds, CancellationToken cancellationToken)
     {
@@ -119,7 +136,7 @@ public class BulkUpdateGoalsCommandHandler(
     }
 
     /// <summary>Runs every check that can fail before the first change, so a rejected item leaves its goal untouched.</summary>
-    private static string? Validate(Goal goal, BulkGoalUpdateItem item, DateOnly today)
+    internal static string? Validate(Goal goal, BulkGoalUpdateItem item, DateOnly today)
     {
         if (!item.HasFields && item.CurrentValue is null && item.Status is null)
             return "Provide a field, a progress value or a status to change.";
@@ -127,6 +144,10 @@ public class BulkUpdateGoalsCommandHandler(
             return "Send a description or clearDescription, never both.";
         if (item.Deadline is not null && item.ClearDeadline)
             return "Send a deadline or clearDeadline, never both.";
+        if (item.Title is { Length: > AppConstants.MaxGoalTitleLength })
+            return DomainErrors.GoalTitleTooLong.Message;
+        if (item.Unit is { Length: > AppConstants.MaxGoalUnitLength })
+            return DomainErrors.GoalUnitTooLong.Message;
         if (item.Description is { Length: > AppConstants.MaxGoalDescriptionLength })
             return DomainErrors.GoalDescriptionTooLong.Message;
         if (item.Note is { Length: > AppConstants.MaxGoalProgressNoteLength })
