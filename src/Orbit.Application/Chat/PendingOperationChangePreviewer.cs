@@ -279,6 +279,8 @@ public sealed partial class PendingOperationChangePreviewer(
     private async Task<PendingOperationChangePreview?> PreviewOtherAsync(Guid userId, string operationId,
         JsonElement arguments, CancellationToken ct)
     {
+        if (operationId is "update_tag" or "delete_tag" && BulkTagArguments.NamesATag(arguments))
+            return null;
         if (destructivePreviewer is not null && destructivePreviewer.Handles(operationId))
             return await destructivePreviewer.PreviewAsync(userId, operationId, arguments, ct);
         if (operationId is "create_goal" or "update_goal" or "update_goal_progress" or "update_goal_status"

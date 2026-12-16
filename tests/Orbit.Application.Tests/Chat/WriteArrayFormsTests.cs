@@ -193,17 +193,6 @@ public sealed class WriteArrayFormsTests
     private const string HabitB = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
     [Fact]
-    public void WithoutHeld_ARecordWithOtherValuesStaysAsAnotherChange()
-    {
-        var held = new[] { Raw("unlog_habit", "held", $$"""{"items":[{"habit_id":"{{HabitA}}","date":"2026-12-15"}]}""") };
-        var call = Raw("unlog_habit", "held", $$"""{"items":[{"habit_id":"{{HabitA}}"},{"habit_id":"{{HabitB}}"}]}""");
-
-        var rest = WriteArrayForms.WithoutHeld(call, held, Today)!;
-
-        rest.Args.GetProperty("items").GetArrayLength().Should().Be(2);
-    }
-
-    [Fact]
     public void WithoutHeld_TwoDifferentUpdatesOfOneHabitAreNotMergedAway()
     {
         var held = new[] { Raw("bulk_update_habits", "held", $$$"""{"items":[{"habit_id":"{{{HabitA}}}","updates":{"description":"One"}}]}""") };

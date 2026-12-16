@@ -66,8 +66,12 @@ public sealed partial class ChatWriteHoldHandlerTests
         commands.Names.Should().NotContain(name => name.EndsWith("Command"), "nothing writes before approval");
     }
 
-    [Fact]
-    public async Task Handle_ADeleteOfTagsByNameThenTheLookupAndOneWriteGiveOnePreviewOfEighty()
+    [Theory]
+    [InlineData("delete_tag", true)]
+    [InlineData("delete_tag", false)]
+    [InlineData("update_tag", true)]
+    [InlineData("update_tag", false)]
+    public async Task Handle_AChangeOfTagsByNameThenTheLookupAndOneDeleteGiveOnePreviewOfEighty(string tool, bool items)
     {
         var commands = new CommandLog();
         using var pipeline = new ChatToolPipeline();
@@ -77,8 +81,10 @@ public sealed partial class ChatWriteHoldHandlerTests
         _dbContext.Tags.AddRange(tags);
         _dbContext.SaveChanges();
 
+        object Named(Tag tag) => tool == "delete_tag" ? new { tag_id = tag.Name } : new { tag_id = tag.Name, name = "Nova", color = "#336699" };
+
         var result = await RunRoundsAsync(run, DeleteTagsRequest,
-            Call("delete_tag", "by-name", new { items = tags.Select(tag => new { tag_id = tag.Name }) }),
+            Call(tool, "by-name", items ? new { items = tags.Select(Named) } : Named(tags[0])),
             [Call("list_tags", "lookup", new { })],
             [Call("delete_tag", "by-id", new { items = tags.Select(tag => new { tag_id = tag.Id }) })]);
 

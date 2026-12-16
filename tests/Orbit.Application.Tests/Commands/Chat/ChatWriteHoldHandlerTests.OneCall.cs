@@ -168,6 +168,7 @@ public sealed partial class ChatWriteHoldHandlerTests
             new UpdateChecklistTool(mediator, pipeline.HabitRepository),
             new ListTagsTool(mediator),
             new DeleteTagTool(mediator),
+            new UpdateTagTool(mediator),
             new QueryHabitsTool(pipeline.HabitRepository, pipeline.Users, pipeline.UserDates, _scheduleLogReader),
             new AskTool(new BulkCreateHabitsTool(mediator),
                 new BulkLogHabitsTool(mediator, pipeline.HabitRepository, pipeline.UserDates, planner),
