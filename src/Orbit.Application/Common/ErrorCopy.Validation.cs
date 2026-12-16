@@ -53,6 +53,7 @@ public static partial class ErrorCopy
         (ValidationErrorCodes.BulkDeleteHabitLimit, $"Cannot delete more than {AppConstants.MaxBulkOperationSize} habits at once", $"Não é possível excluir mais de {AppConstants.MaxBulkOperationSize} hábitos de uma vez"),
         (ValidationErrorCodes.HabitIdRequired, "Habit ID must not be empty", "O ID do hábito não pode estar vazio"),
         (ValidationErrorCodes.BulkItemsRequired, "Items list must not be empty", "A lista de itens não pode estar vazia"),
+        (ValidationErrorCodes.BulkGoalLimit, $"Cannot change more than {AppConstants.MaxBulkOperationSize} goals at once", $"Não é possível alterar mais de {AppConstants.MaxBulkOperationSize} metas de uma vez"),
         (ValidationErrorCodes.BulkFilterRequired, "A bulk habit filter is required.", "Um filtro de hábitos é obrigatório."),
         (ValidationErrorCodes.BulkChangesRequired, "At least one habit change is required.", "Pelo menos uma alteração de hábito é obrigatória."),
         (ValidationErrorCodes.RecurringQuantityPositive, "A recurring frequency requires a positive frequency quantity.", "Uma frequência recorrente precisa de uma quantidade positiva."),

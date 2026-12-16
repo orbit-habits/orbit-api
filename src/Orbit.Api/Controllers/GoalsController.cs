@@ -24,6 +24,8 @@ public partial class GoalsController(IMediator mediator, ILogger<GoalsController
     public record ReorderGoalsRequest(IReadOnlyList<GoalPositionRequest> Positions);
     public record GoalPositionRequest(Guid Id, int Position);
     public record LinkHabitsRequest(List<Guid> HabitIds);
+    public record BulkGoalIdItem(Guid Id);
+    public record BulkGoalIdsRequest(IReadOnlyList<BulkGoalIdItem> Items);
 
     [HttpGet]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -135,6 +137,30 @@ public partial class GoalsController(IMediator mediator, ILogger<GoalsController
                 logger.LogLinkedHabitsToGoal(request.HabitIds.Count, goalId, HttpContext.GetUserId());
             return NoContent();
         });
+    }
+
+    [HttpDelete("bulk")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> BulkDeleteGoals([FromBody] BulkGoalIdsRequest request, CancellationToken cancellationToken)
+    {
+        var ids = (request.Items ?? []).Select(i => i.Id).ToList();
+        var result = await mediator.Send(new BulkDeleteGoalsCommand(HttpContext.GetUserId(), ids), cancellationToken);
+        return result.ToPayGateAwareResult(v => Ok(v));
+    }
+
+    [HttpPost("bulk/restore")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> BulkRestoreGoals([FromBody] BulkGoalIdsRequest request, CancellationToken cancellationToken)
+    {
+        var ids = (request.Items ?? []).Select(i => i.Id).ToList();
+        var result = await mediator.Send(new BulkRestoreGoalsCommand(HttpContext.GetUserId(), ids), cancellationToken);
+        return result.ToPayGateAwareResult(v => Ok(v));
     }
 
     [HttpGet("{id:guid}/detail")]
