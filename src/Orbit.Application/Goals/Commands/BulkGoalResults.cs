@@ -5,7 +5,6 @@ public static class BulkGoalStatus
 {
     public const string Success = "success";
     public const string NotFound = "not_found";
-    public const string Invalid = "invalid";
 }
 
 public record BulkGoalItemResult(int Index, string Status, Guid? GoalId = null, string? Error = null)

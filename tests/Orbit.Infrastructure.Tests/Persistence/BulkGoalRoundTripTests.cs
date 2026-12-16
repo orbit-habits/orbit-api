@@ -133,12 +133,6 @@ public class BulkGoalRoundTripTests
             return await Db.Goals.IgnoreQueryFilters().Where(g => g.IsDeleted).Select(g => g.Id).ToListAsync();
         }
 
-        public async Task<Dictionary<Guid, string>> TitlesAsync()
-        {
-            Db.ChangeTracker.Clear();
-            return await Db.Goals.IgnoreQueryFilters().ToDictionaryAsync(g => g.Id, g => g.Title);
-        }
-
         public void Dispose()
         {
             _cache.Dispose();
