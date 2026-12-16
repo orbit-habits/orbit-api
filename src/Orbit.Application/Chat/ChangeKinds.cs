@@ -41,14 +41,14 @@ public static class ChangeKinds
     /// <summary>
     /// The write tool call that runs one change in a chat round. A create change with one habit runs <c>create_habit</c>,
     /// so it keeps the typed missing-field result of that tool; its top-level parent moves onto the habit. Every other
-    /// change runs the tool of its kind with its own arguments.
+    /// change, and a create change that the turn refuses, keeps the tool of its kind and its own arguments.
     /// </summary>
     public static AiToolCall Dispatch(AiToolCall change)
     {
         if (change.Name != CreateKind || change.Args.ValueKind != JsonValueKind.Object
             || !change.Args.TryGetProperty(ToolArgumentNames.Habits, out var habits)
             || habits.ValueKind != JsonValueKind.Array || habits.GetArrayLength() != 1
-            || habits[0].ValueKind != JsonValueKind.Object)
+            || habits[0].ValueKind != JsonValueKind.Object || SameSettingsEntries.Refusal(change.Name, change.Args) is not null)
             return change;
         var habit = JsonNode.Parse(habits[0].GetRawText())!.AsObject();
         if (change.Args.TryGetProperty(ToolArgumentNames.ParentHabitId, out var parent)
