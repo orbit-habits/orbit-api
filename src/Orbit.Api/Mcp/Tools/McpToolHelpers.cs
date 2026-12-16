@@ -179,6 +179,12 @@ internal static class McpToolHelpers
         }
     }
 
+    public static IEnumerable<object> ToArgs(IEnumerable<BulkUpdateItemDto> items) =>
+        items.Select(item => (object)new { habit_id = item.HabitId, updates = item.Updates });
+
+    public static IEnumerable<object> ToArgs(IEnumerable<BulkDatedItemDto> items) =>
+        items.Select(item => (object)new { habit_id = item.HabitId, date = item.Date });
+
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public sealed record BulkHabitItemDto(
         string Title,

@@ -669,16 +669,26 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
         }
     }
 
-    [McpServerTool(Name = "bulk_update_habits"), Description("Update the full server-side set of habits matching a JSON filter in one operation." + McpConfirmation.ConditionalFlow)]
+    [McpServerTool(Name = "bulk_update_habits"), Description("Update habits in one operation: filterJson with updatesJson for one change shared by every match, or items (up to 100) for each habit with its own updates." + McpConfirmation.ConditionalFlow)]
     public async Task<CallToolResult> BulkUpdateHabits(
         ClaimsPrincipal user,
-        [Description("JSON filter with all, habit_ids, tag, search, is_completed, has_emoji, is_general, is_bad_habit, or frequency. Use has_emoji=false for habits without an icon.")] string filterJson,
-        [Description("JSON object with the habit fields to update. Keys: title, description, emoji, frequency_unit, frequency_quantity, interval_weeks, days, month_days, due_date, start_date (on a one-time task it sets the due date), end_date, due_time, due_end_time, is_general, is_bad_habit, is_flexible, slip_alert_enabled, reminder_enabled, reminder_times (minutes before due_time), relative_reminders (array of minutes_before, or when and time), scheduled_reminders (array of when and time), repeat_reminder, checklist_items (array of text and is_checked), clear_fields (names of fields to clear). An omitted key keeps its value. Without reminder_enabled, a reminder list that is not empty, or a repeat_reminder, turns reminders on.")] string updatesJson,
+        [Description("JSON filter with all, habit_ids, tag, search, is_completed, has_emoji, is_general, is_bad_habit, or frequency. Use has_emoji=false for habits without an icon. Omit when items is given.")] string? filterJson = null,
+        [Description("JSON object with the habit fields to update. Keys: title, description, emoji, frequency_unit, frequency_quantity, interval_weeks, days, month_days, due_date, start_date (on a one-time task it sets the due date), end_date, due_time, due_end_time, is_general, is_bad_habit, is_flexible, slip_alert_enabled, reminder_enabled, reminder_times (minutes before due_time), relative_reminders (array of minutes_before, or when and time), scheduled_reminders (array of when and time), repeat_reminder, checklist_items (array of text and is_checked), clear_fields (names of fields to clear). An omitted key keeps its value. Without reminder_enabled, a reminder list that is not empty, or a repeat_reminder, turns reminders on. Omit when items is given.")] string? updatesJson = null,
         [Description("Confirmation token returned by confirm_agent_operation_v2 through the Claude connector; manual API keys must use the Claude connector or make this change in the Orbit app.")] string? confirmationToken = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        [Description("Per-habit form: one entry for each habit, each with its habit_id and its own updates. Use it, and omit filterJson and updatesJson, when habits differ.")][System.ComponentModel.DataAnnotations.MaxLength(AppConstants.MaxBulkOperationSize)] BulkUpdateItemDto[]? items = null)
     {
         try
         {
+            if (items is { Length: > 0 })
+            {
+                if (!string.IsNullOrWhiteSpace(filterJson) || !string.IsNullOrWhiteSpace(updatesJson))
+                    return McpToolHelpers.Error("Send items, or filterJson with updatesJson, not both.");
+                var perHabit = await executorBridge.ExecuteAsync(user, "bulk_update_habits", new { items = McpToolHelpers.ToArgs(items) }, confirmationToken, cancellationToken);
+                return FormatBulkMutationResult(perHabit);
+            }
+            if (string.IsNullOrWhiteSpace(filterJson) || string.IsNullOrWhiteSpace(updatesJson))
+                return McpToolHelpers.Error("Send filterJson with updatesJson, or items.");
             var filter = McpToolHelpers.ParseJson(filterJson, JsonValueKind.Object, "filterJson");
             var updates = McpToolHelpers.ParseJson(updatesJson, JsonValueKind.Object, "updatesJson");
             var result = await executorBridge.ExecuteAsync(user, "bulk_update_habits", new { filter, updates }, confirmationToken, cancellationToken);
@@ -727,16 +737,26 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
         }
     }
 
-    [McpServerTool(Name = "bulk_reschedule_habits"), Description("Reschedule the full server-side set of habits matching a JSON filter in one operation." + McpConfirmation.ConditionalFlow)]
+    [McpServerTool(Name = "bulk_reschedule_habits"), Description("Reschedule habits in one operation: filterJson with dueDate for one shared date, or items (up to 100) for each habit with its own updates.due_date." + McpConfirmation.ConditionalFlow)]
     public async Task<CallToolResult> BulkRescheduleHabits(
         ClaimsPrincipal user,
-        [Description("JSON filter with all, habit_ids, tag, search, is_completed, has_emoji, is_general, is_bad_habit, or frequency. Use has_emoji=false for habits without an icon.")] string filterJson,
-        [Description("New due date in YYYY-MM-DD format")] string dueDate,
+        [Description("JSON filter with all, habit_ids, tag, search, is_completed, has_emoji, is_general, is_bad_habit, or frequency. Use has_emoji=false for habits without an icon. Omit when items is given.")] string? filterJson = null,
+        [Description("New due date in YYYY-MM-DD format. Omit when items is given.")] string? dueDate = null,
         [Description("Confirmation token returned by confirm_agent_operation_v2 through the Claude connector; manual API keys must use the Claude connector or make this change in the Orbit app.")] string? confirmationToken = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        [Description("Per-habit form: one entry for each habit, each with its habit_id and updates.due_date in YYYY-MM-DD format.")][System.ComponentModel.DataAnnotations.MaxLength(AppConstants.MaxBulkOperationSize)] BulkUpdateItemDto[]? items = null)
     {
         try
         {
+            if (items is { Length: > 0 })
+            {
+                if (!string.IsNullOrWhiteSpace(filterJson) || !string.IsNullOrWhiteSpace(dueDate))
+                    return McpToolHelpers.Error("Send items, or filterJson with dueDate, not both.");
+                var perHabit = await executorBridge.ExecuteAsync(user, "bulk_reschedule_habits", new { items = McpToolHelpers.ToArgs(items) }, confirmationToken, cancellationToken);
+                return FormatBulkMutationResult(perHabit);
+            }
+            if (string.IsNullOrWhiteSpace(filterJson) || string.IsNullOrWhiteSpace(dueDate))
+                return McpToolHelpers.Error("Send filterJson with dueDate, or items.");
             var filter = McpToolHelpers.ParseJson(filterJson, JsonValueKind.Object, "filterJson");
             var result = await executorBridge.ExecuteAsync(user, "bulk_reschedule_habits", new { filter, due_date = dueDate }, confirmationToken, cancellationToken);
             return FormatBulkMutationResult(result);
@@ -751,22 +771,24 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
         }
     }
 
-    [McpServerTool(Name = "bulk_log_habits"), Description("Log multiple habits as completed at once." + McpConfirmation.ConditionalFlow)]
+    [McpServerTool(Name = "bulk_log_habits"), Description("Log habits as completed at once: habitIds or filterJson with one date, or items (up to 100) with a date for each habit." + McpConfirmation.ConditionalFlow)]
     public Task<CallToolResult> BulkLogHabits(
         ClaimsPrincipal user,
         [Description("Comma-separated habit IDs (GUIDs). Omit when filterJson is provided.")] string? habitIds = null,
         [Description("Date to log for in YYYY-MM-DD format (defaults to today)")] string? date = null,
         [Description("Optional JSON server-side filter used instead of habitIds")] string? filterJson = null,
         [Description("Confirmation token returned by confirm_agent_operation_v2, needed only when the server returns a pending confirmation.")] string? confirmationToken = null,
-        CancellationToken cancellationToken = default) => ExecuteBulkHabitOperationAsync(user, "bulk_log_habits", habitIds, date, filterJson, confirmationToken, cancellationToken);
-    [McpServerTool(Name = "bulk_skip_habits"), Description("Skip multiple habits at once." + McpConfirmation.ConditionalFlow)]
+        CancellationToken cancellationToken = default,
+        [Description("Per-habit form: one entry for each habit, each with its habit_id and its own date in YYYY-MM-DD format. Omit habitIds, date and filterJson when items is given.")][System.ComponentModel.DataAnnotations.MaxLength(AppConstants.MaxBulkOperationSize)] BulkDatedItemDto[]? items = null) => ExecuteBulkHabitOperationAsync(user, "bulk_log_habits", habitIds, date, filterJson, confirmationToken, cancellationToken, items);
+    [McpServerTool(Name = "bulk_skip_habits"), Description("Skip habits at once: habitIds or filterJson with one date, or items (up to 100) with a date for each habit." + McpConfirmation.ConditionalFlow)]
     public Task<CallToolResult> BulkSkipHabits(
         ClaimsPrincipal user,
         [Description("Comma-separated habit IDs (GUIDs). Omit when filterJson is provided.")] string? habitIds = null,
         [Description("Date to skip in YYYY-MM-DD format (defaults to today)")] string? date = null,
         [Description("Optional JSON server-side filter used instead of habitIds")] string? filterJson = null,
         [Description("Confirmation token returned by confirm_agent_operation_v2, needed only when the server returns a pending confirmation.")] string? confirmationToken = null,
-        CancellationToken cancellationToken = default) => ExecuteBulkHabitOperationAsync(user, "bulk_skip_habits", habitIds, date, filterJson, confirmationToken, cancellationToken);
+        CancellationToken cancellationToken = default,
+        [Description("Per-habit form: one entry for each habit, each with its habit_id and its own date in YYYY-MM-DD format. Omit habitIds, date and filterJson when items is given.")][System.ComponentModel.DataAnnotations.MaxLength(AppConstants.MaxBulkOperationSize)] BulkDatedItemDto[]? items = null) => ExecuteBulkHabitOperationAsync(user, "bulk_skip_habits", habitIds, date, filterJson, confirmationToken, cancellationToken, items);
     private async Task<CallToolResult> ExecuteBulkHabitOperationAsync(
         ClaimsPrincipal user,
         string operation,
@@ -774,10 +796,18 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
         string? date,
         string? filterJson,
         string? confirmationToken,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        BulkDatedItemDto[]? items = null)
     {
         try
         {
+            if (items is { Length: > 0 })
+            {
+                if (!string.IsNullOrWhiteSpace(habitIds) || !string.IsNullOrWhiteSpace(filterJson) || !string.IsNullOrWhiteSpace(date))
+                    return McpToolHelpers.Error("Send items, or habitIds, date and filterJson, not both.");
+                var dated = await executorBridge.ExecuteAsync(user, operation, new { revised_items = McpToolHelpers.ToArgs(items) }, confirmationToken, cancellationToken);
+                return FormatBulkMutationResult(dated);
+            }
             var ids = string.IsNullOrWhiteSpace(habitIds) ? [] : McpToolHelpers.ParseGuidCsv(habitIds, "habitIds");
             var filter = string.IsNullOrWhiteSpace(filterJson) ? (JsonElement?)null : McpToolHelpers.ParseJson(filterJson, JsonValueKind.Object, "filterJson");
             var result = await executorBridge.ExecuteAsync(user, operation, new { habit_ids = ids.Count > 0 ? ids.Select(id => id.ToString()) : null, filter, date }, confirmationToken, cancellationToken);

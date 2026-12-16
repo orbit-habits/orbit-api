@@ -676,6 +676,53 @@ public class HabitsControllerTests
     }
 
     [Fact]
+    public async Task BulkUpdate_EachItemKeepsItsOwnChangesInOneCommand()
+    {
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        BulkUpdateHabitsCommand? sent = null;
+        _mediator.Send(Arg.Do<BulkUpdateHabitsCommand>(command => sent = command), Arg.Any<CancellationToken>())
+            .Returns(Result.Success(new BulkHabitMutationResult(2, 2, 0, false)));
+        using var one = System.Text.Json.JsonDocument.Parse("{\"title\":\"One\"}");
+        using var two = System.Text.Json.JsonDocument.Parse("{\"due_date\":\"2026-12-20\"}");
+
+        var result = await _controller.BulkUpdate(new HabitsController.BulkUpdateHabitsRequest(
+            [new(first, one.RootElement.Clone()), new(second, two.RootElement.Clone())], RequireAll: true), CancellationToken.None);
+
+        result.Should().BeOfType<OkObjectResult>();
+        await _mediator.Received(1).Send(Arg.Any<BulkUpdateHabitsCommand>(), Arg.Any<CancellationToken>());
+        sent!.RequireAll.Should().BeTrue();
+        sent.Items!.Select(item => item.HabitId).Should().Equal(first, second);
+        sent.Items![0].Changes.Title.Should().Be("One");
+        sent.Items![1].Changes.DueDate.Should().Be(new DateOnly(2026, 12, 20));
+    }
+
+    [Fact]
+    public async Task BulkUpdate_AnItemWithoutChanges_ReturnsBadRequestWithoutACommand()
+    {
+        using var empty = System.Text.Json.JsonDocument.Parse("{}");
+
+        var result = await _controller.BulkUpdate(new HabitsController.BulkUpdateHabitsRequest(
+            [new(Guid.NewGuid(), empty.RootElement.Clone())]), CancellationToken.None);
+
+        result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(400);
+        await _mediator.DidNotReceive().Send(Arg.Any<BulkUpdateHabitsCommand>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task BulkUpdate_Failure_ReturnsBadRequest()
+    {
+        _mediator.Send(Arg.Any<BulkUpdateHabitsCommand>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Failure<BulkHabitMutationResult>("Error"));
+        using var changes = System.Text.Json.JsonDocument.Parse("{\"title\":\"One\"}");
+
+        var result = await _controller.BulkUpdate(new HabitsController.BulkUpdateHabitsRequest(
+            [new(Guid.NewGuid(), changes.RootElement.Clone())]), CancellationToken.None);
+
+        result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(400);
+    }
+
+    [Fact]
     public async Task BulkSkip_Success_ReturnsOk()
     {
         _mediator.Send(Arg.Any<BulkSkipHabitsCommand>(), Arg.Any<CancellationToken>())

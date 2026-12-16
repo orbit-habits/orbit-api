@@ -121,19 +121,9 @@ public sealed class BulkUpdateHabitsTool(IMediator mediator) : IAiTool, IArgumen
             return new ToolResult(false, Error: ErrorCopy.English(ValidationErrorCodes.BulkUpdateLimit),
                 ErrorCode: ValidationErrorCodes.BulkUpdateLimit);
 
-        var parsed = new List<BulkHabitItemChanges>();
-        foreach (var item in items.EnumerateArray())
-        {
-            if (item.ValueKind != JsonValueKind.Object
-                || !item.TryGetProperty("habit_id", out var idValue)
-                || idValue.ValueKind != JsonValueKind.String
-                || !Guid.TryParse(idValue.GetString(), out var id))
-                return new ToolResult(false, Error: "items contains an invalid habit ID.");
-            var (changes, error) = BulkHabitToolArguments.ParseChanges(item);
-            if (error is not null || changes is null || !changes.HasAnyChange)
-                return new ToolResult(false, Error: error ?? "items requires changes.");
-            parsed.Add(new BulkHabitItemChanges(id, changes));
-        }
+        var (parsed, parseError) = BulkHabitItemParser.Parse(items);
+        if (parsed is null)
+            return new ToolResult(false, Error: parseError);
 
         var command = BulkUpdateHabitsCommand.ForItems(userId, parsed, requireAll);
         if (checkOnly)
