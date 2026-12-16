@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Security.Claims;
 using MediatR;
 using ModelContextProtocol.Server;
+using Orbit.Application.Goals.Commands;
 using Orbit.Application.Goals.Queries;
 using Orbit.Domain.Enums;
 using ModelContextProtocol.Protocol;
@@ -13,6 +14,24 @@ namespace Orbit.Api.Mcp.Tools;
 [McpServerToolType]
 public class GoalTools(IMediator mediator, McpExecutorBridge executorBridge)
 {
+    private const string CreateItemKeys = "title, description, target_value, unit, deadline, goal_type, habit_ids";
+    private const string UpdateItemKeys = "goal_id, title, description, target_value, unit, deadline, clear_fields";
+    private const string DeleteItemKeys = "goal_id";
+    private const string ProgressItemKeys = "goal_id, current_value, note";
+    private const string StatusItemKeys = "goal_id, status";
+    private const string ItemsHint = "Many goals in one call: a JSON array of at most 100 objects. Each object takes exactly these snake_case keys: ";
+    private const string ItemsTail = ". An unknown key fails the call. Use instead of the single arguments, never with them.";
+    private const string BothFormsError = "Send either the single goal arguments or itemsJson, never both.";
+
+    private static readonly Dictionary<string, string[]> ItemKeys = new()
+    {
+        ["create_goal"] = CreateItemKeys.Split(", "),
+        ["update_goal"] = UpdateItemKeys.Split(", "),
+        ["delete_goal"] = DeleteItemKeys.Split(", "),
+        ["update_goal_progress"] = ProgressItemKeys.Split(", "),
+        ["update_goal_status"] = StatusItemKeys.Split(", ")
+    };
+
     [McpServerTool(Name = "list_goals"), Description("List all goals for the authenticated user.")]
     public async Task<CallToolResult> ListGoals(
         ClaimsPrincipal user,
@@ -57,15 +76,17 @@ public class GoalTools(IMediator mediator, McpExecutorBridge executorBridge)
         [Description("Unit of measurement (e.g., km, books, hours)")] string? unit = null,
         [Description("Optional description")] string? description = null,
         [Description("Optional deadline in YYYY-MM-DD format")] string? deadline = null,
-        [Description("Goal type: Standard (default) or Streak")] string type = "Standard",
-        [Description("Many goals in one call: a JSON array of at most 100 objects with the same fields as the single form (goal_id for an existing goal). Use instead of the single arguments, never with them.")] string? itemsJson = null,
+        [Description("Goal type: Standard (default) or Streak")] string? type = null,
+        [Description(ItemsHint + CreateItemKeys + ItemsTail)] string? itemsJson = null,
         CancellationToken cancellationToken = default)
     {
         try
         {
+            if (itemsJson is not null && HasSingleArguments(title, targetValue, unit, description, deadline, type))
+                return McpToolHelpers.Error(BothFormsError);
             if (itemsJson is not null)
                 return await ExecuteItemsAsync(user, "create_goal", itemsJson, null, cancellationToken);
-            var result = await executorBridge.ExecuteAsync(user, "create_goal", new { title, target_value = targetValue, unit, description, deadline, goal_type = type }, confirmationToken: null, cancellationToken);
+            var result = await executorBridge.ExecuteAsync(user, "create_goal", new { title, target_value = targetValue, unit, description, deadline, goal_type = type ?? "Standard" }, confirmationToken: null, cancellationToken);
             return result.Succeeded ? McpToolHelpers.Text($"Created goal '{title}' (id: {result.TargetId})") : McpToolHelpers.Error(result.Message);
         }
         catch (ArgumentException ex)
@@ -115,11 +136,13 @@ public class GoalTools(IMediator mediator, McpExecutorBridge executorBridge)
         [Description("Unit of measurement")] string? unit = null,
         [Description("Optional description")] string? description = null,
         [Description("Optional deadline in YYYY-MM-DD format")] string? deadline = null,
-        [Description("Many goals in one call: a JSON array of at most 100 objects with the same fields as the single form (goal_id for an existing goal). Use instead of the single arguments, never with them.")] string? itemsJson = null,
+        [Description(ItemsHint + UpdateItemKeys + ItemsTail)] string? itemsJson = null,
         CancellationToken cancellationToken = default)
     {
         try
         {
+            if (itemsJson is not null && HasSingleArguments(goalId, title, targetValue, unit, description, deadline))
+                return McpToolHelpers.Error(BothFormsError);
             if (itemsJson is not null)
                 return await ExecuteItemsAsync(user, "update_goal", itemsJson, null, cancellationToken);
             _ = McpInputParser.ParseGuid(goalId ?? string.Empty, "goalId");
@@ -141,11 +164,13 @@ public class GoalTools(IMediator mediator, McpExecutorBridge executorBridge)
         ClaimsPrincipal user,
         [Description("The goal ID (GUID)")] string? goalId = null,
         [Description("Confirmation token returned by confirm_agent_operation_v2 through the Claude connector; manual API keys must use the Claude connector or make this change in the Orbit app. (required: deleting a goal is destructive)")] string? confirmationToken = null,
-        [Description("Many goals in one call: a JSON array of at most 100 objects with the same fields as the single form (goal_id for an existing goal). Use instead of the single arguments, never with them.")] string? itemsJson = null,
+        [Description(ItemsHint + DeleteItemKeys + ItemsTail)] string? itemsJson = null,
         CancellationToken cancellationToken = default)
     {
         try
         {
+            if (itemsJson is not null && HasSingleArguments(goalId))
+                return McpToolHelpers.Error(BothFormsError);
             if (itemsJson is not null)
                 return await ExecuteItemsAsync(user, "delete_goal", itemsJson, confirmationToken, cancellationToken);
             _ = McpInputParser.ParseGuid(goalId ?? string.Empty, "goalId");
@@ -168,11 +193,13 @@ public class GoalTools(IMediator mediator, McpExecutorBridge executorBridge)
         [Description("The goal ID (GUID)")] string? goalId = null,
         [Description("New current value")] decimal? currentValue = null,
         [Description("Optional note about this progress update")] string? note = null,
-        [Description("Many goals in one call: a JSON array of at most 100 objects with the same fields as the single form (goal_id for an existing goal). Use instead of the single arguments, never with them.")] string? itemsJson = null,
+        [Description(ItemsHint + ProgressItemKeys + ItemsTail)] string? itemsJson = null,
         CancellationToken cancellationToken = default)
     {
         try
         {
+            if (itemsJson is not null && HasSingleArguments(goalId, currentValue, note))
+                return McpToolHelpers.Error(BothFormsError);
             if (itemsJson is not null)
                 return await ExecuteItemsAsync(user, "update_goal_progress", itemsJson, null, cancellationToken);
             _ = McpInputParser.ParseGuid(goalId ?? string.Empty, "goalId");
@@ -194,11 +221,13 @@ public class GoalTools(IMediator mediator, McpExecutorBridge executorBridge)
         ClaimsPrincipal user,
         [Description("The goal ID (GUID)")] string? goalId = null,
         [Description("New status: Active, Completed, or Abandoned")] string? status = null,
-        [Description("Many goals in one call: a JSON array of at most 100 objects with the same fields as the single form (goal_id for an existing goal). Use instead of the single arguments, never with them.")] string? itemsJson = null,
+        [Description(ItemsHint + StatusItemKeys + ItemsTail)] string? itemsJson = null,
         CancellationToken cancellationToken = default)
     {
         try
         {
+            if (itemsJson is not null && HasSingleArguments(goalId, status))
+                return McpToolHelpers.Error(BothFormsError);
             if (itemsJson is not null)
                 return await ExecuteItemsAsync(user, "update_goal_status", itemsJson, null, cancellationToken);
             _ = McpInputParser.ParseGuid(goalId ?? string.Empty, "goalId");
@@ -215,12 +244,37 @@ public class GoalTools(IMediator mediator, McpExecutorBridge executorBridge)
         }
     }
 
+    private static bool HasSingleArguments(params object?[] values) => values.Any(value => value is not null);
+
     private async Task<CallToolResult> ExecuteItemsAsync(
         ClaimsPrincipal user, string operation, string itemsJson, string? confirmationToken, CancellationToken cancellationToken)
     {
         var items = McpToolHelpers.ParseJson(itemsJson, JsonValueKind.Array, "itemsJson");
+        var allowed = ItemKeys[operation];
+        foreach (var item in items.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object)
+                return McpToolHelpers.Error("Each item of itemsJson must be an object.");
+            var unknown = item.EnumerateObject().Select(property => property.Name).FirstOrDefault(name => !allowed.Contains(name));
+            if (unknown is not null)
+                return McpToolHelpers.Error($"Unknown key '{unknown}' in itemsJson. Use only: {string.Join(", ", allowed)}.");
+        }
+
         var result = await executorBridge.ExecuteAsync(user, operation, new { items }, confirmationToken, cancellationToken);
-        return result.Succeeded ? McpToolHelpers.Text(result.Message) : McpToolHelpers.Error(result.Message);
+        return FormatItemsResult(result);
+    }
+
+    private static CallToolResult FormatItemsResult(McpExecutorResult result)
+    {
+        if (!result.Succeeded)
+            return McpToolHelpers.Error(result.Message);
+        if (result.Payload is not BulkGoalsResult bulk)
+            return McpToolHelpers.Text(result.TargetName ?? "Done.");
+        var lines = bulk.Results.Select(item => $"{item.Index}: {item.Status}"
+            + (item.GoalId is { } id ? $" (id: {id})" : string.Empty)
+            + (item.Error is { } error ? $" - {error}" : string.Empty));
+        var text = $"{result.TargetName ?? "Goals"}\n{string.Join("\n", lines)}";
+        return bulk.Results.Any(item => item.Status != BulkGoalStatus.Success) ? McpToolHelpers.Error(text) : McpToolHelpers.Text(text);
     }
 
     [McpServerTool(Name = "reorder_goals"), Description("Reorder goals by setting new positions (at most 100).")]

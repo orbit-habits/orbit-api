@@ -29,11 +29,11 @@ public class GoalToolsTests
     }
 
     private void StubExecutor(AgentOperationStatus status, string? targetId = null, string? targetName = null,
-        string? policyReason = null)
+        string? policyReason = null, object? payload = null)
     {
         var response = new AgentExecuteOperationResponse(new AgentOperationResult(
             "operation", "operation", AgentRiskClass.Low, AgentConfirmationRequirement.None,
-            status, TargetId: targetId, TargetName: targetName, PolicyReason: policyReason));
+            status, TargetId: targetId, TargetName: targetName, PolicyReason: policyReason, Payload: payload));
 
         _executor.ExecuteAsync(Arg.Any<AgentExecuteOperationRequest>(), Arg.Any<CancellationToken>())
             .Returns(response);
@@ -457,5 +457,77 @@ public class GoalToolsTests
         request.OperationId.Should().Be("update_goal_status");
         request.Arguments.GetProperty("items").GetArrayLength().Should().Be(2);
         _executor.ReceivedCalls().Count(call => call.GetMethodInfo().Name == nameof(IAgentOperationExecutor.ExecuteAsync)).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task UpdateGoalStatus_WithItems_ReportsEachItemAndFailsWhenOneDidNotApply()
+    {
+        var applied = Guid.NewGuid();
+        var missing = Guid.NewGuid();
+        var payload = new Orbit.Application.Goals.Commands.BulkGoalsResult(
+        [
+            new Orbit.Application.Goals.Commands.BulkGoalItemResult(0, Orbit.Application.Goals.Commands.BulkGoalStatus.Success, applied),
+            new Orbit.Application.Goals.Commands.BulkGoalItemResult(1, Orbit.Application.Goals.Commands.BulkGoalStatus.NotFound, missing, "Goal not found.")
+        ]);
+        StubExecutor(AgentOperationStatus.Succeeded, targetName: "1 goals", payload: payload);
+        var items = $"[{{\"goal_id\":\"{applied}\",\"status\":\"Completed\"}},{{\"goal_id\":\"{missing}\",\"status\":\"Completed\"}}]";
+
+        var response = await _tools.UpdateGoalStatus(_user, itemsJson: items);
+        var result = response.AsText();
+
+        response.IsError.Should().BeTrue();
+        result.Should().Contain("0: success").And.Contain("1: not_found").And.Contain("Goal not found.");
+    }
+
+    [Fact]
+    public async Task UpdateGoalStatus_WithItemsThatAllApply_ReturnsTheResultOfEachItem()
+    {
+        var applied = Guid.NewGuid();
+        var payload = new Orbit.Application.Goals.Commands.BulkGoalsResult(
+            [new Orbit.Application.Goals.Commands.BulkGoalItemResult(0, Orbit.Application.Goals.Commands.BulkGoalStatus.Success, applied)]);
+        StubExecutor(AgentOperationStatus.Succeeded, targetName: "1 goals", payload: payload);
+
+        var result = (await _tools.UpdateGoalStatus(_user, itemsJson: $"[{{\"goal_id\":\"{applied}\",\"status\":\"Completed\"}}]")).AsText();
+
+        result.Should().Contain("0: success").And.Contain(applied.ToString());
+    }
+
+    [Theory]
+    [InlineData("CreateGoal", "[{\"title\":\"Read\",\"targetValue\":12}]", "targetValue")]
+    [InlineData("UpdateGoal", "[{\"goal_id\":\"3f0b7a5e-0f4e-4a54-9f5e-4f6f8f6d1a11\",\"currentValue\":2}]", "currentValue")]
+    [InlineData("UpdateGoalProgress", "[{\"goal_id\":\"3f0b7a5e-0f4e-4a54-9f5e-4f6f8f6d1a11\",\"currentValue\":2}]", "currentValue")]
+    [InlineData("DeleteGoal", "[{\"goal_id\":\"3f0b7a5e-0f4e-4a54-9f5e-4f6f8f6d1a11\",\"id\":\"x\"}]", "id")]
+    [InlineData("UpdateGoalStatus", "[{\"goal_id\":\"3f0b7a5e-0f4e-4a54-9f5e-4f6f8f6d1a11\",\"state\":\"Active\"}]", "state")]
+    public async Task GoalTool_WithItemsOfAnUnknownKey_FailsTheCallBeforeAnyOperation(string tool, string itemsJson, string key)
+    {
+        StubExecutor(AgentOperationStatus.Succeeded);
+
+        var result = tool switch
+        {
+            "CreateGoal" => await _tools.CreateGoal(_user, itemsJson: itemsJson),
+            "UpdateGoal" => await _tools.UpdateGoal(_user, itemsJson: itemsJson),
+            "UpdateGoalProgress" => await _tools.UpdateGoalProgress(_user, itemsJson: itemsJson),
+            "DeleteGoal" => await _tools.DeleteGoal(_user, itemsJson: itemsJson),
+            _ => await _tools.UpdateGoalStatus(_user, itemsJson: itemsJson)
+        };
+
+        result.IsError.Should().BeTrue();
+        result.AsText().Should().Contain($"Unknown key '{key}'");
+        _executor.ReceivedCalls().Should().NotContain(call => call.GetMethodInfo().Name == nameof(IAgentOperationExecutor.ExecuteAsync));
+    }
+
+    [Fact]
+    public async Task GoalTool_WithASingleArgumentBesideItemsJson_FailsTheCallBeforeAnyOperation()
+    {
+        StubExecutor(AgentOperationStatus.Succeeded);
+        var other = Guid.NewGuid();
+        var items = $"[{{\"goal_id\":\"{other}\",\"status\":\"Abandoned\"}}]";
+
+        var status = (await _tools.UpdateGoalStatus(_user, Guid.NewGuid().ToString(), "Completed", items)).AsText();
+        var create = (await _tools.CreateGoal(_user, type: "Streak", itemsJson: "[{\"title\":\"A\"}]")).AsText();
+
+        status.Should().Contain("never both");
+        create.Should().Contain("never both");
+        _executor.ReceivedCalls().Should().NotContain(call => call.GetMethodInfo().Name == nameof(IAgentOperationExecutor.ExecuteAsync));
     }
 }
