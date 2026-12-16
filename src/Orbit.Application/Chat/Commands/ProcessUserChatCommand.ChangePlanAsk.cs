@@ -78,7 +78,10 @@ public partial class ProcessUserChatCommandHandler
             var answered = settled.Code == "repeated_decision";
             results.AskCalled |= answered;
             results.AskRefusedAsAnswered |= answered;
-            return new(call, null, user, TypedAskError(call, settled.Code, new Dictionary<string, object?> { ["detail"] = settled.Detail }));
+            var details = new Dictionary<string, object?> { ["detail"] = settled.Detail };
+            if (settled.Records.Count > 0)
+                details["records"] = settled.Records;
+            return new(call, null, user, TypedAskError(call, settled.Code, details));
         }
         return kinds.Contains(card.Definition!.Form, StringComparer.Ordinal)
             ? new(call, card.Definition, user, null)
@@ -155,16 +158,17 @@ public partial class ProcessUserChatCommandHandler
     {
         if (results.MissingRecordsRefused || request.BlockAnswer is not null)
             return [];
-        var set = HabitSetRequestScope.CountedSet(request.Message, [.. owned.Values]).Select(habit => habit.Id).ToHashSet();
+        var named = HabitSetRequestScope.CountedSet(request.Message, [.. owned.Values]);
+        var set = named.Select(habit => habit.Id).ToHashSet();
         var partial = changes.Where(change => NamedRecords(change.Arguments, owned).Overlaps(set)).ToArray();
         var held = partial.Concat(results.KeptChanges).SelectMany(change => NamedRecords(change.Arguments, owned)).ToHashSet();
-        var missing = set.Except(held).Select(id => id.ToString()).ToArray();
+        var missing = named.Where(habit => !held.Contains(habit.Id)).Select(NamedHabit.Of).ToArray();
         if (partial.Length == 0 || missing.Length == 0)
             return [];
         results.MissingRecordsRefused = true;
         return [.. partial.Select(change => new ChangeError(change.Id, "arguments", ChangeListCompiler.RecordsMissing,
-            $"The message names {set.Count} habits and this response leaves out {missing.Length} of them, the candidates. Send one change that holds all of them. Send this change again only when the message excludes the candidates.",
-            Candidates: missing))];
+            $"The message names {set.Count} habits and this response leaves out {missing.Length} of them, listed in records. Send one change that holds all {set.Count}. Send this change again only when the message excludes those records.",
+            Records: missing))];
     }
 
     /// <summary>
@@ -291,14 +295,13 @@ public partial class ProcessUserChatCommandHandler
     /// question sent again is issued. Both replies are recorded in
     /// https://github.com/thomasluizon/orbit-tickets/issues/2668
     /// </summary>
-    private static (string Code, string Detail)? SettledAskRefusal(AiBlockDefinition definition, JsonElement args,
+    private static (string Code, string Detail, IReadOnlyList<NamedHabit> Records)? SettledAskRefusal(AiBlockDefinition definition, JsonElement args,
         ProcessUserChatCommand request, ToolExecutionAccumulator results)
     {
         if (results.NamedItemsRefusals < MaxNamedItemsRefusals && AsksWhichOfTheNamedItems(definition, args, request))
         {
             results.NamedItemsRefusals++;
-            return ("items_already_named",
-                "The request already names every item of this action, and the preview asks the person to approve. The habit index may show only some of them: read the rest with the lookup tool, or use a filter. Make the one write call for all of them now. Send this question again only when the request does not say which items.");
+            return NamedItemsRefusal(request, results);
         }
         if (results.SettledAskRefused)
             return null;
@@ -319,7 +322,21 @@ public partial class ProcessUserChatCommandHandler
             refusal = ("ask_names_no_record",
                 "The message splits the habits of one title into groups, and no option of this card selects one of those habits. When the message or the conversation tells which habits each action takes, write the change of each action now. Otherwise ask with form choice and about set to the IDs of those habits, and name the action in the question.");
         results.SettledAskRefused = refusal is not null;
-        return refusal;
+        return refusal is { } found ? (found.Item1, found.Item2, []) : null;
+    }
+
+    /// <summary>The <c>items_already_named</c> refusal. It holds the habits of a counted set, so the next call can be the write.</summary>
+    private static (string Code, string Detail, IReadOnlyList<NamedHabit> Records) NamedItemsRefusal(
+        ProcessUserChatCommand request, ToolExecutionAccumulator results)
+    {
+        var records = HabitSetRequestScope.CountedSet(request.Message, [.. results.AllHabits.Where(habit => habit.UserId == request.UserId)])
+            .Select(NamedHabit.Of).ToArray();
+        var source = records.Length > 0
+            ? "The records are every habit that the request names, in its order. Make the one write call for all of them now from these records, with no lookup."
+            : "The habit index may show only some of them: read the rest with the lookup tool, or use a filter. Make the one write call for all of them now.";
+        return ("items_already_named",
+            $"The request already names every item of this action, and the preview asks the person to approve. {source} Send this question again only when the request does not say which items.",
+            records);
     }
 
     /// <summary>
