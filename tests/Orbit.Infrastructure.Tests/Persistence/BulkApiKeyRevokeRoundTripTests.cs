@@ -4,6 +4,7 @@ using NSubstitute;
 using Orbit.Application.ApiKeys.Commands;
 using Orbit.Application.ApiKeys.Services;
 using Orbit.Application.Auth.Services;
+using Orbit.Application.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
 using Orbit.Infrastructure.Configuration;
@@ -34,13 +35,13 @@ public class BulkApiKeyRevokeRoundTripTests
         db.ApiKeys.AddRange(keys);
         await db.SaveChangesAsync();
         db.ChangeTracker.Clear();
-        var payGate = Substitute.For<IPayGateService>();
-        payGate.CanManageApiKeys(user.Id, Arg.Any<CancellationToken>()).Returns(Orbit.Domain.Common.Result.Success());
         var config = Substitute.For<IAppConfigService>();
+        var payGate = new PayGateService(new GenericRepository<Habit>(db), new GenericRepository<User>(db), config,
+            Substitute.For<IUserDateService>(), Substitute.For<IFeatureFlagService>());
         using var cache = new MemoryCache(new MemoryCacheOptions());
         var handler = new BulkRevokeApiKeysCommandHandler(new GenericRepository<ApiKey>(db), payGate,
             new UnitOfWork(db, new DatabaseConnectionSettings()), cache,
-            new ApiKeyManagementAuthorization(config, null!));
+            new ApiKeyManagementAuthorization(config, new EmailChallengeService(ChallengeTestDatabase.For(cache).Store(TimeProvider.System))));
         var saves = 0;
         db.SavedChanges += (_, _) => saves++;
         counter.Reset();

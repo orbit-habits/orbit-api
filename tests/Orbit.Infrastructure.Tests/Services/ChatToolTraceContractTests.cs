@@ -50,6 +50,7 @@ public class ChatToolTraceContractTests
     private static readonly IReadOnlyDictionary<string, string> PublicFields = new Dictionary<string, string>
     {
         ["manage_api_keys.key_id"] = "The identifier selects a key to revoke and cannot authenticate a request.",
+        ["manage_api_keys.ids"] = "The identifiers select keys to revoke and cannot authenticate a request.",
         ["describe_feature.feature_key"] = "The key selects a public feature explanation.",
         ["get_daily_summary.language"] = "A language code selects the summary language.",
         ["get_retrospective.language"] = "A language code selects the retrospective language.",
