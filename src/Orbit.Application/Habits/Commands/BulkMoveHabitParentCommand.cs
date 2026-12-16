@@ -63,16 +63,9 @@ public class BulkMoveHabitParentCommandHandler(
                 ?? [.. request.HabitIds.Select(id => new BulkMoveHabitParentTarget(id, request.ParentId))];
             var plan = new MovePlan(habits, moves);
 
-            if (plan.Candidates.Any(id => plan.TargetOf[id] is not null))
-            {
-                plan.RejectCycles();
-                plan.RejectTooDeep(await appConfigService.GetAsync(
-                    AppConfigKeys.MaxHabitDepth, AppConstants.MaxHabitDepth, ct));
-            }
-
-            if (plan.Candidates.Any(id => plan.TargetOf[id] is null))
-                plan.LimitPromotions(await appConfigService.GetAsync(
-                    AppConfigKeys.FreeMaxHabits, AppConstants.DefaultFreeMaxHabits, ct));
+            plan.Settle(
+                await appConfigService.GetAsync(AppConfigKeys.MaxHabitDepth, AppConstants.MaxHabitDepth, ct),
+                await appConfigService.GetAsync(AppConfigKeys.FreeMaxHabits, AppConstants.DefaultFreeMaxHabits, ct));
 
             for (var index = 0; index < moves.Count; index++)
             {
@@ -137,52 +130,59 @@ public class BulkMoveHabitParentCommandHandler(
             }
         }
 
-        public void RejectCycles()
+        /// <summary>
+        /// Runs the checks until one pass rejects nothing. A rejection puts a habit back under its stored parent, which
+        /// can break a check that an earlier pass approved, so every pass starts with the loop check and each check
+        /// stops at its first rejection.
+        /// </summary>
+        public void Settle(int maxDepth, int maxHabits)
         {
-            bool rejected;
-            do
+            while (RejectCycle() || RejectTooDeep(maxDepth) || RejectOverLimitPromotion(maxHabits))
             {
-                rejected = false;
-                foreach (var id in Candidates.ToList())
-                {
-                    if (TargetOf[id] is not { } targetId || !HabitHierarchy.WouldCreateCycle(id, targetId, parentsById))
-                        continue;
-                    Reject(id, ErrorMessages.CircularReference);
-                    rejected = true;
-                }
-            } while (rejected);
+            }
         }
 
-        public void RejectTooDeep(int maxDepth)
+        private bool RejectCycle()
         {
-            bool rejected;
-            do
+            foreach (var id in Candidates)
             {
-                rejected = false;
-                foreach (var id in Candidates.ToList())
-                {
-                    if (TargetOf[id] is null || HabitHierarchy.GetDepth(id, parentsById)
-                        + HabitHierarchy.GetSubtreeHeight(id, parentsById) <= maxDepth - 1)
-                        continue;
-                    Reject(id, ErrorMessages.MaxDepthReached.Format(maxDepth));
-                    rejected = true;
-                }
-            } while (rejected);
+                if (TargetOf[id] is not { } targetId || !HabitHierarchy.WouldCreateCycle(id, targetId, parentsById))
+                    continue;
+                Reject(id, ErrorMessages.CircularReference);
+                return true;
+            }
+            return false;
         }
 
-        public void LimitPromotions(int maxHabits)
+        private bool RejectTooDeep(int maxDepth)
+        {
+            foreach (var id in Candidates)
+            {
+                if (TargetOf[id] is null || HabitHierarchy.GetDepth(id, parentsById)
+                    + HabitHierarchy.GetSubtreeHeight(id, parentsById) <= maxDepth - 1)
+                    continue;
+                Reject(id, ErrorMessages.MaxDepthReached.Format(maxDepth));
+                return true;
+            }
+            return false;
+        }
+
+        private bool RejectOverLimitPromotion(int maxHabits)
         {
             var rootCount = habits.Count(h => h.ParentHabitId is null && !h.IsCompleted
                 && !(Candidates.Contains(h.Id) && TargetOf[h.Id] is not null));
-            foreach (var id in Candidates.ToList())
+            foreach (var id in Candidates)
             {
                 if (TargetOf[id] is not null || !HabitLiveRootEntry.FromPromotion(HabitsById[id], null))
                     continue;
                 if (rootCount >= maxHabits)
+                {
                     Reject(id, ErrorMessages.HabitLimitReached.Format(maxHabits));
-                else
-                    rootCount++;
+                    return true;
+                }
+                rootCount++;
             }
+            return false;
         }
 
         private void Reject(Guid id, AppError error)

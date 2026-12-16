@@ -30,6 +30,7 @@ internal static class ToolResultMessages
         var enabled = Boolean(args, "enabled") == true ? "enabled" : "disabled";
         return call.Name switch
         {
+            "move_habit_parent" or "move_habit" when ArrayLength(args, "items") is not null => Bulk("movedHabits", payload),
             "bulk_update_habit_emojis" => Bulk("updatedEmojis", payload),
             "bulk_update_habits" => Bulk("updatedHabits", payload),
             "bulk_reschedule_habits" => Bulk("rescheduledHabits", payload),

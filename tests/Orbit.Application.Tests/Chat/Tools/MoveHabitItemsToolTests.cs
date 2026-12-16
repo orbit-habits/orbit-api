@@ -4,6 +4,7 @@ using FluentAssertions;
 using NSubstitute;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
+using Orbit.Application.Common;
 using Orbit.Domain.Entities;
 
 namespace Orbit.Application.Tests.Chat.Tools;
@@ -107,6 +108,75 @@ public sealed class MoveHabitItemsToolTests : IDisposable
         result.EntityName.Should().Contain("Moved 1 of 2");
         parent.ParentHabitId.Should().BeNull("a habit cannot move under its own child");
         other.ParentHabitId.Should().Be(parent.Id);
+        var payload = JsonSerializer.SerializeToElement(result.Payload);
+        payload.GetProperty("failed").GetArrayLength().Should().Be(1);
+        var failed = payload.GetProperty("failed")[0];
+        failed.GetProperty("habit_id").GetGuid().Should().Be(parent.Id);
+        failed.GetProperty("error_code").GetString().Should().Be(ErrorCodes.CircularReference);
+        failed.GetProperty("error").GetString().Should().NotBeNullOrWhiteSpace();
+    }
+
+    [Theory]
+    [MemberData(nameof(Forms))]
+    public async Task ARejectedDepthMove_NeverLeavesALoopForALaterItem(string form)
+    {
+        _pipeline.AppConfig.GetAsync(AppConfigKeys.MaxHabitDepth, Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(5);
+        var chain = AddHabits(1);
+        for (var level = 1; level < 4; level++)
+        {
+            var next = HabitToolTestFactory.CreateHabit(UserId, $"Level {level}");
+            next.SetParentHabitId(chain[^1].Id);
+            chain.Add(next);
+            _pipeline.Habits.Add(next);
+        }
+        var a = AddHabits(1)[0];
+        var b = HabitToolTestFactory.CreateHabit(UserId, "B");
+        b.SetParentHabitId(a.Id);
+        _pipeline.Habits.Add(b);
+
+        var result = await Tool(form).ExecuteAsync(
+            Items(form, [(b.Id, chain[^1].Id), (a.Id, b.Id)]), UserId, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+
+        result.Success.Should().BeTrue(result.Error);
+        b.ParentHabitId.Should().Be(a.Id);
+        a.ParentHabitId.Should().BeNull();
+        JsonSerializer.SerializeToElement(result.Payload).GetProperty("failed").GetArrayLength().Should().Be(2);
+    }
+
+    [Theory]
+    [MemberData(nameof(Forms))]
+    public async Task ARejectedPromotion_NeverSavesALoopForALaterItem(string form)
+    {
+        _pipeline.AppConfig.GetAsync(AppConfigKeys.FreeMaxHabits, Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(1);
+        var b = AddHabits(1)[0];
+        AddHabits(1);
+        var a = HabitToolTestFactory.CreateHabit(UserId, "A");
+        a.SetParentHabitId(b.Id);
+        _pipeline.Habits.Add(a);
+
+        var result = await Tool(form).ExecuteAsync(
+            Items(form, [(a.Id, null), (b.Id, a.Id)]), UserId, CancellationToken.None);
+
+        result.Success.Should().BeTrue(result.Error);
+        a.ParentHabitId.Should().Be(b.Id);
+        b.ParentHabitId.Should().BeNull("the move under its own child is refused once the promotion is");
+        JsonSerializer.SerializeToElement(result.Payload).GetProperty("failed").GetArrayLength().Should().Be(2);
+    }
+
+    [Theory]
+    [MemberData(nameof(Forms))]
+    public async Task ARepeatedHabitId_IsRefusedWholeAndWritesNothing(string form)
+    {
+        var parents = AddHabits(2);
+        var habit = AddHabits(1)[0];
+
+        var result = await Tool(form).ExecuteAsync(
+            Items(form, [(habit.Id, parents[0].Id), (habit.Id, parents[1].Id)]), UserId, CancellationToken.None);
+
+        result.Success.Should().BeFalse();
+        result.Error.Should().Contain(habit.Id.ToString());
+        habit.ParentHabitId.Should().BeNull();
+        await _pipeline.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Theory]

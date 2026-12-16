@@ -44,12 +44,15 @@ internal static class MoveHabitItems
             return (null, $"Send at most {AppConstants.MaxBulkOperationSize} items in one call.");
 
         var targets = new List<BulkMoveHabitParentTarget>();
+        var seen = new HashSet<Guid>();
         foreach (var item in items.EnumerateArray())
         {
             if (item.ValueKind != JsonValueKind.Object
                 || !item.TryGetProperty("habit_id", out var habitElement) || habitElement.ValueKind != JsonValueKind.String
                 || !Guid.TryParse(habitElement.GetString(), out var habitId) || habitId == Guid.Empty)
                 return (null, "Each item needs a valid habit_id.");
+            if (!seen.Add(habitId))
+                return (null, $"Each habit_id may appear once in items. {habitId} repeats.");
             Guid? parentId = null;
             if (item.TryGetProperty(parentField, out var parentElement) && parentElement.ValueKind != JsonValueKind.Null)
             {
@@ -63,11 +66,41 @@ internal static class MoveHabitItems
         return (new BulkMoveHabitParentCommand(userId, [.. targets.Select(target => target.HabitId)], null, targets), null);
     }
 
-    public static Task<ToolResult> ExecuteAsync(IMediator mediator, BulkMoveHabitParentCommand command, CancellationToken ct) =>
-        BulkUpdateHabitsTool.ExecuteInChunksAsync(
-            command.Targets!,
-            (_, cancellationToken) => mediator.Send(command, cancellationToken),
-            result => result.Results.Count(item => item.Status == BulkItemStatus.Success),
-            "Moved",
-            ct);
+    public static async Task<ToolResult> ExecuteAsync(IMediator mediator, BulkMoveHabitParentCommand command, CancellationToken ct)
+    {
+        Result<BulkMoveHabitParentResult> result;
+        try
+        {
+            result = await mediator.Send(command, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            return new ToolResult(false, Error: "Bulk habit operation failed before any changes were applied.");
+        }
+        if (result.IsFailure)
+            return ToolResult.FromFailure(result);
+
+        var results = result.Value.Results;
+        var failed = results.Where(item => item.Status != BulkItemStatus.Success).ToList();
+        var counts = BulkUpdateHabitsTool.BuildResult(
+            new BulkHabitMutationResult(results.Count - failed.Count, results.Count, failed.Count, failed.Count > 0), "Moved");
+        if (failed.Count == 0)
+            return counts;
+        return counts with
+        {
+            Payload = new
+            {
+                applied_count = results.Count - failed.Count,
+                total_matched = results.Count,
+                skipped_count = failed.Count,
+                partial = true,
+                unchanged_count = 0,
+                failed = failed.Select(item => new { habit_id = item.HabitId, error_code = item.ErrorCode, error = item.Error })
+            }
+        };
+    }
 }
