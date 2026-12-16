@@ -292,8 +292,6 @@ public static partial class ErrorCopy
     private static readonly (string Code, string En, string PtBr)[] SyncAndSupport =
     [
         (ErrorCodes.SyncWindowExceeded, "This device was offline too long to catch up from where it stopped. Open Orbit again to load your data fresh.", "Este aparelho ficou offline tempo demais para continuar de onde parou. Abra o Orbit de novo para carregar seus dados do zero."),
-        (ErrorCodes.NoMutations, "There is nothing to sync.", "Não há nada para sincronizar."),
-        (ErrorCodes.TooManyMutations, "Orbit syncs {0} changes at a time. The rest are still on this device. Try again to send them.", "O Orbit sincroniza {0} mudanças por vez. O resto continua neste aparelho. Tente de novo para enviá-las."),
         (ErrorCodes.MutationFailed, "We could not apply one of your offline changes. Open the item and redo it.", "Não conseguimos aplicar uma das suas mudanças offline. Abra o item e refaça."),
         (ErrorCodes.SubjectRequired, "Enter a subject.", "Digite um assunto."),
         (ErrorCodes.MessageRequired, "Write your message.", "Escreva sua mensagem."),
