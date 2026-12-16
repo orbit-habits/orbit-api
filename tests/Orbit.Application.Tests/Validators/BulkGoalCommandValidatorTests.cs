@@ -11,6 +11,8 @@ public class BulkGoalCommandValidatorTests
 
     private static IEnumerable<(string Name, Func<int, FluentValidation.Results.ValidationResult> Validate)> Validators() =>
     [
+        ("create", n => new BulkCreateGoalsCommandValidator().Validate(new BulkCreateGoalsCommand(UserId,
+            Enumerable.Range(0, n).Select(_ => new BulkGoalCreateItem("Goal", null, 1, "km")).ToList()))),
         ("update", n => new BulkUpdateGoalsCommandValidator().Validate(new BulkUpdateGoalsCommand(UserId,
             Enumerable.Range(0, n).Select(_ => new BulkGoalUpdateItem(Guid.NewGuid(), Title: "Goal")).ToList()))),
         ("delete", n => new BulkDeleteGoalsCommandValidator().Validate(new BulkDeleteGoalsCommand(UserId,

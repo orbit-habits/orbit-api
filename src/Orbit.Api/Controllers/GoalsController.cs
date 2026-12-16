@@ -24,6 +24,7 @@ public partial class GoalsController(IMediator mediator, ILogger<GoalsController
     public record ReorderGoalsRequest(IReadOnlyList<GoalPositionRequest> Positions);
     public record GoalPositionRequest(Guid Id, int Position);
     public record LinkHabitsRequest(List<Guid> HabitIds);
+    public record BulkCreateGoalsRequest(IReadOnlyList<CreateGoalRequest> Items);
     public record BulkUpdateGoalItemRequest(Guid Id, string? Title = null, string? Description = null, decimal? TargetValue = null, string? Unit = null, DateOnly? Deadline = null, decimal? CurrentValue = null, string? Note = null, GoalStatus? Status = null, bool ClearDescription = false, bool ClearDeadline = false);
     public record BulkUpdateGoalsRequest(IReadOnlyList<BulkUpdateGoalItemRequest> Items);
     public record BulkGoalIdItem(Guid Id);
@@ -139,6 +140,18 @@ public partial class GoalsController(IMediator mediator, ILogger<GoalsController
                 logger.LogLinkedHabitsToGoal(request.HabitIds.Count, goalId, HttpContext.GetUserId());
             return NoContent();
         });
+    }
+
+    [HttpPost("bulk")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> BulkCreateGoals([FromBody] BulkCreateGoalsRequest request, CancellationToken cancellationToken)
+    {
+        var items = (request.Items ?? []).Select(i => new BulkGoalCreateItem(i.Title, i.Description, i.TargetValue, i.Unit, i.Deadline, i.Type, i.HabitIds)).ToList();
+        var result = await mediator.Send(new BulkCreateGoalsCommand(HttpContext.GetUserId(), items), cancellationToken);
+        return result.ToPayGateAwareResult(v => Ok(v));
     }
 
     [HttpPut("bulk")]

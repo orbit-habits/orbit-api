@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Orbit.Application.Goals.Commands;
 using Orbit.Application.Goals.Services;
@@ -19,6 +20,7 @@ public class BulkGoalRoundTripTests
     [InlineData("delete", 1)]
     [InlineData("restore", 1)]
     [InlineData("update", 1)]
+    [InlineData("create", 1)]
     public async Task Batch_SaveCountIsOneAndSelectCountIsConstant(string operation, int writesPerGoal)
     {
         var small = await Run(operation, 10);
@@ -87,6 +89,24 @@ public class BulkGoalRoundTripTests
     }
 
     [Fact]
+    public async Task Create_ReportsAGoalOverTheHabitLimitAndCreatesTheRest()
+    {
+        using var world = await World.CreateAsync(0);
+        var tooMany = Enumerable.Range(0, 21).Select(_ => Guid.NewGuid()).ToList();
+
+        var result = await world.Handle(new BulkCreateGoalsCommand(world.User.Id,
+        [
+            new BulkGoalCreateItem("Over", null, 5, "km", HabitIds: tooMany),
+            new BulkGoalCreateItem("Fine", null, 5, "km"),
+            new BulkGoalCreateItem("", null, 5, "km")
+        ]));
+
+        result.Results.Select(r => r.Status).Should().Equal(
+            BulkGoalStatus.Invalid, BulkGoalStatus.Success, BulkGoalStatus.Invalid);
+        (await world.TitlesAsync()).Values.Should().BeEquivalentTo(["Fine"]);
+    }
+
+    [Fact]
     public async Task Restore_ReportsAGoalThatIsNotDeleted()
     {
         using var world = await World.CreateAsync(2);
@@ -108,8 +128,10 @@ public class BulkGoalRoundTripTests
         {
             "delete" => await world.Delete(ids),
             "restore" => await world.Handle(new BulkRestoreGoalsCommand(world.User.Id, ids)),
-            _ => await world.Handle(new BulkUpdateGoalsCommand(world.User.Id,
+            "update" => await world.Handle(new BulkUpdateGoalsCommand(world.User.Id,
                 ids.Select(id => new BulkGoalUpdateItem(id, Title: "Changed")).ToList())),
+            _ => await world.Handle(new BulkCreateGoalsCommand(world.User.Id,
+                ids.Select(_ => new BulkGoalCreateItem("New goal", null, 5, "km")).ToList()))
         };
         result.Results.Should().OnlyContain(item => item.Status == BulkGoalStatus.Success);
         return (counter.SelectCommandCount, counter.WriteCommandCount, world.Saves);
@@ -179,6 +201,11 @@ public class BulkGoalRoundTripTests
             (await new BulkUpdateGoalsCommandHandler(
                 new GoalRepositories(new GenericRepository<Goal>(Db), new GenericRepository<GoalProgressLog>(Db)),
                 Completion, _unit, _dates, _cache).Handle(command, default)).Value;
+
+        public async Task<BulkGoalsResult> Handle(BulkCreateGoalsCommand command) =>
+            (await new BulkCreateGoalsCommandHandler(new GenericRepository<Goal>(Db), new GenericRepository<Habit>(Db),
+                _dates, Substitute.For<IGamificationService>(), Completion, _unit, _cache,
+                NullLogger<BulkCreateGoalsCommandHandler>.Instance).Handle(command, default)).Value;
 
         public async Task<List<Guid>> DeletedIdsAsync()
         {
