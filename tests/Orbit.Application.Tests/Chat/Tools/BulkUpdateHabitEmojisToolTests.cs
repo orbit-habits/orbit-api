@@ -297,6 +297,66 @@ public class BulkUpdateHabitEmojisToolTests
     }
 
     [Fact]
+    public async Task InferFromTitle_For80Habits_InfersInFourChunksAndWritesInOneTransactionWithOneSave()
+    {
+        var habits = Enumerable.Range(1, 80).Select(index => CreateHabit($"Habit {index}")).ToArray();
+        SetupHabits(habits);
+
+        var result = await Execute("""{"infer_from_title": true}""");
+
+        result.Success.Should().BeTrue();
+        await _inferenceService.Received(4).InferAsync(
+            UserId,
+            Arg.Any<IReadOnlyList<HabitEmojiInferenceInput>>(),
+            Arg.Any<CancellationToken>());
+        await _unitOfWork.Received(1).ExecuteInTransactionAsync(
+            Arg.Any<Func<CancellationToken, Task<int>>>(), Arg.Any<CancellationToken>());
+        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+        await _habitRepo.Received(1).FindTrackedAsync(
+            Arg.Any<Expression<Func<Habit, bool>>>(),
+            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>>(),
+            Arg.Any<CancellationToken>());
+        habits.Should().OnlyContain(habit => habit.Emoji == "🏃");
+        JsonSerializer.SerializeToElement(result.Payload).GetProperty("applied_count").GetInt32().Should().Be(80);
+    }
+
+    [Fact]
+    public async Task RevisedItems_For80Habits_WriteEachOwnEmojiInOneTransactionWithOneSave()
+    {
+        var habits = Enumerable.Range(1, 80).Select(index => CreateHabit($"Habit {index}")).ToArray();
+        SetupHabits(habits);
+        var emojis = new[] { "🎯", "📚", "🏋️", "🍎" };
+        var items = habits.Select((habit, index) => new { habit_id = habit.Id, emoji = emojis[index % emojis.Length] });
+
+        var result = await Execute(JsonSerializer.Serialize(new { revised_items = items }));
+
+        result.Success.Should().BeTrue();
+        await _inferenceService.DidNotReceiveWithAnyArgs().InferAsync(default, default!, default);
+        await _unitOfWork.Received(1).ExecuteInTransactionAsync(
+            Arg.Any<Func<CancellationToken, Task<int>>>(), Arg.Any<CancellationToken>());
+        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+        habits.Select((habit, index) => habit.Emoji == emojis[index % emojis.Length]).Should().OnlyContain(same => same);
+    }
+
+    [Fact]
+    public async Task InferFromTitle_WhenTheOneWriteFails_AppliesNothingAndReportsPartial()
+    {
+        var habits = Enumerable.Range(1, 55).Select(index => CreateHabit($"Habit {index}")).ToArray();
+        SetupHabits(habits);
+        _unitOfWork.SaveChangesAsync(Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<int>(new InvalidOperationException("write failed")));
+
+        var result = await Execute("""{"infer_from_title": true}""");
+
+        result.Success.Should().BeTrue();
+        var payload = JsonSerializer.SerializeToElement(result.Payload);
+        payload.GetProperty("applied_count").GetInt32().Should().Be(0);
+        payload.GetProperty("skipped_count").GetInt32().Should().Be(55);
+        payload.GetProperty("partial").GetBoolean().Should().BeTrue();
+        _unitOfWork.Received(1).DiscardChanges();
+    }
+
+    [Fact]
     public async Task InferFromTitle_WhenLaterChunkFails_ReportsUntouchedRemainderAsPartial()
     {
         var habits = Enumerable.Range(1, 55).Select(index => CreateHabit($"Habit {index}")).ToArray();
