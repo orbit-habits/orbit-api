@@ -101,6 +101,8 @@ public static partial class ErrorCopy
         (ValidationErrorCodes.BulkLogLimit, $"Bulk log cannot exceed {AppConstants.MaxBulkOperationSize} items", $"Não é possível registrar mais de {AppConstants.MaxBulkOperationSize} itens de uma vez"),
         (ValidationErrorCodes.BulkMoveParentLimit, $"Cannot move more than {AppConstants.MaxBulkOperationSize} habits at once", $"Não é possível mover mais de {AppConstants.MaxBulkOperationSize} hábitos de uma vez"),
         (ValidationErrorCodes.BulkSkipLimit, $"Bulk skip cannot exceed {AppConstants.MaxBulkOperationSize} items", $"Não é possível pular mais de {AppConstants.MaxBulkOperationSize} itens de uma vez"),
+        (ValidationErrorCodes.BulkNotificationIdsRequired, "Provide at least one notification ID", "Informe pelo menos um ID de notificação"),
+        (ValidationErrorCodes.BulkNotificationLimit, $"Cannot change more than {AppConstants.MaxBulkOperationSize} notifications at once", $"Não é possível alterar mais de {AppConstants.MaxBulkOperationSize} notificações de uma vez"),
         ("NotEmptyValidator", "Enter {PropertyName}.", "Preencha {PropertyName}."),
         ("NotNullValidator", "{PropertyName} must not be empty.", "{PropertyName} não pode ser nulo."),
         ("NullValidator", "{PropertyName} must be empty.", "{PropertyName} deve estar vazio."),

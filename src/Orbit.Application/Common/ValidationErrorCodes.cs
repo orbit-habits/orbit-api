@@ -95,4 +95,6 @@ public static class ValidationErrorCodes
     public const string BulkLogLimit = "VALIDATION_BULK_LOG_LIMIT";
     public const string BulkMoveParentLimit = "VALIDATION_BULK_MOVE_PARENT_LIMIT";
     public const string BulkSkipLimit = "VALIDATION_BULK_SKIP_LIMIT";
+    public const string BulkNotificationIdsRequired = "VALIDATION_BULK_NOTIFICATION_IDS_REQUIRED";
+    public const string BulkNotificationLimit = "VALIDATION_BULK_NOTIFICATION_LIMIT";
 }
