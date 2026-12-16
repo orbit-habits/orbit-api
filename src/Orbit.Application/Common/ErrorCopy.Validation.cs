@@ -62,6 +62,8 @@ public static partial class ErrorCopy
         (ValidationErrorCodes.BulkChangesRequired, "At least one habit change is required.", "Pelo menos uma alteração de hábito é obrigatória."),
         (ValidationErrorCodes.BulkUpdateLimit, $"Cannot update more than {AppConstants.MaxBulkOperationSize} habits at once", $"Não é possível atualizar mais de {AppConstants.MaxBulkOperationSize} hábitos de uma vez"),
         (ValidationErrorCodes.BulkItemsUnique, "Each habit can appear only once in the items", "Cada hábito pode aparecer só uma vez nos itens"),
+        (ValidationErrorCodes.BulkConversationIdsRequired, "Choose at least one conversation", "Escolha ao menos uma conversa"),
+        (ValidationErrorCodes.BulkDeleteConversationLimit, $"Cannot delete more than {AppConstants.MaxBulkOperationSize} conversations at once", $"Não é possível excluir mais de {AppConstants.MaxBulkOperationSize} conversas de uma vez"),
         (ValidationErrorCodes.RecurringQuantityPositive, "A recurring frequency requires a positive frequency quantity.", "Uma frequência recorrente precisa de uma quantidade positiva."),
         (ValidationErrorCodes.SubHabitLimit, $"Add up to {AppConstants.MaxSubHabits} sub-habits", $"Adicione até {AppConstants.MaxSubHabits} sub-hábitos"),
         (ValidationErrorCodes.SubHabitTitleRequired, "Give the sub-habit a title", "Dê um título ao sub-hábito"),
