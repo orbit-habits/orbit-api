@@ -10,6 +10,9 @@ public interface IConversationTurnRecorder
     Task<ConversationPage?> GetLatestAsync(Guid userId, Guid? conversationId, long? beforeOrder, int pageSize, CancellationToken cancellationToken = default);
     Task<StoredConversationImage?> ReadImageAsync(Guid userId, Guid conversationId, Guid turnId, CancellationToken cancellationToken = default);
     Task<bool> DeleteAsync(Guid userId, Guid conversationId, CancellationToken cancellationToken = default);
+
+    /// <summary>Deletes the account's conversations in one transaction and returns the ids that existed.</summary>
+    Task<IReadOnlyList<Guid>> DeleteManyAsync(Guid userId, IReadOnlyList<Guid> conversationIds, CancellationToken cancellationToken = default);
 }
 
 public sealed record StoredConversationHistory(bool Exists, IReadOnlyList<ChatHistoryMessage> Messages);

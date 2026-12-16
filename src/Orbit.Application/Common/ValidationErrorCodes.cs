@@ -49,6 +49,8 @@ public static class ValidationErrorCodes
     public const string BulkItemsRequired = "VALIDATION_BULK_ITEMS_REQUIRED";
     public const string BulkFilterRequired = "VALIDATION_BULK_FILTER_REQUIRED";
     public const string BulkChangesRequired = "VALIDATION_BULK_CHANGES_REQUIRED";
+    public const string BulkConversationIdsRequired = "VALIDATION_BULK_CONVERSATION_IDS_REQUIRED";
+    public const string BulkDeleteConversationLimit = "VALIDATION_BULK_DELETE_CONVERSATION_LIMIT";
     public const string RecurringQuantityPositive = "VALIDATION_RECURRING_QUANTITY_POSITIVE";
     public const string SubHabitLimit = "VALIDATION_SUB_HABIT_LIMIT";
     public const string SubHabitTitleRequired = "VALIDATION_SUB_HABIT_TITLE_REQUIRED";
