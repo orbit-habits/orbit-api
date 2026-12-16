@@ -53,6 +53,8 @@ public static partial class ErrorCopy
         (ValidationErrorCodes.BulkTagLimit, $"Select up to {AppConstants.MaxTagsPerHabit} tags for this habit", $"Escolha até {AppConstants.MaxTagsPerHabit} tags para este hábito"),
         (ValidationErrorCodes.BulkHabitIdsRequired, "HabitIds list must not be empty", "A lista de IDs dos hábitos não pode estar vazia"),
         (ValidationErrorCodes.BulkDeleteHabitLimit, $"Cannot delete more than {AppConstants.MaxBulkOperationSize} habits at once", $"Não é possível excluir mais de {AppConstants.MaxBulkOperationSize} hábitos de uma vez"),
+        (ValidationErrorCodes.BulkSuggestionIdsRequired, "Choose at least one suggestion", "Escolha ao menos uma sugestão"),
+        (ValidationErrorCodes.BulkDismissSuggestionLimit, $"Cannot dismiss more than {AppConstants.MaxBulkOperationSize} suggestions at once", $"Não é possível dispensar mais de {AppConstants.MaxBulkOperationSize} sugestões de uma vez"),
         (ValidationErrorCodes.HabitIdRequired, "Habit ID must not be empty", "O ID do hábito não pode estar vazio"),
         (ValidationErrorCodes.BulkItemsRequired, "Items list must not be empty", "A lista de itens não pode estar vazia"),
         (ValidationErrorCodes.BulkTagItemsLimit, $"Cannot change more than {AppConstants.MaxBulkOperationSize} tags at once", $"Não é possível alterar mais de {AppConstants.MaxBulkOperationSize} tags de uma vez"),

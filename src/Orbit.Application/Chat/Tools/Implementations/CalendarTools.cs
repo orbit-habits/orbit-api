@@ -130,7 +130,14 @@ public class ManageCalendarSyncTool(IMediator mediator) : IPreparedIntentTool
             },
             calendar_ids = new { type = new[] { JsonSchemaTypes.Array, "null" }, items = new { type = JsonSchemaTypes.String } },
             enabled = new { type = new[] { JsonSchemaTypes.Boolean, "null" } },
-            suggestion_id = new { type = new[] { JsonSchemaTypes.String, "null" } }
+            suggestion_id = new { type = new[] { JsonSchemaTypes.String, "null" } },
+            suggestion_ids = new
+            {
+                type = new[] { JsonSchemaTypes.Array, "null" },
+                items = new { type = JsonSchemaTypes.String },
+                maxItems = AppConstants.MaxBulkOperationSize,
+                description = "IDs of all suggestions to dismiss in one call. Use instead of suggestion_id for several."
+            }
         },
         required = new[] { "action" }
     };
@@ -197,6 +204,8 @@ public class ManageCalendarSyncTool(IMediator mediator) : IPreparedIntentTool
 
     private async Task<ToolResult> DismissSuggestionAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
+        if (args.TryGetProperty("suggestion_ids", out var list))
+            return await DismissSuggestionsAsync(args, list, userId, ct, checkOnly);
         var suggestionId = JsonArgumentParser.GetOptionalString(args, "suggestion_id");
         if (!Guid.TryParse(suggestionId, out var parsedId))
             return new ToolResult(false, Error: "suggestion_id must be a valid GUID.");
@@ -208,6 +217,32 @@ public class ManageCalendarSyncTool(IMediator mediator) : IPreparedIntentTool
             "Dismissed calendar sync suggestion",
             new { action = "dismiss_suggestion", suggestionId },
             ct, checkOnly);
+    }
+
+    private async Task<ToolResult> DismissSuggestionsAsync(JsonElement args, JsonElement list, Guid userId, CancellationToken ct, bool checkOnly)
+    {
+        var ids = args.TryGetProperty("suggestion_id", out _) ? null : ParseSuggestionIds(list);
+        if (ids is null)
+            return new ToolResult(false, Error: $"Provide 1 to {AppConstants.MaxBulkOperationSize} distinct GUIDs in suggestion_ids, without suggestion_id.");
+        var command = new DismissCalendarSuggestionsCommand(userId, ids);
+        if (checkOnly)
+            return await ChatToolArgumentCheck.CheckCommandAsync(mediator, command, ct);
+        var result = await mediator.Send(command, ct);
+        return result.IsSuccess
+            ? new ToolResult(true, EntityId: userId.ToString(), EntityName: $"Dismissed {result.Value.Results.Count(item => item.Status == DismissCalendarSuggestionItemResult.Success)} calendar sync suggestions", Payload: result.Value)
+            : ToolResult.FromFailure(result, userId.ToString());
+    }
+
+    private static List<Guid>? ParseSuggestionIds(JsonElement list)
+    {
+        if (list.ValueKind != JsonValueKind.Array || list.GetArrayLength() is 0 or > AppConstants.MaxBulkOperationSize)
+            return null;
+        var ids = new List<Guid>();
+        foreach (var value in list.EnumerateArray())
+            if (value.ValueKind != JsonValueKind.String || !Guid.TryParse(value.GetString(), out var id) || id == Guid.Empty || ids.Contains(id))
+                return null;
+            else ids.Add(id);
+        return ids;
     }
 
     private async Task<ToolResult> RunSyncAsync(Guid userId, CancellationToken ct, bool checkOnly)

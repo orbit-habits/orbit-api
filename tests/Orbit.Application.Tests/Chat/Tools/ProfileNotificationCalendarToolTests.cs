@@ -692,6 +692,56 @@ public sealed class ProfileNotificationCalendarToolTests : IDisposable
     }
 
     [Fact]
+    public async Task ManageCalendarSyncTool_DismissesManySuggestionsInOneCall()
+    {
+        var mine = Enumerable.Range(0, 3).Select(i =>
+            GoogleCalendarSyncSuggestion.Create(UserId, $"event-{i}", $"Event {i}", DateTime.UtcNow, "{}", DateTime.UtcNow)).ToList();
+        var foreign = GoogleCalendarSyncSuggestion.Create(Guid.NewGuid(), "foreign", "Foreign", DateTime.UtcNow, "{}", DateTime.UtcNow);
+        app.Suggestions.AddRange([.. mine, foreign]);
+        var tool = new ManageCalendarSyncTool(Mediator);
+        var ids = string.Join(",", mine.Append(foreign).Select(s => $"\"{s.Id}\""));
+
+        var result = await tool.ExecuteAsync(Parse($$"""{"action":"dismiss_suggestion","suggestion_ids":[{{ids}}]}"""), UserId, CancellationToken.None);
+
+        result.Success.Should().BeTrue();
+        result.Payload.Should().BeOfType<Orbit.Application.Calendar.Commands.DismissCalendarSuggestionsResult>()
+            .Which.Results.Select(item => item.Status).Should().Equal("success", "success", "success", "not_found");
+        mine.Should().OnlyContain(s => s.DismissedAtUtc != null);
+        foreign.DismissedAtUtc.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ManageCalendarSyncTool_RefusesSuggestionIdsThatBreakTheForm()
+    {
+        var tool = new ManageCalendarSyncTool(Mediator);
+        var one = Guid.NewGuid();
+        var tooMany = string.Join(",", Enumerable.Range(0, 101).Select(_ => $"\"{Guid.NewGuid()}\""));
+
+        foreach (var arguments in new[]
+        {
+            $$"""{"action":"dismiss_suggestion","suggestion_ids":[]}""",
+            $$"""{"action":"dismiss_suggestion","suggestion_ids":[{{tooMany}}]}""",
+            $$"""{"action":"dismiss_suggestion","suggestion_id":"{{one}}","suggestion_ids":["{{one}}"]}""",
+            $$"""{"action":"dismiss_suggestion","suggestion_ids":["{{one}}","{{one}}"]}""",
+            """{"action":"dismiss_suggestion","suggestion_ids":["bad"]}"""
+        })
+        {
+            var result = await tool.ExecuteAsync(Parse(arguments), UserId, CancellationToken.None);
+            result.Success.Should().BeFalse();
+            result.Error.Should().StartWith("Provide 1 to 100 distinct GUIDs in suggestion_ids");
+        }
+        app.Suggestions.Should().NotContain(s => s.DismissedAtUtc != null);
+    }
+
+    [Fact]
+    public void ManageCalendarSyncTool_SchemaListsSuggestionIdsWithMaximumOfOneHundred()
+    {
+        var schema = JsonSerializer.SerializeToElement(new ManageCalendarSyncTool(Mediator).GetParameterSchema());
+
+        schema.GetProperty("properties").GetProperty("suggestion_ids").GetProperty("maxItems").GetInt32().Should().Be(100);
+    }
+
+    [Fact]
     public async Task ManageCalendarSyncTool_DismissesImport()
     {
         var tool = new ManageCalendarSyncTool(Mediator);

@@ -10,6 +10,8 @@ using Orbit.Application.Common;
 
 namespace Orbit.Api.Controllers;
 
+public sealed record DismissCalendarSuggestionsRequest(IReadOnlyList<Guid> SuggestionIds);
+
 [Authorize]
 [ApiController]
 [ApiVersion(1.0)]
@@ -117,6 +119,16 @@ public partial class CalendarController(IMediator mediator, ILogger<CalendarCont
         var command = new DismissCalendarSuggestionCommand(HttpContext.GetUserId(), id);
         var result = await mediator.Send(command, cancellationToken);
         return result.ToPayGateAwareResult(() => NoContent());
+    }
+
+    [HttpPut("auto-sync/suggestions/dismiss")]
+    [ProducesResponseType<DismissCalendarSuggestionsResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> DismissSuggestions([FromBody] DismissCalendarSuggestionsRequest request, CancellationToken cancellationToken)
+    {
+        var result = await mediator.Send(new DismissCalendarSuggestionsCommand(HttpContext.GetUserId(), request.SuggestionIds), cancellationToken);
+        return result.ToPayGateAwareResult(value => Ok(value));
     }
 
     [HttpPost("auto-sync/run")]
