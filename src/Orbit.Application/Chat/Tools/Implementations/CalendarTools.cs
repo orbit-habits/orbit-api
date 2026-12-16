@@ -161,6 +161,7 @@ public class ManageCalendarSyncTool(IMediator mediator) : IPreparedIntentTool
 
     private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
+        args = OptionalToolArguments.OmitOptionalNulls(args, GetParameterSchema());
         var action = JsonArgumentParser.GetOptionalString(args, "action");
         if (string.IsNullOrWhiteSpace(action))
             return new ToolResult(false, Error: "action is required.");

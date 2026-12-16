@@ -710,6 +710,24 @@ public sealed class ProfileNotificationCalendarToolTests : IDisposable
         foreign.DismissedAtUtc.Should().BeNull();
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ManageCalendarSyncTool_IgnoresAJsonNullSiblingOfTheSuggestionFields(bool single)
+    {
+        var suggestion = GoogleCalendarSyncSuggestion.Create(UserId, "event-1", "Standup", DateTime.UtcNow, "{}", DateTime.UtcNow);
+        app.Suggestions.Add(suggestion);
+        var tool = new ManageCalendarSyncTool(Mediator);
+        var arguments = single
+            ? $$"""{"action":"dismiss_suggestion","suggestion_id":"{{suggestion.Id}}","suggestion_ids":null}"""
+            : $$"""{"action":"dismiss_suggestion","suggestion_id":null,"suggestion_ids":["{{suggestion.Id}}"]}""";
+
+        var result = await tool.ExecuteAsync(Parse(arguments), UserId, CancellationToken.None);
+
+        result.Success.Should().BeTrue(result.Error);
+        suggestion.DismissedAtUtc.Should().NotBeNull();
+    }
+
     [Fact]
     public async Task ManageCalendarSyncTool_RefusesSuggestionIdsThatBreakTheForm()
     {

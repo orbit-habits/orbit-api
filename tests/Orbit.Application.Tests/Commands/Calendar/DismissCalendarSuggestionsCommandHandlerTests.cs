@@ -14,14 +14,23 @@ public class DismissCalendarSuggestionsCommandHandlerTests
 {
     private static readonly Guid UserId = Guid.NewGuid();
     private readonly IGenericRepository<GoogleCalendarSyncSuggestion> _repository = Substitute.For<IGenericRepository<GoogleCalendarSyncSuggestion>>();
-    private readonly IPayGateService _payGate = Substitute.For<IPayGateService>();
+    private readonly IGenericRepository<User> _users = Substitute.For<IGenericRepository<User>>();
     private readonly IUnitOfWork _unitOfWork = Substitute.For<IUnitOfWork>();
     private readonly DismissCalendarSuggestionsCommandHandler _handler;
 
     public DismissCalendarSuggestionsCommandHandlerTests()
     {
-        _payGate.CanManageCalendar(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
-        _handler = new(_repository, _payGate, _unitOfWork);
+        GivenCaller(pro: true);
+        var payGate = new PayGateService(Substitute.For<IGenericRepository<Habit>>(), _users, Substitute.For<IAppConfigService>(),
+            Substitute.For<IUserDateService>(), Substitute.For<IFeatureFlagService>());
+        _handler = new(_repository, payGate, _unitOfWork);
+    }
+
+    private void GivenCaller(bool pro)
+    {
+        var user = User.Create("Caller", "caller@example.com").Value;
+        user.StartTrial(DateTime.UtcNow.AddDays(pro ? 7 : -1));
+        _users.GetByIdAsync(UserId, Arg.Any<CancellationToken>()).Returns(user);
     }
 
     private static GoogleCalendarSyncSuggestion Suggestion(int index) =>
@@ -72,13 +81,27 @@ public class DismissCalendarSuggestionsCommandHandlerTests
     }
 
     [Fact]
-    public async Task Handle_PayGateFailure_ReadsAndWritesNothing()
+    public async Task Handle_FreeCaller_IsRefusedByThePayGateAndReadsAndWritesNothing()
     {
-        _payGate.CanManageCalendar(UserId, Arg.Any<CancellationToken>()).Returns(Result.Failure("gate", Result.PayGateErrorCode));
+        GivenCaller(pro: false);
 
         var result = await _handler.Handle(new(UserId, [Guid.NewGuid()]), default);
 
         result.IsFailure.Should().BeTrue();
+        result.ErrorCode.Should().Be(Result.PayGateErrorCode);
+        await _repository.DidNotReceiveWithAnyArgs().FindTrackedAsync(default!, default);
+        await _unitOfWork.DidNotReceiveWithAnyArgs().SaveChangesAsync();
+    }
+
+    [Fact]
+    public async Task Handle_MissingCaller_ReadsAndWritesNothing()
+    {
+        _users.GetByIdAsync(UserId, Arg.Any<CancellationToken>()).Returns((User?)null);
+
+        var result = await _handler.Handle(new(UserId, [Guid.NewGuid()]), default);
+
+        result.IsFailure.Should().BeTrue();
+        result.ErrorCode.Should().NotBe(Result.PayGateErrorCode);
         await _repository.DidNotReceiveWithAnyArgs().FindTrackedAsync(default!, default);
         await _unitOfWork.DidNotReceiveWithAnyArgs().SaveChangesAsync();
     }
