@@ -781,7 +781,7 @@ public class HabitToolsTests
     [Fact]
     public async Task GetHabitMetrics_Success_ReturnsFormattedMetrics()
     {
-        var metrics = new HabitMetrics(5, 10, 0.85m, 0.75m, 50, DateOnly.FromDateTime(DateTime.UtcNow));
+        var metrics = new HabitMetrics(5, 10, 85m, 75m, 50, DateOnly.FromDateTime(DateTime.UtcNow));
         _mediator.Send(Arg.Any<GetHabitMetricsQuery>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(metrics));
 
@@ -795,7 +795,7 @@ public class HabitToolsTests
     [Fact]
     public async Task GetHabitMetrics_Percentages_UseInvariantCulture()
     {
-        var metrics = new HabitMetrics(5, 10, 0.85m, 0.75m, 50, new DateOnly(2026, 12, 31));
+        var metrics = new HabitMetrics(5, 10, 37.5m, 25.81m, 50, new DateOnly(2026, 12, 31));
         _mediator.Send(Arg.Any<GetHabitMetricsQuery>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(metrics));
         var previousCulture = CultureInfo.CurrentCulture;
@@ -805,9 +805,9 @@ public class HabitToolsTests
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("ar-SA");
             var result = (await _tools.GetHabitMetrics(_user, Guid.NewGuid().ToString())).AsText();
 
-            result.Should().Contain("Weekly Completion Rate: 85 %");
-            result.Should().Contain("Monthly Completion Rate: 75 %");
-            result.Should().NotContain("85٪");
+            result.Should().Contain("Weekly Completion Rate: 38%");
+            result.Should().Contain("Monthly Completion Rate: 26%");
+            result.Should().NotContain("٪");
         }
         finally
         {
