@@ -81,7 +81,8 @@ public partial class ProcessUserChatCommandHandlerTests
     /// </summary>
     private async Task<ChangeListRun> RunChangeListAsync(string language,
         Func<Habit[], AiResponse> first, Func<Habit[], AiResponse[]> continuations, Action<PendingAgentOperationStore, Habit[]>? arrange = null,
-        string[]? partKinds = null, bool trace = false, params IAiTool[] tools)
+        string[]? partKinds = null, bool trace = false, List<ChatHistoryMessage>? history = null, string? message = null,
+        params IAiTool[] tools)
     {
         var database = new OrbitDbContext(new DbContextOptionsBuilder<OrbitDbContext>()
             .UseInMemoryDatabase("ChangeList_" + Guid.NewGuid()).Options);
@@ -114,7 +115,8 @@ public partial class ProcessUserChatCommandHandlerTests
                 Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(replies[0], replies[1..]);
         var events = new List<ChatStreamEvent>();
-        var result = await handler.Handle(new ProcessUserChatCommand(UserId, language == "en" ? OwnerSplitMessageEn : OwnerSplitMessagePt,
+        var result = await handler.Handle(new ProcessUserChatCommand(UserId, message ?? (language == "en" ? OwnerSplitMessageEn : OwnerSplitMessagePt),
+            History: history,
             EvalTraceRequested: trace,
             ClientContext: new(SupportsParts: true, SupportsPendingOperationChanges: true, PartKinds: partKinds ?? ["choice", "question"], Locale: language),
             StreamSink: item =>
