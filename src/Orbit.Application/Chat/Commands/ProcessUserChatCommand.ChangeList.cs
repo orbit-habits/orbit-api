@@ -68,10 +68,15 @@ public partial class ProcessUserChatCommandHandler
             earlier: () => EarlierPreviewsOfTurn(results),
             indexed: SiblingTitleDisambiguator.IndexGroups(context.PromptHabits, habit => context.TodayFacts.DoneTodayIds.Contains(habit.Id)),
             checkedSplits: results.CheckedSplits,
-            kept: ask is null ? results.KeptChanges : []);
+            kept: ask is null ? results.KeptChanges : [],
+            owed: OwedBeside(ask, results),
+            personMessages: PersonMessages(request));
         changes = [.. changes, .. compiled.Joined];
         if (ask is null)
+        {
             results.KeptChanges = compiled.Kept;
+            results.OwedActions = compiled.Owed;
+        }
         var errors = compiled.Errors;
         if (!compiled.IsSuccess)
         {
@@ -121,6 +126,15 @@ public partial class ProcessUserChatCommandHandler
         return new ToolRoundResult(response, ProviderError: new AppError(
             continued.ErrorCode ?? ErrorMessages.AiUnavailable.Code, continued.Error));
     }
+
+    /// <summary>The actions that an earlier refused list owes this list. Beside an <c>ask</c> an action can wait for the answer, so none is owed.</summary>
+    private static IReadOnlyList<string> OwedBeside(AiToolCall? ask, ToolExecutionAccumulator results) =>
+        ask is null ? results.OwedActions : [];
+
+    /// <summary>The messages of the person in this conversation, oldest first: the user messages of the history, then the message of the turn.</summary>
+    private static IReadOnlyList<string> PersonMessages(ProcessUserChatCommand request) =>
+        [.. (request.History ?? []).Where(message => message.Role == ChatHistoryMessage.UserRole).Select(message => message.Content),
+            request.Message];
 
     /// <summary>
     /// The change, the argument and the code of each error, with no message: a message can hold a record id or a title.

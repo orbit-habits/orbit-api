@@ -56,6 +56,12 @@ public partial class ProcessUserChatCommandHandler
         /// <summary>The changes of the last incomplete change list, which the next list takes when it leaves them out.</summary>
         public IReadOnlyList<ProposedChange> KeptChanges { get; set; } = [];
 
+        /// <summary>
+        /// The actions that a refused change list of the turn named and no list of the turn held yet. The next list holds a
+        /// change of each of them, or it is refused as well.
+        /// </summary>
+        public IReadOnlyList<string> OwedActions { get; set; } = [];
+
         /// <summary>The turn returned a change list once because it only lacked an action. The next one is a failed list.</summary>
         public bool MissingActionReturned { get; set; }
 

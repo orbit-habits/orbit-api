@@ -72,6 +72,12 @@ public sealed record ChangeListOutcome(IReadOnlyList<ChangeResult> Results, IRea
     /// <summary>The changes that the next list of the turn takes when it leaves them out (<see cref="KeptChanges"/>).</summary>
     public IReadOnlyList<ProposedChange> Kept { get; init; } = [];
 
+    /// <summary>
+    /// The actions that a refused list of the turn named and that no list of the turn held yet. A later list of the turn holds
+    /// a change of each of them, or it is refused as well. A list with no error clears them.
+    /// </summary>
+    public IReadOnlyList<string> Owed { get; init; } = [];
+
     /// <summary>The previews that the list holds: none when the list has an error.</summary>
     public IReadOnlyList<PendingAgentOperation> Previews => IsSuccess ? Prepared(Results) : [];
 
@@ -83,7 +89,7 @@ public sealed record ChangeListOutcome(IReadOnlyList<ChangeResult> Results, IRea
 /// Compiles the typed change list of one model response as one unit, through the write tools and the executor that exist.
 /// All atomic changes form one change-set preview, each other change gets its own preview, and one response holds
 /// <see cref="MaxPreviews"/> previews at most. A record that a change deletes takes no other change, and two edits do not set one field of a record.
-/// A list that declares an action and holds no change of it is not complete, and a change holds the same-title places
+/// A list that declares an action, or that follows a refused list which named an action, and holds no change of it is not complete, and a change holds the same-title places
 /// that it declares. If one change fails, the list holds nothing and returns every error in one typed list.
 /// </summary>
 public sealed class ChangeListCompiler(AiToolRegistry registry)
@@ -222,17 +228,25 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
             || first.Edits && second.Edits && first.EditedFields.Intersect(second.EditedFields).Any());
 
     /// <summary>
-    /// One error when the changes of the list declare an action that neither the list nor an earlier preview of the turn
-    /// holds, so a response that lacks one kind of change never becomes a preview.
+    /// The actions that the changes of the list declare, or that a refused list of the turn named (<paramref name="owed"/>),
+    /// and that neither the list nor an earlier preview of the turn holds.
     /// </summary>
-    private static IEnumerable<ChangeError> MissingActionErrors(IReadOnlyList<ProposedChange> changes,
-        IReadOnlyList<HeldPreview> earlier, bool keepsList)
+    private static string[] MissingActions(IReadOnlyList<ProposedChange> changes, IReadOnlyList<HeldPreview> earlier,
+        IReadOnlyCollection<string> owed)
     {
         var held = changes.Select(change => change.Kind).Concat(earlier.Select(preview => preview.Kind)).ToArray();
-        var missing = changes.SelectMany(change => change.Actions ?? []).Distinct(StringComparer.Ordinal)
-            .Where(action => action != ChangeDeclarations.OtherAction && !held.Any(kind => ChangeDeclarations.HoldsAction(kind, action)))
-            .ToArray();
-        if (missing.Length > 0)
+        return [.. changes.SelectMany(change => change.Actions ?? []).Concat(owed).Distinct(StringComparer.Ordinal)
+            .Where(action => action != ChangeDeclarations.OtherAction && !held.Any(kind => ChangeDeclarations.HoldsAction(kind, action)))];
+    }
+
+    /// <summary>
+    /// One error when the list lacks an action that it declares, or that an earlier refused list of the turn named, so a
+    /// response that lacks one kind of change never becomes a preview, also when the model drops the kind from its declaration
+    /// after a refusal.
+    /// </summary>
+    private static IEnumerable<ChangeError> MissingActionErrors(IReadOnlyList<ProposedChange> changes, string[] missing, bool keepsList)
+    {
+        if (missing.Length > 0 && changes.Count > 0)
             yield return new(changes[0].Id, ChangeDeclarations.ActionsArgument, ActionMissing,
                 $"{ChangeDeclarations.ActionsArgument} names {string.Join(", ", missing)}, and this response holds no change call of it. "
                 + (keepsList ? "The server keeps the other changes of this response. Send one change call for each missing action now."
@@ -343,7 +357,8 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     /// <paramref name="checkedRecords"/>, so a group returns the error once in a turn and the next list on it is held.
     /// </summary>
     private static IEnumerable<ChangeError> SplitErrors(IReadOnlyList<AiToolCall> changes, IReadOnlyList<ChangeResult> results,
-        IReadOnlyList<HeldPreview> earlier, IReadOnlyList<Habit[]> groups, HashSet<Guid> checkedRecords)
+        IReadOnlyList<HeldPreview> earlier, IReadOnlyList<Habit[]> groups, HashSet<Guid> checkedRecords,
+        IReadOnlyList<string> personMessages)
     {
         var kinds = changes.ToDictionary(change => change.Id, change => change.Name, StringComparer.Ordinal);
         var listed = results.Where(result => result.Preview is not null)
@@ -364,10 +379,28 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
             yield return new(source.Source, string.Empty, CheckSplit,
                 $"No preview is held yet. Of the {group.Length} habits titled \"{group[0].Title}\", this list {Part("deletes", deletes)}, {Part("edits", edits)} and "
                 + $"{Part("leaves unchanged", PlacesIn(group, id => !deleted.Contains(id) && !edited.Contains(id)))}. "
+                + Quote(personMessages)
                 + "Compare this with every message of the person in this conversation: how many of them the person wants deleted, how many edited, and which places the person named for each. "
+                + "An action that a message asks for and this list leaves out is missing, also when the last message names only part of the request. "
                 + "The places that the person keeps are never deleted. When an action is missing, or a count or a place differs, send the corrected whole list, with the change of every action. "
                 + "When everything matches, send the same whole list again. Send the changes now, with no question and no text reply.");
         }
+    }
+
+    private const int QuotedMessages = 4;
+    private const int QuotedLength = 240;
+
+    /// <summary>
+    /// The last messages of the person, oldest first, so the model reads the words of the request next to the counts of the
+    /// list. A model that checks only the last message forgets an action that an earlier message asked for.
+    /// </summary>
+    private static string Quote(IReadOnlyList<string> messages)
+    {
+        var recent = messages.Select(message => string.Join(' ', message.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Replace('"', '\''))
+            .Where(message => message.Length > 0).TakeLast(QuotedMessages)
+            .Select(message => message.Length > QuotedLength ? message[..QuotedLength] + "..." : message).ToArray();
+        return recent.Length == 0 ? string.Empty
+            : $"The person wrote, oldest first: {string.Join(' ', recent.Select(message => $"\"{message}\""))}. ";
     }
 
     private static int[] PlacesIn(Habit[] group, Func<Guid, bool> selects) =>
@@ -393,13 +426,17 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     /// <paramref name="earlier"/> reads the previews of the earlier lists of the turn after the writes of this list ran, so a
     /// later list cannot contradict a preview that still waits, and a preview that a write of this list closed is gone.
     /// <paramref name="kept"/> holds the changes of an earlier incomplete list of the turn. Those that this list leaves out join it.
+    /// <paramref name="owed"/> holds the actions that a refused list of the turn named. This list holds a change of each of them
+    /// or it is refused, so a model that drops an action from its declaration after a refusal does not get a preview of the rest.
+    /// <paramref name="personMessages"/> holds the messages of the person, oldest first. A split check quotes them next to its counts.
     /// </summary>
     public async Task<ChangeListOutcome> CompileAsync(Guid userId, IReadOnlyList<ProposedChange> changes, IReadOnlySet<Guid> askRecords,
         Func<IReadOnlyList<AiToolCall>, CancellationToken, Task<IReadOnlyList<ChangeResult>>> dispatch,
         IPendingAgentOperationStore store, CancellationToken ct,
         Action<IReadOnlyList<PendingAgentOperation>>? withdraw = null, IReadOnlyList<ChangeError>? refused = null,
         Func<IReadOnlyList<HeldPreview>>? earlier = null, IReadOnlyList<Habit[]>? indexed = null,
-        HashSet<Guid>? checkedSplits = null, IReadOnlyList<ProposedChange>? kept = null)
+        HashSet<Guid>? checkedSplits = null, IReadOnlyList<ProposedChange>? kept = null,
+        IReadOnlyCollection<string>? owed = null, IReadOnlyList<string>? personMessages = null)
     {
         changes = WithPlacedRecords(changes, indexed);
         var joined = KeptChanges.LeftOutOf(changes, kept ?? []);
@@ -412,14 +449,16 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
             .. await SettleAsync(userId, check.Runnable, results, earlier, store, ct),
             .. PlaceErrors(changes, results, IndexPlaces(indexed ?? []))
         ];
-        errors = [.. errors, .. MissingActionErrors(changes, earlier?.Invoke() ?? [], errors.Length == 0 && KeptChanges.AllPrepared(changes, results))];
+        var missing = MissingActions(changes, earlier?.Invoke() ?? [], owed ?? []);
+        errors = [.. errors, .. MissingActionErrors(changes, missing, errors.Length == 0 && KeptChanges.AllPrepared(changes, results))];
         if (errors.Length == 0 && checkedSplits is not null && check.Waiting.Count == 0)
             errors = [.. SplitErrors(check.Runnable, results, earlier?.Invoke().Where(preview => results.All(result => result.Preview?.Id != preview.Preview.Id)).ToArray() ?? [],
-                indexed ?? [], checkedSplits)];
+                indexed ?? [], checkedSplits, personMessages ?? [])];
         var outcome = new ChangeListOutcome(results, errors, check.Waiting)
         {
             Joined = joined,
-            Kept = KeptChanges.After(changes, results, errors, kept ?? [])
+            Kept = KeptChanges.After(changes, results, errors, kept ?? []),
+            Owed = changes.Count == 0 ? [.. owed ?? []] : errors.Length == 0 ? [] : [.. (owed ?? []).Concat(missing).Distinct(StringComparer.Ordinal)]
         };
         if (errors.Length == 0)
             return outcome;
