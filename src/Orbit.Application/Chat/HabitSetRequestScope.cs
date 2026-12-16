@@ -32,7 +32,7 @@ internal static partial class HabitSetRequestScope
 
     /// <summary>
     /// The message names every record of its action: a set word, a count of records with the words their names start
-    /// with, or a counted list. A count of some records of a set, such as "2 of my habits", names none of them.
+    /// with, or a counted list. A count of some records of a set, such as "2 of my habits" or "some of these 3", names none of them.
     /// </summary>
     internal static bool NamesEveryItem(string message)
     {
@@ -146,6 +146,7 @@ internal static partial class HabitSetRequestScope
     private const string StartsWith = "(?:start(?:s|ing)? with|comecam com|comecando com)";
     private const string SetWord = @"(?:all|every|each|both|todos|todas|ambos|ambas|tudo)";
     private const string Quantity = @"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|um|uma|dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez)";
+    private const string SomeWord = @"(?:some|few|several|half|couple|alguns|algumas|varios|varias|metade|poucos|poucas)";
     private const string Order = @"(?:first|last|top|bottom|primeir[oa]s?|ultim[oa]s?)";
     private const string Joiner = @"(?:the|of|other|single|and|o|a|os|as|de|do|da|dos|das|no|na|nos|nas|e)";
     private const string TimeOrFillerNoun = @"(?:minutes?|hours?|days?|daily|weeks?|weekdays?|weekends?|months?|years?|mornings?|afternoons?|evenings?|nights?|times?|mondays?|tuesdays?|wednesdays?|thursdays?|fridays?|saturdays?|sundays?|things?|ways?"
@@ -180,7 +181,7 @@ internal static partial class HabitSetRequestScope
     [GeneratedRegex(@"^(?<prefix>.+) (?<number>\d+)$", RegexOptions.CultureInvariant)]
     private static partial Regex NumberedTitle();
 
-    [GeneratedRegex(@"\b" + Quantity + @"\s+(?:of|d[aeo]s?|des[st][ae]s)\b", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(?<!\bcada )" + Quantity + @"\s+(?:of|d[aeo]s?|des[st][ae]s)\b|\b" + SomeWord + @"\b", RegexOptions.CultureInvariant)]
     private static partial Regex PartialCount();
 
     [GeneratedRegex(@"\b(?<count>[2-9]|[1-9]\d+)\b.*?\b" + StartsWith + @"\s+(?<prefix>.+)$", RegexOptions.CultureInvariant)]

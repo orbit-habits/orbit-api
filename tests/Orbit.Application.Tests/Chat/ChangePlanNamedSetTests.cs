@@ -35,6 +35,9 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         CountedList(80),
         "Create these 3 daily habits: Read, Run, and Sleep early.",
+        "Crie 3 metas, uma para cada um destes nomes: Ler, Correr, Dormir.",
+        "Crie 3 etiquetas, uma para cada uma destas áreas: Casa, Saúde, Trabalho.",
+        "Create 3 goals, one for each one of these names: Read, Run, Sleep.",
         "Crie 3 hábitos para mim:\nLer\nCorrer\nDormir cedo"
     };
 
@@ -52,6 +55,10 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         CountedList(40),
         "Crie 2 destes 4 hábitos: Ler, Correr, Dormir cedo, Meditar.",
+        "Delete some of these 3 habits: Read, Run, Sleep.",
+        "Apague alguns destes 3 hábitos: Ler, Correr, Dormir.",
+        "Archive a few of my 4 habits: Read, Run, Sleep, Walk.",
+        "Tenho 3 hábitos: Ler, Correr, Dormir. Quero apagar alguns.",
         "Crie alguns hábitos de leitura às 20:30."
     };
 
