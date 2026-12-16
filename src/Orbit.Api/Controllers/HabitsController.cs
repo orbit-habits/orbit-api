@@ -553,7 +553,11 @@ public partial class HabitsController(IMediator mediator, ILogger<HabitsControll
             (request.Items ?? []).Select(item => new
             {
                 habit_id = item.HabitId,
-                updates = item.Updates.ValueKind == System.Text.Json.JsonValueKind.Object ? (object)item.Updates : new { }
+                updates = item.Updates.ValueKind == System.Text.Json.JsonValueKind.Object ? (object)item.Updates : new { },
+                tag_ids = item.TagIds,
+                goal_ids = item.GoalIds,
+                parent_habit_id = item.ParentHabitId,
+                clear_parent = item.ClearParent
             })));
         if (items is null)
             return Orbit.Domain.Common.Result.Failure(error!).ToErrorResult();

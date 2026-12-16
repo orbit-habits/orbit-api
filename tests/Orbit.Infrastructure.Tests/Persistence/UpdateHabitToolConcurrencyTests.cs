@@ -90,7 +90,11 @@ public class UpdateHabitToolConcurrencyTests
             return await firstHandler.Handle(call.Arg<UpdateHabitFieldsCommand>(), call.Arg<CancellationToken>());
         });
         var bulkHandler = new BulkUpdateHabitsCommandHandler(firstRepository, dates, payGate, firstWork, cache,
-            NullLogger<BulkUpdateHabitsCommandHandler>.Instance);
+            NullLogger<BulkUpdateHabitsCommandHandler>.Instance,
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Tag>>(),
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Goal>>(),
+            NSubstitute.Substitute.For<Orbit.Application.Goals.Services.IGoalCompletionService>(),
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IAppConfigService>());
         mediator.Send(Arg.Any<BulkUpdateHabitsCommand>(), Arg.Any<CancellationToken>()).Returns(async call =>
         {
             await BeforeHandlerAsync();

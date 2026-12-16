@@ -180,7 +180,19 @@ internal static class McpToolHelpers
     }
 
     public static IEnumerable<object> ToArgs(IEnumerable<BulkUpdateItemDto> items) =>
-        items.Select(item => (object)new { habit_id = item.HabitId, updates = item.Updates });
+        items.Select(item =>
+        {
+            var args = new Dictionary<string, object?> { ["habit_id"] = item.HabitId, ["updates"] = item.Updates };
+            if (item.TagIds is not null)
+                args["tag_ids"] = item.TagIds;
+            if (item.GoalIds is not null)
+                args["goal_ids"] = item.GoalIds;
+            if (item.ParentHabitId is not null)
+                args["parent_habit_id"] = item.ParentHabitId;
+            if (item.ClearParent is not null)
+                args["clear_parent"] = item.ClearParent;
+            return (object)args;
+        });
 
     public static IEnumerable<object> ToArgs(IEnumerable<BulkDatedItemDto> items) =>
         items.Select(item => (object)new { habit_id = item.HabitId, date = item.Date });

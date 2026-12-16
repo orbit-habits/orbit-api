@@ -35,7 +35,11 @@ public sealed class BulkUpdateHabitsItemsCommandTests
                 Arg.Any<Func<CancellationToken, Task<Result<int>>>>(), Arg.Any<CancellationToken>())
             .Returns(call => call.ArgAt<Func<CancellationToken, Task<Result<int>>>>(0)(call.ArgAt<CancellationToken>(1)));
         _handler = new BulkUpdateHabitsCommandHandler(_habitRepository, _dates, payGate, _unitOfWork,
-            new MemoryCache(new MemoryCacheOptions()), NullLogger<BulkUpdateHabitsCommandHandler>.Instance);
+            new MemoryCache(new MemoryCacheOptions()), NullLogger<BulkUpdateHabitsCommandHandler>.Instance,
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Tag>>(),
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Goal>>(),
+            NSubstitute.Substitute.For<Orbit.Application.Goals.Services.IGoalCompletionService>(),
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IAppConfigService>());
     }
 
     [Fact]
@@ -167,7 +171,7 @@ public sealed class BulkUpdateHabitsItemsCommandTests
         var items = habits.Select(habit => Rename(habit.Id, "Changed")).Append(Rename(Guid.NewGuid(), "Ghost")).ToList();
 
         var check = await BulkUpdateHabitsCommandHandler.CheckArgumentsAsync(
-            BulkUpdateHabitsCommand.ForItems(UserId, items, requireAll), _habitRepository, _dates, CancellationToken.None);
+            BulkUpdateHabitsCommand.ForItems(UserId, items, requireAll), _habitRepository, _dates, new BulkUpdateLinkPorts(Substitute.For<IGenericRepository<Tag>>(), Substitute.For<IGenericRepository<Goal>>(), _config), CancellationToken.None);
 
         check.IsFailure.Should().Be(refused);
         if (refused)
@@ -193,9 +197,9 @@ public sealed class BulkUpdateHabitsItemsCommandTests
         };
 
         var refused = await BulkUpdateHabitsCommandHandler.CheckArgumentsAsync(
-            BulkUpdateHabitsCommand.ForItems(UserId, items, requireAll: true), _habitRepository, _dates, CancellationToken.None);
+            BulkUpdateHabitsCommand.ForItems(UserId, items, requireAll: true), _habitRepository, _dates, new BulkUpdateLinkPorts(Substitute.For<IGenericRepository<Tag>>(), Substitute.For<IGenericRepository<Goal>>(), _config), CancellationToken.None);
         var tolerated = await BulkUpdateHabitsCommandHandler.CheckArgumentsAsync(
-            BulkUpdateHabitsCommand.ForItems(UserId, items), _habitRepository, _dates, CancellationToken.None);
+            BulkUpdateHabitsCommand.ForItems(UserId, items), _habitRepository, _dates, new BulkUpdateLinkPorts(Substitute.For<IGenericRepository<Tag>>(), Substitute.For<IGenericRepository<Goal>>(), _config), CancellationToken.None);
 
         refused.IsFailure.Should().BeTrue();
         tolerated.IsSuccess.Should().BeTrue();

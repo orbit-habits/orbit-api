@@ -104,8 +104,18 @@ public partial class HabitsController
 
     public record BulkDeleteHabitsRequest(IReadOnlyList<Guid> HabitIds);
 
-    /// <summary>One habit with its own changes. <c>Updates</c> holds the same fields as the <c>updates</c> of the AI tool, such as title, due_date and clear_fields.</summary>
-    public record BulkUpdateHabitItem(Guid HabitId, System.Text.Json.JsonElement Updates);
+    /// <summary>
+    /// One habit with its own changes. <c>Updates</c> holds the same fields as the <c>updates</c> of the AI tool, such as title,
+    /// due_date, start_date and clear_fields. <c>TagIds</c> and <c>GoalIds</c> replace the links of the habit (an empty list clears
+    /// them). <c>ParentHabitId</c> moves it under an existing habit and <c>ClearParent</c> makes it a top-level habit.
+    /// </summary>
+    public record BulkUpdateHabitItem(
+        Guid HabitId,
+        System.Text.Json.JsonElement Updates,
+        IReadOnlyList<Guid>? TagIds = null,
+        IReadOnlyList<Guid>? GoalIds = null,
+        Guid? ParentHabitId = null,
+        bool? ClearParent = null);
     public record BulkUpdateHabitsRequest(IReadOnlyList<BulkUpdateHabitItem> Items, bool RequireAll = false);
     public record BulkRestoreHabitsRequest(IReadOnlyList<Guid> HabitIds);
 
