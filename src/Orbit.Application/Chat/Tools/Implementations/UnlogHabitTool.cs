@@ -21,7 +21,7 @@ public sealed class UnlogHabitTool(
     IPayGateService payGate,
     IUserStreakService userStreakService,
     IGoalCompletionService goalCompletionService,
-    IMediator? mediator = null) : IAiTool, IArgumentCheckTool, ITransactionalAiTool, IConcurrencyRetryableTool
+    IMediator mediator) : IAiTool, IArgumentCheckTool, ITransactionalAiTool, IConcurrencyRetryableTool
 {
     private static readonly UnlogHabitArgumentsValidator Validator = new();
 
@@ -126,9 +126,9 @@ public sealed class UnlogHabitTool(
 
         var command = new BulkUnlogHabitsCommand(userId, targets);
         return checkOnly
-            ? await ChatToolArgumentCheck.CheckCommandAsync(mediator!, command, ct)
+            ? await ChatToolArgumentCheck.CheckCommandAsync(mediator, command, ct)
             : await BulkItemsToolResult.ExecuteAsync<BulkUnlogHabitsCommand, BulkUnlogResult>(
-                mediator!, command, result => result.Results, "Unlogged", ct);
+                mediator, command, result => result.Results, "Unlogged", ct);
     }
 
     private async Task<Result<Habit>> LoadAsync(Guid habitId, Guid userId, DateOnly date, CancellationToken ct)

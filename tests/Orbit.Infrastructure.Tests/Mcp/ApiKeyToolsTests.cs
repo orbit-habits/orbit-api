@@ -148,7 +148,7 @@ public class ApiKeyToolsTests
             ids.Select((id, index) => new Orbit.Application.ApiKeys.Commands.BulkRevokeApiKeyItemResult(
                 index, Orbit.Application.ApiKeys.Commands.BulkRevokeStatuses.Success, id)).ToList()));
 
-        var result = (await _tools.ManageApiKeys(_user, "revoke", ids: string.Join(',', ids))).AsText();
+        var result = (await _tools.ManageApiKeys(_user, "revoke", keyIds: string.Join(',', ids))).AsText();
 
         SingleExecutorRequest().OperationId.Should().Be("manage_api_keys");
         result.Should().Contain("Revoked 3 of 3 API keys.");

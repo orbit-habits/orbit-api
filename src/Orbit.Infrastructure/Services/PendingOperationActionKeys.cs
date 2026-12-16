@@ -18,6 +18,7 @@ public static class PendingOperationActionKeys
             "bulk_create_habits" => "createHabits",
             "bulk_delete_habits" => "deleteHabits",
             "restore_habits" => "restoreHabits",
+            "restore_tags" => "restoreTags",
             "delete_goal" => "deleteGoal",
             "delete_tag" => "deleteTag",
             "delete_notifications" => action switch

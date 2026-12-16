@@ -15,8 +15,9 @@ using Orbit.Infrastructure.Persistence;
 
 namespace Orbit.Application.Tests.Chat.Tools;
 
-public sealed class UnlogHabitToolTests
+public sealed class UnlogHabitToolTests : IDisposable
 {
+    private readonly ChatToolPipeline _pipeline = new();
     private static readonly Guid UserId = Guid.NewGuid();
     private static readonly DateOnly Today = new(2026, 8, 6);
     private readonly IUserDateService _dates = Substitute.For<IUserDateService>();
@@ -24,6 +25,8 @@ public sealed class UnlogHabitToolTests
     private readonly IUserStreakService _streak = Substitute.For<IUserStreakService>();
     private readonly IGoalCompletionService _goals = Substitute.For<IGoalCompletionService>();
     private readonly IPayGateService _payGate = Substitute.For<IPayGateService>();
+
+    public void Dispose() => _pipeline.Dispose();
 
     public UnlogHabitToolTests()
     {
@@ -182,7 +185,7 @@ public sealed class UnlogHabitToolTests
     private UnlogHabitTool CreateTool(OrbitDbContext context)
     {
         _work.SaveChangesAsync(Arg.Any<CancellationToken>()).Returns(call => context.SaveChangesAsync(call.Arg<CancellationToken>()));
-        return new UnlogHabitTool(new GenericRepository<Habit>(context), _dates, _work, _payGate, _streak, _goals);
+        return new UnlogHabitTool(new GenericRepository<Habit>(context), _dates, _work, _payGate, _streak, _goals, _pipeline.Mediator);
     }
 
     private static Habit CreateHabit(bool oneTime = false, Guid? userId = null) =>

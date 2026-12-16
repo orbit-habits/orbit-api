@@ -93,7 +93,7 @@ public class UpdateHabitToolConcurrencyTests
             NullLogger<BulkUpdateHabitsCommandHandler>.Instance,
             NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Tag>>(),
             NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Goal>>(),
-            NSubstitute.Substitute.For<Orbit.Application.Goals.Services.IGoalCompletionService>(),
+            HabitCreationServices.OverEmptyPorts(firstWork, dates).Goals,
             NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IAppConfigService>());
         mediator.Send(Arg.Any<BulkUpdateHabitsCommand>(), Arg.Any<CancellationToken>()).Returns(async call =>
         {

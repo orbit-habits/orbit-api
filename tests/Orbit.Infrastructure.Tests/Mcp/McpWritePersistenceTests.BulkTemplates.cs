@@ -30,10 +30,15 @@ public partial class McpWritePersistenceTests
         var rows = await db.ChecklistTemplates.AsNoTracking().OrderBy(t => t.Name).ToListAsync();
         rows.Select(t => t.Name).Should().Equal("Morning", "Night");
 
-        var updated = await tools.UpdateChecklistTemplate(principal,
+        var foreign = await tools.UpdateChecklistTemplate(principal,
             templatesJson: $$"""[{"template_id":"{{rows[0].Id}}","name":"Early"},{"template_id":"{{Guid.NewGuid()}}","name":"Missing"}]""");
+        foreign.AsText().Should().Contain("target_not_owned:update_checklist_template:template");
+        (await db.ChecklistTemplates.AsNoTracking().Select(t => t.Name).ToListAsync()).Should().BeEquivalentTo("Morning", "Night");
+
+        var updated = await tools.UpdateChecklistTemplate(principal,
+            templatesJson: $$"""[{"template_id":"{{rows[0].Id}}","name":"Early"},{"template_id":"{{rows[1].Id}}","name":"Late"}]""");
         updated.IsError.Should().NotBeTrue(updated.AsText());
-        updated.AsText().Should().Contain("not_found");
+        (await db.ChecklistTemplates.AsNoTracking().Select(t => t.Name).ToListAsync()).Should().BeEquivalentTo("Early", "Late");
 
         var refused = await tools.UpdateChecklistTemplate(principal, templatesJson: $$"""[{"template_id":"{{rows[0].Id}}","name":" "}]""");
         refused.IsError.Should().BeTrue();

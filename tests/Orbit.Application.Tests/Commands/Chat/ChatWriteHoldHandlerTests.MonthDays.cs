@@ -115,7 +115,7 @@ public sealed partial class ChatWriteHoldHandlerTests
             _unitOfWork, _flagCache, NullLogger<BulkUpdateHabitsCommandHandler>.Instance,
             NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Tag>>(),
             NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Goal>>(),
-            NSubstitute.Substitute.For<Orbit.Application.Goals.Services.IGoalCompletionService>(),
+            HabitCreationServices.OverEmptyPorts(_unitOfWork, _userDateService).Goals,
             NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IAppConfigService>());
         _mediator.Send(Arg.Any<BulkUpdateHabitsCommand>(), Arg.Any<CancellationToken>())
             .Returns(call => bulkHandler.Handle(call.Arg<BulkUpdateHabitsCommand>(), call.Arg<CancellationToken>()));

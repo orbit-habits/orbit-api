@@ -350,9 +350,9 @@ public sealed partial class BulkUpdateHabitsCommandHandler(
                 today, repository, dates, cancellationToken)
             : resolved.Select(item => (item.Habit, item.Update)).ToList();
         resolved = resolved.Select((item, position) => (item.Index, item.Habit, prepared[position].Update)).ToList();
-        var related = await LoadRelatedAsync(userId, prepared, repository, cancellationToken);
         var links = await BulkHabitUpdateLinks.LoadAsync(ports, repository, userId, items,
             resolved.Select(item => item.Habit).ToList(), today, forWrite, cancellationToken);
+        var related = links.HasTree ? null : await LoadRelatedAsync(userId, prepared, repository, cancellationToken);
         var valid = new List<PlannedItem>();
         foreach (var item in resolved)
         {
@@ -475,10 +475,13 @@ public sealed partial class BulkUpdateHabitsCommandHandler(
             ? await HabitUpdateValidation.LoadRelatedAsync(updates.Select(item => item.Habit).ToList(), userId, repository, ct)
             : [];
 
+    /// <summary>No related habits: the links of the call check the habit against its final place in the tree.</summary>
     private static async Task<Result> ValidateUpdateAsync(Guid userId, Habit habit, HabitUpdateParams update,
-        IGenericRepository<Habit> repository, IReadOnlyList<Habit> related, CancellationToken ct)
+        IGenericRepository<Habit> repository, IReadOnlyList<Habit>? related, CancellationToken ct)
     {
-        var validation = await HabitUpdateValidation.ValidateAsync(userId, habit, update, repository, ct, related);
+        var validation = related is null
+            ? await HabitUpdateValidation.ValidateFieldsAsync(userId, habit, update, repository, ct)
+            : await HabitUpdateValidation.ValidateAsync(userId, habit, update, repository, ct, related);
         return validation.IsFailure ? validation : habit.ValidateUpdate(update);
     }
 }

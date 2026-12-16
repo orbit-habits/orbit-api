@@ -74,7 +74,7 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
         DuplicateHabitCommand duplicate => await ExistsAsync<Habit>(h => h.Id == duplicate.HabitId && h.UserId == duplicate.UserId, ct),
         MoveHabitParentCommand move => await MoveHabitParentCommandHandler.CheckArgumentsAsync(move,
             Repository<Habit>(), services.GetRequiredService<IAppConfigService>(), ct),
-        BulkMoveHabitParentCommand move => await CheckHabitIdsAsync(move.UserId, MovedHabitIds(move), ct),
+        BulkMoveHabitParentCommand move => await CheckBulkMoveAsync(move, ct),
         LinkGoalsToHabitCommand link => await CheckGoalLinksAsync(link, ct),
         ReorderHabitsCommand reorder => await CheckHabitIdsAsync(reorder.UserId, reorder.Positions.Select(p => p.HabitId).ToList(), ct),
         LogHabitCommand log => await CheckLogAsync(log, ct),
@@ -86,11 +86,11 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
         BulkUpdateHabitsCommand update => await CheckBulkUpdateAsync(update, ct),
         BulkLogHabitsCommand log => await CheckBulkLogsAsync(log, ct),
         BulkSkipHabitsCommand skip => await CheckBulkSkipsAsync(skip, ct),
-        BulkUnlogHabitsCommand unlog => await CheckHabitIdsAsync(unlog.UserId, unlog.Items.Select(item => item.HabitId).Distinct().ToList(), ct),
-        BulkUndoSkipHabitsCommand undo => await CheckHabitIdsAsync(undo.UserId, undo.Items.Select(item => item.HabitId).Distinct().ToList(), ct),
-        BulkDuplicateHabitsCommand duplicate => await CheckHabitIdsAsync(duplicate.UserId, duplicate.Items.Select(item => item.HabitId).Distinct().ToList(), ct),
-        BulkUpdateChecklistCommand checklist => await CheckHabitIdsAsync(checklist.UserId, checklist.Items.Select(item => item.HabitId).Distinct().ToList(), ct),
-        BulkLinkGoalsToHabitsCommand links => await CheckHabitIdsAsync(links.UserId, links.Items.Select(item => item.HabitId).Distinct().ToList(), ct),
+        BulkUnlogHabitsCommand unlog => await CheckAnyHabitIdAsync(unlog.UserId, unlog.Items.Select(item => item.HabitId).ToList(), ct),
+        BulkUndoSkipHabitsCommand undo => await CheckAnyHabitIdAsync(undo.UserId, undo.Items.Select(item => item.HabitId).ToList(), ct),
+        BulkDuplicateHabitsCommand duplicate => await CheckAnyHabitIdAsync(duplicate.UserId, duplicate.Items.Select(item => item.HabitId).ToList(), ct),
+        BulkUpdateChecklistCommand checklist => await CheckAnyHabitIdAsync(checklist.UserId, checklist.Items.Select(item => item.HabitId).ToList(), ct),
+        BulkLinkGoalsToHabitsCommand links => await CheckAnyHabitIdAsync(links.UserId, links.Items.Select(item => item.HabitId).ToList(), ct),
         BulkDeleteHabitsCommand delete => await CheckHabitIdsAsync(delete.UserId, delete.HabitIds, ct),
         BulkRestoreHabitsCommand restore => await CheckDeletedHabitIdsAsync(restore.UserId, restore.HabitIds, ct),
         _ => null
@@ -106,9 +106,14 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
             ? Result.Failure(message, result.ErrorCode, result.ErrorArgs) : result;
     }
 
-    private static List<Guid> MovedHabitIds(BulkMoveHabitParentCommand command) => command.Targets is { } targets
-        ? [.. targets.SelectMany(target => target.ParentId is { } parent ? new[] { target.HabitId, parent } : [target.HabitId]).Distinct()]
-        : [.. command.HabitIds.Concat(command.ParentId is { } parentId ? [parentId] : []).Distinct()];
+    private async Task<Result> CheckBulkMoveAsync(BulkMoveHabitParentCommand command, CancellationToken ct)
+    {
+        var targets = command.Targets ?? [.. command.HabitIds.Select(id => new BulkMoveHabitParentTarget(id, command.ParentId))];
+        var habits = await CheckAnyHabitIdAsync(command.UserId, [.. targets.Select(target => target.HabitId)], ct);
+        return habits.IsFailure || targets.Any(target => target.ParentId is null)
+            ? habits
+            : await CheckAnyHabitIdAsync(command.UserId, [.. targets.Select(target => target.ParentId!.Value)], ct);
+    }
 
     private async Task<Result> CheckApiKeyIdsAsync(BulkRevokeApiKeysCommand command, CancellationToken ct) =>
         OwnershipValidation.AllResolved(command.KeyIds,
@@ -120,6 +125,14 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
         var habits = await Repository<Habit>().FindAsync(h => h.UserId == userId && ids.Contains(h.Id), ct);
         return OwnershipValidation.AllResolved(ids, habits, h => h.Id, ErrorMessages.HabitNotFound);
     }
+
+    /// <summary>
+    /// The check of a command that gives each item its own result. An unknown habit fails only its item, so the check
+    /// refuses the call only when no habit of it exists.
+    /// </summary>
+    private async Task<Result> CheckAnyHabitIdAsync(Guid userId, IReadOnlyList<Guid> ids, CancellationToken ct) =>
+        await Repository<Habit>().AnyAsync(h => h.UserId == userId && ids.Contains(h.Id), ct)
+            ? Result.Success() : Result.Failure(ErrorMessages.HabitNotFound);
 
     private async Task<Result> CheckDeletedHabitIdsAsync(Guid userId, IReadOnlyList<Guid> ids, CancellationToken ct)
     {

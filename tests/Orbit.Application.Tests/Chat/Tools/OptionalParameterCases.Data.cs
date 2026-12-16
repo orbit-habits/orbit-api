@@ -54,7 +54,7 @@ public static partial class OptionalParameterCases
             [(typeof(GetReferralOverviewTool), "")] = [],
             [(typeof(GetSubscriptionOverviewTool), "")] = ["include_status", "include_billing", "include_plans"],
             [(typeof(ManageAccountTool), "")] = ["code"],
-            [(typeof(ManageApiKeysTool), "")] = ["key_id", "ids", "name", "scopes", "is_read_only", "expires_at_utc"],
+            [(typeof(ManageApiKeysTool), "")] = ["key_id", "key_ids", "name", "scopes", "is_read_only", "expires_at_utc"],
             [(typeof(ManageCalendarSyncTool), "")] = ["calendar_ids", "enabled", "suggestion_id", "suggestion_ids"],
             [(typeof(ManageFeatureFlagsTool), "")] = ["emails", "description"],
             [(typeof(ManageSubscriptionTool), "")] = ["interval"],

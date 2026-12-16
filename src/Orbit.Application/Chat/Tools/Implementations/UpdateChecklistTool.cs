@@ -44,8 +44,13 @@ public class UpdateChecklistTool(
                 item_to_add = new { type = JsonSchemaTypes.String, description = "One item to append unchecked. Omit checklist_items; the server keeps all stored items unchanged." },
                 checklist_items = checklistItems,
                 items = HabitItemsArgument.Schema(
-                    new Dictionary<string, object> { ["habit_id"] = habitId, ["checklist_items"] = new { type = JsonSchemaTypes.Array, items = checklistItems.items } },
-                    "habit_id", "checklist_items")
+                    new Dictionary<string, object>
+                    {
+                        ["habit_id"] = habitId,
+                        ["item_to_add"] = new { type = JsonSchemaTypes.String, description = "One item to append unchecked to this habit. Omit checklist_items." },
+                        ["checklist_items"] = new { type = JsonSchemaTypes.Array, items = checklistItems.items }
+                    },
+                    "habit_id")
             },
             required = Array.Empty<string>()
         };
@@ -94,9 +99,8 @@ public class UpdateChecklistTool(
         }
 
         var items = JsonArgumentParser.ParseChecklistItems(args) ?? new List<ChecklistItem>();
-        if (items.Count > habit.ChecklistItems.Count
-            && !items.Take(habit.ChecklistItems.Count).SequenceEqual(habit.ChecklistItems))
-            return new ToolResult(false, Error: "Adding checklist items must preserve every stored item's text, order and checked state. Send only item_to_add to append one item safely.");
+        if (GrowsWithoutStoredItems(habit, items))
+            return new ToolResult(false, Error: StoredItemsLost);
 
         var command = new UpdateChecklistCommand(userId, habitId, items);
         if (checkOnly)
@@ -116,12 +120,16 @@ public class UpdateChecklistTool(
         if (items is null)
             return new ToolResult(false, Error: error);
 
+        var ids = items.Select(item => item.HabitId).ToList();
+        var habits = (await habitRepository.FindAsync(habit => habit.UserId == userId && ids.Contains(habit.Id), ct))
+            .ToDictionary(habit => habit.Id);
         var targets = new List<BulkChecklistItem>();
         foreach (var item in items)
         {
-            var checklist = JsonArgumentParser.ParseChecklistItems(item.Element);
+            var habit = habits.GetValueOrDefault(item.HabitId);
+            var (checklist, itemError) = ReadChecklist(item.Element, habit);
             if (checklist is null)
-                return new ToolResult(false, Error: "Each item needs a checklist_items array.");
+                return new ToolResult(false, Error: habit is null ? itemError : $"{habit.Title}: {itemError}");
             targets.Add(new BulkChecklistItem(item.HabitId, checklist));
         }
 
@@ -131,4 +139,31 @@ public class UpdateChecklistTool(
             : await BulkItemsToolResult.ExecuteAsync<BulkUpdateChecklistCommand, BulkUpdateChecklistResult>(
                 mediator, command, result => result.Results, "Updated the checklist of", ct);
     }
+
+    /// <summary>
+    /// The full list that one item saves. <c>item_to_add</c> keeps each stored item and adds one at the end. A habit that
+    /// does not exist gets its list as it is. The command then fails only that item, and only an item over a limit.
+    /// </summary>
+    private static (IReadOnlyList<ChecklistItem>? Checklist, string? Error) ReadChecklist(JsonElement item, Habit? habit)
+    {
+        var hasAppend = item.TryGetProperty("item_to_add", out var append) && append.ValueKind != JsonValueKind.Null;
+        var hasItems = item.TryGetProperty("checklist_items", out var list) && list.ValueKind != JsonValueKind.Null;
+        if (hasAppend == hasItems)
+            return (null, "Each item needs item_to_add or a checklist_items array, never both.");
+        if (hasAppend)
+        {
+            if (append.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(append.GetString()))
+                return (null, "item_to_add must be a text that is not empty.");
+            return ([.. habit?.ChecklistItems ?? [], new ChecklistItem(append.GetString()!, false)], null);
+        }
+        if (list.ValueKind != JsonValueKind.Array)
+            return (null, "checklist_items must be an array.");
+        var items = JsonArgumentParser.ParseChecklistItems(item) ?? [];
+        return habit is not null && GrowsWithoutStoredItems(habit, items) ? (null, StoredItemsLost) : (items, null);
+    }
+
+    private const string StoredItemsLost = "Adding checklist items must preserve every stored item's text, order and checked state. Send only item_to_add to append one item safely.";
+
+    private static bool GrowsWithoutStoredItems(Habit habit, IReadOnlyList<ChecklistItem> items) =>
+        items.Count > habit.ChecklistItems.Count && !items.Take(habit.ChecklistItems.Count).SequenceEqual(habit.ChecklistItems);
 }

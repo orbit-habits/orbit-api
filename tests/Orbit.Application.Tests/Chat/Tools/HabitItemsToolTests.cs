@@ -25,7 +25,7 @@ public sealed class HabitItemsToolTests : IDisposable
     {
         var schemas = new object[]
         {
-            new UnlogHabitTool(null!, null!, null!, null!, null!, null!).GetParameterSchema(),
+            new UnlogHabitTool(null!, null!, null!, null!, null!, null!, _pipeline.Mediator).GetParameterSchema(),
             new UndoSkipHabitTool(_pipeline.Mediator).GetParameterSchema()
         }.Select(schema => JsonSerializer.SerializeToElement(schema).GetProperty("properties")).ToList();
 

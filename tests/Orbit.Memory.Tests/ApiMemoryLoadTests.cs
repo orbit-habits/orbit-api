@@ -168,7 +168,7 @@ public class ApiMemoryLoadTests(ITestOutputHelper output)
                 NullLogger<BulkUpdateHabitsCommandHandler>.Instance,
             NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Tag>>(),
             NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Goal>>(),
-            NSubstitute.Substitute.For<Orbit.Application.Goals.Services.IGoalCompletionService>(),
+            HabitCreationServices.OverEmptyPorts(unit, dates).Goals,
             NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IAppConfigService>());
             (await changes.Handle(new(user.Id, new(false, habits.Take(50).Select(h => h.Id).ToList()),
                 new(HasDescription: true, Description: $"Bulk change {action}")), default)).Value.AppliedCount.Should().Be(50);

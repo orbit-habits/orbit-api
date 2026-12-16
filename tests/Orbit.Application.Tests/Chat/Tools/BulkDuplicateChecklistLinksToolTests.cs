@@ -8,6 +8,7 @@ using Orbit.Application.Common;
 using Orbit.Application.Habits.Commands;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
+using Orbit.Domain.ValueObjects;
 
 namespace Orbit.Application.Tests.Chat.Tools;
 
@@ -98,6 +99,83 @@ public sealed class BulkDuplicateChecklistLinksToolTests : IDisposable
         JsonSerializer.SerializeToElement(result.Payload).GetProperty("failed").EnumerateArray().Should().ContainSingle()
             .Which.GetProperty("error_code").GetString().Should().Be(ValidationErrorCodes.ChecklistItemLimit);
         await _pipeline.UnitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Checklist_AnItemToAddKeepsEachStoredStepWithItsState()
+    {
+        var habits = AddHabits(2);
+        habits[0].UpdateChecklist([new ChecklistItem("Stretch", true)]);
+        var args = JsonSerializer.SerializeToElement(new { items = habits.Select(habit => new { habit_id = habit.Id, item_to_add = "Walk" }) });
+
+        var result = await Tool("update_checklist").ExecuteAsync(args, UserId, CancellationToken.None);
+
+        result.Success.Should().BeTrue(result.Error);
+        habits[0].ChecklistItems.Select(item => (item.Text, item.IsChecked)).Should().Equal(("Stretch", true), ("Walk", false));
+        habits[1].ChecklistItems.Select(item => (item.Text, item.IsChecked)).Should().Equal(("Walk", false));
+        await _pipeline.UnitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Checklist_ALongerListThatDropsAStoredState_IsRefusedAndNamesTheHabit()
+    {
+        var habit = AddHabits(1)[0];
+        habit.UpdateChecklist([new ChecklistItem("Stretch", true)]);
+        var args = JsonSerializer.SerializeToElement(new
+        {
+            items = new[] { new { habit_id = habit.Id, checklist_items = new[] { new { text = "Stretch" }, new { text = "Walk" } } } }
+        });
+
+        var result = await Tool("update_checklist").ExecuteAsync(args, UserId, CancellationToken.None);
+
+        result.Success.Should().BeFalse();
+        result.Error.Should().StartWith("Habit 0: ").And.Contain("preserve every stored item");
+        habit.ChecklistItems.Select(item => (item.Text, item.IsChecked)).Should().Equal(("Stretch", true));
+        await _pipeline.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task EmptyLists_ClearTheChecklistAndUnlinkTheGoals()
+    {
+        var habits = AddHabits(2);
+        var goal = Goal.Create(UserId, "Race ready", 1, "goal").Value;
+        _pipeline.Goals.Add(goal);
+        foreach (var habit in habits)
+        {
+            habit.UpdateChecklist([new ChecklistItem("Stretch", false)]);
+            habit.AddGoal(goal);
+        }
+
+        var cleared = await Tool("update_checklist").ExecuteAsync(JsonSerializer.SerializeToElement(new
+        { items = habits.Select(habit => new { habit_id = habit.Id, checklist_items = Array.Empty<object>() }) }), UserId, CancellationToken.None);
+        var unlinked = await Tool("link_goals_to_habit").ExecuteAsync(JsonSerializer.SerializeToElement(new
+        { items = habits.Select(habit => new { habit_id = habit.Id, goal_ids = Array.Empty<Guid>() }) }), UserId, CancellationToken.None);
+
+        cleared.Success.Should().BeTrue(cleared.Error);
+        unlinked.Success.Should().BeTrue(unlinked.Error);
+        habits.Should().OnlyContain(habit => habit.ChecklistItems.Count == 0 && habit.Goals.Count == 0);
+    }
+
+    [Theory]
+    [InlineData("update_checklist")]
+    [InlineData("link_goals_to_habit")]
+    [InlineData("duplicate_habit")]
+    public async Task Check_WithOneUnknownHabitPassesAndWithOnlyUnknownHabitsFails(string tool)
+    {
+        var known = AddHabits(1)[0].Id;
+        var check = (IArgumentCheckTool)Tool(tool);
+        object Item(Guid id) => tool switch
+        {
+            "update_checklist" => new { habit_id = id, checklist_items = new[] { new { text = "A" } } },
+            "link_goals_to_habit" => new { habit_id = id, goal_ids = Array.Empty<Guid>() },
+            _ => new { habit_id = id }
+        };
+
+        var mixed = await check.CheckArgumentsAsync(JsonSerializer.SerializeToElement(new { items = new[] { Item(known), Item(Guid.NewGuid()) } }), UserId, default);
+        var unknown = await check.CheckArgumentsAsync(JsonSerializer.SerializeToElement(new { items = new[] { Item(Guid.NewGuid()) } }), UserId, default);
+
+        mixed.IsSuccess.Should().BeTrue(mixed.IsFailure ? mixed.Error : null);
+        unknown.ErrorCode.Should().Be(ErrorCodes.HabitNotFound);
     }
 
     [Fact]

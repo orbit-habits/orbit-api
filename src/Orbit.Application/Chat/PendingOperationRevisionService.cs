@@ -326,6 +326,16 @@ public sealed partial class PendingOperationRevisionService(
             root["habit_ids"] = new JsonArray(selected.Select(item => (JsonNode?)JsonValue.Create(item.ItemId)).ToArray());
             return true;
         }
+        if (operationId is "restore_habits" or "restore_tags")
+        {
+            if (selected.Count == 0 || selected.Any(HasEdits))
+                return false;
+            root[operationId == "restore_tags" ? "tag_ids" : "habit_ids"] =
+                new JsonArray(selected.Select(item => (JsonNode?)JsonValue.Create(item.ItemId)).ToArray());
+            return true;
+        }
+        if (PendingOperationChangePreviewer.EntriesField(operationId, JsonSerializer.SerializeToElement(root)) is { } entries)
+            return KeepSelectedEntries(root, entries, selected);
         if (operationId == "delete_tag" && root["items"] is JsonArray)
         {
             if (selected.Any(HasEdits))
@@ -359,6 +369,19 @@ public sealed partial class PendingOperationRevisionService(
         if (selected.Count != 1 || !ApplyEdits(root, selected[0].Edits, operationId)) return false;
         ApplyPlacement(root, selected[0]);
         return true;
+    }
+
+    /// <summary>Keeps the entries whose preview line the person left selected.</summary>
+    private static bool KeepSelectedEntries(JsonObject root, string field, IReadOnlyList<RevisedPendingOperationItem> selected)
+    {
+        if (selected.Count == 0 || selected.Any(HasEdits))
+            return false;
+        var selectedKeys = selected.Select(item => item.ItemId).ToHashSet(StringComparer.Ordinal);
+        var entries = (JsonArray)root[field]!;
+        var kept = entries.Zip(PendingOperationChangePreviewer.EntryKeys(JsonSerializer.SerializeToElement(entries)))
+            .Where(pair => selectedKeys.Contains(pair.Second)).Select(pair => pair.First!.DeepClone()).ToArray();
+        root[field] = new JsonArray(kept);
+        return kept.Length == selectedKeys.Count;
     }
 
     private static bool KeepSelectedGoalItems(JsonObject root, JsonArray goalItems, string operationId,
@@ -485,18 +508,16 @@ public sealed partial class PendingOperationRevisionService(
         var items = new JsonArray();
         foreach (var item in selected)
         {
-            var previousUpdates = previous?.OfType<JsonObject>().FirstOrDefault(candidate =>
-                candidate[HabitId]?.ToString() == item.ItemId)?["updates"] as JsonObject;
-            if (previousUpdates is null && updates is null)
+            var previousItem = previous?.OfType<JsonObject>().FirstOrDefault(candidate =>
+                candidate[HabitId]?.ToString() == item.ItemId);
+            if (previousItem is null && updates is null)
                 return false;
-            var copy = (JsonObject)(previousUpdates ?? updates)!.DeepClone();
+            var copy = (JsonObject)(previousItem?["updates"] ?? updates ?? []).DeepClone();
             if (!ApplyEdits(copy, item.Edits, "bulk_update_habits"))
                 return false;
-            items.Add(new JsonObject
-            {
-                [HabitId] = item.ItemId,
-                ["updates"] = copy
-            });
+            var kept = (JsonObject?)previousItem?.DeepClone() ?? new JsonObject { [HabitId] = item.ItemId };
+            kept["updates"] = copy;
+            items.Add(kept);
         }
         BulkItemsArgument.Set(operationId, root, items);
         root.Remove("filter");

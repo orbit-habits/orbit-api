@@ -192,6 +192,38 @@ public sealed class BulkHabitUpdateLinksTests
         saved.Single(h => h.Id == world.Parents[1].Id).ParentHabitId.Should().BeNull();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AChildThatBecomesGeneral_IsCheckedAgainstItsFinalParent(bool clearParent)
+    {
+        using var world = await World.CreateAsync(2, children: true);
+        var toGeneral = new BulkHabitChanges(HasIsGeneral: true, IsGeneral: true, HasFrequencyUnit: true, HasFrequencyQuantity: true);
+        (await world.RunAsync([Item(world.Parents[1], changes: toGeneral)])).Value.AppliedCount.Should().Be(1);
+
+        var result = await world.RunAsync([clearParent
+            ? Item(world.Habits[0], clear: true, changes: toGeneral)
+            : Item(world.Habits[0], parent: world.Parents[1].Id, changes: toGeneral)]);
+
+        result.Value.AppliedCount.Should().Be(1);
+        var saved = (await world.ReloadHabitsAsync()).Single(h => h.Id == world.Habits[0].Id);
+        saved.Schedule.Should().Be(HabitSchedule.General);
+        saved.ParentHabitId.Should().Be(clearParent ? null : world.Parents[1].Id);
+    }
+
+    [Fact]
+    public async Task AChildThatBecomesGeneralUnderItsRecurringParent_IsInvalid()
+    {
+        using var world = await World.CreateAsync(2, children: true);
+        var result = await world.RunAsync([
+            Item(world.Habits[0], changes: new(HasIsGeneral: true, IsGeneral: true, HasFrequencyUnit: true, HasFrequencyQuantity: true)),
+            Item(world.Habits[1], clear: true)]);
+
+        result.Value.Items!.Single(r => r.Status == BulkHabitItemStatus.Invalid).ErrorCode
+            .Should().Be(ErrorMessages.GeneralMismatchWithParent.Code);
+        result.Value.AppliedCount.Should().Be(1);
+    }
+
     [Fact]
     public async Task TheDepthLimitUsesTheNewPositionsOfTheCall()
     {

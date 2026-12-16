@@ -75,6 +75,7 @@ public partial class AgentCatalogService
                     "ChatController.GetLatestConversation",
                     "ChatController.GetConversationImage",
                     "ChatController.DeleteConversation",
+                    "ChatController.DeleteConversations",
                     "ChatController.CloseBlock",
                     "ChatController.DismissOffers",
                     "ChatController.RefineHabitSuggestion",
@@ -294,7 +295,7 @@ public partial class AgentCatalogService
                 AgentConfirmationRequirement.None,
                 ChatToolNames: ["bulk_update_habits", "bulk_reschedule_habits", "bulk_log_habits", "bulk_skip_habits", "bulk_create_habits"],
                 McpToolNames: ["bulk_update_habits", "bulk_reschedule_habits", "bulk_create_habits", "bulk_log_habits", "bulk_skip_habits"],
-                ControllerActionKeys: ["HabitsController.BulkCreate", "HabitsController.BulkLog", "HabitsController.BulkSkip", "HabitsController.BulkUnlog", "HabitsController.BulkUndoSkip", "HabitsController.BulkMoveHabitParent"]),
+                ControllerActionKeys: ["HabitsController.BulkCreate", "HabitsController.BulkUpdate", "HabitsController.BulkLog", "HabitsController.BulkSkip", "HabitsController.BulkUnlog", "HabitsController.BulkUndoSkip", "HabitsController.BulkMoveHabitParent"]),
 
             new AgentCapability(
                 AgentCapabilityIds.HabitsBulkDelete,
@@ -418,7 +419,10 @@ public partial class AgentCatalogService
                     "GoalsController.UpdateStatus",
                     "GoalsController.ReorderGoals",
                     "GoalsController.LinkHabits",
-                    "GoalsController.RestoreGoal"
+                    "GoalsController.RestoreGoal",
+                    "GoalsController.BulkCreateGoals",
+                    "GoalsController.BulkUpdateGoals",
+                    "GoalsController.BulkRestoreGoals"
                 ]),
 
             new AgentCapability(
@@ -433,7 +437,7 @@ public partial class AgentCatalogService
                 AgentConfirmationRequirement.FreshConfirmation,
                 ChatToolNames: ["delete_goal"],
                 McpToolNames: ["delete_goal"],
-                ControllerActionKeys: ["GoalsController.DeleteGoal"])
+                ControllerActionKeys: ["GoalsController.DeleteGoal", "GoalsController.BulkDeleteGoals"])
         ];
     }
 
@@ -696,6 +700,7 @@ public partial class AgentCatalogService
                     "CalendarController.DismissImport",
                     "CalendarController.SetAutoSync",
                     "CalendarController.DismissSuggestion",
+                    "CalendarController.DismissSuggestions",
                     "CalendarController.RunSyncNow",
                     "CalendarController.SetSelectedCalendars"
                 ])
@@ -941,7 +946,8 @@ public partial class AgentCatalogService
                     "ApiKeysController.CreateApiKey",
                     "ApiKeysController.RequestCreationChallenge",
                     "ApiKeysController.ConfirmCreationChallenge",
-                    "ApiKeysController.RevokeApiKey"
+                    "ApiKeysController.RevokeApiKey",
+                    "ApiKeysController.BulkRevokeApiKeys"
                 ])
         ];
     }

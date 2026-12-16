@@ -2,7 +2,6 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentAssertions;
 using Orbit.Application.Chat.Tools.Implementations;
-using Orbit.Application.Common;
 using Orbit.Application.Habits.Commands;
 
 namespace Orbit.Application.Tests.Chat;
@@ -14,7 +13,7 @@ public sealed class BulkUpdateHabitsLinkFieldsTests
     {
         var schema = JsonSerializer.SerializeToNode(new BulkUpdateHabitsTool(null!).GetParameterSchema())!;
         var items = schema["properties"]!["items"]!;
-        items["maxItems"]!.GetValue<int>().Should().Be(AppConstants.MaxBulkOperationSize);
+        items["maxItems"]!.GetValue<int>().Should().Be(100);
         var properties = items["items"]!["properties"]!.AsObject();
         properties.Select(property => property.Key).Should().Contain(["habit_id", "updates", "tag_ids", "goal_ids", "parent_habit_id", "clear_parent"]);
         properties["updates"]!["properties"]!.AsObject().ContainsKey("start_date").Should().BeTrue();

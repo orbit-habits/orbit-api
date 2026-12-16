@@ -118,7 +118,7 @@ public sealed class BulkRevokeApiKeysCommandTests : IDisposable
     {
         var keys = SeedKeys(UserId, 1);
         var ids = keys.Select(k => k.Id).Concat(Enumerable.Range(0, 100).Select(_ => Guid.NewGuid())).ToList();
-        var args = JsonSerializer.SerializeToElement(new { action = "revoke", ids });
+        var args = JsonSerializer.SerializeToElement(new { action = "revoke", key_ids = ids });
 
         var result = await new ManageApiKeysTool(app.Mediator).ExecuteAsync(args, UserId, CancellationToken.None);
 
@@ -132,14 +132,14 @@ public sealed class BulkRevokeApiKeysCommandTests : IDisposable
     public async Task Tool_Revokes_Many_Keys_In_One_Save_And_Lists_Each_Result()
     {
         var keys = SeedKeys(UserId, 5);
-        var args = JsonSerializer.SerializeToElement(new { action = "revoke", key_id = (string?)null, ids = keys.Select(k => k.Id) });
+        var args = JsonSerializer.SerializeToElement(new { action = "revoke", key_id = (string?)null, key_ids = keys.Select(k => k.Id) });
 
         var result = await new ManageApiKeysTool(app.Mediator).ExecuteAsync(args, UserId, CancellationToken.None);
 
         result.Success.Should().BeTrue();
         result.Payload.Should().BeOfType<BulkRevokeApiKeysResult>().Which.Results.Should().HaveCount(5);
         JsonSerializer.SerializeToElement(new ManageApiKeysTool(app.Mediator).GetParameterSchema())
-            .GetProperty("properties").GetProperty("ids").GetProperty("maxItems").GetInt32().Should().Be(100);
+            .GetProperty("properties").GetProperty("key_ids").GetProperty("maxItems").GetInt32().Should().Be(100);
         await app.UnitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 }

@@ -84,10 +84,9 @@ public class LinkGoalsToHabitTool(
         var targets = new List<BulkLinkGoalsItem>();
         foreach (var item in items)
         {
-            var goalIds = JsonArgumentParser.ParseGuidArray(item.Element, "goal_ids");
-            if (goalIds is null)
+            if (!item.Element.TryGetProperty("goal_ids", out var goalIds) || goalIds.ValueKind != JsonValueKind.Array)
                 return new ToolResult(false, Error: "Each item needs a goal_ids array.");
-            targets.Add(new BulkLinkGoalsItem(item.HabitId, goalIds));
+            targets.Add(new BulkLinkGoalsItem(item.HabitId, JsonArgumentParser.ParseGuidArray(item.Element, "goal_ids") ?? []));
         }
 
         var command = new BulkLinkGoalsToHabitsCommand(userId, targets);

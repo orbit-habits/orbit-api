@@ -51,7 +51,7 @@ public class GeneralTaskCompletionTests
         await using var work = new UnitOfWork(context, new DatabaseConnectionSettings());
         var payGate = Substitute.For<IPayGateService>();
         payGate.CanCreateHabits(userId, 1, Arg.Any<CancellationToken>()).Returns(Result.Success());
-        var unlog = new UnlogHabitTool(habits, dates, work, payGate, Substitute.For<IUserStreakService>(), Substitute.For<IGoalCompletionService>());
+        var unlog = new UnlogHabitTool(habits, dates, work, payGate, Substitute.For<IUserStreakService>(), Substitute.For<IGoalCompletionService>(), mediator);
         var executor = Substitute.For<IAgentOperationExecutor>();
         executor.ExecuteAsync(Arg.Any<AgentExecuteOperationRequest>(), Arg.Any<CancellationToken>()).Returns(async call =>
         {

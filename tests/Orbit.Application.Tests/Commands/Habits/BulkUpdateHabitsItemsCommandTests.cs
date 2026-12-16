@@ -38,7 +38,7 @@ public sealed class BulkUpdateHabitsItemsCommandTests
             new MemoryCache(new MemoryCacheOptions()), NullLogger<BulkUpdateHabitsCommandHandler>.Instance,
             NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Tag>>(),
             NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Goal>>(),
-            NSubstitute.Substitute.For<Orbit.Application.Goals.Services.IGoalCompletionService>(),
+            HabitCreationServices.OverEmptyPorts(_unitOfWork, _dates).Goals,
             NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IAppConfigService>());
     }
 

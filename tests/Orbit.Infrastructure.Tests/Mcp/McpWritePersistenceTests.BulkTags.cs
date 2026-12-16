@@ -77,8 +77,11 @@ public partial class McpWritePersistenceTests
     public async Task BulkTags_AnEmptyOrOverLimitList_IsRefusedWholeWithTheTypedMessage(string tool)
     {
         using var run = new BulkTagRun();
-        var over = "[" + string.Join(",", Enumerable.Range(0, 101).Select(_ =>
-            $$"""{"tag_id":"{{Guid.NewGuid()}}","name":"A","color":"#112233"}""")) + "]";
+        var count = tool == "create" ? 0 : 101;
+        var tags = await run.SeedAsync([.. Enumerable.Range(0, count).Select(index => $"Tag {index}")]);
+        var over = "[" + string.Join(",", tool == "create"
+            ? Enumerable.Repeat("""{"name":"A","color":"#112233"}""", 101)
+            : tags.Select(tag => $$"""{"tag_id":"{{tag.Id}}","name":"A","color":"#112233"}""")) + "]";
         foreach (var (json, expected) in new[] { (over, "Cannot change more than 100 tags at once"), ("[]", "Items list must not be empty") })
         {
             var result = tool switch
@@ -91,7 +94,7 @@ public partial class McpWritePersistenceTests
             result.IsError.Should().BeTrue();
             result.AsText().Should().Contain(expected).And.NotContain("unexpected_error");
         }
-        (await run.Db.Tags.AsNoTracking().CountAsync()).Should().Be(0);
+        (await run.Db.Tags.AsNoTracking().CountAsync()).Should().Be(count);
     }
 
     [Fact]

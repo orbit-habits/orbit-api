@@ -27,7 +27,7 @@ public class ManageApiKeysTool(IMediator mediator) : IPreparedIntentTool
         {
             action = new { type = JsonSchemaTypes.String, @enum = new[] { "create", "revoke" } },
             key_id = new { type = new[] { JsonSchemaTypes.String, "null" } },
-            ids = new
+            key_ids = new
             {
                 type = new[] { JsonSchemaTypes.Array, "null" },
                 items = new { type = JsonSchemaTypes.String },
@@ -101,7 +101,7 @@ public class ManageApiKeysTool(IMediator mediator) : IPreparedIntentTool
 
     private async Task<ToolResult> RevokeAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
-        if (HasValue(args, "ids"))
+        if (HasValue(args, "key_ids"))
             return await RevokeManyAsync(args, userId, ct, checkOnly);
 
         var keyId = JsonArgumentParser.GetOptionalString(args, "key_id");
@@ -121,11 +121,11 @@ public class ManageApiKeysTool(IMediator mediator) : IPreparedIntentTool
     private async Task<ToolResult> RevokeManyAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
         if (HasValue(args, "key_id"))
-            return new ToolResult(false, Error: "Provide key_id or ids, not both.");
-        var ids = args.GetProperty("ids");
+            return new ToolResult(false, Error: "Provide key_id or key_ids, not both.");
+        var ids = args.GetProperty("key_ids");
         var rawIds = ids.ValueKind == JsonValueKind.Array ? ids.EnumerateArray().Select(item => item.GetString()).ToList() : [];
         if (rawIds.Count is 0 or > Orbit.Application.Common.AppConstants.MaxBulkOperationSize)
-            return new ToolResult(false, Error: $"Provide 1 to {Orbit.Application.Common.AppConstants.MaxBulkOperationSize} ids for each call.");
+            return new ToolResult(false, Error: $"Provide 1 to {Orbit.Application.Common.AppConstants.MaxBulkOperationSize} key_ids for each call.");
         if (rawIds.Any(raw => !Guid.TryParse(raw, out _)))
             return new ToolResult(false, Error: "Each id must be a valid GUID.");
 

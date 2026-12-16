@@ -44,7 +44,7 @@ public sealed class BulkUpdateHabitsCommandHandlerTests
             NullLogger<BulkUpdateHabitsCommandHandler>.Instance,
             NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Tag>>(),
             NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Goal>>(),
-            NSubstitute.Substitute.For<Orbit.Application.Goals.Services.IGoalCompletionService>(),
+            HabitCreationServices.OverEmptyPorts(_unitOfWork, _userDateService).Goals,
             NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IAppConfigService>());
     }
 
@@ -435,7 +435,7 @@ public sealed class BulkUpdateHabitsCommandHandlerTests
             NullLogger<BulkUpdateHabitsCommandHandler>.Instance,
             NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Tag>>(),
             NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Goal>>(),
-            NSubstitute.Substitute.For<Orbit.Application.Goals.Services.IGoalCompletionService>(),
+            HabitCreationServices.OverEmptyPorts(_unitOfWork, _userDateService).Goals,
             NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IAppConfigService>());
 
         var result = await handler.Handle(new BulkUpdateHabitsCommand(UserId, new BulkHabitFilter(false, [habitId]),
