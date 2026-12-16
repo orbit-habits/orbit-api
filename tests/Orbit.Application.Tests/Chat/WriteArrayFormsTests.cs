@@ -192,22 +192,11 @@ public sealed class WriteArrayFormsTests
     private const string HabitA = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     private const string HabitB = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
-    private static AiToolCall Raw(string tool, string json) => new(tool, "held", JsonSerializer.SerializeToElement(JsonDocument.Parse(json).RootElement));
-
-    [Fact]
-    public void WithoutHeld_ARecordWithTheSameDateCountsOneTimeWhetherTheDateIsWrittenOrNot()
-    {
-        var held = new[] { Raw("unlog_habit", $$"""{"items":[{"habit_id":"{{HabitA}}"},{"habit_id":"{{HabitB}}"}]}""") };
-        var call = Raw("unlog_habit", $$"""{"items":[{"date":"{{Today}}","habit_id":"{{HabitB}}"},{"habit_id":"{{HabitA}}","date":"{{Today}}"}]}""");
-
-        WriteArrayForms.WithoutHeld(call, held, Today).Should().BeNull();
-    }
-
     [Fact]
     public void WithoutHeld_ARecordWithOtherValuesStaysAsAnotherChange()
     {
-        var held = new[] { Raw("unlog_habit", $$"""{"items":[{"habit_id":"{{HabitA}}","date":"2026-12-15"}]}""") };
-        var call = Raw("unlog_habit", $$"""{"items":[{"habit_id":"{{HabitA}}"},{"habit_id":"{{HabitB}}"}]}""");
+        var held = new[] { Raw("unlog_habit", "held", $$"""{"items":[{"habit_id":"{{HabitA}}","date":"2026-12-15"}]}""") };
+        var call = Raw("unlog_habit", "held", $$"""{"items":[{"habit_id":"{{HabitA}}"},{"habit_id":"{{HabitB}}"}]}""");
 
         var rest = WriteArrayForms.WithoutHeld(call, held, Today)!;
 
@@ -217,8 +206,8 @@ public sealed class WriteArrayFormsTests
     [Fact]
     public void WithoutHeld_TwoDifferentUpdatesOfOneHabitAreNotMergedAway()
     {
-        var held = new[] { Raw("bulk_update_habits", $$$"""{"items":[{"habit_id":"{{{HabitA}}}","updates":{"description":"One"}}]}""") };
-        var call = Raw("update_habit", $$"""{"habit_id":"{{HabitA}}","description":"Two"}""");
+        var held = new[] { Raw("bulk_update_habits", "held", $$$"""{"items":[{"habit_id":"{{{HabitA}}}","updates":{"description":"One"}}]}""") };
+        var call = Raw("update_habit", "held", $$"""{"habit_id":"{{HabitA}}","description":"Two"}""");
 
         var rest = WriteArrayForms.WithoutHeld(call, held, Today)!;
 
@@ -229,8 +218,8 @@ public sealed class WriteArrayFormsTests
     [Fact]
     public void WithoutHeld_OnlyTheRecordsThatAreNewStayInTheCall()
     {
-        var held = new[] { Raw("bulk_delete_habits", $$"""{"habit_ids":["{{HabitA}}"]}""") };
-        var call = Raw("bulk_delete_habits", $$"""{"habit_ids":["{{HabitA}}","{{HabitB}}"]}""");
+        var held = new[] { Raw("bulk_delete_habits", "held", $$"""{"habit_ids":["{{HabitA}}"]}""") };
+        var call = Raw("bulk_delete_habits", "held", $$"""{"habit_ids":["{{HabitA}}","{{HabitB}}"]}""");
 
         var rest = WriteArrayForms.WithoutHeld(call, held, Today)!;
 

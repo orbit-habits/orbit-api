@@ -1,11 +1,6 @@
-using System.Text.Json;
 using FluentAssertions;
-using Microsoft.Extensions.DependencyInjection;
-using NSubstitute;
-using Orbit.Application.Chat.Commands;
 using Orbit.Application.Chat.Models;
 using Orbit.Application.Tests.Chat.Tools;
-using Orbit.Domain.Common;
 using Orbit.Domain.Models;
 
 namespace Orbit.Application.Tests.Commands.Chat;
@@ -27,19 +22,10 @@ public sealed partial class ChatWriteHoldHandlerTests
         var world = new OneCallWorld(pipeline, _userId, Today);
         world.AddHabits(logged: true);
         var date = Today.ToString("yyyy-MM-dd");
-        AiToolCall Unlog(string id, IEnumerable<object> items) =>
-            new("unlog_habit", id, JsonSerializer.SerializeToElement(new { items }));
-        var first = Unlog("first", world.Habits.Select(habit => (object)new { habit_id = habit.Id }));
-        var second = Unlog("second", world.Habits.AsEnumerable().Reverse().Select(habit => (object)new { habit_id = habit.Id, date }));
-        _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new AiResponse { ToolCalls = [first], ConversationContext = new() }));
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolCallResult>>(),
-                Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new AiResponse { ToolCalls = [second], ConversationContext = new() }),
-                Result.Success(new AiResponse { TextMessage = "Review the changes." }));
+        var first = Call("unlog_habit", "first", new { items = world.Habits.Select(habit => new { habit_id = habit.Id }) });
+        var second = Call("unlog_habit", "second", new { items = world.Habits.AsEnumerable().Reverse().Select(habit => new { habit_id = habit.Id, date }) });
 
-        var result = await run.Handler.Handle(new ProcessUserChatCommand(_userId, UnlogRequest,
-            ClientContext: new AgentClientContext(SupportsPendingOperationChanges: true)), CancellationToken.None);
+        var result = await RunRoundsAsync(run, UnlogRequest, first, [second]);
 
         result.IsSuccess.Should().BeTrue(result.Error);
         var pending = result.Value.PendingOperations.Should().ContainSingle().Subject;
@@ -61,19 +47,10 @@ public sealed partial class ChatWriteHoldHandlerTests
         foreach (var habit in world.Habits.Skip(logged))
             habit.Logs.ToList().ForEach(log => habit.Unlog(log.Date));
         var ids = world.Habits.Select(habit => habit.Id).ToArray();
-        AiToolCall Log(string id) => new("bulk_log_habits", id, JsonSerializer.SerializeToElement(new { habit_ids = ids }));
-        var unlog = new AiToolCall("unlog_habit", "unlog", JsonSerializer.SerializeToElement(
-            new { items = world.Habits.Take(logged).Select(habit => new { habit_id = habit.Id }) }));
-        _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new AiResponse { ToolCalls = [Log("log-1")], ConversationContext = new() }));
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolCallResult>>(),
-                Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new AiResponse { ToolCalls = [unlog], ConversationContext = new() }),
-                Result.Success(new AiResponse { ToolCalls = [Log("log-2")], ConversationContext = new() }),
-                Result.Success(new AiResponse { TextMessage = "Review the changes." }));
+        AiToolCall Log(string id) => Call("bulk_log_habits", id, new { habit_ids = ids });
+        var unlog = Call("unlog_habit", "unlog", new { items = world.Habits.Take(logged).Select(habit => new { habit_id = habit.Id }) });
 
-        var result = await run.Handler.Handle(new ProcessUserChatCommand(_userId, UnlogRequest,
-            ClientContext: new AgentClientContext(SupportsPendingOperationChanges: true)), CancellationToken.None);
+        var result = await RunRoundsAsync(run, UnlogRequest, Log("log-1"), [unlog], [Log("log-2")]);
 
         result.IsSuccess.Should().BeTrue(result.Error);
         var pending = result.Value.PendingOperations.Should().ContainSingle().Subject;

@@ -114,7 +114,9 @@ public class UpdateTagTool(IMediator mediator) : IAiTool, IArgumentCheckTool, IT
         ExecuteCoreAsync(args, userId, ct, checkOnly: false);
 
     public Task<Orbit.Domain.Common.Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ChatToolArgumentCheck.CheckAsync(this, args, () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
+        BulkTagArguments.NamesATag(args)
+            ? Task.FromResult(Orbit.Domain.Common.Result.Failure(BulkTagArguments.TagIdError))
+            : ChatToolArgumentCheck.CheckAsync(this, args, () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
 
     private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
@@ -138,7 +140,7 @@ public class UpdateTagTool(IMediator mediator) : IAiTool, IArgumentCheckTool, IT
 
         var tagIdValue = JsonArgumentParser.GetOptionalString(args, "tag_id");
         if (!Guid.TryParse(tagIdValue, out var tagId))
-            return new ToolResult(false, Error: BulkTagArguments.TagIdError);
+            return new ToolResult(false, Error: "tag_id is required and must be a valid GUID.");
 
         var name = JsonArgumentParser.GetOptionalString(args, "name");
         var color = JsonArgumentParser.GetOptionalString(args, "color");
@@ -176,7 +178,9 @@ public class DeleteTagTool(IMediator mediator) : IAiTool, IArgumentCheckTool, IT
         ExecuteCoreAsync(args, userId, ct, checkOnly: false);
 
     public Task<Orbit.Domain.Common.Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ChatToolArgumentCheck.CheckAsync(this, args, () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
+        BulkTagArguments.NamesATag(args)
+            ? Task.FromResult(Orbit.Domain.Common.Result.Failure(BulkTagArguments.TagIdError))
+            : ChatToolArgumentCheck.CheckAsync(this, args, () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
 
     private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
@@ -198,7 +202,7 @@ public class DeleteTagTool(IMediator mediator) : IAiTool, IArgumentCheckTool, IT
 
         var tagIdValue = JsonArgumentParser.GetOptionalString(args, "tag_id");
         if (!Guid.TryParse(tagIdValue, out var tagId))
-            return new ToolResult(false, Error: BulkTagArguments.TagIdError);
+            return new ToolResult(false, Error: "tag_id is required and must be a valid GUID.");
 
         var command = new DeleteTagCommand(userId, tagId);
         if (checkOnly)
@@ -272,6 +276,11 @@ internal static class BulkTagArguments
     public static bool HasItems(JsonElement args) =>
         args.TryGetProperty(Items, out var items) && items.ValueKind == JsonValueKind.Array;
 
+    /// <summary>A <c>tag_id</c> holds a name in place of the id that <c>list_tags</c> returns.</summary>
+    public static bool NamesATag(JsonElement args) =>
+        (HasItems(args) ? args.GetProperty(Items).EnumerateArray().Where(item => item.ValueKind == JsonValueKind.Object) : [args])
+        .Any(item => JsonArgumentParser.GetOptionalString(item, "tag_id") is { } id && !Guid.TryParse(id, out _));
+
     public static bool MixesSingleArguments(JsonElement args, params string[] singleKeys) =>
         singleKeys.Any(key => args.TryGetProperty(key, out var value) && value.ValueKind != JsonValueKind.Null);
 
@@ -313,7 +322,7 @@ internal static class BulkTagArguments
         foreach (var element in elements)
         {
             if (!Guid.TryParse(JsonArgumentParser.GetOptionalString(element, "tag_id"), out var id))
-                return (null, BulkTagArguments.TagIdError);
+                return (null, "Each item requires a valid tag_id.");
             ids.Add(id);
         }
         return (ids, null);
