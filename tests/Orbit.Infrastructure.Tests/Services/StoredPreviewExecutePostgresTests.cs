@@ -8,6 +8,8 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Orbit.Api.Controllers;
+using Orbit.Application.Chat.Tools;
+using Orbit.Application.Habits.Services;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
@@ -26,6 +28,7 @@ public sealed class StoredPreviewExecutePostgresTests(ITestOutputHelper output)
     [InlineData("delete_tag")]
     [InlineData("create_goal")]
     [InlineData("move_habit_parent")]
+    [InlineData("undo_skip_habit")]
     public async Task ExecuteStoredPreview_EightyItems_ReadsAsOftenAsTen(string operationId)
     {
         var ten = await ExecuteAsync(operationId, 10);
@@ -35,6 +38,21 @@ public sealed class StoredPreviewExecutePostgresTests(ITestOutputHelper output)
         output.WriteLine($"{operationId} 80 items: {eighty}");
         eighty.Reads.Should().Be(ten.Reads);
         eighty.Writes.Should().Be(ten.Writes);
+    }
+
+    [PostgresFact]
+    public async Task SaveManySkipUndos_OneHabitChangedSince_Throws()
+    {
+        await using var app = await PostgresOrbitApp.StartAsync();
+        var (userId, _) = await SeedAsync(app, "bulk_update_habits", 2);
+        await using var scope = app.CreateScope();
+        var habits = await scope.ServiceProvider.GetRequiredService<OrbitDbContext>().Habits
+            .Where(habit => habit.UserId == userId).ToListAsync();
+
+        var save = () => scope.ServiceProvider.GetRequiredService<IHabitSkipUndoWriter>().SaveManyAsync(
+            [(habits[0], habits[0].UpdatedAtUtc), (habits[1], habits[1].UpdatedAtUtc.AddSeconds(-1))], CancellationToken.None);
+
+        await save.Should().ThrowAsync<DbUpdateConcurrencyException>();
     }
 
     private static async Task<(int Reads, int Writes, long Milliseconds)> ExecuteAsync(string operationId, int count)
@@ -120,6 +138,9 @@ public sealed class StoredPreviewExecutePostgresTests(ITestOutputHelper output)
             case "create_goal":
                 items = numbers.Select(number => new { title = $"Goal {number:00}", target_value = 10, unit = "times" });
                 break;
+            case "undo_skip_habit":
+                items = habits;
+                break;
             default:
                 var parent = NewHabit("Projects");
                 db.Habits.Add(parent);
@@ -127,7 +148,23 @@ public sealed class StoredPreviewExecutePostgresTests(ITestOutputHelper output)
                 break;
         }
         await db.SaveChangesAsync();
+        if (operationId == "undo_skip_habit")
+            items = await SkipAsync(app, user.Id, habits);
         return (user.Id, JsonSerializer.SerializeToElement(new { items }));
+    }
+
+    private static async Task<List<object>> SkipAsync(PostgresOrbitApp app, Guid userId, IEnumerable<Habit> habits)
+    {
+        var skips = new List<object>();
+        foreach (var habit in habits)
+        {
+            await using var scope = app.CreateScope();
+            var skipped = await scope.ServiceProvider.GetRequiredService<AiToolRegistry>().GetTool("skip_habit")!
+                .ExecuteAsync(JsonSerializer.SerializeToElement(new { habit_id = habit.Id }), userId, CancellationToken.None);
+            var skipId = JsonSerializer.SerializeToElement(skipped.Payload).GetProperty("skip_id").GetString();
+            skips.Add(new { habit_id = habit.Id, skip_id = skipId });
+        }
+        return skips;
     }
 
     private static async Task AssertAppliedAsync(PostgresOrbitApp app, string operationId, Guid userId, int count)
@@ -136,6 +173,7 @@ public sealed class StoredPreviewExecutePostgresTests(ITestOutputHelper output)
         {
             "bulk_update_habits" => db.Habits.CountAsync(habit => habit.UserId == userId && habit.Title.StartsWith("Round ")),
             "unlog_habit" => db.Habits.CountAsync(habit => habit.UserId == userId && !habit.Logs.Any(log => !log.IsDeleted)),
+            "undo_skip_habit" => db.Habits.CountAsync(habit => habit.UserId == userId && habit.NextDueDate <= DateOnly.FromDateTime(DateTime.UtcNow)),
             "delete_tag" => db.Tags.IgnoreQueryFilters().CountAsync(tag => tag.UserId == userId && tag.IsDeleted),
             "create_goal" => db.Goals.CountAsync(goal => goal.UserId == userId),
             _ => db.Habits.CountAsync(habit => habit.UserId == userId && habit.ParentHabitId != null)
