@@ -42,7 +42,7 @@ public static class SkipUndoLogState
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{serialized}|tags:{tags}|goals:{goals}")));
     }
 
-    private sealed record LogRow(Guid HabitId, Guid Id, DateTime UpdatedAtUtc, bool IsDeleted);
+    public sealed record LogRow(Guid HabitId, Guid Id, DateTime UpdatedAtUtc, bool IsDeleted);
 
     public sealed record LogState(Guid Id, DateTime UpdatedAtUtc, bool IsDeleted);
 }

@@ -74,6 +74,23 @@ public class BulkUnlogUndoSkipRoundTripTests
         (await scenario.Reload(foreign.Id)).NextDueDate.Should().BeAfter(dueBefore);
     }
 
+    [Fact]
+    public async Task UndoSkip_ARepeatedItem_IsOneWriteAndTheOthersStillRestore()
+    {
+        using var scenario = new Scenario();
+        var first = scenario.Live("First");
+        var second = scenario.Live("Second");
+        var dueBefore = first.NextDueDate;
+        var skips = await scenario.Skip(first, second);
+
+        var result = await scenario.UndoSkip((first.Id, skips[0]), (first.Id, skips[0]), (second.Id, skips[1]));
+
+        result.IsSuccess.Should().BeTrue(result.Error);
+        result.Value.Results.Should().OnlyContain(item => item.Status == BulkItemStatus.Success);
+        (await scenario.Reload(first.Id)).NextDueDate.Should().Be(dueBefore);
+        (await scenario.Reload(second.Id)).NextDueDate.Should().Be(dueBefore);
+    }
+
     private static async Task<(int Selects, int Writes)> RunUnlog(int count)
     {
         using var scenario = new Scenario();

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Orbit.Application.Chat.Commands;
+using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Habits.Commands;
 using Orbit.Domain.Models;
 
@@ -28,6 +29,8 @@ internal static class ToolResultMessages
         var args = call.Args;
         var operation = String(args, "action");
         var enabled = Boolean(args, "enabled") == true ? "enabled" : "disabled";
+        if (BulkItemKeys.TryGetValue(call.Name, out var itemsKey) && HabitItemsArgument.Has(args))
+            return Bulk(itemsKey, payload);
         return call.Name switch
         {
             "bulk_update_habit_emojis" => Bulk("updatedEmojis", payload),
@@ -86,6 +89,12 @@ internal static class ToolResultMessages
             _ => (EntityKey(call.Name), new(EntityName: action.EntityName))
         };
     }
+
+    private static readonly Dictionary<string, string> BulkItemKeys = new()
+    {
+        ["unlog_habit"] = "unloggedHabits",
+        ["undo_skip_habit"] = "undidSkipHabits"
+    };
 
     private static (string, ToolResultMessageParams) Bulk(string key, object? payload)
     {

@@ -27,7 +27,7 @@ public record BulkUndoSkipItemResult(
     BulkItemStatus Status,
     Guid HabitId,
     string? Error = null,
-    string? ErrorCode = null);
+    string? ErrorCode = null) : IBulkItemResult;
 
 /// <summary>
 /// Undoes the skip of many habits with one load of the skip receipts, the habits and their log states, one pay gate call,
@@ -68,6 +68,7 @@ public sealed class BulkUndoSkipHabitsCommandHandler(
 
         var results = new BulkUndoSkipItemResult?[request.Items.Count];
         var eligible = new List<(int Index, HabitSkipUndo Receipt, Habit Habit)>();
+        var queued = new HashSet<Guid>();
         for (var index = 0; index < request.Items.Count; index++)
         {
             var item = request.Items[index];
@@ -79,6 +80,8 @@ public sealed class BulkUndoSkipHabitsCommandHandler(
                 results[index] = Failed(index, item, Result.Failure(ErrorMessages.HabitNotFound));
             else if (receipt.CheckUndo(habit, states[habit.Id]) is { IsFailure: true } guard)
                 results[index] = Failed(index, item, guard);
+            else if (!queued.Add(receipt.Id))
+                results[index] = new BulkUndoSkipItemResult(index, BulkItemStatus.Success, item.HabitId);
             else
                 eligible.Add((index, receipt, habit));
         }

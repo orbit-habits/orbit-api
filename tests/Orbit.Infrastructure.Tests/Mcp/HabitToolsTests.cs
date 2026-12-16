@@ -705,6 +705,36 @@ public class HabitToolsTests
     }
 
     [Fact]
+    public async Task UnlogHabit_ItemsJson_RoutesTheItemsThroughExecutorAndRefusesTheSingleArguments()
+    {
+        var habitId = Guid.NewGuid();
+        StubExecutor(AgentOperationStatus.Succeeded, targetId: habitId.ToString());
+        var request = await CapturedRequestAsync(() => _tools.UnlogHabit(_user, itemsJson:
+            $$"""[{"habitId":"{{habitId}}","date":"2026-08-06"}]"""));
+        var item = request.Arguments.GetProperty("items").EnumerateArray().Should().ContainSingle().Subject;
+        request.OperationId.Should().Be("unlog_habit");
+        item.GetProperty("habit_id").GetString().Should().Be(habitId.ToString());
+        item.GetProperty("date").GetString().Should().Be("2026-08-06");
+
+        var both = (await _tools.UnlogHabit(_user, habitId.ToString(), itemsJson: "[]")).AsText();
+        both.Should().Contain("never both");
+    }
+
+    [Fact]
+    public async Task UndoSkipHabit_ItemsJson_RoutesTheItemsThroughExecutor()
+    {
+        var habitId = Guid.NewGuid();
+        var skipId = Guid.NewGuid();
+        StubExecutor(AgentOperationStatus.Succeeded, targetId: habitId.ToString());
+        var request = await CapturedRequestAsync(() => _tools.UndoSkipHabit(_user, itemsJson:
+            $$"""[{"habitId":"{{habitId}}","skipId":"{{skipId}}"}]"""));
+        var item = request.Arguments.GetProperty("items").EnumerateArray().Should().ContainSingle().Subject;
+        request.OperationId.Should().Be("undo_skip_habit");
+        item.GetProperty("habit_id").GetString().Should().Be(habitId.ToString());
+        item.GetProperty("skip_id").GetString().Should().Be(skipId.ToString());
+    }
+
+    [Fact]
     public async Task UnlogHabit_Failure_ReturnsError()
     {
         StubExecutor(AgentOperationStatus.Failed, policyReason: "No log for date");

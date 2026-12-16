@@ -127,12 +127,8 @@ public sealed class UnlogHabitTool(
         var command = new BulkUnlogHabitsCommand(userId, targets);
         return checkOnly
             ? await ChatToolArgumentCheck.CheckCommandAsync(mediator!, command, ct)
-            : await BulkUpdateHabitsTool.ExecuteInChunksAsync(
-                command.Items,
-                (chunk, token) => mediator!.Send(command with { Items = chunk }, token),
-                result => result.Results.Count(item => item.Status == BulkItemStatus.Success),
-                "Unlogged",
-                ct);
+            : await BulkItemsToolResult.ExecuteAsync<BulkUnlogHabitsCommand, BulkUnlogResult>(
+                mediator!, command, result => result.Results, "Unlogged", ct);
     }
 
     private async Task<Result<Habit>> LoadAsync(Guid habitId, Guid userId, DateOnly date, CancellationToken ct)

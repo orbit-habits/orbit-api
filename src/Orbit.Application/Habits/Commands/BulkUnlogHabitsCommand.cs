@@ -27,7 +27,7 @@ public record BulkUnlogItemResult(
     BulkItemStatus Status,
     Guid HabitId,
     string? Error = null,
-    string? ErrorCode = null);
+    string? ErrorCode = null) : IBulkItemResult;
 
 /// <summary>
 /// Undoes the completion of many habits with one load of the habits, one pay gate call, one goal sync and one streak

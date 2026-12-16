@@ -65,11 +65,7 @@ public sealed class UndoSkipHabitTool(IMediator mediator) : IAiTool, IArgumentCh
             new BulkUndoSkipItem(item.HabitId, Guid.Parse(item.Element.GetProperty("skip_id").GetString()!)))]);
         return checkOnly
             ? await ChatToolArgumentCheck.CheckCommandAsync(mediator, command, ct)
-            : await BulkUpdateHabitsTool.ExecuteInChunksAsync(
-                command.Items,
-                (chunk, token) => mediator.Send(command with { Items = chunk }, token),
-                result => result.Results.Count(item => item.Status == BulkItemStatus.Success),
-                "Undid the skip of",
-                ct);
+            : await BulkItemsToolResult.ExecuteAsync<BulkUndoSkipHabitsCommand, BulkUndoSkipResult>(
+                mediator, command, result => result.Results, "Undid the skip of", ct);
     }
 }

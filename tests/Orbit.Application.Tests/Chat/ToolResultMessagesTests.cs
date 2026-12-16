@@ -74,6 +74,22 @@ public class ToolResultMessagesTests
     }
 
     [Theory]
+    [InlineData("unlog_habit", 3, 3, "unloggedHabits")]
+    [InlineData("undo_skip_habit", 2, 3, "undidSkipHabitsPartial")]
+    public void ItemsOfUnlogAndUndoSkip_UseTheBulkCardKeyAndTheCounts(string tool, int applied, int total, string key)
+    {
+        var result = BulkUpdateHabitsTool.BuildResult(
+            new BulkHabitMutationResult(applied, total, total - applied, applied != total), "Done");
+
+        var card = new ActionResult("Tool", ActionStatus.Success, EntityName: result.EntityName)
+            .WithToolResultMessage(Call(tool, """{"items":[{"habit_id":"a"}]}"""), result.Payload);
+
+        card.MessageKey.Should().Be("chat.toolResult." + key);
+        card.Params.Should().Be(new ToolResultMessageParams(Count: applied, TotalCount: total,
+            SkippedCount: total - applied, Partial: applied != total));
+    }
+
+    [Theory]
     [InlineData("manage_account", "reset_account", "accountReset")]
     [InlineData("manage_account", "request_deletion", "deletionCodeRequested")]
     [InlineData("manage_account", "confirm_deletion", "accountDeletionConfirmed")]
