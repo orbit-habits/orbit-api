@@ -147,6 +147,7 @@ internal static class ToolResultMessages
         "assign_tags" => "assignedTags",
         "create_tag" => "createdTag",
         "update_tag" => "updatedTag",
+        "restore_tags" => "restoredTags",
         "create_checklist_template" => "createdChecklistTemplate",
         "update_checklist_template" => "updatedChecklistTemplate",
         _ => "completed"
