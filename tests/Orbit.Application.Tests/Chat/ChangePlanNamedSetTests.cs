@@ -123,6 +123,40 @@ public partial class ProcessUserChatCommandHandlerTests
         children.Select(habit => habit.ParentHabitId).Should().Equal(parent.Id, parent.Id, refused ? parent.Id : null);
     }
 
+    [Theory]
+    [InlineData("Move my Walk habit under Projects.", "Walk", "ask_needed", "Walk", "Walk")]
+    [InlineData("Move my Walk habit under Projects.", "Walk", "ask_needed", "Walk", "Projects")]
+    [InlineData("Move all 2 of my habits that start with \"Bulk\" under my habit \"Projects\".", "Bulk 01", "records_missing", "Bulk 01", "Bulk 02")]
+    public async Task ChangePlanWrite_ASearchMoveWithOneParentKeepsTheGuardsOfItsRecords(
+        string message, string search, string error, string first, string second)
+    {
+        using var pipeline = new ChatToolPipeline();
+        EnableChangePlan();
+        SetupUserAndPayGate();
+        var parent = CreateHabit("Projects");
+        var habits = new[] { parent, CreateHabit(first), CreateHabit(second) };
+        SetupSelectionHabits(habits);
+        pipeline.Habits.AddRange(habits);
+        SetupAiResponse(new AiResponse
+        {
+            ConversationContext = TestConversationContext,
+            ToolCalls = [new("bulk_update_habits", "move", JsonSerializer.SerializeToElement(
+                new { filter = new { search }, parent_habit_id = parent.Id }))]
+        });
+        var toolResults = new List<AiToolCallResult>();
+        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
+                Arg.Do<IReadOnlyList<AiToolCallResult>>(results => toolResults.AddRange(results)),
+                Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Success(new AiResponse { TextMessage = "Ready." }));
+
+        var result = await CreateHandler(new BulkUpdateHabitsTool(pipeline.Mediator)).Handle(new(UserId, message,
+            ClientContext: new(SupportsParts: true, PartKinds: ["choice", "question", "pickList"])), default);
+
+        result.IsSuccess.Should().BeTrue(result.Error);
+        JsonSerializer.Serialize(toolResults.Select(item => item.Payload)).Should().Contain(error);
+        habits.Should().OnlyContain(habit => habit.ParentHabitId == null);
+    }
+
     [Fact]
     public async Task BulkUpdate_AParentBesideAFilterOutsideTheChatIsRefusedAndNeverDropped()
     {

@@ -165,16 +165,18 @@ public partial class ProcessUserChatCommandHandler
     }
 
     /// <summary>
-    /// The records that a change names: each habit id of its arguments, or, when it names none, each record whose title the
-    /// <c>search</c> of its filter matches, because the filter selects those records when the change runs.
+    /// The records that a change names: each habit id of its arguments, and, when it names none but the shared destination,
+    /// each record whose title the <c>search</c> of its filter matches, because the filter selects those records when the change runs.
     /// </summary>
     private static HashSet<Guid> NamedRecords(JsonElement arguments, IReadOnlyDictionary<Guid, Habit> owned)
     {
         var named = ChangeListCompiler.RecordIds(arguments).Where(owned.ContainsKey).ToHashSet();
-        if (named.Count > 0 || arguments.ValueKind != JsonValueKind.Object
+        var destination = Guid.TryParse(StringProperty(arguments, SharedParentItems.Parent), out var parent) ? parent : (Guid?)null;
+        if (named.Any(id => id != destination) || arguments.ValueKind != JsonValueKind.Object
             || !arguments.TryGetProperty("filter", out var filter) || StringProperty(filter, "search") is not { Length: > 0 } search)
             return named;
-        return [.. owned.Values.Where(habit => HabitNameMatcher.Matches(habit.Title, search)).Select(habit => habit.Id)];
+        named.UnionWith(owned.Values.Where(habit => HabitNameMatcher.Matches(habit.Title, search)).Select(habit => habit.Id));
+        return named;
     }
 
     /// <summary>
