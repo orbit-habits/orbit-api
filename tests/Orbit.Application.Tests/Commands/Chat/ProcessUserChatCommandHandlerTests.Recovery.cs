@@ -196,16 +196,8 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         var notification = Notification.Create(UserId, "First", "Body");
         var secondId = Guid.NewGuid();
-        var repository = Substitute.For<IGenericRepository<Notification>>();
-        repository.FindOneTrackedAsync(Arg.Any<Expression<Func<Notification, bool>>>(),
-                cancellationToken: Arg.Any<CancellationToken>())
-            .Returns(call => call.ArgAt<Expression<Func<Notification, bool>>>(0).Compile()(notification)
-                ? notification : null);
-        var commandHandler = new DeleteNotificationCommandHandler(repository, _unitOfWork);
-        _mediator.Send(Arg.Any<DeleteNotificationCommand>(), Arg.Any<CancellationToken>())
-            .Returns(async call => call.ArgAt<DeleteNotificationCommand>(0).NotificationId == secondId
-                ? Result.Failure("synthetic_second_item_rejection")
-                : await commandHandler.Handle(call.ArgAt<DeleteNotificationCommand>(0), call.ArgAt<CancellationToken>(1)));
+        _mediator.Send(Arg.Any<BulkDeleteNotificationsCommand>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Failure<BulkNotificationResult>("synthetic_batch_rejection"));
         var tool = new DeleteNotificationsTool(_mediator);
 
         var result = await tool.ExecuteAsync(JsonSerializer.SerializeToElement(new
@@ -215,8 +207,8 @@ public partial class ProcessUserChatCommandHandlerTests
         }), UserId, default);
 
         result.Success.Should().BeFalse();
-        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
-        await _mediator.Received(2).Send(Arg.Any<DeleteNotificationCommand>(), Arg.Any<CancellationToken>());
+        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+        await _mediator.Received(1).Send(Arg.Any<BulkDeleteNotificationsCommand>(), Arg.Any<CancellationToken>());
         AiToolAtomicity.Supports(tool, JsonSerializer.SerializeToElement(new { action = "delete_selected" })).Should().BeTrue(
             "the executor runs the batch in one transaction and rolls the first deletion back on this failed result");
     }
