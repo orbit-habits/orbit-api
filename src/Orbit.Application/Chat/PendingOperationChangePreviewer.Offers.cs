@@ -81,10 +81,14 @@ public sealed partial class PendingOperationChangePreviewer
         var schema = JsonSerializer.SerializeToElement(tool.GetParameterSchema());
         if (!ProactiveProposal.NormalizeSuggestions(root, schema, out var invalidField))
             return Result.Failure<PendingOperationChangePreview?>($"Invalid suggested_fields entry {invalidField}: use a supported field name with a value.", "invalid_offer");
-        var preparation = new OfferPreparation(userId, operationId, clientContext!);
-        var prepared = await PrepareOfferNodesAsync(root, schema, preparation, cancellationToken);
-        if (!prepared) return Result.Failure<PendingOperationChangePreview?>(
-            $"Invalid suggested_fields entry {preparation.InvalidField ?? ProactiveProposal.Argument}: check its value against this operation schema.", "invalid_offer");
+        static Result<PendingOperationChangePreview?> InvalidOffer(string? field) => Result.Failure<PendingOperationChangePreview?>(
+            $"Invalid suggested_fields entry {field ?? ProactiveProposal.Argument}: check its value against this operation schema.", "invalid_offer");
+        if (operationId == "bulk_update_habits"
+            && (root.ContainsKey(ProactiveProposal.Argument) || !await ExpandBulkOfferUpdatesAsync(root, userId, cancellationToken)))
+            return InvalidOffer(null);
+        var records = await LoadOfferRecordsAsync(root, userId, cancellationToken);
+        var preparation = new OfferPreparation(operationId, clientContext!, records);
+        if (!PrepareOfferNodes(root, schema, preparation)) return InvalidOffer(preparation.InvalidField);
         var bound = JsonSerializer.SerializeToElement(root);
         var result = await PreviewCoreAsync(userId, operationId, bound, clientContext, cancellationToken);
         if (result.IsFailure || result.Value is not { Items: { } items } preview) return result;
@@ -103,30 +107,22 @@ public sealed partial class PendingOperationChangePreviewer
         });
     }
 
-    private sealed record OfferPreparation(Guid UserId, string Operation, AgentClientContext Client)
+    private sealed record OfferPreparation(string Operation, AgentClientContext Client, OfferRecords Records)
     {
         public string? InvalidField { get; set; }
-        public OfferRecords Records { get; set; } = null!;
     }
     private sealed record OfferRecords(IReadOnlyDictionary<Guid, Habit> Habits, IReadOnlyDictionary<Guid, Goal> Goals,
         IReadOnlyDictionary<Guid, ChecklistTemplate> Templates);
     private sealed record OfferNodeContext(string? TargetId = null, string Path = "",
         Dictionary<string, JsonNode?>? Inherited = null);
 
-    private async Task<bool> PrepareOfferNodesAsync(JsonObject root, JsonElement schema,
-        OfferPreparation preparation, CancellationToken ct)
-    {
-        if (preparation.Operation == "bulk_update_habits"
-            && (root.ContainsKey(ProactiveProposal.Argument) || !await ExpandBulkOfferUpdatesAsync(root, preparation.UserId, ct)))
-            return false;
-        preparation.Records = await LoadOfferRecordsAsync(root, preparation.UserId, ct);
-        return preparation.Operation switch
+    private static bool PrepareOfferNodes(JsonObject root, JsonElement schema, OfferPreparation preparation) =>
+        preparation.Operation switch
         {
             BulkCreateHabits when root[ToolArgumentNames.Habits] is JsonArray habits => PrepareBulkCreateOfferNodes(root, habits, schema, preparation),
             "bulk_update_habits" => PrepareBulkUpdateOfferNodes(root, schema, preparation),
             _ => PrepareOfferNode(root, schema, preparation, new())
         };
-    }
 
     private static bool PrepareBulkCreateOfferNodes(JsonObject root, JsonArray habits,
         JsonElement schema, OfferPreparation preparation)
