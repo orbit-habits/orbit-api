@@ -51,6 +51,7 @@ public static class ResultActionResultExtensions
         [ErrorCodes.StreakGapRepairUnavailable] = StatusCodes.Status409Conflict,
         [DomainErrors.InsufficientStreakFreezes.Code] = StatusCodes.Status409Conflict,
 
+        [ErrorCodes.InvalidWebhookSignature] = StatusCodes.Status400BadRequest,
         [ErrorCodes.ApiKeyCreationChallengeRequired] = StatusCodes.Status428PreconditionRequired,
 
 

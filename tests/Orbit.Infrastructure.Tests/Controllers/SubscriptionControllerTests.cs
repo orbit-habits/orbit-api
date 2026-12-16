@@ -417,11 +417,13 @@ public partial class SubscriptionControllerTests
         result.Should().BeOfType<OkResult>();
     }
 
-    [Fact]
-    public async Task HandleWebhook_Failure_Returns500()
+    [Theory]
+    [InlineData(ErrorCodes.InvalidWebhookSignature, 400)]
+    [InlineData("WEBHOOK_EVENT_FAILED", 500)]
+    public async Task HandleWebhook_Failure_AnswersTheStatusOfItsCause(string errorCode, int status)
     {
         _mediator.Send(Arg.Any<HandleWebhookCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure("Invalid signature"));
+            .Returns(Result.Failure("The payment update failed.", errorCode));
 
         var httpContext = new DefaultHttpContext();
         httpContext.Request.Body = new MemoryStream(System.Text.Encoding.UTF8.GetBytes("{}"));
@@ -431,7 +433,7 @@ public partial class SubscriptionControllerTests
         var result = await _controller.HandleWebhook(CancellationToken.None);
 
         var objectResult = result.Should().BeOfType<ObjectResult>().Subject;
-        objectResult.StatusCode.Should().Be(500);
+        objectResult.StatusCode.Should().Be(status);
     }
 
     [Fact]
