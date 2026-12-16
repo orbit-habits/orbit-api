@@ -465,7 +465,7 @@ public partial class AgentCatalogService
                 AgentConfirmationRequirement.None,
                 ChatToolNames: ["assign_tags", "create_tag", "update_tag"],
                 McpToolNames: ["create_tag", "update_tag", "assign_tags"],
-                ControllerActionKeys: ["TagsController.CreateTag", "TagsController.UpdateTag", "TagsController.AssignTags", "TagsController.SuggestTags", "TagsController.RestoreTag"]),
+                ControllerActionKeys: ["TagsController.CreateTag", "TagsController.UpdateTag", "TagsController.AssignTags", "TagsController.SuggestTags", "TagsController.RestoreTag", "TagsController.BulkCreateTags", "TagsController.BulkUpdateTags", "TagsController.BulkRestoreTags"]),
 
             new AgentCapability(
                 AgentCapabilityIds.TagsDelete,
@@ -479,7 +479,7 @@ public partial class AgentCatalogService
                 AgentConfirmationRequirement.FreshConfirmation,
                 ChatToolNames: ["delete_tag"],
                 McpToolNames: ["delete_tag"],
-                ControllerActionKeys: ["TagsController.DeleteTag"])
+                ControllerActionKeys: ["TagsController.DeleteTag", "TagsController.BulkDeleteTags"])
         ];
     }
 

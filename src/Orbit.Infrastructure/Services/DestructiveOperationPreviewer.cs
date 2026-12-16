@@ -28,7 +28,7 @@ public sealed class DestructiveOperationPreviewer(OrbitDbContext dbContext) : ID
                     ReadIds(arguments, "goal_id"), goal => goal.Title,
                     goal => new { goal.Title, goal.Description, goal.UpdatedAtUtc, goal.IsDeleted }, cancellationToken),
                 "delete_tag" => LoadAsync(dbContext.Tags, userId, operationId,
-                    ReadIds(arguments, "tag_id"), tag => tag.Name,
+                    ReadTagIds(arguments), tag => tag.Name,
                     tag => new { tag.Name, tag.Color, tag.UpdatedAtUtc, tag.IsDeleted }, cancellationToken),
                 "delete_checklist_template" => LoadAsync(dbContext.ChecklistTemplates, userId, operationId,
                     ReadIds(arguments, "template_id"), template => template.Name,
@@ -145,6 +145,21 @@ public sealed class DestructiveOperationPreviewer(OrbitDbContext dbContext) : ID
         var fingerprint = AgentOperationFingerprint.Compute(operationId, JsonSerializer.Serialize(items));
         return new PendingOperationChangePreview(items.Take(10).SelectMany(item => item.Fields).ToList(),
             items.Count, items, fingerprint);
+    }
+
+    private static IReadOnlyList<Guid>? ReadTagIds(JsonElement arguments)
+    {
+        if (!arguments.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
+            return ReadIds(arguments, "tag_id");
+        var ids = new List<Guid>();
+        foreach (var item in items.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("tag_id", out var value)
+                || !Guid.TryParse(value.GetString(), out var id))
+                return [];
+            ids.Add(id);
+        }
+        return ids.Distinct().ToList();
     }
 
     private static IReadOnlyList<Guid>? ReadIds(JsonElement arguments, params string[] keys)

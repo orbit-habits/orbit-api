@@ -18,6 +18,11 @@ public partial class TagsController(IMediator mediator, ILogger<TagsController> 
 {
     public record CreateTagRequest(string Name, string Color);
     public record UpdateTagRequest(string Name, string Color);
+    public record BulkCreateTagsRequest(IReadOnlyList<CreateTagRequest> Items);
+    public record BulkUpdateTagItemRequest(Guid Id, string Name, string Color);
+    public record BulkUpdateTagsRequest(IReadOnlyList<BulkUpdateTagItemRequest> Items);
+    public record BulkTagIdItemRequest(Guid Id);
+    public record BulkTagIdsRequest(IReadOnlyList<BulkTagIdItemRequest> Items);
     public record AssignTagsRequest(IReadOnlyList<Guid> TagIds);
     public record SuggestTagsRequest(string Title, string? Description, string? Language);
 
@@ -110,6 +115,63 @@ public partial class TagsController(IMediator mediator, ILogger<TagsController> 
                 logger.LogTagRestored(id, HttpContext.GetUserId());
             return NoContent();
         });
+    }
+
+    [HttpPost("bulk")]
+    [DistributedRateLimit("tags")]
+    [ProducesResponseType<BulkTagResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> BulkCreateTags(
+        [FromBody] BulkCreateTagsRequest request,
+        CancellationToken cancellationToken)
+    {
+        var items = request.Items.Select(i => new BulkCreateTagItem(i.Name, i.Color)).ToList();
+        var result = await mediator.Send(new BulkCreateTagsCommand(HttpContext.GetUserId(), items), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : result.ToErrorResult();
+    }
+
+    [HttpPut("bulk")]
+    [DistributedRateLimit("tags")]
+    [ProducesResponseType<BulkTagResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> BulkUpdateTags(
+        [FromBody] BulkUpdateTagsRequest request,
+        CancellationToken cancellationToken)
+    {
+        var items = request.Items.Select(i => new BulkUpdateTagItem(i.Id, i.Name, i.Color)).ToList();
+        var result = await mediator.Send(new BulkUpdateTagsCommand(HttpContext.GetUserId(), items), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : result.ToErrorResult();
+    }
+
+    [HttpDelete("bulk")]
+    [DistributedRateLimit("tags")]
+    [ProducesResponseType<BulkTagResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> BulkDeleteTags(
+        [FromBody] BulkTagIdsRequest request,
+        CancellationToken cancellationToken)
+    {
+        var ids = request.Items.Select(i => i.Id).ToList();
+        var result = await mediator.Send(new BulkDeleteTagsCommand(HttpContext.GetUserId(), ids), cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : result.ToErrorResult();
+    }
+
+    [HttpPost("bulk/restore")]
+    [DistributedRateLimit("tags")]
+    [ProducesResponseType<BulkTagResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> BulkRestoreTags(
+        [FromBody] BulkTagIdsRequest request,
+        CancellationToken cancellationToken)
+    {
+        var ids = request.Items.Select(i => i.Id).ToList();
+        var result = await mediator.Send(new BulkRestoreTagsCommand(HttpContext.GetUserId(), ids), cancellationToken);
+        return result.ToPayGateAwareResult(v => Ok(v));
     }
 
     [HttpPut("{habitId:guid}/assign")]

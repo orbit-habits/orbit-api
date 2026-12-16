@@ -37,9 +37,14 @@ public class CreateTagTool(IMediator mediator) : IAiTool, IArgumentCheckTool, IT
         properties = new
         {
             name = new { type = JsonSchemaTypes.String },
-            color = new { type = JsonSchemaTypes.String, description = "Hex color code, e.g. #FF5733" }
+            color = new { type = JsonSchemaTypes.String, description = "Hex color code, e.g. #FF5733" },
+            items = BulkTagArguments.ItemsSchema(new
+            {
+                name = new { type = JsonSchemaTypes.String },
+                color = new { type = JsonSchemaTypes.String }
+            }, ["name", "color"])
         },
-        required = new[] { "name", "color" }
+        required = Array.Empty<string>()
     };
 
     public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
@@ -50,6 +55,21 @@ public class CreateTagTool(IMediator mediator) : IAiTool, IArgumentCheckTool, IT
 
     private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
+        if (BulkTagArguments.HasItems(args))
+        {
+            if (BulkTagArguments.MixesSingleArguments(args, "name", "color"))
+                return new ToolResult(false, Error: BulkTagArguments.MixedError);
+            var (elements, elementError) = BulkTagArguments.Elements(args);
+            if (elements is null)
+                return new ToolResult(false, Error: elementError);
+            var bulk = new BulkCreateTagsCommand(userId, elements.Select(e => new BulkCreateTagItem(
+                JsonArgumentParser.GetOptionalString(e, "name") ?? string.Empty,
+                JsonArgumentParser.GetOptionalString(e, "color") ?? string.Empty)).ToList());
+            if (checkOnly)
+                return await ChatToolArgumentCheck.CheckCommandAsync(mediator, bulk, ct);
+            return BulkTagArguments.ToToolResult(await mediator.Send(bulk, ct), "Created");
+        }
+
         var name = JsonArgumentParser.GetOptionalString(args, "name");
         var color = JsonArgumentParser.GetOptionalString(args, "color");
         if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(color))
@@ -78,9 +98,15 @@ public class UpdateTagTool(IMediator mediator) : IAiTool, IArgumentCheckTool, IT
         {
             tag_id = new { type = JsonSchemaTypes.String },
             name = new { type = JsonSchemaTypes.String, description = "New tag name" },
-            color = new { type = JsonSchemaTypes.String, description = "New hex color code, e.g. #FF5733" }
+            color = new { type = JsonSchemaTypes.String, description = "New hex color code, e.g. #FF5733" },
+            items = BulkTagArguments.ItemsSchema(new
+            {
+                tag_id = new { type = JsonSchemaTypes.String },
+                name = new { type = JsonSchemaTypes.String },
+                color = new { type = JsonSchemaTypes.String }
+            }, ["tag_id", "name", "color"])
         },
-        required = new[] { "tag_id", "name", "color" }
+        required = Array.Empty<string>()
     };
 
     public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
@@ -91,6 +117,24 @@ public class UpdateTagTool(IMediator mediator) : IAiTool, IArgumentCheckTool, IT
 
     private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
+        if (BulkTagArguments.HasItems(args))
+        {
+            if (BulkTagArguments.MixesSingleArguments(args, "tag_id", "name", "color"))
+                return new ToolResult(false, Error: BulkTagArguments.MixedError);
+            var (elements, elementError) = BulkTagArguments.Elements(args);
+            if (elements is null)
+                return new ToolResult(false, Error: elementError);
+            var (ids, idError) = BulkTagArguments.TagIds(elements);
+            if (ids is null)
+                return new ToolResult(false, Error: idError);
+            var bulk = new BulkUpdateTagsCommand(userId, elements.Select((e, i) => new BulkUpdateTagItem(ids[i],
+                JsonArgumentParser.GetOptionalString(e, "name") ?? string.Empty,
+                JsonArgumentParser.GetOptionalString(e, "color") ?? string.Empty)).ToList());
+            if (checkOnly)
+                return await ChatToolArgumentCheck.CheckCommandAsync(mediator, bulk, ct);
+            return BulkTagArguments.ToToolResult(await mediator.Send(bulk, ct), "Updated");
+        }
+
         var tagIdValue = JsonArgumentParser.GetOptionalString(args, "tag_id");
         if (!Guid.TryParse(tagIdValue, out var tagId))
             return new ToolResult(false, Error: "tag_id is required and must be a valid GUID.");
@@ -121,9 +165,10 @@ public class DeleteTagTool(IMediator mediator) : IAiTool, IArgumentCheckTool, IT
         type = JsonSchemaTypes.Object,
         properties = new
         {
-            tag_id = new { type = JsonSchemaTypes.String }
+            tag_id = new { type = JsonSchemaTypes.String },
+            items = BulkTagArguments.ItemsSchema(new { tag_id = new { type = JsonSchemaTypes.String } }, ["tag_id"])
         },
-        required = new[] { "tag_id" }
+        required = Array.Empty<string>()
     };
 
     public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
@@ -134,6 +179,22 @@ public class DeleteTagTool(IMediator mediator) : IAiTool, IArgumentCheckTool, IT
 
     private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
+        if (BulkTagArguments.HasItems(args))
+        {
+            if (BulkTagArguments.MixesSingleArguments(args, "tag_id"))
+                return new ToolResult(false, Error: BulkTagArguments.MixedError);
+            var (elements, elementError) = BulkTagArguments.Elements(args);
+            if (elements is null)
+                return new ToolResult(false, Error: elementError);
+            var (ids, idError) = BulkTagArguments.TagIds(elements);
+            if (ids is null)
+                return new ToolResult(false, Error: idError);
+            var bulk = new BulkDeleteTagsCommand(userId, ids);
+            if (checkOnly)
+                return await ChatToolArgumentCheck.CheckCommandAsync(mediator, bulk, ct);
+            return BulkTagArguments.ToToolResult(await mediator.Send(bulk, ct), "Deleted");
+        }
+
         var tagIdValue = JsonArgumentParser.GetOptionalString(args, "tag_id");
         if (!Guid.TryParse(tagIdValue, out var tagId))
             return new ToolResult(false, Error: "tag_id is required and must be a valid GUID.");
@@ -146,5 +207,59 @@ public class DeleteTagTool(IMediator mediator) : IAiTool, IArgumentCheckTool, IT
         return result.IsSuccess
             ? new ToolResult(true, EntityId: tagId.ToString(), EntityName: "Deleted tag")
             : ToolResult.FromFailure(result);
+    }
+}
+
+internal static class BulkTagArguments
+{
+    public const string Items = "items";
+    public const string MixedError = "Provide either items or the single-tag arguments, never both.";
+
+    public static bool HasItems(JsonElement args) =>
+        args.TryGetProperty(Items, out var items) && items.ValueKind == JsonValueKind.Array;
+
+    public static bool MixesSingleArguments(JsonElement args, params string[] singleKeys) =>
+        singleKeys.Any(key => args.TryGetProperty(key, out var value) && value.ValueKind != JsonValueKind.Null);
+
+    public static object ItemsSchema(object itemProperties, string[] required) => new
+    {
+        type = JsonSchemaTypes.Array,
+        description = "Many tags instead of single arguments.",
+        maxItems = Orbit.Application.Common.AppConstants.MaxBulkOperationSize,
+        items = new
+        {
+            type = JsonSchemaTypes.Object,
+            properties = itemProperties,
+            required
+        }
+    };
+
+    public static (List<JsonElement>? Items, string? Error) Elements(JsonElement args)
+    {
+        var elements = args.GetProperty(Items).EnumerateArray().ToList();
+        return elements.Any(e => e.ValueKind != JsonValueKind.Object)
+            ? (null, "Each item must be an object.")
+            : (elements, null);
+    }
+
+    public static (List<Guid>? Ids, string? Error) TagIds(List<JsonElement> elements)
+    {
+        var ids = new List<Guid>();
+        foreach (var element in elements)
+        {
+            if (!Guid.TryParse(JsonArgumentParser.GetOptionalString(element, "tag_id"), out var id))
+                return (null, "Each item requires a valid tag_id.");
+            ids.Add(id);
+        }
+        return (ids, null);
+    }
+
+    public static ToolResult ToToolResult(Orbit.Domain.Common.Result<BulkTagResult> result, string verb)
+    {
+        if (result.IsFailure)
+            return ToolResult.FromFailure(result);
+        var applied = result.Value.SucceededCount;
+        return new ToolResult(applied > 0, EntityName: $"{verb} {applied} of {result.Value.Results.Count} tags",
+            Error: applied > 0 ? null : "No tag was changed.", Payload: result.Value);
     }
 }
