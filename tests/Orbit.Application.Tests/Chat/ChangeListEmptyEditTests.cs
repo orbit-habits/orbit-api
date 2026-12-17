@@ -59,6 +59,62 @@ public partial class ProcessUserChatCommandHandlerTests
         result.Error.Should().Be(EmptyEdits.AloneCode);
     }
 
+    private static AiResponse EightyHabitsWithNoField() => ChangeList(null, false, ("empty", "bulk_update_habits", new
+    {
+        request_actions = new[] { "edit" },
+        filter = new { habit_ids = Enumerable.Range(0, 80).Select(_ => Guid.NewGuid().ToString()).ToArray() },
+        updates = (object?)null,
+        items = (object?)null
+    }));
+
+    [Fact]
+    public async Task EmptyEdit_AloneReturnsATypedErrorAndTheNextRoundPreparesTheChange()
+    {
+        var run = await RunChangeListAsync("en", _ => EightyHabitsWithNoField(),
+            children => [ChangeList(null, true, RenameChange("rename", children.Select(child => (object)child.Id))), Text("en")]);
+
+        var result = run.ToolResults[0].Should().ContainSingle().Subject;
+        var error = ErrorsOf(result).Should().ContainSingle().Subject;
+        error.Should().Match<ChangeError>(item => item.Change == "empty" && item.Code == EmptyEdits.AloneCode);
+        error.Message.Should().ContainAll("items", "updates", "parent_habit_id", "clear_fields");
+        run.Result.Value.PendingOperations.Should().ContainSingle().Subject.Items.Should().HaveCount(6);
+    }
+
+    [Theory]
+    [InlineData("en", false)]
+    [InlineData("pt-BR", false)]
+    [InlineData("en", true)]
+    public async Task EmptyEdit_AloneNeverEndsTheTurnWithAnEmptyReplyAndNoPreview(string language, bool sendsTheEditAgain)
+    {
+        var run = await RunChangeListAsync(language, _ => EightyHabitsWithNoField(),
+            _ => sendsTheEditAgain ? [EightyHabitsWithNoField()] : [new() { ConversationContext = new() }]);
+
+        run.Result.Value.PendingOperations.Should().BeNullOrEmpty();
+        run.Result.Value.AiMessage.Should().Be(NotPreparedFor(language));
+    }
+
+    [Fact]
+    public async Task EmptyEdit_BesideARefusedChangeIsNotReportedAsLeftOut()
+    {
+        var run = await RunChangeListAsync("en", children => ChangeList(null, true,
+                ("empty", "bulk_update_habits", new { filter = new { habit_ids = new[] { children[0].Id.ToString() } } }),
+                RenameChange("rename", [OneCharacterOff(children[0].Id)])),
+            _ => [Text("en")]);
+
+        run.ToolResults[0].Should().ContainSingle(result => result.Id == "empty")
+            .Subject.Error.Should().Be(EmptyEdits.AloneCode);
+    }
+
+    [Fact]
+    public async Task EmptyEdit_AloneInALaterRoundKeepsThePreviewOfTheEarlierRound()
+    {
+        var run = await RunChangeListAsync("en", children => WaterDelete(children, false, "delete"),
+            children => [WaterDelete(children, false, "delete"), EightyHabitsWithNoField(), Text("en")]);
+
+        run.Result.Value.PendingOperations.Should().ContainSingle().Subject.Items.Should().HaveCount(2);
+        (await run.Store.GetAwaitingAsync(UserId)).Should().ContainSingle();
+    }
+
     [Theory]
     [InlineData("""{"habit_id":"00000000-0000-0000-0000-000000000001","clear_fields":["emoji"]}""", false)]
     [InlineData("""{"habit_id":"00000000-0000-0000-0000-000000000001","title":null,"clear_fields":[]}""", true)]
