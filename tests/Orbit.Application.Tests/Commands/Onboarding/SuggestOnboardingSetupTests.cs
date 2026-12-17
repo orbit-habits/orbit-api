@@ -133,6 +133,7 @@ public class SuggestOnboardingSetupTests
         (await handler.Handle(Request(title), default)).Code.Should().Be("ONBOARDING_UNAVAILABLE");
 
         var log = logger.ReceivedCalls().Single(call => call.GetMethodInfo().Name == "Log").GetArguments();
+        log[0].Should().Be(LogLevel.Debug);
         log[3].Should().BeNull();
         var state = ((IEnumerable<KeyValuePair<string, object?>>)log[2]!).ToDictionary(item => item.Key, item => item.Value);
         state.Keys.Should().BeEquivalentTo("OutcomeCode", "CallCount", "SuggestionMs", "LatencyMs", "{OriginalFormat}");

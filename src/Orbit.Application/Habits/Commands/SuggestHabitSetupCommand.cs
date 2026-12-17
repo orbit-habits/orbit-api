@@ -61,6 +61,6 @@ public partial class SuggestHabitSetupCommandHandler(
     private static long ElapsedMilliseconds(long started) =>
         (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Habit setup suggestion outcome {OutcomeCode} suggestion {SuggestionMs} latency {LatencyMs}")]
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Habit setup suggestion outcome {OutcomeCode} suggestion {SuggestionMs} latency {LatencyMs}")]
     private static partial void LogTiming(ILogger logger, string outcomeCode, long suggestionMs, long latencyMs);
 }

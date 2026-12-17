@@ -118,15 +118,16 @@ public class SuggestHabitSetupCommandHandlerTests
         _suggestionService.SuggestSetupAsync("Call Alice", "en", Arg.Any<CancellationToken>())
             .Returns(Result.Success(SampleSuggestion()));
         var logger = Substitute.For<ILogger<SuggestHabitSetupCommandHandler>>();
-        logger.IsEnabled(LogLevel.Information).Returns(true);
+        logger.IsEnabled(LogLevel.Debug).Returns(true);
         var handler = new SuggestHabitSetupCommandHandler(_payGate, _suggestionService, _unitOfWork, _cache, logger);
         var command = new SuggestHabitSetupCommand(UserId, "Call Alice", "en");
 
         await handler.Handle(command, CancellationToken.None);
         await handler.Handle(command, CancellationToken.None);
 
-        var states = logger.ReceivedCalls().Where(call => call.GetMethodInfo().Name == "Log")
-            .Select(call => ((IEnumerable<KeyValuePair<string, object?>>)call.GetArguments()[2]!)
+        var logs = logger.ReceivedCalls().Where(call => call.GetMethodInfo().Name == "Log").ToArray();
+        logs.Select(call => call.GetArguments()[0]).Should().Equal(LogLevel.Debug, LogLevel.Debug);
+        var states = logs.Select(call => ((IEnumerable<KeyValuePair<string, object?>>)call.GetArguments()[2]!)
                 .ToDictionary(item => item.Key, item => item.Value))
             .ToArray();
         states.Select(state => state["OutcomeCode"]).Should().Equal("ai", "cache");

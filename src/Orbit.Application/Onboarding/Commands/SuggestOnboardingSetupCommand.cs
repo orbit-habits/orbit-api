@@ -60,7 +60,7 @@ public sealed class SuggestOnboardingSetupCommandHandler(IOnboardingAccessServic
         }
         finally
         {
-            logger.LogInformation("Onboarding outcome {OutcomeCode} calls {CallCount} suggestion {SuggestionMs} latency {LatencyMs}",
+            logger.LogDebug("Onboarding outcome {OutcomeCode} calls {CallCount} suggestion {SuggestionMs} latency {LatencyMs}",
                 result.Code ?? "SUCCESS", calls, suggestionWatch.ElapsedMilliseconds, stopwatch.ElapsedMilliseconds);
         }
     }
