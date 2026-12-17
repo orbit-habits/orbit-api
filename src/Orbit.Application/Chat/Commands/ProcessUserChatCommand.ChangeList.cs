@@ -72,7 +72,8 @@ public partial class ProcessUserChatCommandHandler
             checkedSplits: results.CheckedSplits,
             kept: ask is null ? results.KeptChanges : [],
             owed: OwedBeside(ask, results),
-            personMessages: PersonMessages(request));
+            personMessages: PersonMessages(request),
+            storedTitles: askDecision is { WillIssue: true } ? null : [.. results.AllHabits.Select(habit => habit.Title)]);
         changes = [.. changes, .. compiled.Joined];
         if (ask is null)
         {

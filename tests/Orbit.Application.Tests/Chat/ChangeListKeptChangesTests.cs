@@ -33,7 +33,8 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         var run = await RunChangeListAsync(language,
             children => renameFirst ? RenameOnly(children[..4], "edit") : DeleteLastTwo(children, "delete"),
-            children => [renameFirst ? DeleteLastTwo(children, "delete") : RenameOnly(children[..4], "edit"), Text(language)]);
+            children => [renameFirst ? DeleteLastTwo(children, "delete") : RenameOnly(children[..4], "edit"), Text(language)],
+            message: renameFirst ? null : DeleteOnlyMessage(language));
 
         CodesOf(run.ToolResults.Should().ContainSingle().Subject).Should().Equal(ChangeListCompiler.CheckSplit);
         ShouldHoldTheWholeSplit(run);
@@ -56,7 +57,8 @@ public partial class ProcessUserChatCommandHandlerTests
     public async Task ChangeListKept_TheSplitCheckThenAMissingActionThenTheOtherActionHoldsBoth()
     {
         var run = await RunChangeListAsync("pt-BR", children => DeleteLastTwo(children, "delete"),
-            children => [DeleteLastTwo(children, "delete", "edit"), RenameOnly(children[..4], "delete", "edit"), Text("pt-BR")]);
+            children => [DeleteLastTwo(children, "delete", "edit"), RenameOnly(children[..4], "delete", "edit"), Text("pt-BR")],
+            message: DeleteOnlyMessage("pt-BR"));
 
         ShouldHoldTheWholeSplit(run);
     }
