@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Orbit.Domain.Enums;
@@ -113,6 +115,16 @@ public class AiHabitSuggestionServiceTests
         var prompt = AiHabitSuggestionService.BuildPrompt("Ler", "pt-BR");
 
         prompt.Should().Contain("EXACTLY these fields").And.NotContain("Leave out");
+    }
+
+    [Theory]
+    [InlineData(false, "27221B5A615829F530A8724DE8CA49CB78598D2590DD48495F1D269B6AA8A0C5")]
+    [InlineData(true, "38473D8675E1672DAC82C5615BC158706E5152127739667DDB348C8060B00B53")]
+    public void BuildPrompt_FullRoute_KeepsItsExactText(bool omitEmptyFields, string expectedSha256)
+    {
+        var prompt = AiHabitSuggestionService.BuildPrompt("Ler", "pt-BR", omitEmptyFields).ReplaceLineEndings("\n");
+
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(prompt))).Should().Be(expectedSha256);
     }
 
     [Fact]
