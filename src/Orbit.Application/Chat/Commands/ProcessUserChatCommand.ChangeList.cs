@@ -279,7 +279,7 @@ public partial class ProcessUserChatCommandHandler
         IReadOnlyList<ChangeError> waitingChanges, IReadOnlyList<ChangeError> errors, Dictionary<string, ToolCallOutcome> outcomes)
     {
         foreach (var edit in emptyEdits)
-            outcomes[edit.Id] = new ToolCallOutcome(EmptyEdits.ResultOf(edit), null, null, null, null);
+            outcomes[edit.Id] = new ToolCallOutcome(EmptyEdits.ResultOf(edit, alone: changes.Count == 0), null, null, null, null);
         foreach (var waiting in waitingChanges)
             outcomes[waiting.Change] = TypedChangeOutcome(changes.First(change => change.Id == waiting.Change), waiting.Code,
                 new { error = waiting.Code, errors = new[] { waiting } });

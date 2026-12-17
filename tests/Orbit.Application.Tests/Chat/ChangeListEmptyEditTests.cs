@@ -47,7 +47,7 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Fact]
-    public async Task EmptyEdit_AloneHoldsNoPreviewAndTellsTheModelThatNothingChanges()
+    public async Task EmptyEdit_AloneHoldsNoPreviewAndAsksTheModelForTheFields()
     {
         var run = await RunChangeListAsync("en",
             children => WaterDelete(children, false, "delete") with { ToolCalls = [EmptyEdit(children, perHabit: true)] },
@@ -55,8 +55,8 @@ public partial class ProcessUserChatCommandHandlerTests
 
         run.Result.Value.PendingOperations.Should().BeNullOrEmpty();
         var result = run.ToolResults.Should().ContainSingle().Subject.Should().ContainSingle().Subject;
-        result.Success.Should().BeTrue();
-        JsonSerializer.Serialize(result.Payload).Should().Contain(EmptyEdits.Status);
+        result.Success.Should().BeFalse("an edit alone lost its fields, and the model must send them (the edit-each and move cases of the 80-record proof on api 4cb839f60)");
+        result.Error.Should().Be(EmptyEdits.AloneCode);
     }
 
     [Theory]
