@@ -10,7 +10,8 @@ export function cadence({ frequencyUnit: unit, frequencyQuantity: quantity, days
   if (unit === null) return 'once'
   if (isFlexible) {
     if (unit === 'Week') return flexibleTarget === 1 ? 'weekly' : flexibleTarget === 7 ? 'daily' : 'several-weekly'
-    return `flexible ${flexibleTarget} per ${unit}`
+    const perPeriod = { 'Month 1': 'monthly', 'Year 1': 'yearly', 'Year 2': 'half-yearly', 'Year 4': 'quarterly' }
+    return perPeriod[`${unit} ${flexibleTarget}`] ?? `flexible ${flexibleTarget} per ${unit}`
   }
   if (unit === 'Day' && quantity === 1) {
     if (days.length === 0 || days.length === 7) return 'daily'
