@@ -97,7 +97,8 @@ public partial class ProcessUserChatCommandHandlerTests
     public async Task OwnerWater_ADeleteAloneSentTwiceForARequestThatNamesANewTitleOwesTheRename(string language)
     {
         var run = await RunChangeListAsync(language, children => WaterDelete(children, true, "delete"),
-            children => [WaterDelete(children, true, "delete"), WaterRename(children, true, "edit"), Text(language)]);
+            children => [WaterDelete(children, true, "delete"), WaterRename(children, true, "edit"), Text(language)],
+            message: language == "en" ? OwnerSplitMessageEn : OwnerSplitMessagePt);
 
         run.ToolResults.Should().HaveCount(2);
         run.ToolResults.SelectMany(CodesOf).Distinct().Should().Equal(ChangeListCompiler.ActionMissing);

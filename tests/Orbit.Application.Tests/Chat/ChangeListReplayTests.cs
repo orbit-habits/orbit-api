@@ -81,7 +81,8 @@ public partial class ProcessUserChatCommandHandlerTests
     /// One turn over a parent "Water" with six "Water - 710ml" sub-habits, the real pending operation store, the bulk
     /// delete and update tools, the external tool and <paramref name="tools"/>. <paramref name="first"/> is the first model
     /// response and <paramref name="continuations"/> the recorded replies after it. The executor turns down a write whose
-    /// habit targets hold an id that is not one of the person's habits.
+    /// habit targets hold an id that is not one of the person's habits. With no <paramref name="message"/>, the person asks to
+    /// delete 2 and keep the other 4, so a list that only deletes owes no rename.
     /// </summary>
     private async Task<ChangeListRun> RunChangeListAsync(string language,
         Func<Habit[], AiResponse> first, Func<Habit[], AiResponse[]> continuations, Action<PendingAgentOperationStore, Habit[]>? arrange = null,
@@ -119,7 +120,7 @@ public partial class ProcessUserChatCommandHandlerTests
                 Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(replies[0], replies[1..]);
         var events = new List<ChatStreamEvent>();
-        var result = await handler.Handle(new ProcessUserChatCommand(UserId, message ?? (language == "en" ? OwnerSplitMessageEn : OwnerSplitMessagePt),
+        var result = await handler.Handle(new ProcessUserChatCommand(UserId, message ?? DeleteOnlyMessage(language),
             History: history,
             EvalTraceRequested: trace,
             ClientContext: new(SupportsParts: true, SupportsPendingOperationChanges: true, PartKinds: partKinds ?? ["choice", "question"], Locale: language),
