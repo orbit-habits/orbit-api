@@ -29,7 +29,7 @@ public sealed class ChangeListMixedKindsTests
     private static readonly AiToolRegistry Registry = new([
         new FakeTool("bulk_delete_habits"), new FakeTool("bulk_update_habits"), new FakeTool("update_habit"),
         new FakeTool("bulk_log_habits"), new FakeTool("bulk_skip_habits"), new FakeTool("bulk_reschedule_habits"),
-        new FakeTool("update_goal_progress")]);
+        new FakeTool("update_goal_progress"), new FakeTool("bulk_create_habits")]);
 
     private static ChangeResult Prepared(string changeId, string kind, string field, params Guid[] records) =>
         PreparedTitled(changeId, kind, field, "Water", records);
@@ -320,7 +320,31 @@ public sealed class ChangeListMixedKindsTests
         var error = outcome.Errors.Should().ContainSingle().Subject;
         error.Code.Should().Be(ChangeListCompiler.ActionMissing);
         error.Message.Should().StartWith("request_actions names edit,");
-        outcome.Owed.Should().Equal("edit");
+        outcome.Owed.Should().BeEmpty("the rule derives the edit again on each list");
+    }
+
+    [Fact]
+    public async Task ACompleteDeleteAndCreateIsHeldAfterTheDeleteAloneWasRefused()
+    {
+        string[] messages = ["delete 2 of my Water - 710ml habits and add a new Water - 1L habit"];
+        var first = await CompileDeleteOfTheLastTwoAsync(messages);
+        ProposedChange[] changes =
+        [
+            new("c0", "bulk_delete_habits", JsonSerializer.SerializeToElement(new { }), ["delete", "create"]),
+            new("c1", "bulk_create_habits", JsonSerializer.SerializeToElement(new { }), ["delete", "create"])
+        ];
+        IReadOnlyList<ChangeResult> prepared =
+        [
+            Prepared("c0", "bulk_delete_habits", "delete", [.. Water[4..].Select(habit => habit.Id)]),
+            Prepared("c1", "bulk_create_habits", "create", Guid.NewGuid())
+        ];
+
+        var second = await new ChangeListCompiler(Registry).CompileAsync(UserId, changes, new HashSet<Guid>(),
+            (_, _) => Task.FromResult(prepared), Substitute.For<IPendingAgentOperationStore>(), default, earlier: () => [],
+            indexed: [Water], owed: first.Owed, personMessages: messages, storedTitles: ["Water - 710ml"]);
+
+        second.Errors.Should().BeEmpty();
+        second.Previews.Should().HaveCount(2);
     }
 
     [Theory]
@@ -355,6 +379,10 @@ public sealed class ChangeListMixedKindsTests
     [InlineData("Walk 10", "delete walk 2 of them", false)]
     [InlineData("Walk", "rename them to Stroll", false)]
     [InlineData("710ml", "change them to 2L", false)]
+    [InlineData("2L Water", "delete 2 water and keep the other 4", false)]
+    [InlineData("10 pushups", "delete 2 pushups", false)]
+    [InlineData("Water 1L daily", "delete water 2 daily habits", false)]
+    [InlineData("2L Water", "rename them to 3L water", true)]
     public void ANewTitleIsTheWordsOfTheTitleWithAnotherQuantity(string title, string message, bool named) =>
         RenamedTitle.IsNamed(title, [message], [title]).Should().Be(named);
 }

@@ -6,7 +6,8 @@ namespace Orbit.Application.Chat;
 /// <summary>
 /// Finds, with no model call, a new name for the habits of one title in a message: the words of the title with another
 /// quantity, such as "Water - 1.18L" for "Water - 710ml", that no stored habit has. A quantity is a number with a unit,
-/// or a bare number that more words of the title follow. A title with no quantity or no word has no such name.
+/// or a bare number that more words of the title follow. A title with no quantity or no word has no such name. A quantity
+/// with a unit takes only a quantity with a unit, and a bare number is no new first word, because a count stands there.
 /// </summary>
 internal static partial class RenamedTitle
 {
@@ -24,7 +25,10 @@ internal static partial class RenamedTitle
         return messages.Select(Tokens).Any(message => Enumerable.Range(0, Math.Max(0, message.Length - words.Length + 1))
             .Select(start => message[start..(start + words.Length)])
             .Any(window => !window.SequenceEqual(words)
-                && window.Select((word, index) => quantities[index] ? IsQuantity(word, index == words.Length - 1) : word == words[index]).All(fits => fits)
+                && (window[0] == words[0] || !IsBare(window[0]))
+                && window.Select((word, index) => quantities[index]
+                    ? IsQuantity(word, index == words.Length - 1) && (IsBare(words[index]) || !IsBare(word))
+                    : word == words[index]).All(fits => fits)
                 && !stored.Contains(string.Join(' ', window))));
     }
 
@@ -34,6 +38,8 @@ internal static partial class RenamedTitle
         var unit = string.Concat(token.SkipWhile(character => char.IsDigit(character) || character == '.'));
         return unit.Length == 0 ? !isLast : !NotUnits.Contains(unit);
     }
+
+    private static bool IsBare(string token) => token.All(character => char.IsDigit(character) || character == '.');
 
     private static string[] Tokens(string value) =>
         [.. TokenPattern().Matches(AccentPattern().Replace(value.Normalize(NormalizationForm.FormD), string.Empty).ToLowerInvariant())

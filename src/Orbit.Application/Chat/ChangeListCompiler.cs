@@ -242,7 +242,8 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     /// <summary>
     /// <paramref name="owed"/>, with <c>edit</c> when the list deletes some habits of one title, keeps others of that title, and a recent message of the
     /// person names that title with a new quantity (<see cref="RenamedTitle"/>). The model can leave the rename out of its
-    /// list and of its declaration, so the server owes it. A create can take the new name, so a create owes no edit.
+    /// list and of its declaration, so the server owes it. A create can take the new name, so a create owes no edit. A later
+    /// list can bring that create, so this edit is derived for each list and is never carried in the owed actions of the turn.
     /// </summary>
     private static IReadOnlyCollection<string> WithNamedRename(IReadOnlyCollection<string> owed,
         IReadOnlyList<ProposedChange> changes, IReadOnlyList<HeldRecord> listed, IReadOnlyList<HeldPreview> earlier,
@@ -492,7 +493,7 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
         {
             Joined = joined,
             Kept = KeptChanges.After(changes, results, errors, kept ?? []),
-            Owed = changes.Count == 0 ? [.. owed ?? []] : errors.Length == 0 ? [] : [.. (owed ?? []).Concat(missing).Distinct(StringComparer.Ordinal)]
+            Owed = changes.Count == 0 ? [.. owed ?? []] : errors.Length == 0 ? [] : [.. (owed ?? []).Concat(MissingActions(changes, held, owed ?? [])).Distinct(StringComparer.Ordinal)]
         };
         if (errors.Length == 0)
             return outcome;
