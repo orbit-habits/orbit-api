@@ -31,24 +31,20 @@ public partial class ProcessUserChatCommandHandler
     }
 
     /// <summary>
-    /// A filter that selects a same-titled habit becomes the list of the habits that it selects, so that the move to the
-    /// offered id also covers a filter by search, tag or whole set.
+    /// A filter that selects a same-titled habit becomes a list of the offered habit alone, so a filter by search, tag or
+    /// whole set reaches no other habit.
     /// </summary>
     private static JsonElement OfferedHabitArgs(AiToolCall call, Guid offered, IReadOnlySet<Guid> twins,
         ToolExecutionAccumulator results)
     {
         if (JsonNode.Parse(call.Args.GetRawText()) is not JsonObject args)
             return call.Args;
-        if (args["filter"] is JsonObject filter)
+        if (args["filter"] is JsonObject filter && EffectiveWriteTargetIds(call, results).Any(twins.Contains))
         {
-            var selected = EffectiveWriteTargetIds(call, results).ToArray();
-            if (selected.Any(twins.Contains))
-            {
-                var listed = new JsonObject { ["habit_ids"] = new JsonArray([.. selected.Select(id => JsonValue.Create(id.ToString()))]) };
-                if (filter["is_completed"] is { } completed)
-                    listed["is_completed"] = completed.DeepClone();
-                args["filter"] = listed;
-            }
+            var listed = new JsonObject { ["habit_ids"] = new JsonArray(JsonValue.Create(offered.ToString())) };
+            if (filter["is_completed"] is { } completed)
+                listed["is_completed"] = completed.DeepClone();
+            args["filter"] = listed;
         }
         MoveTargets(args, offered, twins);
         return JsonSerializer.SerializeToElement(args);

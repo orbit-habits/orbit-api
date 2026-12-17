@@ -98,7 +98,7 @@ public partial class ProcessUserChatCommandHandlerTests
     [InlineData(true, "filter.search")]
     public async Task ParentOfferTap_ABulkLogOfBothSameTitledHabits_PreparesOneItemForTheOfferedHabit(bool changePlan, string shape)
     {
-        using var turn = SetupTwinParentTap("en");
+        using var turn = SetupTwinParentTap("en", otherTitle: shape == "filter.search" ? "Morning walk" : null);
         if (changePlan)
             _featureFlagService.GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>())
                 .Returns([FeatureFlagKeys.AiChangePlan]);
@@ -239,7 +239,7 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     private TwinParentTap SetupTwinParentTap(string locale, bool isSkip = false, string title = "Morning",
-        string subTitle = "Water")
+        string subTitle = "Water", string? otherTitle = null)
     {
         SetupUserAndPayGate();
         EnableComposition();
@@ -247,13 +247,14 @@ public partial class ProcessUserChatCommandHandlerTests
         var child = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, subTitle, FrequencyUnit.Day, 1, Today,
             ParentHabitId: parent.Id)).Value;
         var twin = CreateHabit(title);
-        SetupOfferHabits(parent, child, twin);
+        Habit[] habits = otherTitle is null ? [parent, child, twin] : [parent, child, twin, CreateHabit(otherTitle)];
+        SetupOfferHabits(habits);
         _habitRepo.FindOneTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
             Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>()).Returns(parent);
         _scheduleLogReader.ReadDaysAsync(Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<DateOnly>(), Arg.Any<DateOnly>(),
             Arg.Any<CancellationToken>()).Returns([new HabitScheduleLogDay(child.Id, Today, isSkip ? 0 : 1, isSkip ? 1 : 0, true)]);
         var pipeline = new ChatToolPipeline();
-        pipeline.Habits.AddRange([parent, child, twin]);
+        pipeline.Habits.AddRange(habits);
         pipeline.UserDates.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(Today);
         var client = OfferClient(locale) with { PartKinds = ["habitList", "goalList", "choice", "pickList", "question"] };
         var fact = ParentResolutionOffer.Offer(new ParentResolution(parent.Id, parent.Title, IsBad: false, isSkip),
