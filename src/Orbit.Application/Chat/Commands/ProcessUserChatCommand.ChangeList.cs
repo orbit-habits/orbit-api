@@ -79,8 +79,8 @@ public partial class ProcessUserChatCommandHandler
             results.KeptChanges = compiled.Kept;
             results.OwedActions = compiled.Owed;
         }
-        var errors = compiled.Errors;
-        if (!compiled.IsSuccess)
+        var errors = WithOwedEdits(compiled.Errors, changes, emptyEdits, askDecision, results);
+        if (errors.Count > 0)
         {
             HoldNothing(writes, outcomes, errors, results);
             LogChangeListNotPrepared(logger, iteration, request.CorrelationId ?? string.Empty, ErrorCodesOf(errors));
@@ -123,6 +123,16 @@ public partial class ProcessUserChatCommandHandler
         return new ToolRoundResult(response, ProviderError: new AppError(
             continued.ErrorCode ?? ErrorMessages.AiUnavailable.Code, continued.Error));
     }
+
+    /// <summary>
+    /// Empty edits join the errors of the list when they are all that the response changes and the turn holds no question and no
+    /// change of an earlier round, so the change that the person asked for is still owed. An earlier preview stays as it is.
+    /// </summary>
+    private static IReadOnlyList<ChangeError> WithOwedEdits(IReadOnlyList<ChangeError> errors, IReadOnlyList<ProposedChange> changes,
+        IReadOnlyList<ProposedChange> emptyEdits, ChangePlanAskDecision? ask, ToolExecutionAccumulator results) =>
+        changes.Count > 0 || ask is { WillIssue: true } || results.Previews.HoldsChange || results.ActionResults.Count > 0
+            ? errors
+            : [.. errors, .. emptyEdits.Select(EmptyEdits.ErrorOf)];
 
     /// <summary>The actions that an earlier refused list owes this list. Beside an <c>ask</c> an action can wait for the answer, so none is owed.</summary>
     private static IReadOnlyList<string> OwedBeside(AiToolCall? ask, ToolExecutionAccumulator results) =>
@@ -279,7 +289,10 @@ public partial class ProcessUserChatCommandHandler
         IReadOnlyList<ChangeError> waitingChanges, IReadOnlyList<ChangeError> errors, Dictionary<string, ToolCallOutcome> outcomes)
     {
         foreach (var edit in emptyEdits)
-            outcomes[edit.Id] = new ToolCallOutcome(EmptyEdits.ResultOf(edit, alone: changes.Count == 0), null, null, null, null);
+        {
+            var result = EmptyEdits.ResultOf(edit, leftOut: changes.Count > 0 && errors.Count == 0);
+            outcomes[edit.Id] = new ToolCallOutcome(result, null, null, null, null, FailureKey: result.Error);
+        }
         foreach (var waiting in waitingChanges)
             outcomes[waiting.Change] = TypedChangeOutcome(changes.First(change => change.Id == waiting.Change), waiting.Code,
                 new { error = waiting.Code, errors = new[] { waiting } });
