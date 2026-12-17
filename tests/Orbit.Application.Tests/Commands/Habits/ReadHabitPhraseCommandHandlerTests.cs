@@ -136,7 +136,8 @@ public class ReadHabitPhraseCommandHandlerTests
         var paidSuggestions = Substitute.For<IHabitSuggestionService>();
         paidSuggestions.SuggestSetupAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(Suggestion()));
-        var suggestSetup = new SuggestHabitSetupCommandHandler(payGate, paidSuggestions, _unitOfWork, _cache);
+        var suggestSetup = new SuggestHabitSetupCommandHandler(payGate, paidSuggestions, _unitOfWork, _cache,
+            NullLogger<SuggestHabitSetupCommandHandler>.Instance);
         (await suggestSetup.Handle(new SuggestHabitSetupCommand(UserId, "Tomar Remédio", "pt-BR"), CancellationToken.None))
             .IsSuccess.Should().BeTrue();
 
