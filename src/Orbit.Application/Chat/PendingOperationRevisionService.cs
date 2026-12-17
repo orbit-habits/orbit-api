@@ -190,28 +190,55 @@ public sealed partial class PendingOperationRevisionService(
     private static PendingOperationRevisionResult PreparationFailure(Result result) =>
         Failure(result.ErrorCode ?? result.Error);
 
-    public async Task<bool> IsCurrentAsync(Guid userId, PendingAgentOperationExecution execution,
-        CancellationToken cancellationToken, AgentClientContext? clientContext = null)
+    public Task<bool> IsCurrentAsync(Guid userId, PendingAgentOperationExecution execution,
+        CancellationToken cancellationToken, AgentClientContext? clientContext = null) =>
+        IsCurrentAsync(execution, PreviewOnce(userId, execution, cancellationToken, clientContext));
+
+    public async Task<bool> CanApproveAsync(Guid userId, PendingAgentOperationExecution execution,
+        CancellationToken cancellationToken, AgentClientContext? clientContext = null) =>
+        await ApprovalErrorAsync(userId, execution, cancellationToken, clientContext) is null;
+
+    public Task<string?> ApprovalErrorAsync(Guid userId, PendingAgentOperationExecution execution,
+        CancellationToken cancellationToken, AgentClientContext? clientContext = null) =>
+        ApprovalErrorAsync(execution, clientContext, PreviewOnce(userId, execution, cancellationToken, clientContext));
+
+    /// <summary>
+    /// The two checks of an execute over one preview: the approval error, then whether the approved preview is
+    /// still current. A preview reads each habit that the change touches, so the route builds it once.
+    /// </summary>
+    public async Task<(string? ApprovalError, bool IsCurrent)> CheckExecutionAsync(Guid userId,
+        PendingAgentOperationExecution execution, CancellationToken cancellationToken, AgentClientContext? clientContext = null)
+    {
+        var preview = PreviewOnce(userId, execution, cancellationToken, clientContext);
+        var error = await ApprovalErrorAsync(execution, clientContext, preview);
+        return error is not null ? (error, false) : (null, await IsCurrentAsync(execution, preview));
+    }
+
+    private Func<Task<Result<PendingOperationChangePreview?>>> PreviewOnce(Guid userId,
+        PendingAgentOperationExecution execution, CancellationToken cancellationToken, AgentClientContext? clientContext)
+    {
+        Task<Result<PendingOperationChangePreview?>>? preview = null;
+        return () => preview ??= previewer.PreviewAsync(userId, execution.OperationId,
+            execution.Arguments, cancellationToken, clientContext);
+    }
+
+    private async Task<bool> IsCurrentAsync(PendingAgentOperationExecution execution,
+        Func<Task<Result<PendingOperationChangePreview?>>> preview)
     {
         if (execution.RequiresReproposal)
             return false;
         if (string.IsNullOrWhiteSpace(execution.PreviewFingerprint))
             return execution.Surface != AgentExecutionSurface.Chat
                 || toolRegistry.GetTool(execution.OperationId)?.IsReadOnly == true;
-        var currentResult = await previewer.PreviewAsync(userId, execution.OperationId,
-            execution.Arguments, cancellationToken, clientContext);
+        var currentResult = await preview();
         if (currentResult.IsFailure)
             return false;
         var current = currentResult.Value;
         return current?.PreviewFingerprint == execution.PreviewFingerprint;
     }
 
-    public async Task<bool> CanApproveAsync(Guid userId, PendingAgentOperationExecution execution,
-        CancellationToken cancellationToken, AgentClientContext? clientContext = null) =>
-        await ApprovalErrorAsync(userId, execution, cancellationToken, clientContext) is null;
-
-    public async Task<string?> ApprovalErrorAsync(Guid userId, PendingAgentOperationExecution execution,
-        CancellationToken cancellationToken, AgentClientContext? clientContext = null)
+    private static async Task<string?> ApprovalErrorAsync(PendingAgentOperationExecution execution,
+        AgentClientContext? clientContext, Func<Task<Result<PendingOperationChangePreview?>>> preview)
     {
         if (execution.RequiresReproposal)
             return "pending_operation_schema_changed";
@@ -221,12 +248,10 @@ public sealed partial class PendingOperationRevisionService(
         if (execution.OperationId is not (BulkCreateHabits or AccountChangeSet.OperationName))
             return null;
 
-        var previewResult = await previewer.PreviewAsync(userId, execution.OperationId,
-            execution.Arguments, cancellationToken, clientContext);
+        var previewResult = await preview();
         if (previewResult.IsFailure)
             return previewResult.ErrorCode ?? "validation_error";
-        var preview = previewResult.Value;
-        if (preview?.Items is not { Count: > 0 } items)
+        if (previewResult.Value?.Items is not { Count: > 0 } items)
             return "preview_unavailable";
         return items.SelectMany(item => item.ValidationErrors ?? [])
             .FirstOrDefault(error => error.ErrorCode == "parent_choice_required")?.ErrorCode
