@@ -47,8 +47,25 @@ public sealed partial class SlowQueryCommandInterceptor(
         return base.ScalarExecutedAsync(command, eventData, result, cancellationToken);
     }
 
+    public override void CommandFailed(DbCommand command, CommandErrorEventData eventData) => Count(eventData.Duration);
+
+    public override Task CommandFailedAsync(DbCommand command, CommandErrorEventData eventData, CancellationToken cancellationToken = default)
+    {
+        Count(eventData.Duration);
+        return Task.CompletedTask;
+    }
+
+    public override void CommandCanceled(DbCommand command, CommandEndEventData eventData) => Count(eventData.Duration);
+
+    public override Task CommandCanceledAsync(DbCommand command, CommandEndEventData eventData, CancellationToken cancellationToken = default)
+    {
+        Count(eventData.Duration);
+        return Task.CompletedTask;
+    }
+
     internal void LogIfSlow(TimeSpan duration)
     {
+        Count(duration);
         if (duration < Threshold)
             return;
 
@@ -59,6 +76,12 @@ public sealed partial class SlowQueryCommandInterceptor(
     }
 
     private static readonly AsyncLocal<RequestSummary?> Current = new();
+    private static readonly AsyncLocal<DatabaseCommandTotals?> Totals = new();
+
+    /// <summary>Totals each later command of the calling flow, also a fast, a failed and a canceled one.</summary>
+    public static DatabaseCommandTotals MeasureCommands() => Totals.Value = new DatabaseCommandTotals();
+
+    private static void Count(TimeSpan duration) => Totals.Value?.Add(duration);
 
     public static IDisposable BeginRequest() => new RequestSummary();
 

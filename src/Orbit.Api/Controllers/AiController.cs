@@ -13,6 +13,7 @@ using Orbit.Application.Common;
 using Orbit.Domain.Common;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
+using Orbit.Infrastructure.Services;
 
 namespace Orbit.Api.Controllers;
 
@@ -320,6 +321,7 @@ public class AiController(
             return Forbid();
 
         var userId = HttpContext.GetUserId();
+        using var timing = new PendingOperationExecuteTiming(logger, id, HttpContext.TraceIdentifier, cancellationToken);
         var pendingExecution = pendingStores.OperationStore.GetExecution(userId, id);
         if (pendingExecution is null)
         {
@@ -341,24 +343,28 @@ public class AiController(
             return NotFound(ErrorMessages.PendingOperationNotFound.ToErrorBody());
         }
 
+        timing.OperationId = pendingExecution.OperationId;
         if (pendingExecution.RequiresReproposal)
         {
             LogPendingRejection(id, pendingExecution.OperationId, "pending_operation_schema_changed");
             return Conflict(new { error = "pending_operation_schema_changed", message = "This approval uses an older tool schema. Ask for the change again." });
         }
 
-        if (await revisionService.ApprovalErrorAsync(userId, pendingExecution, cancellationToken, request.ClientContext) is { } approvalError)
+        var (approvalError, isCurrent) = await revisionService.CheckExecutionAsync(userId, pendingExecution,
+            cancellationToken, request.ClientContext);
+        if (approvalError is not null)
         {
             LogPendingRejection(id, pendingExecution.OperationId, approvalError);
             return ApprovalFailure(approvalError);
         }
 
-        if (!await revisionService.IsCurrentAsync(userId, pendingExecution, cancellationToken, request.ClientContext))
+        if (!isCurrent)
         {
             LogPendingRejection(id, pendingExecution.OperationId, "stale_preview");
             return Conflict(new { error = "stale_preview" });
         }
 
+        timing.Enter(PendingExecutePhase.Apply);
         var result = await operationExecutor.ExecuteAsync(new AgentExecuteOperationRequest(
             userId,
             pendingExecution.OperationId,
@@ -379,6 +385,7 @@ public class AiController(
             return Conflict(new { error = AgentPolicyReasons.StalePreview });
         }
 
+        timing.Enter(PendingExecutePhase.Detail);
         if (parentOffers is not null)
             result = await parentOffers.AttachAsync(userId, pendingExecution, result, request.ClientContext, cancellationToken);
         return Ok(await sameTitleDetail.WriteAsync(userId, result, request.ClientContext, cancellationToken));
