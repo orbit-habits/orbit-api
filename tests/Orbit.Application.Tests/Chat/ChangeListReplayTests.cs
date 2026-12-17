@@ -86,7 +86,7 @@ public partial class ProcessUserChatCommandHandlerTests
     private async Task<ChangeListRun> RunChangeListAsync(string language,
         Func<Habit[], AiResponse> first, Func<Habit[], AiResponse[]> continuations, Action<PendingAgentOperationStore, Habit[]>? arrange = null,
         string[]? partKinds = null, bool trace = false, List<ChatHistoryMessage>? history = null, string? message = null,
-        params IAiTool[] tools)
+        Func<Habit[], AiBlockAnswer>? blockAnswer = null, params IAiTool[] tools)
     {
         var database = new OrbitDbContext(new DbContextOptionsBuilder<OrbitDbContext>()
             .UseInMemoryDatabase("ChangeList_" + Guid.NewGuid()).Options);
@@ -121,6 +121,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var events = new List<ChatStreamEvent>();
         var result = await handler.Handle(new ProcessUserChatCommand(UserId, message ?? (language == "en" ? OwnerSplitMessageEn : OwnerSplitMessagePt),
             History: history,
+            BlockAnswer: blockAnswer?.Invoke(children),
             EvalTraceRequested: trace,
             ClientContext: new(SupportsParts: true, SupportsPendingOperationChanges: true, PartKinds: partKinds ?? ["choice", "question"], Locale: language),
             StreamSink: item =>
@@ -218,7 +219,7 @@ public partial class ProcessUserChatCommandHandlerTests
             .Should().NotBeEmpty().And.Subject.SelectMany(list => list).Distinct().ToArray();
         errors.Should().ContainSingle().Which.Should().Match<ChangeError>(error => error.Change == "rename-c"
             && error.Code == UnknownTargetCode);
-        run.Result.Value.AiMessage.Should().Be(NotPreparedFor(language));
+        ShouldAskWhichHabits(run);
     }
 
     /// <summary>
@@ -257,7 +258,7 @@ public partial class ProcessUserChatCommandHandlerTests
         run.ToolResults.Should().ContainSingle().Subject.Where(result => !result.Success).SelectMany(ErrorsOf).Distinct()
             .Should().ContainSingle().Which.Should().Match<ChangeError>(error => error.Change == "unknown"
                 && error.Code == UnknownTargetCode);
-        run.Result.Value.AiMessage.Should().Be(NotPreparedFor(language));
+        ShouldAskWhichHabits(run);
     }
 
     [Fact]
@@ -389,7 +390,7 @@ public partial class ProcessUserChatCommandHandlerTests
         run.ToolResults.Should().ContainSingle("the model gets one repair round and no third call");
         run.Result.Value.PendingOperations.Should().BeNullOrEmpty();
         (await run.Store.GetAwaitingAsync(UserId)).Should().BeEmpty();
-        run.Result.Value.AiMessage.Should().Be(NotPreparedFor(language));
+        ShouldAskWhichHabits(run);
     }
 
     [Fact]

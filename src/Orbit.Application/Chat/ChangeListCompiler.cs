@@ -109,6 +109,22 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     public const string RecordsNotAtPlaces = "records_not_at_places";
     public const string CheckSplit = "check_split";
     public const string RecordsMissing = "records_missing";
+    public const string NoRecordSelected = "no_record_selected";
+
+    /// <summary>
+    /// The arguments that select the records of each delete and edit kind. A kind that is not here selects every record
+    /// when it names none, or it creates, logs or skips.
+    /// </summary>
+    private static readonly Dictionary<string, string[]> Selectors = new(StringComparer.Ordinal)
+    {
+        ["bulk_delete_habits"] = ["habit_ids", "filter"],
+        ["bulk_update_habits"] = ["filter", BulkItemsArgument.Name, BulkItemsArgument.StoredName],
+        ["bulk_reschedule_habits"] = ["filter", BulkItemsArgument.Name, BulkItemsArgument.StoredName],
+        ["update_habit"] = ["habit_id"],
+        ["update_goal"] = ["goal_id", "items"],
+        ["update_goal_status"] = ["goal_id", "items"],
+        ["delete_goal"] = ["goal_id", "items"]
+    };
 
     private static readonly HashSet<string> EditKinds = new(StringComparer.Ordinal)
     {
@@ -148,6 +164,8 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
                 errors.Add(new(change.Id, "arguments", InvalidArguments, "The arguments of a change are an object."));
             else if (refused?.FirstOrDefault(error => error.Change == change.Id) is { } refusal)
                 errors.Add(refusal);
+            else if (SelectionError(change) is { } unselected)
+                errors.Add(unselected);
             else if (RecordIds(change.Arguments).Where(askRecords.Contains).ToArray() is { Length: > 0 } held)
                 waiting.Add(new(change.Id, "arguments", WaitsForAnswer, "This change names a record of the question in the same response.",
                     Candidates: [.. held.Select(id => id.ToString())]));
@@ -156,6 +174,29 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
         }
         return new(runnable, waiting, errors);
     }
+
+    /// <summary>
+    /// The refusal of a delete or an edit that names no record: it has no id and no filter. The model corrects a typed error
+    /// that names the argument: https://docs.anthropic.com/en/docs/agents-and-tools/tool-use/implement-tool-use
+    /// </summary>
+    internal static ChangeError? SelectionError(ProposedChange change)
+    {
+        var kind = ChangeKinds.KindOf(change.Kind);
+        if (!Selectors.TryGetValue(kind, out var names)
+            || names.Any(name => change.Arguments.TryGetProperty(name, out var value) && !IsBlank(value)))
+            return null;
+        return new(change.Id, names[0], NoRecordSelected,
+            $"This {change.Kind} call selects no record, so it changes nothing. Send it again with {string.Join(" or ", names.Take(2))}.");
+    }
+
+    private static bool IsBlank(JsonElement value) => value.ValueKind switch
+    {
+        JsonValueKind.Null => true,
+        JsonValueKind.String => string.IsNullOrWhiteSpace(value.GetString()),
+        JsonValueKind.Array => value.GetArrayLength() == 0,
+        JsonValueKind.Object => value.EnumerateObject().All(property => IsBlank(property.Value)),
+        _ => false
+    };
 
     /// <summary>
     /// Decides the list after its writes ran: the error of each change that failed, then each record that two changes

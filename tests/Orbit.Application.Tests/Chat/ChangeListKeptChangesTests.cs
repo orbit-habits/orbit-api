@@ -80,7 +80,7 @@ public partial class ProcessUserChatCommandHandlerTests
 
         run.ToolResults.Should().HaveCount(2);
         run.Result.Value.PendingOperations.Should().BeNullOrEmpty();
-        run.Result.Value.AiMessage.Should().Be(NotPreparedFor("en"));
+        ShouldAskWhichHabits(run);
     }
 
     [Fact]

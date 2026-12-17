@@ -1,0 +1,181 @@
+using System.Text.Json;
+using FluentAssertions;
+using NSubstitute;
+using Orbit.Application.Chat;
+using Orbit.Application.Chat.Commands;
+using Orbit.Application.Chat.Models;
+using Orbit.Application.Common;
+using Orbit.Application.Tests.Common;
+using Orbit.Domain.Common;
+using Orbit.Domain.Entities;
+using Orbit.Domain.Models;
+
+namespace Orbit.Application.Tests.Commands.Chat;
+
+/// <summary>
+/// The failed owner-water attempt of thomasluizon/orbit-tickets#2845: three lists of one delete each, all refused, ended
+/// the turn with no preview and no question.
+/// </summary>
+public partial class ProcessUserChatCommandHandlerTests
+{
+    private static AiResponse EmptyWaterDelete() => ChangeList(null, true,
+        ("delete", "bulk_delete_habits", new { request_actions = new[] { "delete", "edit" }, habit_ids = (string[]?)null, filter = (object?)null }));
+
+    private Task<ChangeListRun> RunRefusedThreeTimesAsync(Func<Habit[], AiResponse> call, string language = "en",
+        string[]? partKinds = null, List<ChatHistoryMessage>? history = null, string? message = null) =>
+        RunChangeListAsync(language, call, children => [call(children), call(children), Text(language)],
+            partKinds: partKinds, history: history, message: message);
+
+    [Fact]
+    public async Task EmptySelection_ADeleteWithNoIdsAndNoFilterGetsItsOwnRefusal()
+    {
+        var run = await RunRefusedThreeTimesAsync(_ => EmptyWaterDelete());
+
+        var errors = run.ToolResults[0].SelectMany(ErrorsOf).ToArray();
+        errors.Select(error => error.Code).Should().Equal(ChangeListCompiler.NoRecordSelected, ChangeListCompiler.ActionMissing);
+        errors[0].Should().Match<ChangeError>(error => error.Change == "delete" && error.Path == "habit_ids"
+            && error.Message.Contains("habit_ids or filter"));
+    }
+
+    [Theory]
+    [InlineData("bulk_delete_habits", """{"habit_ids":[],"filter":null}""", true)]
+    [InlineData("bulk_delete_habits", """{"filter":{"search":"","habit_ids":[],"all":null}}""", true)]
+    [InlineData("bulk_delete_habits", """{"filter":{"all":true}}""", false)]
+    [InlineData("bulk_update_habits", """{"filter":null,"items":null,"updates":{"title":"A"}}""", true)]
+    [InlineData("bulk_update_habits", """{"items":[{"habit_id":"a","updates":{"title":"A"}}]}""", false)]
+    [InlineData("update_habit", """{"habit_id":"","title":"A"}""", true)]
+    [InlineData("update_goal", """{"goal_id":null,"title":"A"}""", true)]
+    [InlineData("delete_goal", """{"goal_id":"a"}""", false)]
+    [InlineData("bulk_update_habit_emojis", """{"filter":null}""", false)]
+    public void EmptySelection_OnlyACallThatNamesNoRecordIsRefused(string kind, string arguments, bool refused)
+    {
+        var change = new ProposedChange("change", kind, JsonDocument.Parse(arguments).RootElement);
+
+        ChangeListCompiler.SelectionError(change)?.Code.Should().Be(ChangeListCompiler.NoRecordSelected);
+        (ChangeListCompiler.SelectionError(change) is not null).Should().Be(refused);
+    }
+
+    [Theory]
+    [InlineData("en", "Which “Water - 710ml” habits should I delete?")]
+    [InlineData("pt-BR", "Quais hábitos “Water - 710ml” devo excluir?")]
+    public async Task EmptySelection_ATurnWhoseEveryListIsRefusedAsksWhichHabits(string language, string question)
+    {
+        var issued = CaptureIssuedBlocks();
+
+        var run = await RunRefusedThreeTimesAsync(_ => EmptyWaterDelete(), language);
+
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        run.Result.Value.AiMessage.Should().NotBe(NotPreparedFor(language));
+        run.Result.Value.PendingOperations.Should().BeNullOrEmpty();
+        (await run.Store.GetAwaitingAsync(UserId)).Should().BeEmpty();
+        var definition = issued.Should().ContainSingle().Subject.ReadDefinition();
+        var asked = definition.Questions.Should().ContainSingle().Subject;
+        asked.Prompt.Should().Be(question);
+        asked.Type.Should().Be("multipleChoice");
+        asked.Options!.Select(option => option.Id).Should().Equal(run.Children.Select(child => child.Id.ToString()));
+        ShouldAskWhichHabits(run);
+    }
+
+    /// <summary>The attempt itself: each delete prepared its records and only the rename was missing.</summary>
+    [Fact]
+    public async Task EmptySelection_ADeleteAloneRefusedUntilTheTurnEndsAsksWhichHabits()
+    {
+        var issued = CaptureIssuedBlocks();
+
+        var run = await RunRefusedThreeTimesAsync(children => WaterDelete(children, true, "delete"));
+
+        run.ToolResults.SelectMany(CodesOf).Distinct().Should().Equal(ChangeListCompiler.ActionMissing);
+        issued.Should().ContainSingle();
+        run.Result.Value.AiMessage.Should().NotBe(NotPreparedFor("en"));
+        run.Result.Value.PendingOperations.Should().BeNullOrEmpty("half of the request is never held");
+        run.Result.Value.Actions.Should().NotContain(action => action.Status == ActionStatus.Failed);
+    }
+
+    [Fact]
+    public async Task EmptySelection_ARefusedRenameAsksWhichHabitsToChange()
+    {
+        var issued = CaptureIssuedBlocks();
+
+        await RunRefusedThreeTimesAsync(_ => ChangeList(null, true,
+            ("rename", "bulk_update_habits", new { updates = new { title = RenameTitle } })));
+
+        issued.Should().ContainSingle().Which.ReadDefinition().Questions![0].Prompt.Should().Be("Which “Water - 710ml” habits should I change?");
+    }
+
+    [Fact]
+    public async Task EmptySelection_ARefusedLogAsksWhichHabitsThePersonMeans()
+    {
+        var issued = CaptureIssuedBlocks();
+
+        await RunRefusedThreeTimesAsync(children => ChangeList(null, true,
+            ("log", "bulk_log_habits", new { request_actions = new[] { "log", "delete" }, habit_ids = new[] { children[0].Id } })));
+
+        issued.Should().ContainSingle().Which.ReadDefinition().Questions![0].Prompt.Should().Be("Which “Water - 710ml” habits do you mean?");
+    }
+
+    [Theory]
+    [InlineData("delete my walk and rename it", null)]
+    [InlineData(null, "Which Water - 710ml habits should I delete?")]
+    public async Task EmptySelection_ATurnWithNoOpenSameTitleSetKeepsTheNotPreparedAnswer(string? message, string? asked)
+    {
+        var issued = CaptureIssuedBlocks();
+        List<ChatHistoryMessage>? history = asked is null ? null
+            : [new(ChatHistoryMessage.UserRole, OwnerSplitMessageEn), new(ChatHistoryMessage.AssistantRole, asked)];
+
+        var run = await RunRefusedThreeTimesAsync(_ => EmptyWaterDelete(), history: history, message: message);
+
+        issued.Should().BeEmpty();
+        run.Result.Value.AiMessage.Should().Be(NotPreparedFor("en"));
+    }
+
+    [Fact]
+    public async Task EmptySelection_AClientWithNoQuestionCardKeepsTheNotPreparedAnswer()
+    {
+        var issued = CaptureIssuedBlocks();
+
+        var run = await RunRefusedThreeTimesAsync(_ => EmptyWaterDelete(), partKinds: ["habitList"]);
+
+        issued.Should().BeEmpty();
+        run.Result.Value.AiMessage.Should().Be(NotPreparedFor("en"));
+    }
+
+    /// <summary>
+    /// The answer of the card is no message that the person wrote: its JSON holds the old title, so it must not hide the
+    /// new name that an earlier message gave.
+    /// </summary>
+    [Fact]
+    public async Task EmptySelection_TheAnswerOfTheCardStillOwesTheRenameOfAnEarlierMessage()
+    {
+        _unitOfWork.PassThroughTransactions<Result<PreparedAiBlockAnswer>>();
+        var block = (IssuedAiBlock?)null;
+        AiBlockAnswer Answer(Habit[] children)
+        {
+            block = IssuedAiBlock.Create(UserId, new(AiBlockKinds.Question, string.Empty, [], [],
+                Questions: [new AiQuestion("record", "multipleChoice", "Which “Water - 710ml” habits should I delete?",
+                    [.. children.Select(child => new AiQuestionOption(child.Id.ToString(), child.Title))], false)]));
+            _blockStore.GetAsync(block.Id, UserId, Arg.Any<CancellationToken>()).Returns(block);
+            _blockStore.MarkAnsweredAsync(block.Id, UserId, Arg.Any<DateTime>(), Arg.Any<CancellationToken>())
+                .Returns(call => { block.MarkAnswered(call.ArgAt<DateTime>(2)); return true; });
+            _blockStore.CheckpointAnswerAsync(block.Id, UserId, Arg.Any<DateTime>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true);
+            return new(block.Id, [], Answers: [new("record", [.. children[4..].Select(child => child.Id.ToString())])]);
+        }
+
+        var run = await RunChangeListAsync("en", children => WaterDelete(children, true, "delete"),
+            children => [WaterRename(children, true, "edit"), Text("en")], message: "Answer", blockAnswer: Answer,
+            history: [new(ChatHistoryMessage.UserRole, OwnerSplitMessageEn)]);
+
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        CodesOf(run.ToolResults[0]).Should().Equal(ChangeListCompiler.ActionMissing);
+        ShouldHoldTheWholeSplit(run);
+    }
+
+    private static void ShouldAskWhichHabits(ChangeListRun run) =>
+        run.Result.Value.Parts.Should().ContainSingle(part => part is ChatBlockPart, "a refused same-title request ends in a question");
+
+    private List<IssuedAiBlock> CaptureIssuedBlocks()
+    {
+        var issued = new List<IssuedAiBlock>();
+        _blockStore.AddAsync(Arg.Do<IssuedAiBlock>(issued.Add), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
+        return issued;
+    }
+}

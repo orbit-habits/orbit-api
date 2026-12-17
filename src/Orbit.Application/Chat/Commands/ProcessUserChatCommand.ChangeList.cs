@@ -84,6 +84,7 @@ public partial class ProcessUserChatCommandHandler
         if (errors.Count > 0)
         {
             HoldNothing(writes, outcomes, errors, results);
+            results.RefusedChanges.AddRange(changes);
             LogChangeListNotPrepared(logger, iteration, request.CorrelationId ?? string.Empty, ErrorCodesOf(errors));
         }
         else if (changes.Length > 0)
@@ -139,10 +140,15 @@ public partial class ProcessUserChatCommandHandler
     private static IReadOnlyList<string> OwedBeside(AiToolCall? ask, ToolExecutionAccumulator results) =>
         ask is null ? results.OwedActions : [];
 
-    /// <summary>The messages of the person in this conversation, oldest first: the user messages of the history, then the message of the turn.</summary>
+    /// <summary>
+    /// The messages of the person in this conversation, oldest first: the user messages of the history, then the message of
+    /// the turn. A card answer is the text of the card, so only the words that the person typed into the card count.
+    /// </summary>
     private static IReadOnlyList<string> PersonMessages(ProcessUserChatCommand request) =>
         [.. (request.History ?? []).Where(message => message.Role == ChatHistoryMessage.UserRole).Select(message => message.Content),
-            request.Message];
+            .. request.BlockAnswer is { } answer
+                ? (answer.Answers ?? []).Select(value => value.FreeText).Append(answer.FreeText).OfType<string>()
+                : [request.Message]];
 
     /// <summary>
     /// The change, the argument and the code of each error, with no message: a message can hold a record id or a title.

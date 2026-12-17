@@ -35,6 +35,8 @@ public partial class ProcessUserChatCommandHandler
             WithdrawPartialPreview(request.UserId, executionResults, language, failed: exception is not OperationCanceledException);
             throw;
         }
+        if (await TryAskSameTitleAsync(request, context, executionResults, cancellationToken))
+            return loop with { FinalResponse = new AiResponse(), HadToolFailure = false, ProviderError = null, TokenBudgetExceeded = false };
         WithdrawPartialPreview(request.UserId, executionResults, language, failed: false);
         return executionResults.RequestNotPrepared
             ? loop with

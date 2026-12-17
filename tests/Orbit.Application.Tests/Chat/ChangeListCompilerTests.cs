@@ -56,7 +56,7 @@ public sealed class ChangeListCompilerTests
         new ExternalTool("manage_subscription"), new McpOnlyTool()]);
 
     private static ProposedChange Change(string id, string kind, object? arguments = null) =>
-        new(id, kind, JsonSerializer.SerializeToElement(arguments ?? new { }));
+        new(id, kind, JsonSerializer.SerializeToElement(arguments ?? new { habit_ids = "a", filter = "a" }));
 
     private PendingAgentOperation Prepare(string operation, JsonElement arguments)
     {

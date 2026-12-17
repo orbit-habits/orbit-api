@@ -59,7 +59,7 @@ public partial class ProcessUserChatCommandHandlerTests
         run.ToolResults.Should().HaveCount(2, "the second refusal for the missing action ends the repair rounds");
         run.ToolResults.SelectMany(CodesOf).Distinct().Should().Equal(ChangeListCompiler.ActionMissing);
         run.Result.Value.PendingOperations.Should().BeNullOrEmpty("a delete without the rename that the request named is half of the request");
-        run.Result.Value.AiMessage.Should().Be(NotPreparedFor("en"));
+        ShouldAskWhichHabits(run);
         (await run.Store.GetAwaitingAsync(UserId)).Should().BeEmpty();
     }
 

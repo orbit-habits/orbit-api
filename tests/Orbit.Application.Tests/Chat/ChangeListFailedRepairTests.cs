@@ -69,7 +69,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var run = await RunChangeListAsync("en", FailedSplit, _ => [AnswerToContinue(), AnswerToContinue(), AnswerToContinue()]);
 
         run.ToolResults.Should().HaveCount(2, "the results of the failed list and the one corrective round");
-        run.Result.Value.AiMessage.Should().Be(NotPreparedFor("en"));
+        ShouldAskWhichHabits(run);
         (await run.Store.GetAwaitingAsync(UserId)).Should().BeEmpty();
     }
 }
