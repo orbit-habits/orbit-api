@@ -54,7 +54,8 @@ public partial class ProcessUserChatCommandHandlerTests
             children => ChangeList(null, false, DeleteChange("delete", children[4..])),
             children => [ChangeList(null, false, DeleteChange("delete", children[4..])),
                 ChangeList(null, true, RenameChange("rename", [children[0].Id, OneCharacterOff(children[1].Id), children[2].Id, children[3].Id])),
-                ChangeList(null, true, RenameChange("rename", children[..4].Select(child => (object)child.Id))), Text(language)]);
+                ChangeList(null, true, RenameChange("rename", children[..4].Select(child => (object)child.Id))), Text(language)],
+            message: DeleteOnlyMessage(language));
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
         run.ToolResults.Should().HaveCount(3, "the split is checked, the same list continues, the next list fails, and the repair ends the turn");

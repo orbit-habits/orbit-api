@@ -40,7 +40,8 @@ public partial class ProcessUserChatCommandHandlerTests
             "delete-only" => Split(children[4..], []),
             "rename-only" => Split([], children[..4]),
             _ => Split(children[..4], children[4..])
-        }, children => [Split(children[4..], children[..4]), Text(language)]);
+        }, children => [Split(children[4..], children[..4]), Text(language)],
+            message: first == "delete-only" ? DeleteOnlyMessage(language) : null);
 
         ShouldHoldTheWholeSplit(run);
         run.ToolResults.Should().ContainSingle();
@@ -53,7 +54,8 @@ public partial class ProcessUserChatCommandHandlerTests
     [Fact]
     public async Task ChangeListSplit_TheSameListSentAgainIsHeld()
     {
-        var run = await RunChangeListAsync("en", children => Split(children[4..], []), children => [Split(children[4..], []), Text("en")]);
+        var run = await RunChangeListAsync("en", children => Split(children[4..], []), children => [Split(children[4..], []), Text("en")],
+            message: DeleteOnlyMessage("en"));
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
         run.Result.Value.PendingOperations.Should().ContainSingle().Subject.Items!.Select(item => item.EntityId)
