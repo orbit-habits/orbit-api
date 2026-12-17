@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { cadence } from '../../bench/SuggestSetupProbe/measure.mjs'
+import { cadence } from './measure.mjs'
 
 const flexible = (frequencyUnit, flexibleTarget) =>
   cadence({ frequencyUnit, frequencyQuantity: 1, days: [], isFlexible: true, flexibleTarget })
