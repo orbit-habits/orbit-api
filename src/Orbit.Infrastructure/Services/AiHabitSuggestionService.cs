@@ -18,11 +18,51 @@ public sealed partial class AiHabitSuggestionService(
     private const int MaxSuggestedSubHabits = 6;
     private const int MaxSuggestedChecklistItems = 6;
 
+    /// <summary>
+    /// The visible schedule answer is under 80 tokens. The provider counts reasoning tokens in the same cap.
+    /// </summary>
+    private const int ScheduleMaxOutputTokens = 512;
+
+    private const string ScheduleFieldRules = """
+        - "emoji": a single emoji that best represents the habit, or null.
+        - "frequencyUnit": "Day", "Week", "Month", or "Year" for a habit that repeats, or null for a ONE-TIME task that is finished after a single completion.
+        - "frequencyQuantity": a positive integer meaning "once every N units" (unit "Day" quantity 1 = daily; unit "Week" quantity 2 = every two weeks). Use null only when "frequencyUnit" is null.
+        - "days": an array of English weekday names ("Monday" through "Sunday"), set ONLY when "frequencyUnit" is "Day", "frequencyQuantity" is 1, and the habit has a natural fixed-day rhythm; otherwise an empty array.
+        - "isFlexible": true ONLY for a "do it N times per period" goal with no fixed weekdays (for example "a few times a week"); otherwise false.
+        - "flexibleTarget": when "isFlexible" is true, the positive integer count per period (for example 4 with "frequencyUnit" "Week" means "4x per week"); otherwise null.
+        - "dueTime": a 24-hour "HH:mm" time when the title implies a time of day; otherwise null.
+        """;
+
+    private const string ScheduleIntentRules = """
+        - ONE-TIME vs RECURRING: a project, errand, or deadline done once is one-time, so "frequencyUnit" is null -- for example "change the gta 6 voice", "buy a birthday gift", "file taxes". A repeated behavior recurs -- for example "meditate" (daily), "go to the gym" (a weekly rhythm), "call mom" (weekly).
+        - CADENCE: prefer fixed weekdays when the activity has a natural rhythm -- "go to the gym" becomes "frequencyUnit" "Day", "frequencyQuantity" 1, "days" ["Monday","Wednesday","Friday"]. Prefer a flexible target when it is "a few times a week" with no fixed days -- "go to the gym" becomes "isFlexible" true, "frequencyUnit" "Week", "flexibleTarget" 4. Use a larger interval for occasional habits -- "deep clean the house" becomes "frequencyUnit" "Week", "frequencyQuantity" 2.
+        - TIME OF DAY: set "dueTime" when the title implies one -- "morning run" becomes "07:00", "evening stretch" becomes "20:00"; otherwise null.
+        """;
+
+    private const string OmitEmptyFieldsRule =
+        " Always write \"frequencyUnit\", also when it is null. Leave out every other field whose value is null, false, or an empty array.";
+
     public async Task<Result<HabitSetupSuggestion>> SuggestSetupAsync(
         string title, string language, CancellationToken ct = default)
     {
         var prompt = BuildPrompt(title, language, omitEmptyFields: true);
+        return await RequestSuggestionAsync(prompt, language, maxOutputTokens: null, ct);
+    }
 
+    public async Task<Result<HabitSetupSuggestion>> SuggestScheduleAsync(
+        string title, string language, CancellationToken ct = default)
+    {
+        var prompt = BuildSchedulePrompt(title, language);
+        var result = await RequestSuggestionAsync(prompt, language, ScheduleMaxOutputTokens, ct);
+
+        return result.IsSuccess
+            ? Result.Success(result.Value with { SubHabits = [], ChecklistItems = [] })
+            : result;
+    }
+
+    private async Task<Result<HabitSetupSuggestion>> RequestSuggestionAsync(
+        string prompt, string language, int? maxOutputTokens, CancellationToken ct)
+    {
         if (logger.IsEnabled(LogLevel.Debug))
             LogGeneratingSuggestion(logger, language);
 
@@ -31,6 +71,7 @@ public sealed partial class AiHabitSuggestionService(
             var dto = await aiClient.CompleteJsonAsync<HabitSuggestionDto>(
                 "You help set up a habit and reply with a single JSON object, nothing else.",
                 prompt,
+                maxOutputTokens: maxOutputTokens,
                 cancellationToken: ct,
                 purpose: "habit_suggest",
                 tier: AiModelTier.SubTask);
@@ -62,32 +103,45 @@ public sealed partial class AiHabitSuggestionService(
     {
         var languageName = LocaleHelper.GetAiLanguageName(language);
         var fieldSet = omitEmptyFields ? "that uses only these fields" : "using EXACTLY these fields";
-        var emptyFieldRule = omitEmptyFields
-            ? " Always write \"frequencyUnit\", also when it is null. Leave out every other field whose value is null, false, or an empty array."
-            : string.Empty;
+        var emptyFieldRule = omitEmptyFields ? OmitEmptyFieldsRule : string.Empty;
 
         return $"""
-            A user is creating a habit titled {PromptDataSanitizer.QuoteInline(title, 100)}.
+            {DescribeHabit(title)}
             Infer the most sensible setup by reasoning about what the title implies, then reply with a single JSON object {fieldSet}:
-            - "emoji": a single emoji that best represents the habit, or null.
-            - "frequencyUnit": "Day", "Week", "Month", or "Year" for a habit that repeats, or null for a ONE-TIME task that is finished after a single completion.
-            - "frequencyQuantity": a positive integer meaning "once every N units" (unit "Day" quantity 1 = daily; unit "Week" quantity 2 = every two weeks). Use null only when "frequencyUnit" is null.
-            - "days": an array of English weekday names ("Monday" through "Sunday"), set ONLY when "frequencyUnit" is "Day", "frequencyQuantity" is 1, and the habit has a natural fixed-day rhythm; otherwise an empty array.
-            - "isFlexible": true ONLY for a "do it N times per period" goal with no fixed weekdays (for example "a few times a week"); otherwise false.
-            - "flexibleTarget": when "isFlexible" is true, the positive integer count per period (for example 4 with "frequencyUnit" "Week" means "4x per week"); otherwise null.
-            - "dueTime": a 24-hour "HH:mm" time when the title implies a time of day; otherwise null.
+            {ScheduleFieldRules}
             - "subHabits": an array of up to {MaxSuggestedSubHabits} plain-string titles of separately-trackable child habits, ONLY when the habit is a routine of distinct activities; otherwise an empty array. Each element MUST be a string, never an object.
             - "checklistItems": an array of up to {MaxSuggestedChecklistItems} plain-string tick-off steps or items for a single activity, ONLY when the habit benefits from a checklist; otherwise an empty array. Each element MUST be a string, never an object.
 
             Reason about intent:
-            - ONE-TIME vs RECURRING: a project, errand, or deadline done once is one-time, so "frequencyUnit" is null -- for example "change the gta 6 voice", "buy a birthday gift", "file taxes". A repeated behavior recurs -- for example "meditate" (daily), "go to the gym" (a weekly rhythm), "call mom" (weekly).
-            - CADENCE: prefer fixed weekdays when the activity has a natural rhythm -- "go to the gym" becomes "frequencyUnit" "Day", "frequencyQuantity" 1, "days" ["Monday","Wednesday","Friday"]. Prefer a flexible target when it is "a few times a week" with no fixed days -- "go to the gym" becomes "isFlexible" true, "frequencyUnit" "Week", "flexibleTarget" 4. Use a larger interval for occasional habits -- "deep clean the house" becomes "frequencyUnit" "Week", "frequencyQuantity" 2.
-            - TIME OF DAY: set "dueTime" when the title implies one -- "morning run" becomes "07:00", "evening stretch" becomes "20:00"; otherwise null.
+            {ScheduleIntentRules}
             - SUB-HABITS vs CHECKLIST: choose at most ONE and leave the other empty, and only when it genuinely helps. Use "subHabits" when the habit is a routine of activities each tracked on its own -- "morning routine" becomes "brush teeth", "shower", "make bed". Use "checklistItems" when the habit is ONE activity with steps or items to tick off -- "go to the supermarket" becomes "cheese", "bread", "eggs"; "workout" becomes "warm up", "cardio", "cool down".
 
             Write any "subHabits" and "checklistItems" titles in {languageName}. Respond with JSON only, no prose.{emptyFieldRule}
             """;
     }
+
+    /// <summary>
+    /// Builds the short prompt that asks for the emoji and the schedule only, so the frequency arrives
+    /// before the lists. It shares its rules with <see cref="BuildPrompt"/>.
+    /// WHY: https://platform.openai.com/docs/guides/latency-optimization
+    /// </summary>
+    internal static string BuildSchedulePrompt(string title, string language)
+    {
+        return $"""
+            {DescribeHabit(title)}
+            The user writes in {LocaleHelper.GetAiLanguageName(language)}.
+            Infer the most sensible schedule by reasoning about what the title implies, then reply with a single JSON object that uses only these fields:
+            {ScheduleFieldRules}
+
+            Reason about intent:
+            {ScheduleIntentRules}
+
+            Respond with JSON only, no prose.{OmitEmptyFieldsRule}
+            """;
+    }
+
+    private static string DescribeHabit(string title) =>
+        $"A user is creating a habit titled {PromptDataSanitizer.QuoteInline(title, 100)}.";
 
     internal static Result<HabitSetupSuggestion> MapSuggestion(HabitSuggestionDto? dto)
     {
