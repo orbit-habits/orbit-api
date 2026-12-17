@@ -15,6 +15,7 @@ public enum PendingExecutePhase
 /// </summary>
 public sealed partial class PendingOperationExecuteTiming : IDisposable
 {
+    private static readonly TimeSpan SlowExecute = TimeSpan.FromSeconds(3);
     private readonly ILogger? _logger;
     private readonly Guid _pendingOperationId;
     private readonly string _correlationId;
@@ -54,16 +55,17 @@ public sealed partial class PendingOperationExecuteTiming : IDisposable
     {
         Enter(_phase);
         if (_logger is null) return;
-        LogExecute(_logger, _pendingOperationId, OperationId,
-            (long)_clock.GetElapsedTime(_started, _entered).TotalMilliseconds,
+        var total = _clock.GetElapsedTime(_started, _entered);
+        LogExecute(_logger, total >= SlowExecute ? LogLevel.Warning : LogLevel.Debug, _pendingOperationId, OperationId,
+            (long)total.TotalMilliseconds,
             (long)_phases[(int)PendingExecutePhase.Check], (long)_phases[(int)PendingExecutePhase.Apply],
             (long)_phases[(int)PendingExecutePhase.Detail], _commands.Count, (long)_commands.Milliseconds,
             (long)(GC.GetTotalPauseDuration() - _pausedBefore).TotalMilliseconds, _phase,
             _caller.IsCancellationRequested, _correlationId);
     }
 
-    [LoggerMessage(EventId = 1, Level = LogLevel.Information, Message = "Pending operation {PendingOperationId} for {OperationId} execute took {TotalMilliseconds}ms: check {CheckMilliseconds}ms, apply {ApplyMilliseconds}ms, detail {DetailMilliseconds}ms; {CommandCount} database commands took {CommandMilliseconds}ms; GC pause {GcPauseMilliseconds}ms; last phase {LastPhase}; caller canceled {CallerCanceled} (correlation {CorrelationId})")]
-    private static partial void LogExecute(ILogger logger, Guid pendingOperationId, string operationId,
+    [LoggerMessage(EventId = 1, Message = "Pending operation {PendingOperationId} for {OperationId} execute took {TotalMilliseconds}ms: check {CheckMilliseconds}ms, apply {ApplyMilliseconds}ms, detail {DetailMilliseconds}ms; {CommandCount} database commands took {CommandMilliseconds}ms; GC pause {GcPauseMilliseconds}ms; last phase {LastPhase}; caller canceled {CallerCanceled} (correlation {CorrelationId})")]
+    private static partial void LogExecute(ILogger logger, LogLevel level, Guid pendingOperationId, string operationId,
         long totalMilliseconds, long checkMilliseconds, long applyMilliseconds, long detailMilliseconds,
         int commandCount, long commandMilliseconds, long gcPauseMilliseconds, PendingExecutePhase lastPhase,
         bool callerCanceled, string correlationId);

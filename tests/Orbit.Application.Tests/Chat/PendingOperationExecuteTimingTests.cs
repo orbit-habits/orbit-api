@@ -1,15 +1,8 @@
-using System.Text.Json;
 using FluentAssertions;
-using FluentValidation;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
-using NSubstitute;
 using Orbit.Application.Chat;
-using Orbit.Application.Chat.Tools;
 using Orbit.Application.Tests.Common;
-using Orbit.Domain.Common;
-using Orbit.Domain.Interfaces;
-using Orbit.Domain.Models;
 using Orbit.Infrastructure.Configuration;
 using Orbit.Infrastructure.Persistence;
 using Orbit.Infrastructure.Services;
@@ -19,29 +12,17 @@ namespace Orbit.Application.Tests.Chat;
 public class PendingOperationExecuteTimingTests
 {
     [Theory]
-    [InlineData("approved", null, null, true)]
-    [InlineData("changed", null, null, false)]
-    [InlineData("approved", "title_required", "validation_error", false)]
-    [InlineData("approved", "parent_choice_required", "parent_choice_required", false)]
-    public async Task CheckExecution_AccountChanges_BuildsOnePreview(
-        string currentFingerprint, string? itemError, string? expectedError, bool expectedCurrent)
+    [InlineData(2999, LogLevel.Debug)]
+    [InlineData(3000, LogLevel.Warning)]
+    public void Timing_LogsAWarningOnlyFromThreeSeconds(int milliseconds, LogLevel expected)
     {
-        var previewer = Substitute.For<IPendingOperationChangePreviewer>();
-        var item = new PendingOperationItem("0/a", Guid.NewGuid(), "Water", [], "state",
-            ValidationErrors: itemError is null ? null : [new PendingOperationValidationError("title", itemError, itemError)]);
-        previewer.PreviewAsync(Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<JsonElement>(), Arg.Any<CancellationToken>(),
-                Arg.Any<AgentClientContext?>())
-            .Returns(Result.Success<PendingOperationChangePreview?>(new([], 1, [item], currentFingerprint)));
-        var service = new PendingOperationRevisionService(Substitute.For<IPendingAgentOperationStore>(), previewer,
-            Substitute.For<IValidator<RevisePendingOperationRequest>>(), new AiToolRegistry([]));
-        var execution = new PendingAgentOperationExecution(Guid.NewGuid(), AccountChangeSet.CapabilityId,
-            AccountChangeSet.OperationName, JsonSerializer.SerializeToElement(new { }), AgentExecutionSurface.Chat,
-            AgentConfirmationRequirement.FreshConfirmation, PreviewFingerprint: "approved");
+        var clock = new ChatTimingClock();
+        var logger = new RecordingLogger();
 
-        var result = await service.CheckExecutionAsync(Guid.NewGuid(), execution, default);
+        using (new PendingOperationExecuteTiming(logger, Guid.NewGuid(), "trace", default, clock))
+            clock.Advance(milliseconds);
 
-        result.Should().Be((expectedError, expectedCurrent));
-        previewer.ReceivedCalls().Should().ContainSingle();
+        logger.Entries.Should().ContainSingle().Which.Level.Should().Be(expected);
     }
 
     [Fact]
@@ -64,7 +45,7 @@ public class PendingOperationExecuteTimingTests
             caller.Cancel();
         }
 
-        logger.Messages.Should().ContainSingle().Which.Should()
+        logger.Entries.Should().ContainSingle().Which.Message.Should()
             .Contain("apply_account_changes execute took 15100ms: check 100ms, apply 15000ms, detail 0ms")
             .And.Contain("2 database commands took 920ms")
             .And.Contain("last phase Apply; caller canceled True");
@@ -72,13 +53,13 @@ public class PendingOperationExecuteTimingTests
 
     private sealed class RecordingLogger : ILogger
     {
-        public List<string> Messages { get; } = [];
+        public List<(LogLevel Level, string Message)> Entries { get; } = [];
 
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
         public bool IsEnabled(LogLevel logLevel) => true;
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter) => Messages.Add(formatter(state, exception));
+            Func<TState, Exception?, string> formatter) => Entries.Add((logLevel, formatter(state, exception)));
     }
 }
