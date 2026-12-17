@@ -135,7 +135,7 @@ public class SuggestOnboardingSetupTests
         var log = logger.ReceivedCalls().Single(call => call.GetMethodInfo().Name == "Log").GetArguments();
         log[3].Should().BeNull();
         var state = ((IEnumerable<KeyValuePair<string, object?>>)log[2]!).ToDictionary(item => item.Key, item => item.Value);
-        state.Keys.Should().BeEquivalentTo("OutcomeCode", "CallCount", "LatencyMs", "{OriginalFormat}");
+        state.Keys.Should().BeEquivalentTo("OutcomeCode", "CallCount", "SuggestionMs", "LatencyMs", "{OriginalFormat}");
         state["OutcomeCode"].Should().Be("ONBOARDING_UNAVAILABLE");
         state["CallCount"].Should().Be(1);
         string.Join(" ", state.Values).Should().NotContain(title).And.NotContain("signed-install").And.NotContain("192.0.2.1");

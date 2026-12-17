@@ -1,5 +1,7 @@
 using FluentAssertions;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Orbit.Application.Habits.Commands;
 using Orbit.Domain.Common;
@@ -25,7 +27,7 @@ public class SuggestHabitSetupCommandHandlerTests
     public SuggestHabitSetupCommandHandlerTests()
     {
         _handler = new SuggestHabitSetupCommandHandler(
-            _payGate, _suggestionService, _unitOfWork, _cache);
+            _payGate, _suggestionService, _unitOfWork, _cache, NullLogger<SuggestHabitSetupCommandHandler>.Instance);
     }
 
     private static HabitSetupSuggestion SampleSuggestion() =>
@@ -107,5 +109,28 @@ public class SuggestHabitSetupCommandHandlerTests
         await _suggestionService.Received(1).SuggestSetupAsync("Run", "en", Arg.Any<CancellationToken>());
         await _payGate.Received(1)
             .TryConsumeAiMessage(UserId, _unitOfWork, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Handle_NewThenRepeatedTitle_LogsBothDurationsWithoutTheTitle()
+    {
+        _payGate.TryConsumeAiMessage(UserId, _unitOfWork, Arg.Any<CancellationToken>()).Returns(Result.Success());
+        _suggestionService.SuggestSetupAsync("Call Alice", "en", Arg.Any<CancellationToken>())
+            .Returns(Result.Success(SampleSuggestion()));
+        var logger = Substitute.For<ILogger<SuggestHabitSetupCommandHandler>>();
+        logger.IsEnabled(LogLevel.Information).Returns(true);
+        var handler = new SuggestHabitSetupCommandHandler(_payGate, _suggestionService, _unitOfWork, _cache, logger);
+        var command = new SuggestHabitSetupCommand(UserId, "Call Alice", "en");
+
+        await handler.Handle(command, CancellationToken.None);
+        await handler.Handle(command, CancellationToken.None);
+
+        var states = logger.ReceivedCalls().Where(call => call.GetMethodInfo().Name == "Log")
+            .Select(call => ((IEnumerable<KeyValuePair<string, object?>>)call.GetArguments()[2]!)
+                .ToDictionary(item => item.Key, item => item.Value))
+            .ToArray();
+        states.Select(state => state["OutcomeCode"]).Should().Equal("ai", "cache");
+        states.Should().OnlyContain(state => state.ContainsKey("SuggestionMs") && state.ContainsKey("LatencyMs"));
+        states.SelectMany(state => state.Values).Should().NotContain("Call Alice");
     }
 }
