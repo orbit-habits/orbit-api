@@ -21,7 +21,7 @@ public sealed partial class AiHabitSuggestionService(
     public async Task<Result<HabitSetupSuggestion>> SuggestSetupAsync(
         string title, string language, CancellationToken ct = default)
     {
-        var prompt = BuildPrompt(title, language);
+        var prompt = BuildPrompt(title, language, omitEmptyFields: true);
 
         if (logger.IsEnabled(LogLevel.Debug))
             LogGeneratingSuggestion(logger, language);
@@ -52,13 +52,23 @@ public sealed partial class AiHabitSuggestionService(
         }
     }
 
-    internal static string BuildPrompt(string title, string language)
+    /// <summary>
+    /// Builds the setup prompt. <paramref name="omitEmptyFields"/> asks for fewer output tokens, which
+    /// <see cref="MapSuggestion"/> reads as the defaults. A strict JSON schema requires every field, so a
+    /// caller with such a schema leaves it false.
+    /// WHY: https://platform.openai.com/docs/guides/latency-optimization
+    /// </summary>
+    internal static string BuildPrompt(string title, string language, bool omitEmptyFields = false)
     {
         var languageName = LocaleHelper.GetAiLanguageName(language);
+        var fieldSet = omitEmptyFields ? "that uses only these fields" : "using EXACTLY these fields";
+        var emptyFieldRule = omitEmptyFields
+            ? " Always write \"frequencyUnit\", also when it is null. Leave out every other field whose value is null, false, or an empty array."
+            : string.Empty;
 
         return $"""
             A user is creating a habit titled {PromptDataSanitizer.QuoteInline(title, 100)}.
-            Infer the most sensible setup by reasoning about what the title implies, then reply with a single JSON object using EXACTLY these fields:
+            Infer the most sensible setup by reasoning about what the title implies, then reply with a single JSON object {fieldSet}:
             - "emoji": a single emoji that best represents the habit, or null.
             - "frequencyUnit": "Day", "Week", "Month", or "Year" for a habit that repeats, or null for a ONE-TIME task that is finished after a single completion.
             - "frequencyQuantity": a positive integer meaning "once every N units" (unit "Day" quantity 1 = daily; unit "Week" quantity 2 = every two weeks). Use null only when "frequencyUnit" is null.
@@ -75,7 +85,7 @@ public sealed partial class AiHabitSuggestionService(
             - TIME OF DAY: set "dueTime" when the title implies one -- "morning run" becomes "07:00", "evening stretch" becomes "20:00"; otherwise null.
             - SUB-HABITS vs CHECKLIST: choose at most ONE and leave the other empty, and only when it genuinely helps. Use "subHabits" when the habit is a routine of activities each tracked on its own -- "morning routine" becomes "brush teeth", "shower", "make bed". Use "checklistItems" when the habit is ONE activity with steps or items to tick off -- "go to the supermarket" becomes "cheese", "bread", "eggs"; "workout" becomes "warm up", "cardio", "cool down".
 
-            Write any "subHabits" and "checklistItems" titles in {languageName}. Respond with JSON only, no prose.
+            Write any "subHabits" and "checklistItems" titles in {languageName}. Respond with JSON only, no prose.{emptyFieldRule}
             """;
     }
 

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using FluentAssertions;
 using Orbit.Domain.Enums;
+using Orbit.Domain.Models;
 using Orbit.Infrastructure.Services;
 using Dto = Orbit.Infrastructure.Services.AiHabitSuggestionService.HabitSuggestionDto;
 
@@ -95,6 +96,43 @@ public class AiHabitSuggestionServiceTests
     {
         AiHabitSuggestionService.BuildPrompt("Ler", "pt-BR")
             .Should().Contain("Brazilian Portuguese");
+    }
+
+    [Fact]
+    public void BuildPrompt_OmitEmptyFields_KeepsFrequencyUnitAndDropsEmptyOnes()
+    {
+        var prompt = AiHabitSuggestionService.BuildPrompt("Ler", "pt-BR", omitEmptyFields: true);
+
+        prompt.Should().Contain("Always write \"frequencyUnit\"").And.Contain("Leave out every other field");
+        prompt.Should().NotContain("EXACTLY these fields");
+    }
+
+    [Fact]
+    public void BuildPrompt_StrictSchemaCaller_AsksForEveryField()
+    {
+        var prompt = AiHabitSuggestionService.BuildPrompt("Ler", "pt-BR");
+
+        prompt.Should().Contain("EXACTLY these fields").And.NotContain("Leave out");
+    }
+
+    [Fact]
+    public void MapSuggestion_AnswerWithoutEmptyFields_ReturnsEveryFieldWithItsDefault()
+    {
+        var dto = Deserialize("""{"emoji":"📖","frequencyUnit":"Day","frequencyQuantity":1}""");
+
+        var result = AiHabitSuggestionService.MapSuggestion(dto);
+
+        result.Value.Should().BeEquivalentTo(new HabitSetupSuggestion(
+            "📖", FrequencyUnit.Day, 1, [], false, null, null, [], []));
+    }
+
+    [Fact]
+    public void MapSuggestion_AnswerWithOnlyANullUnit_IsAOneTimeTask()
+    {
+        var result = AiHabitSuggestionService.MapSuggestion(Deserialize("""{"frequencyUnit":null}"""));
+
+        result.Value.Should().BeEquivalentTo(new HabitSetupSuggestion(
+            null, null, null, [], false, null, null, [], []));
     }
 
     [Fact]
