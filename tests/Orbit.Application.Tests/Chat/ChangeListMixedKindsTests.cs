@@ -362,6 +362,24 @@ public sealed class ChangeListMixedKindsTests
         outcome.Previews.Should().ContainSingle();
     }
 
+    [Theory]
+    [InlineData(WaterEn, "now delete one of the Water - 1.18L habits")]
+    [InlineData("delete two Water - 710ml", "rename the other four to Water - 1.18L", "now delete one of them")]
+    public async Task ADeleteAloneAfterTheRenameIsAppliedIsHeld(params string[] messages)
+    {
+        Habit[] renamed = [.. Enumerable.Range(0, 4).Select(_ => Habit.Create(new(HabitSchedule.Recurring,
+            UserId, "Water - 1.18L", FrequencyUnit.Day, 1, new DateOnly(2026, 12, 17))).Value)];
+        ProposedChange[] changes = [new("c0", "bulk_delete_habits", JsonSerializer.SerializeToElement(new { }), ["delete"])];
+        IReadOnlyList<ChangeResult> prepared = [Prepared("c0", "bulk_delete_habits", "delete", renamed[3].Id)];
+
+        var outcome = await new ChangeListCompiler(Registry).CompileAsync(UserId, changes, new HashSet<Guid>(),
+            (_, _) => Task.FromResult(prepared), Substitute.For<IPendingAgentOperationStore>(), default, earlier: () => [],
+            indexed: [renamed], personMessages: messages, storedTitles: ["Water - 1.18L"]);
+
+        outcome.Errors.Should().BeEmpty();
+        outcome.Previews.Should().ContainSingle();
+    }
+
     [Fact]
     public async Task ADeleteAloneStaysWhenTheNewQuantityIsAStoredTitleOrTheNameOfACreate()
     {
