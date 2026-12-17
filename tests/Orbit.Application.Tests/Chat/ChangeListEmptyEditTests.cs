@@ -38,7 +38,7 @@ public partial class ProcessUserChatCommandHandlerTests
         {
             var real = WaterDelete(children, true, "delete");
             return real with { ToolCalls = [EmptyEdit(children, perHabit), .. real.ToolCalls!] };
-        }, children => [WaterDelete(children, true, "delete"), Text("en")]);
+        }, children => [WaterDelete(children, true, "delete"), Text("en")], message: DeleteOnlyMessage("en"));
 
         run.Result.Value.PendingOperations.Should().ContainSingle("an edit that sets no field is no change")
             .Subject.Items!.Select(item => item.EntityId).Should().BeEquivalentTo(run.Children[4..].Select(child => child.Id));

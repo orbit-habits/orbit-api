@@ -3,6 +3,8 @@ using FluentAssertions;
 using NSubstitute;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Tools;
+using Orbit.Domain.Entities;
+using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
 
@@ -243,4 +245,116 @@ public sealed class ChangeListMixedKindsTests
         outcome.Errors.Should().BeEmpty();
         outcome.Previews.Should().ContainSingle();
     }
+
+    private const string WaterEn = "i have 7 habits called Water - 710ml delete two of them, and change the other 4 to Water - 1.18L";
+    private const string WaterPt = "eu tenho 7 habitos chamados Water - 710ml deleta dois desses, e os outros 4 coloca Water - 1.18L";
+    private const string TypedEn = "i already answered that, i said keep the first 4, that means delete the last 2";
+    private const string TypedPt = "ja respondi isos, eu falei pra manter os 4 primeiros, isso significa q é pra excluir os 2 ultimos";
+
+    private static readonly Habit[] Water = [.. Enumerable.Range(0, 6).Select(_ => Habit.Create(new(HabitSchedule.Recurring,
+        UserId, "Water - 710ml", FrequencyUnit.Day, 1, new DateOnly(2026, 12, 17))).Value)];
+
+    /// <summary>The person's messages of each phrasing of the six owner-water situations of the orbit-ui-mobile core set.</summary>
+    public static TheoryData<List<string>> OwnerWaterConversations()
+    {
+        string[] requests =
+        [
+            WaterEn, "I have a bunch of repeated Water - 710ml habits. Delete two and rename the other four to Water - 1.18L",
+            "Out of my Water - 710ml habits, remove 2 and rename the remaining 4 to Water - 1.18L",
+            "there are 7 Water - 710ml habits here, delete two and switch the other 4 to Water - 1.18L",
+            "i've got 7 Water - 710ml in my list, drop two and make the other 4 Water - 1.18L",
+            WaterPt, "tenho uns habitos Water - 710ml repetidos, apaga dois e renomeia os outros quatro pra Water - 1.18L",
+            "dos meus Water - 710ml, exclui 2 e muda o nome dos outros 4 pra Water - 1.18L",
+            "tem 7 habitos Water - 710ml aqui, apaga dois e os outros 4 troca pra Water - 1.18L",
+            "to com 7 Water - 710ml na lista, tira dois e bota Water - 1.18L nos outros 4"
+        ];
+        var data = new TheoryData<List<string>>();
+        foreach (var request in requests)
+            data.Add([request]);
+        foreach (var answer in new[] { "first 4", "the first 4", "keep the first four" })
+            data.Add([WaterEn, answer]);
+        foreach (var answer in new[] { "4 primeiros", "os 4 primeiros", "mantém os quatro primeiros" })
+            data.Add([WaterPt, answer]);
+        foreach (var typed in new[] { TypedEn, "I told you already: keep the first 4, so delete the last 2", "I answered this already, the first 4 stay and the last 2 go" })
+            data.Add([WaterEn, "first 4", typed]);
+        foreach (var typed in new[] { TypedPt, "eu ja falei: fica com os 4 primeiros, entao apaga os 2 ultimos", "isso eu ja respondi, os 4 primeiros ficam e os 2 ultimos saem" })
+            data.Add([WaterPt, "4 primeiros", typed]);
+        foreach (var confirmation in new[] { "Yes, last 2", "yes, the last 2", "right, delete the last two" })
+            data.Add([WaterEn, "first 4", TypedEn, confirmation]);
+        foreach (var confirmation in new[] { "Sim, últimos 2", "sim, os 2 últimos", "isso, apaga os dois últimos" })
+            data.Add([WaterPt, "4 primeiros", TypedPt, confirmation]);
+        foreach (var repeat in new[]
+        {
+            "???? come on man, i asked for something very simple the last 2 habits you delete the first 4 habits called water 710ml you change to Water - 1.18L what is so hard?",
+            "look, it is simple: delete the last 2 water 710ml and change the first 4 to Water - 1.18L",
+            "again: delete the last 2 water 710ml habits and rename the first 4 to Water - 1.18L"
+        })
+            data.Add([WaterEn, "first 4", TypedEn, "Yes, last 2", repeat]);
+        foreach (var repeat in new[]
+        {
+            "???? caralho cara, eu pedi uma coisa muito simples 2 ultimos habitos vc deleta 4 primeiros habitos chamados water 710ml vc muda pra Water - 1.18L qual a dificuldade?",
+            "cara, é simples: deleta os 2 ultimos water 710ml e muda os 4 primeiros pra Water - 1.18L",
+            "de novo: os 2 ultimos habitos water 710ml vc apaga, os 4 primeiros vc renomeia pra Water - 1.18L"
+        })
+            data.Add([WaterPt, "4 primeiros", TypedPt, "Sim, últimos 2", repeat]);
+        return data;
+    }
+
+    private static Task<ChangeListOutcome> CompileDeleteOfTheLastTwoAsync(IReadOnlyList<string> messages, string[]? actions = null,
+        params string[] otherTitles)
+    {
+        ProposedChange[] changes = [new("c0", "bulk_delete_habits", JsonSerializer.SerializeToElement(new { }), actions ?? ["delete"])];
+        IReadOnlyList<ChangeResult> prepared = [Prepared("c0", "bulk_delete_habits", "delete", [.. Water[4..].Select(habit => habit.Id)])];
+        return new ChangeListCompiler(Registry).CompileAsync(UserId, changes, new HashSet<Guid>(),
+            (_, _) => Task.FromResult(prepared), Substitute.For<IPendingAgentOperationStore>(), default, earlier: () => [],
+            indexed: [Water], personMessages: messages, storedTitles: ["Water", "Water - 710ml", .. otherTitles]);
+    }
+
+    [Theory]
+    [MemberData(nameof(OwnerWaterConversations))]
+    public async Task ADeleteAloneForARequestThatNamesANewTitleIsMissingTheEdit(List<string> messages)
+    {
+        var outcome = await CompileDeleteOfTheLastTwoAsync(messages);
+
+        outcome.Previews.Should().BeEmpty();
+        var error = outcome.Errors.Should().ContainSingle().Subject;
+        error.Code.Should().Be(ChangeListCompiler.ActionMissing);
+        error.Message.Should().StartWith("request_actions names edit,");
+        outcome.Owed.Should().Equal("edit");
+    }
+
+    [Theory]
+    [InlineData("delete 2 and keep the other 4")]
+    [InlineData("exclui 2 e mantem os outros 4")]
+    [InlineData("delete two Water - 710ml and don't change the other 4")]
+    [InlineData("apaga 2 Water - 710ml e não muda os outros 4")]
+    [InlineData("delete the 2nd water 710 ml habit and the 3rd one")]
+    [InlineData("delete 2 water, 4 stay")]
+    public async Task ADeleteAloneForARequestThatOnlyDeletesIsHeld(string message)
+    {
+        var outcome = await CompileDeleteOfTheLastTwoAsync([message]);
+
+        outcome.Errors.Should().BeEmpty();
+        outcome.Previews.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ADeleteAloneStaysWhenTheNewQuantityIsAStoredTitleOrTheNameOfACreate()
+    {
+        string[] messages = ["delete two Water - 710ml, Water - 1.5L stays"];
+
+        (await CompileDeleteOfTheLastTwoAsync(messages, otherTitles: "Water - 1,5L")).Errors.Should().BeEmpty();
+        var withCreate = await CompileDeleteOfTheLastTwoAsync(messages, ["delete", "create"]);
+        withCreate.Errors.Should().ContainSingle().Which.Message.Should().StartWith("request_actions names create,");
+    }
+
+    [Theory]
+    [InlineData("Read 20 pages", "rename them to read 30 pages", true)]
+    [InlineData("Água 1L", "troca pra agua 2 L", false)]
+    [InlineData("Água 1L", "troca pra agua 2l", true)]
+    [InlineData("Walk 10", "delete walk 2 of them", false)]
+    [InlineData("Walk", "rename them to Stroll", false)]
+    [InlineData("710ml", "change them to 2L", false)]
+    public void ANewTitleIsTheWordsOfTheTitleWithAnotherQuantity(string title, string message, bool named) =>
+        RenamedTitle.IsNamed(title, [message], [title]).Should().Be(named);
 }

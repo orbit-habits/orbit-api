@@ -240,6 +240,35 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     }
 
     /// <summary>
+    /// <paramref name="owed"/>, with <c>edit</c> when the list deletes some habits of one title, keeps others of that title, and a recent message of the
+    /// person names that title with a new quantity (<see cref="RenamedTitle"/>). The model can leave the rename out of its
+    /// list and of its declaration, so the server owes it. A create can take the new name, so a create owes no edit.
+    /// </summary>
+    private static IReadOnlyCollection<string> WithNamedRename(IReadOnlyCollection<string> owed,
+        IReadOnlyList<ProposedChange> changes, IReadOnlyList<HeldRecord> listed, IReadOnlyList<HeldPreview> earlier,
+        IReadOnlyList<Habit[]>? groups, IReadOnlyList<string>? personMessages, IReadOnlyCollection<string>? storedTitles)
+    {
+        if (groups is null || personMessages is null || storedTitles is null) return owed;
+        var creates = changes.SelectMany(change => change.Actions ?? []).Concat(owed).Contains("create")
+            || changes.Select(change => change.Kind).Concat(earlier.Select(preview => preview.Kind))
+                .Any(kind => ChangeDeclarations.HoldsAction(kind, "create"));
+        var deleted = earlier.SelectMany(preview => Records(EarlierSource, preview.Kind, preview.Preview)).Concat(listed)
+            .Where(record => record.Deletes).Select(record => record.Item.EntityId!.Value).ToHashSet();
+        var renamed = !creates && groups.Any(group =>
+            listed.Any(record => record.Deletes && group.Any(habit => habit.Id == record.Item.EntityId))
+            && !group.All(habit => deleted.Contains(habit.Id))
+            && RenamedTitle.IsNamed(group[0].Title, Recent(personMessages), storedTitles));
+        return renamed ? [.. owed, "edit"] : owed;
+    }
+
+    private static HeldRecord[] Listed(IReadOnlyList<AiToolCall> changes, IReadOnlyList<ChangeResult> results)
+    {
+        var kinds = changes.ToDictionary(change => change.Id, change => change.Name, StringComparer.Ordinal);
+        return [.. results.Where(result => result.Preview is not null)
+            .SelectMany(result => Records(result.ChangeId, kinds[result.ChangeId], result.Preview!))];
+    }
+
+    /// <summary>
     /// One error when the list lacks an action that it declares, or that an earlier refused list of the turn named, so a
     /// response that lacks one kind of change never becomes a preview, also when the model drops the kind from its declaration
     /// after a refusal.
@@ -360,9 +389,7 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
         IReadOnlyList<HeldPreview> earlier, IReadOnlyList<Habit[]> groups, HashSet<Guid> checkedRecords,
         IReadOnlyList<string> personMessages)
     {
-        var kinds = changes.ToDictionary(change => change.Id, change => change.Name, StringComparer.Ordinal);
-        var listed = results.Where(result => result.Preview is not null)
-            .SelectMany(result => Records(result.ChangeId, kinds[result.ChangeId], result.Preview!)).ToArray();
+        var listed = Listed(changes, results);
         var held = earlier.SelectMany(preview => Records(EarlierSource, preview.Kind, preview.Preview)).Concat(listed).ToArray();
         var deleted = held.Where(record => record.Deletes).Select(record => record.Item.EntityId!.Value).ToHashSet();
         var edited = held.Where(record => record.Edits).Select(record => record.Item.EntityId!.Value).ToHashSet();
@@ -396,12 +423,14 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     /// </summary>
     private static string Quote(IReadOnlyList<string> messages)
     {
-        var recent = messages.Select(message => string.Join(' ', message.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Replace('"', '\''))
-            .Where(message => message.Length > 0).TakeLast(QuotedMessages)
+        var recent = Recent(messages).Select(message => string.Join(' ', message.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Replace('"', '\''))
             .Select(message => message.Length > QuotedLength ? message[..QuotedLength] + "..." : message).ToArray();
         return recent.Length == 0 ? string.Empty
             : $"The person wrote, oldest first: {string.Join(' ', recent.Select(message => $"\"{message}\""))}. ";
     }
+
+    private static IEnumerable<string> Recent(IReadOnlyList<string> messages) =>
+        messages.Where(message => !string.IsNullOrWhiteSpace(message)).TakeLast(QuotedMessages);
 
     private static int[] PlacesIn(Habit[] group, Func<Guid, bool> selects) =>
         [.. group.Select((habit, index) => (habit.Id, Place: index + 1)).Where(entry => selects(entry.Id)).Select(entry => entry.Place)];
@@ -429,6 +458,8 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     /// <paramref name="owed"/> holds the actions that a refused list of the turn named. This list holds a change of each of them
     /// or it is refused, so a model that drops an action from its declaration after a refusal does not get a preview of the rest.
     /// <paramref name="personMessages"/> holds the messages of the person, oldest first. A split check quotes them next to its counts.
+    /// <paramref name="storedTitles"/> holds the titles of the habits of the person. With it, a rename that the messages name is
+    /// owed (<see cref="WithNamedRename"/>). A caller that asks a question in this response leaves it out.
     /// </summary>
     public async Task<ChangeListOutcome> CompileAsync(Guid userId, IReadOnlyList<ProposedChange> changes, IReadOnlySet<Guid> askRecords,
         Func<IReadOnlyList<AiToolCall>, CancellationToken, Task<IReadOnlyList<ChangeResult>>> dispatch,
@@ -436,7 +467,8 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
         Action<IReadOnlyList<PendingAgentOperation>>? withdraw = null, IReadOnlyList<ChangeError>? refused = null,
         Func<IReadOnlyList<HeldPreview>>? earlier = null, IReadOnlyList<Habit[]>? indexed = null,
         HashSet<Guid>? checkedSplits = null, IReadOnlyList<ProposedChange>? kept = null,
-        IReadOnlyCollection<string>? owed = null, IReadOnlyList<string>? personMessages = null)
+        IReadOnlyCollection<string>? owed = null, IReadOnlyList<string>? personMessages = null,
+        IReadOnlyCollection<string>? storedTitles = null)
     {
         changes = WithPlacedRecords(changes, indexed);
         var joined = KeptChanges.LeftOutOf(changes, kept ?? []);
@@ -449,7 +481,9 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
             .. await SettleAsync(userId, check.Runnable, results, earlier, store, ct),
             .. PlaceErrors(changes, results, IndexPlaces(indexed ?? []))
         ];
-        var missing = MissingActions(changes, earlier?.Invoke() ?? [], owed ?? []);
+        var held = earlier?.Invoke() ?? [];
+        var required = WithNamedRename(owed ?? [], changes, Listed(check.Runnable, results), held, indexed, personMessages, storedTitles);
+        var missing = MissingActions(changes, held, required);
         errors = [.. errors, .. MissingActionErrors(changes, missing, errors.Length == 0 && KeptChanges.AllPrepared(changes, results))];
         if (errors.Length == 0 && checkedSplits is not null && check.Waiting.Count == 0)
             errors = [.. SplitErrors(check.Runnable, results, earlier?.Invoke().Where(preview => results.All(result => result.Preview?.Id != preview.Preview.Id)).ToArray() ?? [],

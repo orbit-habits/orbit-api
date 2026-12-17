@@ -51,6 +51,10 @@ public partial class ProcessUserChatCommandHandlerTests
     private static (string, string, object) RenameChange(string id, IEnumerable<object> habitIds, string title = RenameTitle) =>
         (id, "bulk_update_habits", new { filter = new { habit_ids = habitIds.Select(item => item.ToString()) }, updates = new { title } });
 
+    private static string DeleteOnlyMessage(string language) => language == "en"
+        ? "delete 2 of the Water - 710ml habits and keep the other 4"
+        : "exclui 2 dos habitos Water - 710ml e mantem os outros 4";
+
     private static (string, string, object) ExternalChange(string id, string note) => (id, ExternalTool, new { note });
 
     private const string ExternalTool = "manage_subscription";
@@ -262,7 +266,7 @@ public partial class ProcessUserChatCommandHandlerTests
         AiResponse DeleteLast(Habit[] children) => ChangeList(null, true, ("delete", "bulk_delete_habits",
             new { request_actions = new[] { "delete" }, same_title_places = new[] { 2 }, habit_ids = new[] { children[5].Id } }));
 
-        var run = await RunChangeListAsync("en", DeleteLast, children => [DeleteLast(children), Text("en")],
+        var run = await RunChangeListAsync("en", DeleteLast, children => [DeleteLast(children), Text("en")], message: DeleteOnlyMessage("en"),
             arrange: (_, children) =>
             {
                 foreach (var child in children[4..])

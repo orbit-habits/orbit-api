@@ -88,38 +88,34 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     /// <summary>
-    /// Attempts owner-water-request-pt-BR-2-r1 and owner-water-full-repeat-en-1-r2: the delete alone is checked once, the model
-    /// sends the same delete again, and the preview holds the delete alone. The check puts the words of the person next to
-    /// its counts, so the model reads "the other 4" beside "leaves unchanged 4".
+    /// Attempts of the run on api 4cb839f60 (thomasluizon/orbit-tickets#2834): the model sends the delete alone, declares
+    /// no edit, and sends the same delete again. The request names a new title, so no list without the rename is held.
     /// </summary>
     [Theory]
     [InlineData("en")]
     [InlineData("pt-BR")]
-    public async Task OwnerWater_TheSplitCheckOfADeleteAloneQuotesTheRequestOfThePerson(string language)
+    public async Task OwnerWater_ADeleteAloneSentTwiceForARequestThatNamesANewTitleOwesTheRename(string language)
     {
         var run = await RunChangeListAsync(language, children => WaterDelete(children, true, "delete"),
-            children => [WaterDelete(children, true, "delete"), Text(language)]);
+            children => [WaterDelete(children, true, "delete"), WaterRename(children, true, "edit"), Text(language)]);
 
-        var error = run.ToolResults.Should().ContainSingle().Subject.SelectMany(ErrorsOf).Distinct().Should().ContainSingle().Subject;
-        error.Code.Should().Be(ChangeListCompiler.CheckSplit);
-        error.Message.Should().Contain("leaves unchanged 4 (places 1, 2, 3, 4)")
-            .And.Contain(language == "en" ? OwnerSplitMessageEn : OwnerSplitMessagePt);
-        run.Result.Value.PendingOperations.Should().ContainSingle("the same list sent again is held: the person may want a delete alone")
-            .Subject.Items!.Select(item => item.EntityId).Should().BeEquivalentTo(run.Children[4..].Select(child => child.Id));
+        run.ToolResults.Should().HaveCount(2);
+        run.ToolResults.SelectMany(CodesOf).Distinct().Should().Equal(ChangeListCompiler.ActionMissing);
+        ShouldHoldTheWholeSplit(run);
     }
 
     /// <summary>
     /// Attempts owner-water-typed-answer-pt-BR-1-r1, -r2 and -pt-BR-3-r1: the last message only says which habits to delete,
-    /// and the rename sits in the first message of the conversation. The check quotes the messages of the person in order and
-    /// leaves out the questions of the assistant.
+    /// and the rename sits in the first message of the conversation. The check of a list that splits the habits quotes the
+    /// messages of the person in order and leaves out the questions of the assistant.
     /// </summary>
     [Theory]
     [InlineData("en", "i have 7 habits called Water - 710ml delete two of them, and change the other 4 to Water - 1.18L", "first 4", TypedAnswerEn)]
     [InlineData("pt-BR", "eu tenho 7 habitos chamados Water - 710ml deleta dois desses, e os outros 4 coloca Water - 1.18L", "4 primeiros", TypedAnswerPt)]
     public async Task OwnerWater_TheSplitCheckQuotesEveryMessageOfThePersonInOrder(string language, string first, string second, string typed)
     {
-        var run = await RunChangeListAsync(language, children => WaterDelete(children, true, "delete"),
-            children => [WaterDelete(children, true, "delete"), Text(language)], history: WaterExchange(language == "pt-BR"), message: typed);
+        var run = await RunChangeListAsync(language, children => WaterRename(children, true, "edit"),
+            children => [WaterRename(children, true, "edit"), Text(language)], history: WaterExchange(language == "pt-BR"), message: typed);
 
         var message = run.ToolResults.Should().ContainSingle().Subject.SelectMany(ErrorsOf).Distinct().Should().ContainSingle().Subject.Message;
         message.Should().Contain($"The person wrote, oldest first: \"{first}\" \"{second}\" \"{typed}\".");
@@ -149,8 +145,8 @@ public partial class ProcessUserChatCommandHandlerTests
         for (var index = 1; index <= 5; index++)
             history.Add(new(ChatHistoryMessage.UserRole, $"message {index}"));
         history[4] = new(ChatHistoryMessage.UserRole, "say \"hi\"\n" + new string('x', 400));
-        var run = await RunChangeListAsync("en", children => WaterDelete(children, true, "delete"),
-            children => [WaterDelete(children, true, "delete"), Text("en")], history: history, message: "last message");
+        var run = await RunChangeListAsync("en", children => WaterRename(children, true, "edit"),
+            children => [WaterRename(children, true, "edit"), Text("en")], history: history, message: "last message");
 
         var message = run.ToolResults.Should().ContainSingle().Subject.SelectMany(ErrorsOf).Distinct().Should().ContainSingle().Subject.Message;
         message.Should().Contain($"The person wrote, oldest first: \"message 3\" \"message 4\" \"{("say 'hi' " + new string('x', 400))[..240]}...\" \"last message\". ")
