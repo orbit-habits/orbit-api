@@ -5,25 +5,23 @@ using FluentAssertions;
 
 namespace Orbit.Infrastructure.Tests.Guards;
 
-/// <summary>Keeps the Stryker.NET diff check mapped to every test project that references each src/ project.</summary>
+/// <summary>Keeps the Stryker.NET diff check mapped to every test project that references each src/ project. The analyzers keep their own full check in Orbit.Analyzers.Tests.</summary>
 public sealed class StrykerConfigGuardTests
 {
     private static readonly string Root = FindRoot();
 
     [Fact]
-    public void EachSrcProject_RunsAgainstEveryReferencingTestProject_WithAStrykerConfig()
+    public void EachSrcProject_RunsAgainstEveryReferencingTestProject_WithTheInfrastructureStrykerConfig()
     {
         var script = File.ReadAllText(Path.Combine(Root, "tools", "mutation-diff.mjs"));
         var testProjects = Directory.EnumerateFiles(Path.Combine(Root, "tests"), "*.csproj", SearchOption.AllDirectories)
-            .Where(path => Path.GetFileName(path) != "Orbit.Memory.Tests.csproj" && SrcReferences(path).Count > 0).ToList();
+            .Where(path => Path.GetFileName(path) is not ("Orbit.Memory.Tests.csproj" or "Orbit.Analyzers.Tests.csproj") && SrcReferences(path).Count > 0).ToList();
         testProjects.Should().NotBeEmpty();
-        foreach (var csproj in testProjects)
-        {
-            using var config = JsonDocument.Parse(File.ReadAllText(Path.Combine(Path.GetDirectoryName(csproj)!, "stryker-config.json")));
-            config.RootElement.GetProperty("stryker-config").GetProperty("mutation-level").GetString().Should().Be("Standard");
-        }
+        using var config = JsonDocument.Parse(File.ReadAllText(Path.Combine(Root, "tests", "Orbit.Infrastructure.Tests", "stryker-config.json")));
+        config.RootElement.GetProperty("stryker-config").GetProperty("mutation-level").GetString().Should().Be("Standard");
 
-        foreach (var project in Directory.EnumerateFiles(Path.Combine(Root, "src"), "*.csproj", SearchOption.AllDirectories).Select(Path.GetFileNameWithoutExtension))
+        foreach (var project in Directory.EnumerateFiles(Path.Combine(Root, "src"), "*.csproj", SearchOption.AllDirectories)
+                     .Select(Path.GetFileNameWithoutExtension).Where(name => !name!.StartsWith("Orbit.Analyzers", StringComparison.Ordinal)))
         {
             var referencing = testProjects.Where(csproj => SrcReferences(csproj).Contains(project!))
                 .Select(csproj => Path.GetRelativePath(Root, Path.GetDirectoryName(csproj)!).Replace('\\', '/')).ToList();

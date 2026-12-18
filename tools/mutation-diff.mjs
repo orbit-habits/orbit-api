@@ -13,8 +13,6 @@ const TEST_PROJECTS = {
   "Orbit.Application": ["tests/Orbit.Application.Tests", "tests/Orbit.Infrastructure.Tests"],
   "Orbit.Infrastructure": ["tests/Orbit.Application.Tests", "tests/Orbit.Infrastructure.Tests"],
   "Orbit.Api": ["tests/Orbit.Infrastructure.Tests"],
-  "Orbit.Analyzers": ["tests/Orbit.Analyzers.Tests"],
-  "Orbit.Analyzers.CodeFixes": ["tests/Orbit.Analyzers.Tests"],
 }
 const GENERATED = [".Designer.cs", ".g.cs", ".generated.cs"]
 const FAILING = new Set(["Survived", "NoCoverage"])
@@ -93,7 +91,7 @@ export function plan(base, pathspecs = [], cwd = process.cwd()) {
 
 /** Builds the Stryker.NET command that runs from src/<project> against every test project that references it. */
 export function strykerCommand(project, since, files, output) {
-  const tests = TEST_PROJECTS[project], config = join(TOOLS_ROOT, tests.includes(INFRA_TESTS) ? INFRA_TESTS : tests[0], "stryker-config.json")
+  const tests = TEST_PROJECTS[project], config = join(TOOLS_ROOT, INFRA_TESTS, "stryker-config.json")
   return ["dotnet", "stryker", "--config-file", config, `--since:${since}`, "--project", `${project}.csproj`,
     ...tests.flatMap((test) => ["--test-project", `../../${test}/${basename(test)}.csproj`]), "--reporter", "ClearText", "--reporter", "Json", "--output", output,
     ...files.flatMap(({ file, spans }) => ["--mutate", `**/${file}${spans.map(([a, b]) => `{${a}..${b}}`).join("")}`])]

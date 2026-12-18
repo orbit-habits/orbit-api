@@ -45,13 +45,12 @@ test("survivors keeps each survived or uncovered mutant that touches an added li
 })
 
 test("strykerCommand uses the config beside this script, every referencing test project and the JSON report", () => {
-  const config = (dir) => resolve(import.meta.dirname, "../../tests", dir, "stryker-config.json")
+  const config = resolve(import.meta.dirname, "../../tests/Orbit.Infrastructure.Tests/stryker-config.json")
   assert.deepEqual(strykerCommand("Orbit.Domain", "abc123", [{ file: "Entities/B.cs", spans: [[1, 9], [20, 30]] }], "/out"), [
-    "dotnet", "stryker", "--config-file", config("Orbit.Infrastructure.Tests"), "--since:abc123", "--project", "Orbit.Domain.csproj",
+    "dotnet", "stryker", "--config-file", config, "--since:abc123", "--project", "Orbit.Domain.csproj",
     "--test-project", "../../tests/Orbit.Domain.Tests/Orbit.Domain.Tests.csproj", "--test-project", "../../tests/Orbit.Application.Tests/Orbit.Application.Tests.csproj",
     "--test-project", "../../tests/Orbit.Infrastructure.Tests/Orbit.Infrastructure.Tests.csproj",
     "--reporter", "ClearText", "--reporter", "Json", "--output", "/out", "--mutate", "**/Entities/B.cs{1..9}{20..30}"])
-  assert.equal(strykerCommand("Orbit.Analyzers", "abc123", [], "/out")[3], config("Orbit.Analyzers.Tests"))
 })
 
 function repository(t) {
