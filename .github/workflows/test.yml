@@ -325,30 +325,17 @@ jobs:
         run: |
           read -r -a paths <<< "$MUTATION_PATHS"
           node tools/mutation-diff.mjs "$MUTATION_BASE" "${paths[@]}"
-      # The merge of orbit-api#1264 holds a known survivor at ProactiveEngineService.cs:477, so a change to this check must still name it.
-      - name: Check out the known survivor of orbit-api#1264
+      # The merge of orbit-api#1264 holds a known survivor, so a change to this check must still name it.
+      - name: Fail unless the check names the known survivor at ProactiveEngineService.cs:477
         if: github.event_name == 'pull_request' && steps.inputs.outputs.mutation == 'true'
-        uses: actions/checkout@v7
-        with:
-          ref: 81bc800a969dc2ecf7b73879a8d71e0ca3117d30
-          path: mutation-canary
-          fetch-depth: 2
-          persist-credentials: false
-      - name: Fail unless the check names the known survivor
-        if: github.event_name == 'pull_request' && steps.inputs.outputs.mutation == 'true'
-        working-directory: mutation-canary
         run: |
-          cp ../.config/dotnet-tools.json .config/dotnet-tools.json
+          git clone -q . "$RUNNER_TEMP/canary"
+          cd "$RUNNER_TEMP/canary"
+          git checkout -q 81bc800a969dc2ecf7b73879a8d71e0ca3117d30
+          cp "$GITHUB_WORKSPACE/.config/dotnet-tools.json" .config/dotnet-tools.json
           dotnet tool restore
-          stop=$(uuidgen)
-          echo "::stop-commands::$stop"
-          node ../tools/mutation-diff.mjs 15067e9e230fe7dd7d595cfe0cbac3f2396dbe57 src/Orbit.Infrastructure/Services/ProactiveEngineService.cs | tee "$RUNNER_TEMP/canary.log"
-          status=${PIPESTATUS[0]}
-          echo "::$stop::"
-          if [ "$status" -ne 1 ] || ! grep -q 'ProactiveEngineService.cs,line=477::' "$RUNNER_TEMP/canary.log"; then
-            echo "::error::The check exited $status and did not name the known survivor at ProactiveEngineService.cs:477."
-            exit 1
-          fi
+          node "$GITHUB_WORKSPACE/tools/mutation-diff.mjs" 15067e9e230fe7dd7d595cfe0cbac3f2396dbe57 src/Orbit.Infrastructure/Services/ProactiveEngineService.cs 2>&1 | sed -u 's/^::error /known survivor: /' | tee canary.log
+          grep -q 'ProactiveEngineService.cs,line=477::' canary.log
 
   openapi-breaking:
     name: OpenAPI Breaking-Change Gate

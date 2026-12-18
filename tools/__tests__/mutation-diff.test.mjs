@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { test } from "node:test"
-import { addedLines, main, plan, strykerCommand, survivors, textSpans } from "../mutation-diff.mjs"
+import { addedLines, main, plan, survivors, textSpans } from "../mutation-diff.mjs"
 
 const CHAIN = [
   "class A", "{", "    List<T> F(List<T> named)", "    {",
@@ -44,15 +44,6 @@ test("survivors keeps each survived or uncovered mutant that touches an added li
   assert.deepEqual(survivors(report, files).map(({ status, line }) => `${status}:${line}`), ["Survived:5", "NoCoverage:6"])
 })
 
-test("strykerCommand uses the config beside this script, every referencing test project and the JSON report", () => {
-  const config = resolve(import.meta.dirname, "../../tests/Orbit.Infrastructure.Tests/stryker-config.json")
-  assert.deepEqual(strykerCommand("Orbit.Domain", "abc123", [{ file: "Entities/B.cs", spans: [[1, 9], [20, 30]] }], "/out"), [
-    "dotnet", "stryker", "--config-file", config, "--since:abc123", "--project", "Orbit.Domain.csproj",
-    "--test-project", "../../tests/Orbit.Domain.Tests/Orbit.Domain.Tests.csproj", "--test-project", "../../tests/Orbit.Application.Tests/Orbit.Application.Tests.csproj",
-    "--test-project", "../../tests/Orbit.Infrastructure.Tests/Orbit.Infrastructure.Tests.csproj",
-    "--reporter", "ClearText", "--reporter", "Json", "--output", "/out", "--mutate", "**/Entities/B.cs{1..9}{20..30}"])
-})
-
 function repository(t) {
   const root = mkdtempSync(join(tmpdir(), "orbit-mutation-diff-"))
   t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -64,20 +55,21 @@ function repository(t) {
   git("init", "-q", "-b", "main")
   git("config", "user.name", "t")
   git("config", "user.email", "t@example.org")
-  write({ "src/Orbit.Infrastructure/Services/A.cs": "int a;\n", "src/Orbit.Domain/Entities/B.cs": "int b;\n" })
+  write({ "src/Orbit.Infrastructure/Services/A.cs": "int a;\n", "src/Orbit.Domain/Entities/B.cs": "int b;\n",
+    ...Object.fromEntries(["Application", "Infrastructure", "Memory"].map((name) => [`tests/Orbit.${name}.Tests/Orbit.${name}.Tests.csproj`, '<ProjectReference Include="..\\..\\src\\Orbit.Infrastructure\\Orbit.Infrastructure.csproj" />'])) })
   git("add", ".")
   git("commit", "-q", "-m", "base")
   const base = git("rev-parse", "HEAD")
   write({ "src/Orbit.Infrastructure/Services/A.cs": "int a;\nint c;\n", "src/Orbit.Domain/Entities/B.cs": "\uFEFFint b;\nint d;\n",
     "src/Orbit.Infrastructure/Migrations/2026_M.cs": "int m;\n", "src/Orbit.Infrastructure/Persistence/Model.g.cs": "int g;\n",
-    "src/Orbit.Infrastructure/Persistence/Model.Designer.cs": "int h;\n", "src/Orbit.Unknown/C.cs": "int u;\n",
+    "src/Orbit.Infrastructure/Persistence/Model.Designer.cs": "int h;\n", "src/Orbit.Analyzers.CodeFixes/C.cs": "int u;\n",
     "src/Orbit.Infrastructure/Persistence/Model.generated.cs": "int k;\n" })
   git("add", ".")
   git("commit", "-q", "-m", "head")
   return { root, base }
 }
 
-test("plan skips migrations, generated files and unmapped projects, keeps the path filter and refuses a bad input", (t) => {
+test("plan skips migrations, generated files and the analyzers, keeps the path filter and refuses a bad input", (t) => {
   const { root } = repository(t)
   assert.deepEqual(plan("HEAD~1", [], root), {
     "Orbit.Domain": [{ path: "src/Orbit.Domain/Entities/B.cs", file: "Entities/B.cs", lines: [[1, 2]], spans: [[0, 13]] }],
@@ -96,7 +88,10 @@ test("main fails on a survivor of an added line, a Stryker error or a missing re
   const stryker = (status, report) => (command, dir) => {
     const output = command[command.indexOf("--output") + 1]
     assert.equal(dir, join(root, "src", "Orbit.Infrastructure"))
-    assert.ok(command.includes(`--since:${base}`) && command.includes("**/Services/A.cs{5..13}"))
+    assert.deepEqual(command, ["dotnet", "stryker", "--config-file", resolve(import.meta.dirname, "../../tests/Orbit.Infrastructure.Tests/stryker-config.json"),
+      `--since:${base}`, "--project", "Orbit.Infrastructure.csproj", "--test-project", "../../tests/Orbit.Application.Tests/Orbit.Application.Tests.csproj",
+      "--test-project", "../../tests/Orbit.Infrastructure.Tests/Orbit.Infrastructure.Tests.csproj", "--reporter", "ClearText", "--reporter", "Json",
+      "--output", output, "--mutate", "**/Services/A.cs{5..13}"])
     if (report) mkdirSync(join(output, "reports"), { recursive: true })
     if (report) writeFileSync(join(output, "reports", "mutation-report.json"), JSON.stringify(report))
     return status
@@ -108,5 +103,6 @@ test("main fails on a survivor of an added line, a Stryker error or a missing re
   assert.equal(main(args, root, stryker(1, reportOf(1))), 1)
   assert.equal(main(args, root, stryker(0, undefined)), 1)
   assert.equal(main(["--plan", ...args], root, () => assert.fail("--plan must not run Stryker")), 0)
+  assert.throws(() => main(["HEAD~1", "src/Orbit.Domain"], root, () => assert.fail("no test project, no run")), /No test project references src\/Orbit.Domain/)
   assert.equal(main(["HEAD", "src/Orbit.Domain"], root, () => assert.fail("no change, no run")), 0)
 })

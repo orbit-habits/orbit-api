@@ -7,15 +7,9 @@ import { basename, dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const TOOLS_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..")
-const INFRA_TESTS = "tests/Orbit.Infrastructure.Tests"
-const TEST_PROJECTS = {
-  "Orbit.Domain": ["tests/Orbit.Domain.Tests", "tests/Orbit.Application.Tests", "tests/Orbit.Infrastructure.Tests"],
-  "Orbit.Application": ["tests/Orbit.Application.Tests", "tests/Orbit.Infrastructure.Tests"],
-  "Orbit.Infrastructure": ["tests/Orbit.Application.Tests", "tests/Orbit.Infrastructure.Tests"],
-  "Orbit.Api": ["tests/Orbit.Infrastructure.Tests"],
-}
 const GENERATED = [".Designer.cs", ".g.cs", ".generated.cs"]
 const FAILING = new Set(["Survived", "NoCoverage"])
+const COMMENT_OR_LITERAL = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|\$*("{3,})[\s\S]*?\1|(?:\$@|@\$?)"(?:[^"]|"")*"|\$?"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])+'/g
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
 
 /** Returns each added line range of a zero-context diff as [first, last], 1-based. */
@@ -24,54 +18,26 @@ export function addedLines(patch) {
     .filter(([, , count = "1"]) => count !== "0").map(([, start, count = "1"]) => [Number(start), Number(start) + Number(count) - 1])
 }
 
-function triviaEnd(text, i) {
-  const after = (token, from, extra) => (text.indexOf(token, from) < 0 ? text.length : text.indexOf(token, from) + extra)
-  if (text.startsWith("//", i)) return after("\n", i, 0)
-  if (text.startsWith("/*", i)) return after("*/", i + 2, 2)
-  const literal = /^([$@]*)("{3,}|"|')/.exec(text.slice(i, i + 16))
-  if (!literal) return i
-  const [opening, prefix, quote] = literal, verbatim = prefix.includes("@")
-  if (quote.length > 1) return after(quote, i + opening.length, quote.length)
-  for (let j = i + opening.length; j < text.length; j++) {
-    if (!verbatim && text[j] === "\\") j++
-    else if (verbatim && text[j] === quote && text[j + 1] === quote) j++
-    else if (text[j] === quote) return j + 1
-    else if (!verbatim && text[j] === "\n") return j
-  }
-  return text.length
-}
-
 /** Maps each added line range that holds code or a literal to a UTF-16 span that grows to the nearest ; { or } outside a nested ( or [. */
 export function textSpans(text, ranges) {
-  const code = new Uint8Array(text.length), depth = new Int32Array(text.length)
-  for (let i = 0, open = 0; i < text.length; i++) {
-    const end = triviaEnd(text, i)
-    if (end > i) {
-      depth.fill(open, i, end)
-      code.fill(text[i] === "/" ? 0 : 2, i, end)
-      i = end - 1
-      continue
-    }
-    if (text[i] === ")" || text[i] === "]") open--
-    code[i] = /\s/.test(text[i]) ? 0 : 1
+  const code = text.replace(COMMENT_OR_LITERAL, (match) => (match[0] === "/" ? " " : "x").repeat(match.length))
+  const depth = new Int32Array(code.length), offsets = [0]
+  for (let i = 0, open = 0; i < code.length; i++) {
+    if (")]".includes(code[i])) open--
     depth[i] = open
-    if (text[i] === "(" || text[i] === "[") open++
+    if ("([".includes(code[i])) open++
+    if (text[i] === "\n" || i === code.length - 1) offsets.push(i + 1)
   }
-  const boundary = (i, low) => code[i] === 1 && ";{}".includes(text[i]) && depth[i] <= low
-  const offsets = [0]
-  for (const line of text.match(/[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+/g) ?? []) offsets.push(offsets.at(-1) + line.length)
-  const spans = []
-  for (const [firstLine, lastLine] of ranges) {
-    let first = offsets[Math.min(firstLine - 1, offsets.length - 1)], last = offsets[Math.min(lastLine, offsets.length - 1)] - 1
-    if (!code.subarray(first, last + 1).some(Boolean)) continue
-    while (code[first] === 0) first++
-    while (code[last] === 0) last--
-    const floor = Math.min(...depth.subarray(first, last + 1))
+  const boundary = (i, low) => ";{}".includes(code[i]) && depth[i] <= low
+  return ranges.flatMap(([firstLine, lastLine]) => {
+    const start = offsets[firstLine - 1], held = code.slice(start, offsets[lastLine])
+    if (!held.trim()) return []
+    let first = start + held.length - held.trimStart().length, last = start + held.trimEnd().length - 1
+    const floor = depth.subarray(first, last + 1).reduce((a, b) => Math.min(a, b))
     for (let low = floor; first > 0 && !boundary(first, low); ) low = Math.min(low, depth[--first])
-    for (let low = floor; last < text.length - 1 && !boundary(last, low); ) low = Math.min(low, depth[++last])
-    spans.push([first, last + 1])
-  }
-  return spans
+    for (let low = floor; last < code.length - 1 && !boundary(last, low); ) low = Math.min(low, depth[++last])
+    return [[first, last + 1]]
+  })
 }
 
 /** Lists the changed .cs files of each src/ project, with their added lines and their --mutate spans. */
@@ -81,7 +47,7 @@ export function plan(base, pathspecs = [], cwd = process.cwd()) {
   const range = `${base}...HEAD`, runs = {}
   for (const path of git(cwd, "diff", "--name-only", "--no-renames", "--diff-filter=AM", range, "--", ...(pathspecs.length ? pathspecs : ["src"])).split("\n")) {
     const match = /^src\/([^/]+)\/(.+\.cs)$/.exec(path)
-    if (!match || !Object.hasOwn(TEST_PROJECTS, match[1]) || path.includes("/Migrations/") || GENERATED.some((suffix) => path.endsWith(suffix))) continue
+    if (!match || match[1].startsWith("Orbit.Analyzers") || path.includes("/Migrations/") || GENERATED.some((suffix) => path.endsWith(suffix))) continue
     const lines = addedLines(git(cwd, "diff", "--unified=0", "--no-renames", range, "--", path))
     const spans = textSpans(readFileSync(join(cwd, path), "utf8").replace(/^\uFEFF/, ""), lines)
     if (spans.length) (runs[match[1]] ??= []).push({ path, file: match[2], lines, spans })
@@ -89,11 +55,13 @@ export function plan(base, pathspecs = [], cwd = process.cwd()) {
   return runs
 }
 
-/** Builds the Stryker.NET command that runs from src/<project> against every test project that references it. */
-export function strykerCommand(project, since, files, output) {
-  const tests = TEST_PROJECTS[project], config = join(TOOLS_ROOT, INFRA_TESTS, "stryker-config.json")
-  return ["dotnet", "stryker", "--config-file", config, `--since:${since}`, "--project", `${project}.csproj`,
-    ...tests.flatMap((test) => ["--test-project", `../../${test}/${basename(test)}.csproj`]), "--reporter", "ClearText", "--reporter", "Json", "--output", output,
+/** Builds the Stryker.NET command that runs from src/<project> against every test project that references it. Orbit.Memory.Tests holds load checks only. */
+function strykerCommand(project, since, files, output, cwd) {
+  const tests = readdirSync(join(cwd, "tests")).sort().map((name) => [`tests/${name}/${name}.csproj`, name])
+    .filter(([path, name]) => name !== "Orbit.Memory.Tests" && existsSync(join(cwd, path)) && readFileSync(join(cwd, path), "utf8").includes(`${project}.csproj"`))
+  if (!tests.length) throw new Error(`No test project references src/${project}`)
+  return ["dotnet", "stryker", "--config-file", join(TOOLS_ROOT, "tests/Orbit.Infrastructure.Tests/stryker-config.json"), `--since:${since}`, "--project", `${project}.csproj`,
+    ...tests.flatMap(([path]) => ["--test-project", `../../${path}`]), "--reporter", "ClearText", "--reporter", "Json", "--output", output,
     ...files.flatMap(({ file, spans }) => ["--mutate", `**/${file}${spans.map(([a, b]) => `{${a}..${b}}`).join("")}`])]
 }
 
@@ -116,7 +84,7 @@ export function main(argv, cwd = process.cwd(), run = runStryker) {
   if (!Object.keys(runs).length) console.log("No changed src/ line to mutate.")
   let failed = false
   for (const [project, files] of Object.entries(runs)) {
-    const output = join(cwd, "StrykerOutput", project), command = strykerCommand(project, since, files, output)
+    const output = join(cwd, "StrykerOutput", project), command = strykerCommand(project, since, files, output, cwd)
     console.log(`[src/${project}] ${command.join(" ")}`)
     if (dry) continue
     rmSync(output, { recursive: true, force: true })
