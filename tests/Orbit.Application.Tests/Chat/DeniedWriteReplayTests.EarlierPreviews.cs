@@ -31,8 +31,8 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     private static string EarlierKeptFor(string language) => language == "en"
-        ? "I couldn't prepare your whole request, so I left your earlier changes as they were. They are still waiting for your approval. Please send the request again."
-        : "Não consegui preparar o seu pedido inteiro, então deixei as alterações anteriores como estavam. Elas continuam esperando a sua aprovação. Mande o pedido de novo, por favor.";
+        ? "We hit an error on our side. Your earlier changes are still waiting for your approval. Please try again later."
+        : "Tivemos um erro do nosso lado. As alterações anteriores continuam esperando a sua aprovação. Tente de novo mais tarde.";
 
     private static AiToolCall InspectEarlierPreview() => new(ReviseTool, "inspect", JsonSerializer.SerializeToElement(new
     {

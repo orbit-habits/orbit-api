@@ -83,6 +83,7 @@ public partial class ProcessUserChatCommandHandler
         var errors = WithOwedEdits(compiled.Errors, changes, emptyEdits, askDecision, results);
         if (errors.Count > 0)
         {
+            results.ListErrorCodes = [.. errors.Select(error => error.Code)];
             HoldNothing(writes, outcomes, errors, results);
             results.RefusedChanges.AddRange(changes);
             LogChangeListNotPrepared(logger, iteration, request.CorrelationId ?? string.Empty, ErrorCodesOf(errors));
@@ -90,6 +91,7 @@ public partial class ProcessUserChatCommandHandler
         else if (changes.Length > 0)
         {
             results.ChangesNotPrepared = false;
+            results.ListErrorCodes = [];
             await BuildChangePlanAsync(request, results, changeCalls, changes, compiled.Results);
         }
         await RecordRoundAskAsync(askDecision, errors, ordered, outcomes, request, results, ct);
