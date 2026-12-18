@@ -154,13 +154,14 @@ public sealed partial class PendingOperationChangePreviewer
 
     /// <summary>
     /// The link fields of one entry of <c>bulk_update_habits</c>: its tags, its goals and its parent. They stand beside
-    /// <c>updates</c>, so the rows of the changed fields do not hold them.
+    /// <c>updates</c>, so the rows of the changed fields do not hold them. Tags equal to the tags of the habit get no row.
     /// </summary>
     private static List<PendingOperationChange> LinkChanges(Habit habit, JsonElement entry, EntryRecords records) =>
         [.. entry.EnumerateObject()
             .Where(property => property.Name is TagIds or GoalIds or ParentHabitId
                     && property.Value.ValueKind is JsonValueKind.Array or JsonValueKind.String
                 || property.Name == ClearParent && property.Value.ValueKind == JsonValueKind.True)
+            .Where(property => property.Name != TagIds || !DependencyIds(entry, TagIds).SetEquals(habit.Tags.Select(tag => tag.Id)))
             .Select(property => NameLinks(new PendingOperationChange(habit.Id, habit.Title, property.Name,
                 property.Name == TagIds ? FormatTags(habit) : null, AgentArgumentPreview.FormatValue(property.Value),
                 AgentArgumentPreview.ResolveValueType(property.Name, property.Value), property.Value.Clone(), IsEditable: false), entry, records))];

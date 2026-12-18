@@ -500,6 +500,8 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     /// <paramref name="owed"/> holds the actions that a refused list of the turn named. This list holds a change of each of them
     /// or it is refused, so a model that drops an action from its declaration after a refusal does not get a preview of the rest.
     /// <paramref name="personMessages"/> holds the messages of the person, oldest first. A split check quotes them next to its counts.
+    /// <paramref name="typedMessage"/> holds what the person typed in this turn, so a card answer with no free text has none.
+    /// When it only names one end of a list, it decides the records of a split (<see cref="AnsweredListEnd"/>).
     /// <paramref name="storedTitles"/> holds the titles of the habits of the person. With it, a rename that the messages name is
     /// owed (<see cref="WithNamedRename"/>). A caller that asks a question in this response leaves it out.
     /// </summary>
@@ -510,9 +512,9 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
         Func<IReadOnlyList<HeldPreview>>? earlier = null, IReadOnlyList<Habit[]>? indexed = null,
         HashSet<Guid>? checkedSplits = null, IReadOnlyList<ProposedChange>? kept = null,
         IReadOnlyCollection<string>? owed = null, IReadOnlyList<string>? personMessages = null,
-        IReadOnlyCollection<string>? storedTitles = null)
+        IReadOnlyCollection<string>? storedTitles = null, string? typedMessage = null)
     {
-        changes = WithPlacedRecords(changes, indexed);
+        changes = AnsweredListEnd.Apply(WithPlacedRecords(changes, indexed), indexed, typedMessage);
         var joined = KeptChanges.LeftOutOf(changes, kept ?? []);
         changes = WithoutDeletedRecords([.. changes, .. joined]);
         var check = Check(changes, askRecords, refused);

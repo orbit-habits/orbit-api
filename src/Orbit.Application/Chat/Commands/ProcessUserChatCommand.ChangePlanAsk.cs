@@ -66,7 +66,10 @@ public partial class ProcessUserChatCommandHandler
                 LocaleHelper.IsPortuguese(ChatLocale.Resolve(client, user?.Language)), request.Message)
             : await ParseChangePlanAskAsync(call, request.UserId, client, ct);
         if (card.Error is { } error)
+        {
+            results.RefusedAsk = error.FailureKey == "ask_invalid_arguments" ? call : results.RefusedAsk;
             return new(call, null, user, error);
+        }
         if (ChangePlanRepeatedDecisionError(card.Definition!, results) is { } repeated)
         {
             results.AskCalled = true;
