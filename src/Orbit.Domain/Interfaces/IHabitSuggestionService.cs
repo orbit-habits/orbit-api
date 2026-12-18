@@ -11,4 +11,10 @@ public interface IHabitSuggestionService
     /// a failure when the AI produced no usable output or was unavailable.
     /// </summary>
     Task<Result<HabitSetupSuggestion>> SuggestSetupAsync(string title, string language, CancellationToken ct = default);
+
+    /// <summary>
+    /// Asks the AI for the emoji and the schedule only, which is a shorter and faster call than
+    /// <see cref="SuggestSetupAsync"/>. The sub-habits and the checklist items of the result are empty.
+    /// </summary>
+    Task<Result<HabitSetupSuggestion>> SuggestScheduleAsync(string title, string language, CancellationToken ct = default);
 }

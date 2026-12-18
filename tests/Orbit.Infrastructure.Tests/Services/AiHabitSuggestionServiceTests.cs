@@ -1,8 +1,22 @@
+#pragma warning disable OPENAI001
+
+using System.ClientModel;
+using System.ClientModel.Primitives;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+using OpenAI.Responses;
+using Orbit.Application.Common;
 using Orbit.Domain.Enums;
+using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
+using Orbit.Infrastructure.AI;
 using Orbit.Infrastructure.Services;
+using Orbit.Infrastructure.Tests.AI;
 using Dto = Orbit.Infrastructure.Services.AiHabitSuggestionService.HabitSuggestionDto;
 
 namespace Orbit.Infrastructure.Tests.Services;
@@ -113,6 +127,81 @@ public class AiHabitSuggestionServiceTests
         var prompt = AiHabitSuggestionService.BuildPrompt("Ler", "pt-BR");
 
         prompt.Should().Contain("EXACTLY these fields").And.NotContain("Leave out");
+    }
+
+    [Theory]
+    [InlineData(false, "27221B5A615829F530A8724DE8CA49CB78598D2590DD48495F1D269B6AA8A0C5")]
+    [InlineData(true, "38473D8675E1672DAC82C5615BC158706E5152127739667DDB348C8060B00B53")]
+    public void BuildPrompt_FullRoute_KeepsItsExactText(bool omitEmptyFields, string expectedSha256)
+    {
+        var prompt = AiHabitSuggestionService.BuildPrompt("Ler", "pt-BR", omitEmptyFields).ReplaceLineEndings("\n");
+
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(prompt))).Should().Be(expectedSha256);
+    }
+
+    [Fact]
+    public void BuildSchedulePrompt_AsksForTheScheduleFieldsOnly()
+    {
+        var prompt = AiHabitSuggestionService.BuildSchedulePrompt("Ler", "pt-BR");
+
+        prompt.Should().ContainAll("\"emoji\"", "\"frequencyUnit\"", "\"frequencyQuantity\"", "\"days\"",
+            "\"isFlexible\"", "\"flexibleTarget\"", "\"dueTime\"");
+        prompt.Should().ContainAll("ONE-TIME vs RECURRING", "CADENCE", "TIME OF DAY", "Leave out every other field",
+            "Brazilian Portuguese");
+        prompt.Should().NotContain("subHabits").And.NotContain("checklistItems").And.NotContain("SUB-HABITS");
+    }
+
+    [Fact]
+    public async Task SuggestScheduleAsync_AnswerWithLists_ReturnsTheScheduleWithEmptyLists()
+    {
+        var handler = new CannedHandler(HttpStatusCode.OK, ResponsesTestData.Text(
+            """{"emoji":"📖","frequencyUnit":"Day","frequencyQuantity":1,"subHabits":["Brush teeth"],"checklistItems":["Eggs"]}"""));
+
+        var result = await BuildService(handler).SuggestScheduleAsync("Ler", "pt-BR");
+
+        result.Value.Should().BeEquivalentTo(new HabitSetupSuggestion(
+            "📖", FrequencyUnit.Day, 1, [], false, null, null, [], []));
+        handler.RequestBody.Should().Contain("\"max_output_tokens\":512");
+    }
+
+    [Fact]
+    public async Task SuggestScheduleAsync_ProviderFails_ReturnsAiUnavailable()
+    {
+        var handler = new CannedHandler(HttpStatusCode.BadRequest, """{"error":{"message":"bad"}}""");
+
+        var result = await BuildService(handler).SuggestScheduleAsync("Ler", "pt-BR");
+
+        result.IsFailure.Should().BeTrue();
+        result.Error.Should().Be(ErrorMessages.AiUnavailable.Message);
+    }
+
+    private static AiHabitSuggestionService BuildService(CannedHandler handler)
+    {
+        var responses = new ResponsesClient(new ApiKeyCredential("test-key"), new ResponsesClientOptions
+        {
+            Endpoint = new Uri("https://orbit.test/v1"),
+            Transport = new HttpClientPipelineTransport(new HttpClient(handler)),
+        });
+        var client = new AiCompletionClient(
+            responses, NullLogger<AiCompletionClient>.Instance, Substitute.For<IAiUsageRecorder>());
+        return new AiHabitSuggestionService(
+            AiBudgetTestDouble.Wrap(client), NullLogger<AiHabitSuggestionService>.Instance);
+    }
+
+    private sealed class CannedHandler(HttpStatusCode status, string body) : HttpMessageHandler
+    {
+        public string? RequestBody { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            RequestBody = await request.Content!.ReadAsStringAsync(cancellationToken);
+            return new HttpResponseMessage(status)
+            {
+                RequestMessage = request,
+                Content = new StringContent(body, Encoding.UTF8, "application/json"),
+            };
+        }
     }
 
     [Fact]
