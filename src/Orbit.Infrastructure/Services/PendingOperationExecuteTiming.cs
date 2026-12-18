@@ -56,7 +56,7 @@ public sealed partial class PendingOperationExecuteTiming : IDisposable
         Enter(_phase);
         if (_logger is null) return;
         var total = _clock.GetElapsedTime(_started, _entered);
-        LogExecute(_logger, total >= SlowExecute ? LogLevel.Warning : LogLevel.Information, _pendingOperationId, OperationId,
+        LogExecute(_logger, total >= SlowExecute ? LogLevel.Warning : LogLevel.Debug, _pendingOperationId, OperationId,
             (long)total.TotalMilliseconds,
             (long)_phases[(int)PendingExecutePhase.Check], (long)_phases[(int)PendingExecutePhase.Apply],
             (long)_phases[(int)PendingExecutePhase.Detail], _commands.Count, (long)_commands.Milliseconds,

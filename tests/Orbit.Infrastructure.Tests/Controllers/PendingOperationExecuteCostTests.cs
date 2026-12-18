@@ -4,8 +4,11 @@ using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Configuration;
 using NSubstitute;
 using Orbit.Api.Controllers;
 using Orbit.Application.Chat;
@@ -94,6 +97,18 @@ public class PendingOperationExecuteCostTests
             return new(Guid.NewGuid(), operationId, operationId, json, AgentExecutionSurface.Chat,
                 AgentConfirmationRequirement.FreshConfirmation, PreviewFingerprint: member.PreviewFingerprint);
         }
+    }
+
+    [Theory]
+    [InlineData("Staging", true)]
+    [InlineData("Production", false)]
+    public void LogSettings_WriteTheFastExecuteLineOnStagingOnly(string environment, bool written)
+    {
+        var settings = new ConfigurationBuilder().SetBasePath(AppContext.BaseDirectory)
+            .AddJsonFile("appsettings.json").AddJsonFile($"appsettings.{environment}.json").Build();
+        using var factory = LoggerFactory.Create(logging => logging.AddConfiguration(settings.GetSection("Logging")).AddConsole());
+
+        factory.CreateLogger<AiController>().IsEnabled(LogLevel.Debug).Should().Be(written);
     }
 
     [PostgresFact]
