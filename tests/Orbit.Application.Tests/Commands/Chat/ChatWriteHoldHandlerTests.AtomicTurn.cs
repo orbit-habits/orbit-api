@@ -22,8 +22,8 @@ public sealed partial class ChatWriteHoldHandlerTests
     private static readonly Guid UnknownHabitId = Guid.Parse("5d0c7a43-2f61-4b8e-9c3a-7e1f0b6d2a95");
 
     private static string EarlierKeptAnswer(string language) => language == "en"
-        ? "I couldn't prepare your whole request, so I left your earlier changes as they were. They are still waiting for your approval. Please send the request again."
-        : "Não consegui preparar o seu pedido inteiro, então deixei as alterações anteriores como estavam. Elas continuam esperando a sua aprovação. Mande o pedido de novo, por favor.";
+        ? "We hit an error on our side. Your earlier changes are still waiting for your approval. Please try again later."
+        : "Tivemos um erro do nosso lado. As alterações anteriores continuam esperando a sua aprovação. Tente de novo mais tarde.";
 
     /// <summary>A first turn prepares the creation of Zinc under Post Lunch, and it awaits approval.</summary>
     private async Task<PendingAgentOperation> PrepareEarlierZincAsync(Habit[] parents)
@@ -110,6 +110,29 @@ public sealed partial class ChatWriteHoldHandlerTests
 
         result.IsSuccess.Should().BeTrue(result.Error);
         _pendingOperationStore.IsAwaitingConfirmation(_userId, earlier.Id).Should().BeTrue("the withdrawn turn discards nothing");
+        result.Value.AiMessage.Should().Be(EarlierKeptAnswer(language));
+    }
+
+    /// <summary>
+    /// The turn holds no change and the preview of its only write keeps failing. The answer is ours to
+    /// own, and it must not say that nothing waits while the earlier Zinc preview does.
+    /// </summary>
+    [Theory]
+    [InlineData("en")]
+    [InlineData("pt-BR")]
+    public async Task AtomicTurn_AFailedWriteWithNoChangeSaysThatTheEarlierPreviewStillWaits(string language)
+    {
+        var parents = ParentAccount(language);
+        var earlier = await PrepareEarlierZincAsync(parents);
+        ReplyToTurn([new("create_sub_habit", "child", JsonSerializer.SerializeToElement(new
+        {
+            parent_habit_id = parents[0].Id, title = "Magnesium", frequency_unit = "Day", suggested_fields = new[] { "bogus" }
+        }))], "Review.");
+
+        var result = await CreateHandler().Handle(new(_userId, "Add Magnesium under Post Lunch."), default);
+
+        result.IsSuccess.Should().BeTrue(result.Error);
+        _pendingOperationStore.IsAwaitingConfirmation(_userId, earlier.Id).Should().BeTrue("the failed write touches no preview");
         result.Value.AiMessage.Should().Be(EarlierKeptAnswer(language));
     }
 
@@ -342,8 +365,8 @@ public sealed partial class ChatWriteHoldHandlerTests
     }
 
     private static string NothingWaitsAnswer(string language) => language == "en"
-        ? "I couldn't prepare your whole request, so nothing is waiting for your approval. Please send it again."
-        : "Não consegui preparar o seu pedido inteiro, então nada ficou esperando a sua aprovação. Mande de novo, por favor.";
+        ? "We hit an error on our side, so nothing is waiting for your approval. Please try again later."
+        : "Tivemos um erro do nosso lado, então nada ficou esperando a sua aprovação. Tente de novo mais tarde.";
 
     /// <summary>
     /// The tools of the handler, with a revision tool whose discard the store refuses, as it does when the preview

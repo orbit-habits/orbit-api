@@ -41,6 +41,9 @@ public partial class ProcessUserChatCommandHandler
         /// <summary>The change lists of the turn that failed to compile. The model gets one repair round.</summary>
         public int FailedChangeLists { get; set; }
 
+        /// <summary>The error codes of the last failed change list, which decide what a turn with nothing held says.</summary>
+        public IReadOnlyList<string?> ListErrorCodes { get; set; } = [];
+
         /// <summary>
         /// A round of this turn issued an <c>ask</c> card or had an <c>ask</c> refused as <c>repeated_decision</c>. A question
         /// refused as <c>preview_asks_approval</c>, or an <c>ask</c> that failed before it issued a card, does not count.

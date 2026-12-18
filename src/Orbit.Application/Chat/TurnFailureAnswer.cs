@@ -1,0 +1,49 @@
+using System.Globalization;
+using Orbit.Application.Common;
+using Orbit.Domain.Common;
+
+namespace Orbit.Application.Chat;
+
+/// <summary>
+/// What the person reads when a turn holds nothing: what they must change, or that the fault is ours. The same message
+/// gives the same result, so no answer asks the person to send it again.
+/// </summary>
+internal static class TurnFailureAnswer
+{
+    /// <summary>The limits that only the person can settle, each with the values that its copy takes.</summary>
+    private static readonly Dictionary<string, object?[]> PersonLimits = new(StringComparer.Ordinal)
+    {
+        [DomainErrors.EndTimeBeforeStartTime.Code] = [],
+        [DomainErrors.EndDateBeforeStartDate.Code] = [],
+        [DomainErrors.IntervalWeeksInvalid.Code] = [],
+        [DomainErrors.ChecklistItemTooLong.Code] = [],
+        [DomainErrors.ChecklistFull.Code] = [],
+        [DomainErrors.MaxScheduledReminders.Code] = [DomainConstants.MaxScheduledReminders],
+        [DomainErrors.MaxReminderTimes.Code] = [DomainConstants.MaxReminderTimes],
+        [DomainErrors.ReminderTimeOutOfRange.Code] = [DomainConstants.MaxReminderMinutesBefore],
+        [ErrorCodes.MaxTagsPerHabit] = [AppConstants.MaxTagsPerHabit],
+        [ValidationErrorCodes.ChecklistItemLength] = [],
+        [ValidationErrorCodes.ChecklistItemLimit] = [],
+        [ValidationErrorCodes.ScheduledReminderLimit] = [],
+        [ValidationErrorCodes.ReminderTimeLimit] = [],
+        [ValidationErrorCodes.HabitTagLimit] = []
+    };
+
+    /// <summary>The codes of <see cref="PersonLimits"/>.</summary>
+    internal static IReadOnlyCollection<string> PersonCodes => PersonLimits.Keys;
+
+    /// <summary>
+    /// The answer of a turn that holds nothing. It says what to change when every failure is a limit that the person
+    /// must settle, and otherwise that the fault is ours.
+    /// </summary>
+    internal static string Answer(IReadOnlyCollection<string?> codes, bool keepsEarlier, bool isPortuguese)
+    {
+        var changes = codes.Select(code => code is not null && PersonLimits.TryGetValue(code, out var values)
+            && ErrorCopy.TryResolve(code, isPortuguese, values, out var copy) ? copy : null).Distinct().ToArray();
+        var suffix = keepsEarlier ? "EarlierKept" : string.Empty;
+        return changes.Length > 0 && changes.All(change => change is not null)
+            ? string.Format(CultureInfo.InvariantCulture, ErrorCopy.Resolve("chat.answer.changeNeeded" + suffix, isPortuguese),
+                string.Join(' ', changes))
+            : ErrorCopy.Resolve("chat.answer.serverError" + suffix, isPortuguese);
+    }
+}
