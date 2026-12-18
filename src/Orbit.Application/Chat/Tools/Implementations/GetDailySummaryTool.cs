@@ -42,7 +42,7 @@ public class GetDailySummaryTool(IMediator mediator, IUserDateService userDateSe
 
         var result = await mediator.Send(
             new GetDailySummaryQuery(userId, dateFrom, dateTo, language,
-                JsonArgumentParser.GetOptionalBool(args, "generate_narrative") ?? dateFrom != dateTo), ct);
+                JsonArgumentParser.GetOptionalBool(args, "generate_narrative") ?? dateFrom != dateTo, ReconcileAchievements: false), ct);
 
         return result.IsSuccess
             ? new ToolResult(true, Payload: result.Value)
