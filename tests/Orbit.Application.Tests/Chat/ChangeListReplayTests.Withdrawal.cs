@@ -38,7 +38,7 @@ public partial class ProcessUserChatCommandHandlerTests
         (await run.Store.GetAwaitingAsync(UserId)).Select(pending => pending.PendingOperationId).Should().Equal([earlier!.Id],
             "the write found the earlier row, and a failed list never closes a preview that the person already had");
         run.Result.Value.PendingOperations.Should().BeNullOrEmpty("the failed list shows no card");
-        run.Result.Value.AiMessage.Should().Be(EarlierKeptFor(language));
+        ShouldAskWhichHabits(run);
     }
 
     /// <summary>
@@ -88,7 +88,7 @@ public partial class ProcessUserChatCommandHandlerTests
         run.ToolResults.Should().HaveCount(2, "the model gets one repair round and no call after it");
         run.Result.Value.PendingOperations.Should().BeNullOrEmpty();
         (await run.Store.GetAwaitingAsync(UserId)).Should().BeEmpty();
-        run.Result.Value.AiMessage.Should().Be(NotPreparedFor(language));
+        ShouldAskWhichHabits(run);
     }
 
     /// <summary>

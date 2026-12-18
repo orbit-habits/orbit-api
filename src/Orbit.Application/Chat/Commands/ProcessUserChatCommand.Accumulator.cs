@@ -80,6 +80,9 @@ public partial class ProcessUserChatCommandHandler
         /// <summary>The turn refused a question as <c>repeated_decision</c>: the person already answered it, so the model owes the change.</summary>
         public bool AskRefusedAsAnswered { get; set; }
 
+        /// <summary>The changes of each refused list of the turn.</summary>
+        public List<ProposedChange> RefusedChanges { get; } = [];
+
         /// <summary>The last change list of the turn failed, so the turn holds no preview of it.</summary>
         public bool ChangesNotPrepared { get; set; }
 

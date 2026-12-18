@@ -31,6 +31,8 @@ public sealed class ChangeListMixedKindsTests
         new FakeTool("bulk_log_habits"), new FakeTool("bulk_skip_habits"), new FakeTool("bulk_reschedule_habits"),
         new FakeTool("update_goal_progress"), new FakeTool("bulk_create_habits")]);
 
+    private static readonly JsonElement AnyRecord = JsonSerializer.SerializeToElement(new { habit_id = "a", habit_ids = "a", filter = "a" });
+
     private static ChangeResult Prepared(string changeId, string kind, string field, params Guid[] records) =>
         PreparedTitled(changeId, kind, field, "Water", records);
 
@@ -44,7 +46,7 @@ public sealed class ChangeListMixedKindsTests
     private static Task<ChangeListOutcome> CompileResponseAsync(IReadOnlyList<HeldPreview> earlier, string[] actions,
         params string[] kinds)
     {
-        var arguments = JsonSerializer.SerializeToElement(new { request_actions = actions });
+        var arguments = JsonSerializer.SerializeToElement(new { request_actions = actions, habit_id = "a", habit_ids = "a", filter = "a" });
         ProposedChange[] changes = [.. kinds.SelectMany((kind, index) =>
             ChangeDeclarations.Read(new AiToolCall(kind, "c" + index, arguments)))];
         IReadOnlyList<ChangeResult> prepared = [.. kinds.Select((kind, index) => Prepared("c" + index, kind,
@@ -115,7 +117,7 @@ public sealed class ChangeListMixedKindsTests
         params (string Kind, string Field, Guid[] Records)[] changes)
     {
         var proposed = changes.Select((change, index) =>
-            new ProposedChange("c" + index, change.Kind, JsonSerializer.SerializeToElement(new { }))).ToArray();
+            new ProposedChange("c" + index, change.Kind, AnyRecord)).ToArray();
         IReadOnlyList<ChangeResult> prepared = [.. changes.Select((change, index) =>
             PreparedTitled("c" + index, change.Kind, change.Field, title, change.Records))];
         return new ChangeListCompiler(Registry).CompileAsync(UserId, proposed, new HashSet<Guid>(),
@@ -126,7 +128,7 @@ public sealed class ChangeListMixedKindsTests
         params (string Kind, string Field, Guid[] Records)[] changes)
     {
         var proposed = changes.Select((change, index) =>
-            new ProposedChange("c" + index, change.Kind, JsonSerializer.SerializeToElement(new { }))).ToArray();
+            new ProposedChange("c" + index, change.Kind, AnyRecord)).ToArray();
         IReadOnlyList<ChangeResult> prepared = [.. changes.Select((change, index) =>
             Prepared("c" + index, change.Kind, change.Field, change.Records))];
         return new ChangeListCompiler(Registry).CompileAsync(UserId, proposed, new HashSet<Guid>(),
@@ -303,7 +305,7 @@ public sealed class ChangeListMixedKindsTests
     private static Task<ChangeListOutcome> CompileDeleteOfTheLastTwoAsync(IReadOnlyList<string> messages, string[]? actions = null,
         params string[] otherTitles)
     {
-        ProposedChange[] changes = [new("c0", "bulk_delete_habits", JsonSerializer.SerializeToElement(new { }), actions ?? ["delete"])];
+        ProposedChange[] changes = [new("c0", "bulk_delete_habits", AnyRecord, actions ?? ["delete"])];
         IReadOnlyList<ChangeResult> prepared = [Prepared("c0", "bulk_delete_habits", "delete", [.. Water[4..].Select(habit => habit.Id)])];
         return new ChangeListCompiler(Registry).CompileAsync(UserId, changes, new HashSet<Guid>(),
             (_, _) => Task.FromResult(prepared), Substitute.For<IPendingAgentOperationStore>(), default, earlier: () => [],
@@ -330,8 +332,8 @@ public sealed class ChangeListMixedKindsTests
         var first = await CompileDeleteOfTheLastTwoAsync(messages);
         ProposedChange[] changes =
         [
-            new("c0", "bulk_delete_habits", JsonSerializer.SerializeToElement(new { }), ["delete", "create"]),
-            new("c1", "bulk_create_habits", JsonSerializer.SerializeToElement(new { }), ["delete", "create"])
+            new("c0", "bulk_delete_habits", AnyRecord, ["delete", "create"]),
+            new("c1", "bulk_create_habits", AnyRecord, ["delete", "create"])
         ];
         IReadOnlyList<ChangeResult> prepared =
         [
@@ -369,7 +371,7 @@ public sealed class ChangeListMixedKindsTests
     {
         Habit[] renamed = [.. Enumerable.Range(0, 4).Select(_ => Habit.Create(new(HabitSchedule.Recurring,
             UserId, "Water - 1.18L", FrequencyUnit.Day, 1, new DateOnly(2026, 12, 17))).Value)];
-        ProposedChange[] changes = [new("c0", "bulk_delete_habits", JsonSerializer.SerializeToElement(new { }), ["delete"])];
+        ProposedChange[] changes = [new("c0", "bulk_delete_habits", AnyRecord, ["delete"])];
         IReadOnlyList<ChangeResult> prepared = [Prepared("c0", "bulk_delete_habits", "delete", renamed[3].Id)];
 
         var outcome = await new ChangeListCompiler(Registry).CompileAsync(UserId, changes, new HashSet<Guid>(),

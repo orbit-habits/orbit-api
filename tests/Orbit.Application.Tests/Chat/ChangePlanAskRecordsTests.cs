@@ -408,7 +408,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var run = await ReplayTurnAsync(message, language, walks, [[ask, LogCall(walks)]]);
 
         run.Held.Should().BeEmpty();
-        run.Issued.Should().BeEmpty();
+        run.Issued.Should().ContainSingle("the refused turn asks which habits");
         var round = run.ToolResults.Should().ContainSingle().Subject;
         round.Single(result => result.Id == "ask").Error.Should().Be("preview_asks_approval");
         var refused = ErrorsOf(round.Single(result => result.Id == "log")).Should().ContainSingle().Subject;
@@ -458,7 +458,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var run = await ReplayTurnAsync("Mark the walk as done", "en", walks, [[ask, LogCall(walks)]]);
 
         run.Held.Should().BeEmpty();
-        run.Issued.Should().BeEmpty();
+        run.Issued.Should().HaveCount(count > 10 ? 0 : 1, "the refused turn asks which habits when a card holds them");
         var round = run.ToolResults.Should().ContainSingle().Subject;
         round.Single(result => result.Id == "ask").Error.Should().Be(askError);
         var refused = ErrorsOf(round.Single(result => result.Id == "log")).Should().ContainSingle().Subject;
