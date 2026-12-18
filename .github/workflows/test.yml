@@ -236,9 +236,7 @@ jobs:
           infrastructure=$!
           { run domain tests/Orbit.Domain.Tests "${coverage[@]}" &&
             run application tests/Orbit.Application.Tests "${coverage[@]}" &&
-            run analyzers tests/Orbit.Analyzers.Tests --no-build &&
-            { (dotnet tool restore && cd tests/Orbit.Analyzers.Tests && dotnet stryker) 2>&1 | sed -u "s/^/[stryker] /" ||
-              { echo "::error::Orbit.Analyzers Stryker logical mutation check failed"; exit 1; }; }; } &
+            run analyzers tests/Orbit.Analyzers.Tests --no-build && { (dotnet tool restore && cd tests/Orbit.Analyzers.Tests && dotnet stryker) 2>&1 | sed -u "s/^/[stryker] /" || { echo "::error::Orbit.Analyzers Stryker logical mutation check failed"; exit 1; }; }; } &
           others=$!
           status=0
           wait "$infrastructure" || { echo "::error::Orbit.Infrastructure.Tests failed"; status=1; }
