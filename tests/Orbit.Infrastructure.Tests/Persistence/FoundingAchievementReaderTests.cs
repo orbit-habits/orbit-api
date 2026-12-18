@@ -115,6 +115,7 @@ public class FoundingAchievementReaderTests
 
         context.UserAchievements.AddRange(
             UserAchievement.Create(skippedUser.Id, AchievementDefinitions.FirstOrbit),
+            UserAchievement.Create(badHabitUser.Id, AchievementDefinitions.BadHabitBreaker),
             UserAchievement.Create(badHabitUser.Id, AchievementDefinitions.FirstOrbit));
         await context.SaveChangesAsync();
         context.ChangeTracker.Clear();
