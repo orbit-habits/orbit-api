@@ -169,7 +169,7 @@ public partial class ProcessUserChatCommandHandler
             }));
 
     private static string ChatToolDescription(Orbit.Application.Chat.Tools.IAiTool tool) =>
-        tool.Name is "create_habit" or "bulk_create_habits" or "create_sub_habit"
+        tool.Name is "create_habit" or "bulk_create_habits" or "create_sub_habit" or "update_habit" or "bulk_update_habits"
             ? tool.Description.Replace(HabitModelInstructions.WriteIntent, "", StringComparison.Ordinal)
                 .Replace(HabitModelInstructions.EventPreparation, "", StringComparison.Ordinal).Trim()
             : tool.Description;

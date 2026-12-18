@@ -59,6 +59,8 @@ public class StructuringStrategySection : IPromptSection
             """);
         sb.AppendLine("## Orbit habit model");
         sb.AppendLine(HabitModelInstructions.All);
+        sb.AppendLine();
+        sb.AppendLine(HabitModelInstructions.TimesAndReminders);
         return sb.ToString();
     }
 }

@@ -14,7 +14,7 @@ public class ChangePlanPromptTests(ITestOutputHelper output)
     /// The cap of the short static prompt in <c>o200k_base</c> tokens, set from the measured prompt with headroom. The
     /// composition form is the longer of the two forms.
     /// </summary>
-    private const int ShortPromptTokenCap = 4_900;
+    private const int ShortPromptTokenCap = 5_100;
 
     private static string ShortPrompt(SystemPromptBuilder builder, PromptBuildRequest request) =>
         builder.BuildStatic(request with { ChangePlan = true });
@@ -33,6 +33,18 @@ public class ChangePlanPromptTests(ITestOutputHelper output)
 
         shortTokens.Should().BeLessThanOrEqualTo(ShortPromptTokenCap);
         shortTokens.Should().BeLessThan(oldTokens);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void StaticPrompts_StateTheWeekdayShapeAndTheTimeOfDayRule(bool changePlan)
+    {
+        var prompt = new SystemPromptBuilder().BuildStatic(new PromptBuildRequest([], ChangePlan: changePlan));
+
+        prompt.Should().ContainAll(
+            "frequency_unit=Day, frequency_quantity=1, days", "never Week", "final da tarde 17:00",
+            "reminder_enabled=true and reminder_times=[15]");
     }
 
     [Theory]
