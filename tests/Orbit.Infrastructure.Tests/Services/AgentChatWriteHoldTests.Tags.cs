@@ -25,7 +25,7 @@ public partial class AgentChatWriteHoldTests
         var previewer = new PendingOperationChangePreviewer(new GenericRepository<Habit>(_dbContext),
             new GenericRepository<Goal>(_dbContext), new GenericRepository<Tag>(_dbContext), Substitute.For<IUserDateService>(),
             tools, destructivePreviewer: new DestructiveOperationPreviewer(_dbContext));
-        var arguments = JsonSerializer.SerializeToElement(new { filter = new { name_starts_with = "Tag" } });
+        var arguments = JsonSerializer.SerializeToElement(new { name_prefix = "Tag" });
 
         var held = await CreateExecutor(tools, previewer).ExecuteAsync(new AgentExecuteOperationRequest(_userId, "delete_tag",
             arguments, AgentExecutionSurface.Chat, AgentAuthMethod.Jwt, IncludeChangePreview: true));
@@ -33,7 +33,7 @@ public partial class AgentChatWriteHoldTests
         var pending = held.PendingOperation!;
         pending.Items.Should().HaveCount(3);
         var execution = _pendingOperationStore.GetExecution(_userId, pending.Id)!;
-        execution.Arguments.TryGetProperty("filter", out _).Should().BeFalse();
+        execution.Arguments.TryGetProperty("name_prefix", out _).Should().BeFalse();
         execution.Arguments.GetProperty("items").EnumerateArray().Select(item => item.GetProperty("tag_id").GetString())
             .Should().BeEquivalentTo(tags.Select(tag => tag.Id.ToString()));
         var revisions = new PendingOperationRevisionService(_pendingOperationStore, previewer,

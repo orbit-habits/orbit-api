@@ -18,7 +18,7 @@ namespace Orbit.Application.Tests.Chat;
 
 public sealed class DeleteTagFilterTests : IDisposable
 {
-    private const string NameStart = """{"filter":{"name_starts_with":"etiqueta"},"tag_id":null,"items":null}""";
+    private const string NameStart = """{"name_prefix":"etiqueta","tag_id":null,"items":null}""";
     private readonly OrbitDbContext _db = new(new DbContextOptionsBuilder<OrbitDbContext>()
         .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
     private readonly ChatToolPipeline _pipeline;
@@ -118,10 +118,10 @@ public sealed class DeleteTagFilterTests : IDisposable
     }
 
     [Theory]
-    [InlineData("""{"filter":{"name_starts_with":" "}}""")]
-    [InlineData("""{"filter":{}}""")]
-    [InlineData("""{"filter":{"name_starts_with":"Etiqueta"},"items":[]}""")]
-    [InlineData("""{"filter":{"name_starts_with":"Etiqueta"},"tag_id":"3f2504e0-4f89-11d3-9a0c-0305e82c3301"}""")]
+    [InlineData("""{"name_prefix":" "}""")]
+    [InlineData("""{"name_prefix":""}""")]
+    [InlineData("""{"name_prefix":"Etiqueta","items":[]}""")]
+    [InlineData("""{"name_prefix":"Etiqueta","tag_id":"3f2504e0-4f89-11d3-9a0c-0305e82c3301"}""")]
     public async Task DeleteByNameStart_WithABlankStartOrAListBesideIt_ChangesNothing(string json)
     {
         var tag = Seed("Etiqueta 1");
@@ -138,7 +138,7 @@ public sealed class DeleteTagFilterTests : IDisposable
         var matching = SeedNumbered(3);
         Seed("Trabalho");
 
-        var preview = await PreviewAsync("update_tag", Args("""{"filter":{"name_starts_with":"Etiqueta"},"color":"#445566"}"""));
+        var preview = await PreviewAsync("update_tag", Args("""{"name_prefix":"Etiqueta","color":"#445566"}"""));
 
         preview!.ChangeTargetCount.Should().Be(3);
         var items = preview.ExecutionArguments!.Value.GetProperty("items").EnumerateArray().ToList();
@@ -153,7 +153,7 @@ public sealed class DeleteTagFilterTests : IDisposable
         Seed("Etiqueta 2");
         Seed("Trabalho", deleted: true);
 
-        var preview = await PreviewAsync("restore_tags", Args("""{"filter":{"name_starts_with":"Etiqueta"},"tag_ids":null}"""));
+        var preview = await PreviewAsync("restore_tags", Args("""{"name_prefix":"Etiqueta","tag_ids":null}"""));
 
         preview!.ChangeTargetCount.Should().Be(1);
         preview.ExecutionArguments!.Value.GetProperty("tag_ids").EnumerateArray().Select(id => id.GetString())

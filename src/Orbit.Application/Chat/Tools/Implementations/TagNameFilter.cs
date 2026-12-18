@@ -14,8 +14,7 @@ namespace Orbit.Application.Chat.Tools.Implementations;
 /// </summary>
 internal static class TagNameFilter
 {
-    private const string Argument = "filter";
-    private const string NameStart = "name_starts_with";
+    private const string NameStart = "name_prefix";
     private const string DeleteTag = "delete_tag";
     private const string UpdateTag = "update_tag";
     private const string RestoreTags = "restore_tags";
@@ -23,29 +22,21 @@ internal static class TagNameFilter
     private const string TagId = "tag_id";
     private const string Color = "color";
 
-    public static object Schema(string description) => new
-    {
-        type = JsonSchemaTypes.Object,
-        description,
-        properties = new { name_starts_with = new { type = JsonSchemaTypes.String } },
-        required = new[] { NameStart }
-    };
-
     public static bool Applies(string operationId, JsonElement arguments) =>
         operationId is DeleteTag or UpdateTag or RestoreTags && Present(arguments);
 
     public static bool Present(JsonElement arguments) =>
-        arguments.ValueKind == JsonValueKind.Object && arguments.TryGetProperty(Argument, out var filter)
-        && filter.ValueKind != JsonValueKind.Null;
+        arguments.ValueKind == JsonValueKind.Object && arguments.TryGetProperty(NameStart, out var nameStart)
+        && nameStart.ValueKind != JsonValueKind.Null;
 
     /// <summary>A restore selects among the deleted tags, and every other write among the live ones.</summary>
     public static async Task<Result<JsonElement>> ExpandAsync(string operationId, JsonElement arguments,
         IGenericRepository<Tag> tagRepository, Guid userId, CancellationToken ct)
     {
         var expanded = JsonNode.Parse(arguments.GetRawText())!.AsObject();
-        if (expanded[Argument] is not JsonObject filter || filter[NameStart] is not JsonValue value
-            || !value.TryGetValue<string>(out var nameStart) || string.IsNullOrWhiteSpace(nameStart))
-            return Result.Failure<JsonElement>("filter.name_starts_with must be a text.");
+        if (expanded[NameStart] is not JsonValue value || !value.TryGetValue<string>(out var nameStart)
+            || string.IsNullOrWhiteSpace(nameStart))
+            return Result.Failure<JsonElement>("name_prefix must be a text.");
         string[] replaced = operationId switch
         {
             DeleteTag => [TagId, BulkTagArguments.Items],
@@ -53,10 +44,10 @@ internal static class TagNameFilter
             _ => [TagIds]
         };
         if (replaced.Any(name => expanded[name] is not null))
-            return Result.Failure<JsonElement>($"Provide filter without {string.Join(", ", replaced)}.");
+            return Result.Failure<JsonElement>($"Provide name_prefix without {string.Join(", ", replaced)}.");
         var color = expanded[Color] is JsonValue colorValue && colorValue.TryGetValue<string>(out var text) ? text : null;
         if (operationId == UpdateTag && string.IsNullOrWhiteSpace(color))
-            return Result.Failure<JsonElement>("color is required with filter.");
+            return Result.Failure<JsonElement>("color is required with name_prefix.");
 
         var owned = operationId == RestoreTags
             ? await tagRepository.FindIgnoringFiltersAsync(tag => tag.UserId == userId && tag.IsDeleted, cancellationToken: ct)
@@ -71,7 +62,7 @@ internal static class TagNameFilter
             return Result.Failure<JsonElement>(refusal.Error!, refusal.ErrorCode!);
         }
 
-        foreach (var name in replaced.Append(Argument).Append(Color))
+        foreach (var name in replaced.Append(NameStart).Append(Color))
             expanded.Remove(name);
         if (operationId == RestoreTags)
             expanded[TagIds] = new JsonArray([.. matches.Select(tag => (JsonNode)tag.Id.ToString())]);

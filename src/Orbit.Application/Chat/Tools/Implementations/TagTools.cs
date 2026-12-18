@@ -9,7 +9,7 @@ namespace Orbit.Application.Chat.Tools.Implementations;
 public class ListTagsTool(IMediator mediator) : IAiTool
 {
     public string Name => "list_tags";
-    public string Description => "List the user's tags with their colors.";
+    public string Description => "List tags with their colors.";
     public bool IsReadOnly => true;
 
     public object GetParameterSchema() => new
@@ -30,7 +30,7 @@ public class ListTagsTool(IMediator mediator) : IAiTool
 public class CreateTagTool(IMediator mediator) : IAiTool, IArgumentCheckTool, ITransactionalAiTool
 {
     public string Name => "create_tag";
-    public string Description => "Create a new tag with a name and hex color.";
+    public string Description => "Create a tag with a name and hex color.";
 
     public object GetParameterSchema() => new
     {
@@ -38,7 +38,7 @@ public class CreateTagTool(IMediator mediator) : IAiTool, IArgumentCheckTool, IT
         properties = new
         {
             name = new { type = JsonSchemaTypes.String },
-            color = new { type = JsonSchemaTypes.String, description = "Hex color code, e.g. #FF5733" },
+            color = new { type = JsonSchemaTypes.String, description = "Hex color, e.g. #FF5733" },
             items = BulkTagArguments.ItemsSchema(new
             {
                 name = new { type = JsonSchemaTypes.String },
@@ -90,17 +90,17 @@ public class CreateTagTool(IMediator mediator) : IAiTool, IArgumentCheckTool, IT
 public class UpdateTagTool(IMediator mediator) : IAiTool, IArgumentCheckTool, ITransactionalAiTool
 {
     public string Name => "update_tag";
-    public string Description => "Update a tag's name and color.";
+    public string Description => "Update tag names and colors.";
 
     public object GetParameterSchema() => new
     {
         type = JsonSchemaTypes.Object,
         properties = new
         {
-            filter = TagNameFilter.Schema("Give every tag whose name starts with this text the same color, with no tag_id, name or items."),
+            name_prefix = new { type = JsonSchemaTypes.String },
             tag_id = new { type = JsonSchemaTypes.String },
-            name = new { type = JsonSchemaTypes.String, description = "New tag name" },
-            color = new { type = JsonSchemaTypes.String, description = "New hex color code, e.g. #FF5733" },
+            name = new { type = JsonSchemaTypes.String },
+            color = new { type = JsonSchemaTypes.String, description = "New hex color, e.g. #FF5733" },
             items = BulkTagArguments.ItemsSchema(new
             {
                 tag_id = new { type = JsonSchemaTypes.String },
@@ -169,14 +169,14 @@ public class UpdateTagTool(IMediator mediator) : IAiTool, IArgumentCheckTool, IT
 public class DeleteTagTool(IMediator mediator) : IAiTool, IArgumentCheckTool, ITransactionalAiTool
 {
     public string Name => "delete_tag";
-    public string Description => "Delete a tag. Use only when the user clearly wants a tag removed.";
+    public string Description => "Delete tags only when the user clearly wants them removed.";
 
     public object GetParameterSchema() => new
     {
         type = JsonSchemaTypes.Object,
         properties = new
         {
-            filter = TagNameFilter.Schema("Delete every tag whose name starts with this text, with no tag_id or items."),
+            name_prefix = new { type = JsonSchemaTypes.String, description = "All tags with this name start." },
             tag_id = new { type = JsonSchemaTypes.String },
             items = BulkTagArguments.ItemsSchema(new { tag_id = new { type = JsonSchemaTypes.String } }, ["tag_id"])
         },
@@ -234,14 +234,14 @@ public class DeleteTagTool(IMediator mediator) : IAiTool, IArgumentCheckTool, IT
 public class RestoreTagsTool(IMediator mediator) : IAiTool, IArgumentCheckTool, ITransactionalAiTool
 {
     public string Name => "restore_tags";
-    public string Description => "Restore deleted tags in one call, up to 100 tag IDs.";
+    public string Description => "Restore deleted tags in one call.";
 
     public object GetParameterSchema() => new
     {
         type = JsonSchemaTypes.Object,
         properties = new
         {
-            filter = TagNameFilter.Schema("Restore every deleted tag whose name starts with this text, with no tag_ids."),
+            name_prefix = new { type = JsonSchemaTypes.String },
             tag_ids = new
             {
                 type = JsonSchemaTypes.Array,
@@ -311,7 +311,6 @@ internal static class BulkTagArguments
     public static object ItemsSchema(object itemProperties, string[] required) => new
     {
         type = JsonSchemaTypes.Array,
-        description = "Many tags instead of single arguments.",
         maxItems = Orbit.Application.Common.AppConstants.MaxBulkOperationSize,
         items = new
         {
