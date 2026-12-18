@@ -1,4 +1,5 @@
 using System.Globalization;
+using Orbit.Application.Chat.Tools;
 using Orbit.Application.Common;
 using Orbit.Domain.Common;
 
@@ -63,7 +64,7 @@ internal static class RefusalRepairs
     internal static ChangeError Of(string changeId, string code, string message)
     {
         if (!Fields.TryGetValue(code, out var field))
-            return new(changeId, string.Empty, code, message);
+            return new(changeId, ChatToolArgumentCheck.FirstWrongPath(message), code, message);
         var shape = field == "days" ? HabitModelInstructions.WeekdayShape : HabitModelInstructions.ScheduleShape;
         return new(changeId, field, code, string.Create(CultureInfo.InvariantCulture, $"{message} {shape}"));
     }

@@ -1,6 +1,10 @@
+using System.Text.Json;
 using FluentAssertions;
 using NSubstitute;
 using Orbit.Application.Chat;
+using Orbit.Application.Chat.Commands;
+using Orbit.Application.Chat.Tools.Implementations;
+using Orbit.Application.Tests.Chat.Tools;
 using Orbit.Application.Common;
 using Orbit.Domain.Common;
 using Orbit.Domain.Models;
@@ -33,7 +37,7 @@ public partial class ProcessUserChatCommandHandlerTests
                 ChangeList(null, true, ExternalChange("fixed", "weekly"))],
             (_, _) => RefuseExternalNote(DomainErrors.DaysRequireQuantityOne.Code));
 
-        var error = System.Text.Json.JsonSerializer.SerializeToElement(run.ToolResults[0][0].Payload).GetProperty("errors")[0];
+        var error = JsonSerializer.SerializeToElement(run.ToolResults[0][0].Payload).GetProperty("errors")[0];
         error.GetProperty("path").GetString().Should().Be("days");
         error.GetProperty("message").GetString().Should().Contain(HabitModelInstructions.WeekdayShape);
         run.Result.Value.PendingOperations.Should().ContainSingle();
@@ -62,6 +66,41 @@ public partial class ProcessUserChatCommandHandlerTests
             (_, _) => RefuseExternalNote(DomainErrors.EndTimeBeforeStartTime.Code));
 
         run.Result.Value.AiMessage.Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task RefusalRepair_AWrongNestedFieldIsNamedByItsLeafPathAndForm()
+    {
+        using var pipeline = new ChatToolPipeline();
+        var args = JsonDocument.Parse("""
+            {"habits":[{"title":"Lixo","frequency_unit":"Day","frequency_quantity":1,"days":["Seg"],"due_time":"17h"}]}
+            """).RootElement;
+
+        var check = await new BulkCreateHabitsTool(pipeline.Mediator).CheckArgumentsAsync(args, UserId, CancellationToken.None);
+        var error = ChangeListCompiler.ErrorOf("lixo", null,
+            new AiToolCallResult("bulk_create_habits", "lixo", false, null, null, check.Error), null);
+
+        error.Code.Should().Be("invalid_arguments");
+        error.Path.Should().Be("habits[0].days[0]");
+        error.Message.Should().Contain("habits[0].days[0] takes Sunday, Monday")
+            .And.Contain("habits[0].due_time takes HH:mm");
+    }
+
+    [Fact]
+    public async Task RefusalRepair_AnUncorrectedWriteOnTheOldPathIsAnErrorOnOurSide()
+    {
+        SetupUserAndPayGate();
+        var checks = 0;
+        var tool = new CheckRejectionTool(RecoveryCreateHabitTool(), _ => ++checks is 1 or 3);
+        var handler = CreateHandler(tool);
+        InstallCorrectionGateway(tool);
+        SetupAiResponse(ToolResponse(tool.Name, "refused", ProductionAdaptationArguments));
+        QueueCorrection(ParseArguments(ProductionAdaptationArguments));
+
+        var result = await handler.Handle(new ProcessUserChatCommand(UserId, "Create the adaptation habit."), default);
+
+        result.Value.AiMessage.Should().Be(ServerErrorFor("en"));
+        result.Value.Actions.Should().ContainSingle(action => action.Error == ServerErrorFor("en"));
     }
 
     private static string ServerErrorFor(string language) => ErrorCopy.Resolve("chat.answer.serverError", language == "pt-BR");

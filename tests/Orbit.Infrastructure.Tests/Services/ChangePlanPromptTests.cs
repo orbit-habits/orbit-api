@@ -33,8 +33,8 @@ public class ChangePlanPromptTests(ITestOutputHelper output)
 
         shortTokens.Should().BeLessThanOrEqualTo(ShortPromptTokenCap);
         shortTokens.Should().BeLessThan(oldTokens);
-        ShortPrompt(builder, request).Should().Contain(Orbit.Application.Chat.HabitModelInstructions.WeekdayShape)
-            .And.Contain(Orbit.Application.Chat.HabitModelInstructions.TimesAndReminders);
+        ShortPrompt(builder, request).Should().ContainAll(
+            "frequency_unit=Day, frequency_quantity=1, days", "never Week", "final da tarde 17:00");
     }
 
     [Theory]

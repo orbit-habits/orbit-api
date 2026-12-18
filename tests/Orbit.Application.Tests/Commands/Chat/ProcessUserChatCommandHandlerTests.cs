@@ -78,8 +78,8 @@ public partial class ProcessUserChatCommandHandlerTests
         "review_goals", "get_habit_metrics", "get_retrospective", "get_daily_summary",
         "get_gamification_overview", "get_calendar_overview", "get_notifications", "get_profile"
     ];
-    private const string EnglishToolFailureMessage = "I couldn't complete that. Please try again.";
-    private const string PortugueseToolFailureMessage = "Não consegui concluir isso. Tente novamente.";
+    private const string EnglishToolFailureMessage = "We hit an error on our side, so nothing is waiting for your approval. Please try again later.";
+    private const string PortugueseToolFailureMessage = "Tivemos um erro do nosso lado, então nada ficou esperando a sua aprovação. Tente de novo mais tarde.";
     private const string ProductionAdaptationArguments = """
         {"title":"Perspirex Strong - Semana 1 (Adaptação)","description":"Passe TODO DIA À NOITE, bem antes de ir dormir. As duas axilas devem estar 100% secas. Passe o roll-on 2 vezes pra cima e 2 vezes pra baixo na axila. Deixe secar uns segundos e vista a camisa. Acordou: Lave a axila com água e sabão no banho da manhã.","emoji":"🧴","frequency_unit":"Day","frequency_quantity":1,"due_date":"2026-09-08","end_date":"2026-09-14","due_time":"21:00"}
         """;
@@ -1335,7 +1335,7 @@ public partial class ProcessUserChatCommandHandlerTests
                 SupportsDaySummaryCard: true)), CancellationToken.None);
 
         if (failedTool)
-            result.Value.Parts.Should().Equal(new ChatTextPart(EnglishToolFailureMessage));
+            result.Value.Parts.Should().Equal(new ChatTextPart("I couldn't complete that. Please try again."));
         else
             result.Value.Parts.Should().Equal(new ChatTextPart("A"), new ChatTextPart("B"));
         result.Value.DaySummary.Should().BeNull();
@@ -3470,7 +3470,7 @@ public partial class ProcessUserChatCommandHandlerTests
         using var json = JsonDocument.Parse(ChatStreamEvent.Final(result.Value).ToJson());
         json.RootElement.GetProperty("response").GetProperty("operations")[0]
             .GetProperty("access").GetString().Should().Be(access);
-        result.Value.AiMessage.Should().Be(EnglishToolFailureMessage);
+        result.Value.AiMessage.Should().Be(isReadOnly ? "I couldn't complete that. Please try again." : EnglishToolFailureMessage);
     }
 
     [Fact]

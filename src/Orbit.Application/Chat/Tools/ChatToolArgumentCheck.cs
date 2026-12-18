@@ -22,8 +22,36 @@ internal static class ChatToolArgumentCheck
         var schema = JsonSerializer.SerializeToElement(tool.GetParameterSchema());
         var fields = args.ValueKind != JsonValueKind.Object ? [] : ProactiveProposal.StripMetadata(args).EnumerateObject()
             .Where(field => !AgentArgumentSchema.Accepts(schema, field.Name, field.Value) || !PreservesListEntries(field.Name, field.Value))
-            .Select(field => field.Name).ToArray();
-        return $"Invalid tool arguments. Send each field with the name and type of the tool schema. Wrong: {string.Join(", ", fields)}.";
+            .Where(field => field.Name != "preview_item_id")
+            .SelectMany(field => schema.TryGetProperty("properties", out var properties) && properties.TryGetProperty(field.Name, out var declared)
+                ? WrongLeaves(schema, declared, field.Name, field.Value, field.Name).DefaultIfEmpty(field.Name) : [field.Name]);
+        return $"Invalid tool arguments. Send each field with the name and type of the tool schema. {WrongMarker}{string.Join("; ", fields)}.";
+    }
+
+    private const string WrongMarker = "Wrong: ";
+
+    /// <summary>The first leaf path that an invalid-arguments message names, or an empty text.</summary>
+    internal static string FirstWrongPath(string message)
+    {
+        var start = message.IndexOf(WrongMarker, StringComparison.Ordinal);
+        return start < 0 ? string.Empty : message[(start + WrongMarker.Length)..].Split(' ')[0].TrimEnd('.', ';');
+    }
+
+    private static IEnumerable<string> WrongLeaves(JsonElement root, JsonElement schema, string field, JsonElement value, string path)
+    {
+        schema = ToolSchemaReferences.Resolve(schema, root);
+        if (value.ValueKind == JsonValueKind.Object && schema.TryGetProperty("properties", out var properties))
+            return value.EnumerateObject().SelectMany(property => properties.TryGetProperty(property.Name, out var child)
+                ? WrongLeaves(root, child, property.Name, property.Value, $"{path}.{property.Name}") : [$"{path}.{property.Name}"]);
+        if (value.ValueKind == JsonValueKind.Array && schema.TryGetProperty("items", out var items))
+            return value.EnumerateArray().SelectMany((entry, index) => WrongLeaves(root, items, field, entry, $"{path}[{index}]"));
+        var holder = JsonSerializer.SerializeToElement(new { properties = new Dictionary<string, JsonElement> { [field] = schema } });
+        if (AgentArgumentSchema.Accepts(holder, field, value) && PreservesListEntries(field, value))
+            return [];
+        var form = schema.TryGetProperty("enum", out var options) ? string.Join(", ", options.EnumerateArray().Select(option => option.ToString()))
+            : AgentArgumentSchema.IsTimeField(field) ? "HH:mm"
+            : AgentArgumentSchema.IsDateField(field) ? "yyyy-MM-dd" : "the type of the schema";
+        return [$"{path} takes {form}"];
     }
 
     internal static bool HasValidShape(IAiTool tool, JsonElement args)

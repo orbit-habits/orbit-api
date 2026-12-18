@@ -38,6 +38,12 @@ public partial class ProcessUserChatCommandHandler
         if (await TryAskSameTitleAsync(request, context, executionResults, cancellationToken))
             return loop with { FinalResponse = new AiResponse(), HadToolFailure = false, ProviderError = null, TokenBudgetExceeded = false };
         WithdrawPartialPreview(request.UserId, executionResults, language, failed: false);
+        if (loop.HadToolFailure && !executionResults.RequestNotPrepared
+            && executionResults.OperationResults.Any(operation => IsOwnershipWriteDenial(operation) || IsFailedWrite(operation)))
+        {
+            executionResults.SanitizeFailedActions(RequestNotPreparedMessage(executionResults, language));
+            executionResults.RequestNotPrepared = true;
+        }
         return executionResults.RequestNotPrepared
             ? loop with
             {
@@ -59,11 +65,13 @@ public partial class ProcessUserChatCommandHandler
 
     private bool LeavesPartOfTheOldRequest(ToolExecutionAccumulator results) =>
         results.Previews.HoldsChange
-        && (results.OperationResults.Any(operation => IsOwnershipWriteDenial(operation)
-                || operation.Status == AgentOperationStatus.Failed && operation.ErrorCode != ErrorCodes.HabitLimitReached
-                && (operation.Access == "write" || ai.ToolRegistry.GetTool(operation.OperationId) is { IsReadOnly: false }))
+        && (results.OperationResults.Any(operation => IsOwnershipWriteDenial(operation) || IsFailedWrite(operation))
             || results.PendingSelection is null && results.AskBlock is null
             && results.RefusedWrites.Any(refused => !CarriesRefusedWrite(refused.Call, results)));
+
+    private bool IsFailedWrite(AgentOperationResult operation) =>
+        operation.Status == AgentOperationStatus.Failed && operation.ErrorCode != ErrorCodes.HabitLimitReached
+        && (operation.Access == "write" || ai.ToolRegistry.GetTool(operation.OperationId) is { IsReadOnly: false });
 
     /// <summary>
     /// A write that a guard of the handler turned down before dispatch, so it has no operation result: repeated single
