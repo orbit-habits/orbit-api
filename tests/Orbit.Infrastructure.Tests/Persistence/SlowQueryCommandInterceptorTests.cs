@@ -1,4 +1,8 @@
+using System.Data.Common;
 using FluentAssertions;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Orbit.Infrastructure.Configuration;
 using Orbit.Infrastructure.Persistence;
@@ -53,6 +57,41 @@ public class SlowQueryCommandInterceptorTests
         interceptor.LogIfSlow(TimeSpan.FromMilliseconds(100));
 
         logger.Entries.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MeasureCommands_TotalsAFailedAndACanceledCommand(bool isAsync)
+    {
+        var interceptor = new SlowQueryCommandInterceptor(
+            new RecordingLogger<SlowQueryCommandInterceptor>(), new DatabaseConnectionSettings());
+        using var database = new SqliteOrbitDbContextFactory(interceptor, new CancelingInterceptor());
+        var totals = SlowQueryCommandInterceptor.MeasureCommands();
+
+        await FluentActions.Awaiting(() => RunAsync("DELETE FROM Missing")).Should().ThrowAsync<SqliteException>();
+        totals.Count.Should().Be(1);
+        var failed = totals.Milliseconds;
+        failed.Should().BePositive();
+
+        await FluentActions.Awaiting(() => RunAsync("SELECT 'cancel'")).Should().ThrowAsync<OperationCanceledException>();
+        totals.Count.Should().Be(2);
+        totals.Milliseconds.Should().BeGreaterThan(failed);
+
+        async Task RunAsync(string sql)
+        {
+            if (isAsync) await database.Context.Database.ExecuteSqlRawAsync(sql);
+            else database.Context.Database.ExecuteSqlRaw(sql);
+        }
+    }
+
+    private sealed class CancelingInterceptor : DbCommandInterceptor
+    {
+        public override InterceptionResult<int> NonQueryExecuting(DbCommand command, CommandEventData eventData, InterceptionResult<int> result) =>
+            command.CommandText.Contains("cancel") ? throw new OperationCanceledException() : result;
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default) =>
+            new(NonQueryExecuting(command, eventData, result));
     }
 
     private sealed class RecordingLogger<T> : ILogger<T>

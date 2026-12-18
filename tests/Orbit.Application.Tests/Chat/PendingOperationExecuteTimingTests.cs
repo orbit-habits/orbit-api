@@ -26,7 +26,7 @@ public class PendingOperationExecuteTimingTests
     }
 
     [Fact]
-    public void Timing_CallerCancelsDuringApply_LogsPhasesAndEveryCommand()
+    public void Timing_CallerCancelsDuringApply_LogsPhasesAndCommandTotals()
     {
         var clock = new ChatTimingClock();
         var logger = new RecordingLogger();
