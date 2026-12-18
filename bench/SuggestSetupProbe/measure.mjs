@@ -6,7 +6,7 @@ const origin = 'https://api-staging.useorbit.org'
 const listFields = ['days', 'subHabits', 'checklistItems']
 const fields = ['emoji', 'frequencyUnit', 'frequencyQuantity', 'isFlexible', 'flexibleTarget', 'dueTime', ...listFields]
 
-export const stages = ['full', 'schedule']
+export const stages = ['full', 'schedule', 'split']
 
 export function parseStage(args) {
   const at = args.findIndex(arg => arg === '--stage' || arg.startsWith('--stage='))
@@ -41,12 +41,12 @@ export async function measure(titles, { token, stage = 'full', fetcher = fetch, 
   pause = ms => new Promise(done => setTimeout(done, ms)) }) {
   if (!token) throw new Error('Set ORBIT_TOKEN to the session token of a staging Pro test account')
   if (!stages.includes(stage)) throw new Error(`Unknown --stage "${stage}". Allowed values: ${stages.join(', ')}`)
-  const ask = async ({ title, language }) => {
+  const ask = async ({ title, language }, sent = stage === 'split' ? 'schedule' : stage) => {
     const started = now()
     const response = await fetcher(new URL('/api/habits/suggest-setup', origin), {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(90_000),
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(stage === 'full' ? { title, language } : { title, language, stage }),
+      body: JSON.stringify(sent === 'full' ? { title, language } : { title, language, stage: sent }),
     })
     const text = await response.text()
     const ms = Math.round(now() - started)
@@ -55,12 +55,16 @@ export async function measure(titles, { token, stage = 'full', fetcher = fetch, 
     const missing = fields.filter(field => answer[field] === undefined)
       .concat(listFields.filter(field => !Array.isArray(answer[field])))
     if (missing.length > 0) throw new Error(`The answer for "${title}" breaks the old shape: ${missing.join(', ')}`)
-    if (stage === 'schedule' && typeof answer.isComplete !== 'boolean')
+    if (sent === 'schedule' && typeof answer.isComplete !== 'boolean')
       throw new Error(`The schedule answer for "${title}" has no boolean isComplete`)
+    if (sent === 'details' && answer.isComplete !== true)
+      throw new Error(`The details answer for "${title}" has isComplete ${answer.isComplete}, not true`)
     return { ms, answer }
   }
+  const gap = stage === 'split' ? 5000 : 4500
   await fetcher(new URL('/health', origin), { signal: AbortSignal.timeout(90_000) })
   const times = []
+  const detailsTimes = []
   let correct = 0
   for (const entry of titles) {
     const { ms, answer } = await ask(entry)
@@ -69,11 +73,17 @@ export async function measure(titles, { token, stage = 'full', fetcher = fetch, 
     times.push(ms)
     if (right) correct += 1
     log(`${entry.language}\t${ms} ms\t${right ? 'ok' : 'WRONG'}\t${got}\t${entry.title}`)
-    await pause(4500)
+    if (stage === 'split' && answer.isComplete === false) {
+      const details = await ask(entry, 'details')
+      detailsTimes.push(details.ms)
+      log(`${entry.language}\t${details.ms} ms\tdetails\t${entry.title}`)
+    }
+    await pause(gap)
   }
   const repeat = await ask(titles[0])
   const summary = { stage, titles: titles.length, p50: percentile(times, 0.5), p95: percentile(times, 0.95),
     fastest: Math.min(...times), repeated: repeat.ms, correct }
+  if (stage === 'split') summary.detailsP50 = detailsTimes.length > 0 ? percentile(detailsTimes, 0.5) : null
   log(JSON.stringify(summary))
   return summary
 }
