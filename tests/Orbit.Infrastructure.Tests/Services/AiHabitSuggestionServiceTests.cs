@@ -113,30 +113,20 @@ public class AiHabitSuggestionServiceTests
     }
 
     [Fact]
-    public void BuildPrompt_OmitEmptyFields_KeepsFrequencyUnitAndDropsEmptyOnes()
-    {
-        var prompt = AiHabitSuggestionService.BuildPrompt("Ler", "pt-BR", omitEmptyFields: true);
-
-        prompt.Should().Contain("Always write \"frequencyUnit\"").And.Contain("Leave out every other field");
-        prompt.Should().NotContain("EXACTLY these fields");
-    }
-
-    [Fact]
-    public void BuildPrompt_StrictSchemaCaller_AsksForEveryField()
+    public void BuildPrompt_AsksToKeepFrequencyUnitAndDropEmptyFields()
     {
         var prompt = AiHabitSuggestionService.BuildPrompt("Ler", "pt-BR");
 
-        prompt.Should().Contain("EXACTLY these fields").And.NotContain("Leave out");
+        prompt.Should().Contain("Always write \"frequencyUnit\"").And.Contain("Leave out every other field");
     }
 
-    [Theory]
-    [InlineData(false, "27221B5A615829F530A8724DE8CA49CB78598D2590DD48495F1D269B6AA8A0C5")]
-    [InlineData(true, "38473D8675E1672DAC82C5615BC158706E5152127739667DDB348C8060B00B53")]
-    public void BuildPrompt_FullRoute_KeepsItsExactText(bool omitEmptyFields, string expectedSha256)
+    [Fact]
+    public void BuildPrompt_FullRoute_KeepsItsExactText()
     {
-        var prompt = AiHabitSuggestionService.BuildPrompt("Ler", "pt-BR", omitEmptyFields).ReplaceLineEndings("\n");
+        var prompt = AiHabitSuggestionService.BuildPrompt("Ler", "pt-BR").ReplaceLineEndings("\n");
 
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(prompt))).Should().Be(expectedSha256);
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(prompt)))
+            .Should().Be("38473D8675E1672DAC82C5615BC158706E5152127739667DDB348C8060B00B53");
     }
 
     [Fact]

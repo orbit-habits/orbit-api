@@ -8,7 +8,9 @@ using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
+using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
+using Orbit.Domain.Models;
 using Orbit.Infrastructure.AI;
 using Orbit.Infrastructure.Configuration;
 using Orbit.Infrastructure.Services;
@@ -51,6 +53,36 @@ public class OnboardingModelTests
         var userText = inputs[1].GetProperty("content")[0].GetProperty("text").GetString();
         using var user = JsonDocument.Parse(userText!);
         user.RootElement.GetProperty("title").GetString().Should().Be(title);
+    }
+
+    [Fact]
+    public async Task Prompt_AsksForTheScheduleFieldsAndGivesNoListRule()
+    {
+        using var handler = new Capture(HttpStatusCode.OK, ResponsesTestData.Text(Schedule));
+
+        await Client(handler, Substitute.For<IAiUsageRecorder>()).CompleteOnboardingSetupAsync("Run", "pt-BR", default);
+
+        using var request = JsonDocument.Parse(handler.Body!);
+        var prompt = request.RootElement.GetProperty("input")[0].GetProperty("content")[0].GetProperty("text").GetString();
+        prompt.Should().ContainAll("\"emoji\"", "\"frequencyUnit\"", "\"frequencyQuantity\"", "\"days\"",
+            "\"isFlexible\"", "\"flexibleTarget\"", "\"dueTime\"", "Brazilian Portuguese", "quoted data",
+            "Only extract a schedule", "Always write \"subHabits\" and \"checklistItems\" as empty arrays.");
+        prompt.Should().NotContain("\"subHabits\": an array").And.NotContain("\"checklistItems\": an array")
+            .And.NotContain("SUB-HABITS").And.NotContain("Leave out every other field");
+    }
+
+    [Fact]
+    public async Task AnswerWithBothLists_ReturnsTheScheduleWithEmptyLists()
+    {
+        var answer = Schedule.Replace("\"subHabits\":[]", "\"subHabits\":[\"Stretch\"]")
+            .Replace("\"checklistItems\":[]", "\"checklistItems\":[\"Shoes\"]");
+        using var handler = new Capture(HttpStatusCode.OK, ResponsesTestData.Text(answer));
+
+        var result = await Client(handler, Substitute.For<IAiUsageRecorder>())
+            .CompleteOnboardingSetupAsync("Run", "en", default);
+
+        result.Should().BeEquivalentTo(new HabitSetupSuggestion(
+            null, FrequencyUnit.Day, 1, [DayOfWeek.Monday], false, null, "07:00", [], []));
     }
 
     [Fact]

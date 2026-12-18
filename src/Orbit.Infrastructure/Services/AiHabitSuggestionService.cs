@@ -42,10 +42,13 @@ public sealed partial class AiHabitSuggestionService(
     private const string OmitEmptyFieldsRule =
         " Always write \"frequencyUnit\", also when it is null. Leave out every other field whose value is null, false, or an empty array.";
 
+    private const string EmptyListsRule =
+        " Always write \"subHabits\" and \"checklistItems\" as empty arrays.";
+
     public async Task<Result<HabitSetupSuggestion>> SuggestSetupAsync(
         string title, string language, CancellationToken ct = default)
     {
-        var prompt = BuildPrompt(title, language, omitEmptyFields: true);
+        var prompt = BuildPrompt(title, language);
         return await RequestSuggestionAsync(prompt, language, maxOutputTokens: null, ct);
     }
 
@@ -94,20 +97,17 @@ public sealed partial class AiHabitSuggestionService(
     }
 
     /// <summary>
-    /// Builds the setup prompt. <paramref name="omitEmptyFields"/> asks for fewer output tokens, which
-    /// <see cref="MapSuggestion"/> reads as the defaults. A strict JSON schema requires every field, so a
-    /// caller with such a schema leaves it false.
+    /// Builds the full setup prompt. It asks the model to leave out empty fields, for fewer output tokens,
+    /// and <see cref="MapSuggestion"/> reads a missing field as its default.
     /// WHY: https://platform.openai.com/docs/guides/latency-optimization
     /// </summary>
-    internal static string BuildPrompt(string title, string language, bool omitEmptyFields = false)
+    internal static string BuildPrompt(string title, string language)
     {
         var languageName = LocaleHelper.GetAiLanguageName(language);
-        var fieldSet = omitEmptyFields ? "that uses only these fields" : "using EXACTLY these fields";
-        var emptyFieldRule = omitEmptyFields ? OmitEmptyFieldsRule : string.Empty;
 
         return $"""
             {DescribeHabit(title)}
-            Infer the most sensible setup by reasoning about what the title implies, then reply with a single JSON object {fieldSet}:
+            Infer the most sensible setup by reasoning about what the title implies, then reply with a single JSON object that uses only these fields:
             {ScheduleFieldRules}
             - "subHabits": an array of up to {MaxSuggestedSubHabits} plain-string titles of separately-trackable child habits, ONLY when the habit is a routine of distinct activities; otherwise an empty array. Each element MUST be a string, never an object.
             - "checklistItems": an array of up to {MaxSuggestedChecklistItems} plain-string tick-off steps or items for a single activity, ONLY when the habit benefits from a checklist; otherwise an empty array. Each element MUST be a string, never an object.
@@ -116,27 +116,31 @@ public sealed partial class AiHabitSuggestionService(
             {ScheduleIntentRules}
             - SUB-HABITS vs CHECKLIST: choose at most ONE and leave the other empty, and only when it genuinely helps. Use "subHabits" when the habit is a routine of activities each tracked on its own -- "morning routine" becomes "brush teeth", "shower", "make bed". Use "checklistItems" when the habit is ONE activity with steps or items to tick off -- "go to the supermarket" becomes "cheese", "bread", "eggs"; "workout" becomes "warm up", "cardio", "cool down".
 
-            Write any "subHabits" and "checklistItems" titles in {languageName}. Respond with JSON only, no prose.{emptyFieldRule}
+            Write any "subHabits" and "checklistItems" titles in {languageName}. Respond with JSON only, no prose.{OmitEmptyFieldsRule}
             """;
     }
 
     /// <summary>
     /// Builds the short prompt that asks for the emoji and the schedule only, so the frequency arrives
-    /// before the lists. It shares its rules with <see cref="BuildPrompt"/>.
+    /// before the lists. It shares its rules with <see cref="BuildPrompt"/>. A strict JSON schema requires
+    /// every field, so a caller with <paramref name="strictSchema"/> asks for empty lists and leaves out none.
     /// WHY: https://platform.openai.com/docs/guides/latency-optimization
     /// </summary>
-    internal static string BuildSchedulePrompt(string title, string language)
+    internal static string BuildSchedulePrompt(string title, string language, bool strictSchema = false)
     {
+        var fieldSet = strictSchema ? "with these fields" : "that uses only these fields";
+        var emptyFieldRule = strictSchema ? EmptyListsRule : OmitEmptyFieldsRule;
+
         return $"""
             {DescribeHabit(title)}
             The user writes in {LocaleHelper.GetAiLanguageName(language)}.
-            Infer the most sensible schedule by reasoning about what the title implies, then reply with a single JSON object that uses only these fields:
+            Infer the most sensible schedule by reasoning about what the title implies, then reply with a single JSON object {fieldSet}:
             {ScheduleFieldRules}
 
             Reason about intent:
             {ScheduleIntentRules}
 
-            Respond with JSON only, no prose.{OmitEmptyFieldsRule}
+            Respond with JSON only, no prose.{emptyFieldRule}
             """;
     }
 

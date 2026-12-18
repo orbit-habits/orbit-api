@@ -23,6 +23,9 @@ internal static class OnboardingSuggestionSchema
     private static readonly string[] Fields = ["emoji", "frequencyUnit", "frequencyQuantity", "days",
         "isFlexible", "flexibleTarget", "dueTime", "subHabits", "checklistItems"];
 
+    /// <summary>
+    /// The introduction asks for the schedule only, so the lists of the answer are always empty.
+    /// </summary>
     internal static HabitSetupSuggestion? Parse(string text)
     {
         using var document = JsonDocument.Parse(text, new JsonDocumentOptions { MaxDepth = 8 });
@@ -43,7 +46,7 @@ internal static class OnboardingSuggestionSchema
             frequency is null ? null : Enum.Parse<FrequencyUnit>(frequency),
             Integer(root.GetProperty("frequencyQuantity")), days.Select(Enum.Parse<DayOfWeek>).ToArray(),
             root.GetProperty("isFlexible").GetBoolean(), Integer(root.GetProperty("flexibleTarget")),
-            String(root.GetProperty("dueTime")), Strings(root.GetProperty("subHabits")), Strings(root.GetProperty("checklistItems")));
+            String(root.GetProperty("dueTime")), [], []);
         return HabitSetupSuggestionGuard.IsValid(suggestion) ? suggestion : null;
     }
 
