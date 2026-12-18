@@ -130,7 +130,7 @@ A write tool declares the required boolean `orbit_write_complete`. The model set
 
 - `pendingOperations`, `actions` and `operations` stay compatible. The client renders each pending operation once.
 - The server combines the held writes of a turn into one preview. It never adds a write that the person did not request.
-- A write denied with `target_not_owned` beside a prepared preview gets one correction with owned IDs. A failed correction withdraws the previews of the turn. A turn that holds nothing answers `chat.answer.changeNeeded` when only the person can settle each failure, else `chat.answer.serverError`. Each key has an `EarlierKept` form for when an earlier preview stays.
+- A write denied with `target_not_owned` beside a prepared preview gets one correction with owned IDs. A failed correction withdraws the turn's previews. A turn that holds nothing answers `chat.answer.changeNeeded` if only the person can settle each failure, else `chat.answer.serverError`. Each has an `EarlierKept` form.
 - Eligible skips can share one atomic approval with other changes. A partial result rolls back every write.
 - `HABIT_LIMIT_REACHED` returns a typed failure. The server composes the limit and the next step, a sub-habit under an owned habit. It prepares no preview.
 - Daily allowance exhaustion returns HTTP 403 with `errorCode: PAY_GATE`, and the same code on SSE errors.
