@@ -1,8 +1,9 @@
 resource "render_web_service" "staging_api" {
-  # Free Render services have no shutdown delay setting; the drain allowance is production only.
+  # https://render.com/docs/free: the free plan has 0.1 CPU, so staging keeps the production plan for latency measures.
+  # The drain allowance is production only.
   environment_id    = render_project.orbit.environments["Staging"].id
   name              = "orbit-api-staging"
-  plan              = "free"
+  plan              = "starter"
   region            = "ohio"
   health_check_path = "/health"
   custom_domains    = length(var.staging_api_custom_domains) > 0 ? [for domain in var.staging_api_custom_domains : { name = domain }] : null
