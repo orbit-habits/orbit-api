@@ -23,6 +23,11 @@ public sealed partial class AiHabitSuggestionService(
     /// </summary>
     private const int ScheduleMaxOutputTokens = 512;
 
+    /// <summary>
+    /// The visible details answer is up to 6 titles. The provider counts reasoning tokens in the same cap.
+    /// </summary>
+    private const int DetailsMaxOutputTokens = 1024;
+
     private const string ScheduleFieldRules = """
         - "emoji": a single emoji that best represents the habit, or null.
         - "frequencyUnit": "Day", "Week", "Month", or "Year" for a habit that repeats, or null for a ONE-TIME task that is finished after a single completion.
@@ -37,6 +42,15 @@ public sealed partial class AiHabitSuggestionService(
         - ONE-TIME vs RECURRING: a project, errand, or deadline done once is one-time, so "frequencyUnit" is null -- for example "change the gta 6 voice", "buy a birthday gift", "file taxes". A repeated behavior recurs -- for example "meditate" (daily), "go to the gym" (a weekly rhythm), "call mom" (weekly).
         - CADENCE: prefer fixed weekdays when the activity has a natural rhythm -- "go to the gym" becomes "frequencyUnit" "Day", "frequencyQuantity" 1, "days" ["Monday","Wednesday","Friday"]. Prefer a flexible target when it is "a few times a week" with no fixed days -- "go to the gym" becomes "isFlexible" true, "frequencyUnit" "Week", "flexibleTarget" 4. Use a larger interval for occasional habits -- "deep clean the house" becomes "frequencyUnit" "Week", "frequencyQuantity" 2.
         - TIME OF DAY: set "dueTime" when the title implies one -- "morning run" becomes "07:00", "evening stretch" becomes "20:00"; otherwise null.
+        """;
+
+    private static readonly string ListFieldRules = $"""
+        - "subHabits": an array of up to {MaxSuggestedSubHabits} plain-string titles of separately-trackable child habits, ONLY when the habit is a routine of distinct activities; otherwise an empty array. Each element MUST be a string, never an object.
+        - "checklistItems": an array of up to {MaxSuggestedChecklistItems} plain-string tick-off steps or items for a single activity, ONLY when the habit benefits from a checklist; otherwise an empty array. Each element MUST be a string, never an object.
+        """;
+
+    private const string ListChoiceRule = """
+        - SUB-HABITS vs CHECKLIST: choose at most ONE and leave the other empty, and only when it genuinely helps. Use "subHabits" when the habit is a routine of activities each tracked on its own -- "morning routine" becomes "brush teeth", "shower", "make bed". Use "checklistItems" when the habit is ONE activity with steps or items to tick off -- "go to the supermarket" becomes "cheese", "bread", "eggs"; "workout" becomes "warm up", "cardio", "cool down".
         """;
 
     private const string OmitEmptyFieldsRule =
@@ -60,6 +74,19 @@ public sealed partial class AiHabitSuggestionService(
 
         return result.IsSuccess
             ? Result.Success(result.Value with { SubHabits = [], ChecklistItems = [], IsComplete = false })
+            : result;
+    }
+
+    public async Task<Result<HabitSetupSuggestion>> SuggestDetailsAsync(
+        string title, string language, CancellationToken ct = default)
+    {
+        var prompt = BuildDetailsPrompt(title, language);
+        var result = await RequestSuggestionAsync(prompt, language, DetailsMaxOutputTokens, ct);
+
+        return result.IsSuccess
+            ? Result.Success(new HabitSetupSuggestion(
+                null, null, null, [], false, null, null,
+                result.Value.SubHabits, result.Value.ChecklistItems, IsComplete: false))
             : result;
     }
 
@@ -109,12 +136,11 @@ public sealed partial class AiHabitSuggestionService(
             {DescribeHabit(title)}
             Infer the most sensible setup by reasoning about what the title implies, then reply with a single JSON object that uses only these fields:
             {ScheduleFieldRules}
-            - "subHabits": an array of up to {MaxSuggestedSubHabits} plain-string titles of separately-trackable child habits, ONLY when the habit is a routine of distinct activities; otherwise an empty array. Each element MUST be a string, never an object.
-            - "checklistItems": an array of up to {MaxSuggestedChecklistItems} plain-string tick-off steps or items for a single activity, ONLY when the habit benefits from a checklist; otherwise an empty array. Each element MUST be a string, never an object.
+            {ListFieldRules}
 
             Reason about intent:
             {ScheduleIntentRules}
-            - SUB-HABITS vs CHECKLIST: choose at most ONE and leave the other empty, and only when it genuinely helps. Use "subHabits" when the habit is a routine of activities each tracked on its own -- "morning routine" becomes "brush teeth", "shower", "make bed". Use "checklistItems" when the habit is ONE activity with steps or items to tick off -- "go to the supermarket" becomes "cheese", "bread", "eggs"; "workout" becomes "warm up", "cardio", "cool down".
+            {ListChoiceRule}
 
             Write any "subHabits" and "checklistItems" titles in {languageName}. Respond with JSON only, no prose.{OmitEmptyFieldsRule}
             """;
@@ -141,6 +167,27 @@ public sealed partial class AiHabitSuggestionService(
             {ScheduleIntentRules}
 
             Respond with JSON only, no prose.{emptyFieldRule}
+            """;
+    }
+
+    /// <summary>
+    /// Builds the short prompt that asks for the sub-habits and the checklist items only. It shares its
+    /// rules with <see cref="BuildPrompt"/>.
+    /// WHY: https://platform.openai.com/docs/guides/latency-optimization
+    /// </summary>
+    internal static string BuildDetailsPrompt(string title, string language)
+    {
+        var languageName = LocaleHelper.GetAiLanguageName(language);
+
+        return $"""
+            {DescribeHabit(title)}
+            Decide whether the habit needs sub-habits or a checklist, then reply with a single JSON object that uses only these fields:
+            {ListFieldRules}
+
+            Reason about intent:
+            {ListChoiceRule}
+
+            Write any "subHabits" and "checklistItems" titles in {languageName}. Respond with JSON only, no prose. Leave out every field whose value is an empty array.
             """;
     }
 

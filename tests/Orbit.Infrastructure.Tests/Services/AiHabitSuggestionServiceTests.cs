@@ -165,6 +165,64 @@ public class AiHabitSuggestionServiceTests
         result.Error.Should().Be(ErrorMessages.AiUnavailable.Message);
     }
 
+    [Fact]
+    public void BuildDetailsPrompt_AsksForTheListsOnlyWithTheSharedRule()
+    {
+        var prompt = AiHabitSuggestionService.BuildDetailsPrompt("Ler", "pt-BR");
+
+        prompt.Should().ContainAll("\"subHabits\"", "\"checklistItems\"", "SUB-HABITS vs CHECKLIST", "Brazilian Portuguese");
+        prompt.Should().NotContain("\"emoji\"").And.NotContain("\"frequencyUnit\"").And.NotContain("CADENCE");
+        AiHabitSuggestionService.BuildPrompt("Ler", "pt-BR").Should().Contain("SUB-HABITS vs CHECKLIST: choose at most ONE");
+    }
+
+    [Fact]
+    public async Task SuggestDetailsAsync_AnswerWithScheduleFields_ReturnsTheListsWithAnEmptySchedule()
+    {
+        var handler = new CannedHandler(HttpStatusCode.OK, ResponsesTestData.Text(
+            """{"emoji":"📖","frequencyUnit":"Day","frequencyQuantity":1,"checklistItems":["Eggs","Milk"]}"""));
+
+        var result = await BuildService(handler).SuggestDetailsAsync("Mercado", "pt-BR");
+
+        result.Value.Should().BeEquivalentTo(new HabitSetupSuggestion(
+            null, null, null, [], false, null, null, [], ["Eggs", "Milk"], IsComplete: false));
+        handler.RequestBody.Should().Contain("\"max_output_tokens\":1024");
+    }
+
+    [Fact]
+    public async Task SuggestDetailsAsync_BothLists_KeepsOnlyTheSubHabits()
+    {
+        var handler = new CannedHandler(HttpStatusCode.OK, ResponsesTestData.Text(
+            """{"subHabits":["Brush teeth","Shower"],"checklistItems":["Soap"]}"""));
+
+        var result = await BuildService(handler).SuggestDetailsAsync("Rotina", "en");
+
+        result.Value.SubHabits.Should().Equal("Brush teeth", "Shower");
+        result.Value.ChecklistItems.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task SuggestDetailsAsync_EmptyObject_ReturnsEmptyLists()
+    {
+        var handler = new CannedHandler(HttpStatusCode.OK, ResponsesTestData.Text("{}"));
+
+        var result = await BuildService(handler).SuggestDetailsAsync("Ler", "en");
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value.SubHabits.Should().BeEmpty();
+        result.Value.ChecklistItems.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task SuggestDetailsAsync_ProviderFails_ReturnsAiUnavailable()
+    {
+        var handler = new CannedHandler(HttpStatusCode.BadRequest, """{"error":{"message":"bad"}}""");
+
+        var result = await BuildService(handler).SuggestDetailsAsync("Ler", "pt-BR");
+
+        result.IsFailure.Should().BeTrue();
+        result.Error.Should().Be(ErrorMessages.AiUnavailable.Message);
+    }
+
     private static AiHabitSuggestionService BuildService(CannedHandler handler)
     {
         var responses = new ResponsesClient(new ApiKeyCredential("test-key"), new ResponsesClientOptions
