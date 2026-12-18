@@ -1,0 +1,100 @@
+using System.Text.Json;
+using FluentAssertions;
+using Orbit.Application.Chat;
+using Orbit.Application.Chat.Commands;
+using Orbit.Application.Chat.Models;
+using Orbit.Domain.Entities;
+using Orbit.Domain.Models;
+
+namespace Orbit.Application.Tests.Commands.Chat;
+
+/// <summary>The 3 failed owner-water attempts on api fa8c31f8f (thomasluizon/orbit-tickets#2879).</summary>
+public partial class ProcessUserChatCommandHandlerTests
+{
+    private static AiResponse RefusedRecordsAsk(Habit[] children, string question, string input = "record_selection") => new()
+    {
+        ToolCalls = [new AiToolCall("ask", Guid.NewGuid().ToString(), JsonSerializer.SerializeToElement(new
+        {
+            form = "choice", missing_input = input, question, about = new[] { children[0].Id.ToString() }
+        }))]
+    };
+
+    private static (string, string, object) ItemsRename(Habit[] records, int[]? places = null) =>
+        ("rename", "bulk_update_habits", new
+        {
+            request_actions = new[] { "delete", "edit" },
+            same_title_places = places,
+            items = records.Select(record => new { habit_id = record.Id, updates = new { title = RenameTitle }, tag_ids = Array.Empty<Guid>() })
+        });
+
+    [Theory]
+    [InlineData("pt-BR", "Quais 2 você quer excluir?", "Quais 2 você quer excluir?")]
+    [InlineData("en", "", "Which “Water - 710ml” habits do you mean?")]
+    public async Task WrongPreview_RefusedAsksThatEndTheTurnGetOneRecordsCard(string language, string asked, string shown)
+    {
+        var run = await RunChangeListAsync(language, children => RefusedRecordsAsk(children, asked),
+            children => [RefusedRecordsAsk(children, asked), RefusedRecordsAsk(children, asked), new()]);
+
+        run.ToolResults.SelectMany(round => round).Select(result => result.Error).Should().Equal(Enumerable.Repeat("ask_invalid_arguments", 3));
+        run.Result.Value.PendingOperations.Should().BeNullOrEmpty();
+        var card = run.Result.Value.Parts!.OfType<ChatBlockPart>().Should().ContainSingle().Subject;
+        var question = card.Block.Should().BeOfType<AiQuestionBlock>().Subject.Questions.Should().ContainSingle().Subject;
+        question.Prompt.Should().Be(shown);
+        question.Options!.Select(option => option.Id).Should().Equal(run.Children.Select(child => child.Id.ToString()));
+    }
+
+    [Fact]
+    public async Task WrongPreview_ARefusedAskThatSetsUpANewHabitGetsNoRecordsCard()
+    {
+        var run = await RunChangeListAsync("en", children => RefusedRecordsAsk(children, "When?", "habit_setup"),
+            _ => [new() { TextMessage = "When should it repeat?" }]);
+
+        run.Result.Value.Parts!.OfType<ChatBlockPart>().Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("en")]
+    [InlineData("pt-BR")]
+    public async Task WrongPreview_AnEmptyTagListOnHabitsWithNoTagIsNoFieldOfTheUpdate(string language)
+    {
+        var run = await RunChangeListAsync(language,
+            children => ChangeList(null, true, DeleteChange("delete", children[4..]), ItemsRename(children[..4])), _ => [Text(language)]);
+
+        var items = run.Result.Value.PendingOperations.Should().ContainSingle().Subject.Items!;
+        items.SelectMany(item => item.Fields).Select(field => field.Field).Should()
+            .BeEquivalentTo("delete", "delete", "title", "title", "title", "title");
+    }
+
+    [Theory]
+    [InlineData("pt-BR", "4 primeiros")]
+    [InlineData("en", "keep the first four")]
+    public async Task WrongPreview_TheAnsweredEndOfTheListTakesTheChangeOfThatSize(string language, string answer)
+    {
+        var run = await RunChangeListAsync(language,
+            children => ChangeList(null, true,
+                ("delete", "bulk_delete_habits", new { request_actions = new[] { "delete", "edit" }, same_title_places = new[] { 1, 2 } }),
+                ItemsRename(children[2..], [3, 4, 5, 6])),
+            _ => [Text(language)], history: WaterExchange(language == "pt-BR").Take(2).ToList(), message: answer);
+
+        ShouldHoldTheWholeSplit(run);
+    }
+
+    [Theory]
+    [InlineData("os 2 últimos", "4,5")]
+    [InlineData("isso, apaga os dois primeiros", "0,1")]
+    [InlineData("keep the last four", "0,1")]
+    [InlineData("keep the first 2", "2,3")]
+    [InlineData("i already said keep the first 4", "2,3")]
+    public void WrongPreview_OnlyAnEndWhoseSizeFitsMovesTheRecords(string answer, string deleted)
+    {
+        Habit[] group = [.. Enumerable.Range(0, 6).Select(_ => CreateHabit("Walk"))];
+        ProposedChange Change(string kind, Habit[] records) => new(kind, kind, JsonSerializer.SerializeToElement(
+            new { filter = new { habit_ids = records.Select(record => record.Id) } }));
+
+        var changes = AnsweredListEnd.Apply(
+            [Change("bulk_delete_habits", group[2..4]), Change("bulk_update_habits", [.. group[..2], .. group[4..]])], [group], answer);
+
+        ChangeListCompiler.RecordIds(changes[0].Arguments).Should()
+            .BeEquivalentTo(deleted.Split(',').Select(place => group[int.Parse(place)].Id));
+    }
+}

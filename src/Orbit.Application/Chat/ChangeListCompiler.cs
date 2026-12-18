@@ -398,6 +398,27 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     }
 
     /// <summary>
+    /// The model can fill <c>tag_ids: []</c> beside the fields of an item. On a habit with no tag it changes nothing, so
+    /// the item leaves it out. On a habit with tags it stays, and the preview shows the removal.
+    /// </summary>
+    private static IReadOnlyList<ProposedChange> WithoutEmptyTagLists(IReadOnlyList<ProposedChange> changes, IReadOnlyList<Habit[]>? indexed)
+    {
+        var untagged = (indexed ?? []).SelectMany(group => group).Where(habit => habit.Tags.Count == 0)
+            .Select(habit => habit.Id.ToString()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return [.. changes.Select(change =>
+        {
+            if (change.Kind != "bulk_update_habits" || change.Arguments.ValueKind != JsonValueKind.Object) return change;
+            var node = JsonNode.Parse(change.Arguments.GetRawText())!.AsObject();
+            var filled = (node[BulkItemsArgument.Name] as JsonArray ?? []).OfType<JsonObject>().Where(item =>
+                item["tag_ids"] is JsonArray { Count: 0 } && item["updates"] is JsonObject updates && updates.Any(field => field.Value is not null)
+                && untagged.Contains(item["habit_id"]?.ToString() ?? string.Empty)).ToList();
+            if (filled.Count == 0) return change;
+            filled.ForEach(item => item.Remove("tag_ids"));
+            return change with { Arguments = JsonSerializer.SerializeToElement(node) };
+        })];
+    }
+
+    /// <summary>
     /// A record that a delete of the list names leaves each edit of the list that also names other records: an edit of a
     /// deleted record changes nothing. An edit that names only deleted records stays, so the list returns its contradiction.
     /// </summary>
@@ -500,6 +521,7 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     /// <paramref name="owed"/> holds the actions that a refused list of the turn named. This list holds a change of each of them
     /// or it is refused, so a model that drops an action from its declaration after a refusal does not get a preview of the rest.
     /// <paramref name="personMessages"/> holds the messages of the person, oldest first. A split check quotes them next to its counts.
+    /// The last one that only names one end of a list decides the records of a split (<see cref="AnsweredListEnd"/>).
     /// <paramref name="storedTitles"/> holds the titles of the habits of the person. With it, a rename that the messages name is
     /// owed (<see cref="WithNamedRename"/>). A caller that asks a question in this response leaves it out.
     /// </summary>
@@ -512,7 +534,7 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
         IReadOnlyCollection<string>? owed = null, IReadOnlyList<string>? personMessages = null,
         IReadOnlyCollection<string>? storedTitles = null)
     {
-        changes = WithPlacedRecords(changes, indexed);
+        changes = AnsweredListEnd.Apply(WithoutEmptyTagLists(WithPlacedRecords(changes, indexed), indexed), indexed, personMessages?.LastOrDefault());
         var joined = KeptChanges.LeftOutOf(changes, kept ?? []);
         changes = WithoutDeletedRecords([.. changes, .. joined]);
         var check = Check(changes, askRecords, refused);
