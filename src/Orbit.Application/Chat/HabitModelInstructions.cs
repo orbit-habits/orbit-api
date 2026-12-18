@@ -22,8 +22,8 @@ public static class HabitModelInstructions
         + $" Distinct reminders, max {DomainConstants.MaxReminderTimes} reminder_times, {DomainConstants.MaxScheduledReminders} scheduled, {DomainConstants.MaxRelativeReminders} relative.";
 
     public static readonly string TimesAndReminders =
-        "Words for a time of day set due_time (manhã 08:00, meio-dia 12:00, tarde 15:00, final da tarde 17:00, noite 20:00, same in English), not in a routine name."
-        + $" A new item with a time gets reminder_enabled=true and reminder_times=[{AppConstants.DefaultReminderMinutes}] unless the person says otherwise. For a reminder with no readable time, ask the time.";
+        "Time-of-day words, not routine names, set due_time: manhã 08:00, meio-dia 12:00, tarde 15:00, final da tarde 17:00, noite 20:00, same in English."
+        + $" A new item with a time gets reminder_enabled=true and reminder_times=[{AppConstants.DefaultReminderMinutes}] unless declined. A reminder with no readable time: ask the time.";
 
     public const string Schedule = "A Task is one-time: frequency_unit=OneTime in create tools, stored as null, with due_date and requested due_time. A dated event or single dated instruction is a Task unless repetition was requested. A Habit has Day, Week, Month or Year and a positive frequency_quantity. Daily weekdays require Day/1; is_flexible tracks a quantity within a window and cannot have weekdays. General is a one-time task with no date (is_general=true). Log completes; unlog reopens. No recurrence or avoid type. end_date is inclusive and only recurring items use it. A preparation that starts N days or hours before an event and continues until it is a Day/1 Habit: set due_date to the first local date and inclusive end_date to the event date. start_date is only the recurrence anchor and never replaces due_date. Keep a single dated action as a Task. For an activity lasting until a collection or other deadline, put its ending clock time in due_end_time, not due_time; omit due_time when its start was not specified. Never leave temporary preparation recurring indefinitely. " + EventPreparation;
 
