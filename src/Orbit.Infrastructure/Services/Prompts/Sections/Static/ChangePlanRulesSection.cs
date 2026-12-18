@@ -60,5 +60,7 @@ public sealed class ChangePlanRulesSection : IPromptSection
         ## Orbit habit model
         {HabitModelInstructions.All}
 
+        {HabitModelInstructions.TimesAndReminders}
+
         """;
 }
