@@ -1,3 +1,6 @@
+using Orbit.Application.Common;
+using Orbit.Domain.Common;
+
 namespace Orbit.Application.Chat;
 
 public static class HabitModelInstructions
@@ -12,7 +15,25 @@ public static class HabitModelInstructions
 
     public const string MonthDays = "Days 1 to 31 for Month: dia 8 e 15 de cada mês or the 8th and 15th of every month is [8, 15]. A short month uses its last day.";
 
-    public const string Schedule = "A Task is one-time: frequency_unit=OneTime in create tools, stored as null, with due_date and requested due_time. A dated event or single dated instruction is a Task unless repetition was requested. A Habit has Day, Week, Month or Year and a positive frequency_quantity. Daily weekdays require Day/1; is_flexible tracks a quantity within a window and cannot have weekdays. General is a one-time task with no date (is_general=true). Log completes; unlog reopens. No recurrence or avoid type. end_date is inclusive and only recurring items use it. A preparation that starts N days or hours before an event and continues until it is a Day/1 Habit: set due_date to the first local date and inclusive end_date to the event date. start_date is only the recurrence anchor and never replaces due_date. Keep a single dated action as a Task. For an activity lasting until a collection or other deadline, put its ending clock time in due_end_time, not due_time; omit due_time when its start was not specified. Never leave temporary preparation recurring indefinitely. " + EventPreparation;
+    public const string WeekdayShape = "Chosen weekdays are frequency_unit=Day, frequency_quantity=1 and days: weekly on Monday, Wednesday and Friday is Day, 1, [Monday, Wednesday, Friday]; every Thursday is Day, 1, [Thursday]. Never send days with Week or with the count of the days.";
+
+    public static readonly string ScheduleShape = WeekdayShape
+        + " A recurring habit has frequency_unit and a positive frequency_quantity. A one-time task has no quantity, days, start_date or end_date."
+        + " is_general=true takes no frequency_unit, quantity, start_date or end_date and is never is_bad_habit."
+        + $" interval_weeks is 1 to {DomainConstants.MaxIntervalWeeks}. is_flexible=true needs frequency_unit and takes no days."
+        + " month_days are distinct days 1 to 31 with frequency_unit=Month, no days and no interval_weeks above 1."
+        + " due_end_time is later than due_time. end_date is on or after due_date and start_date."
+        + $" reminder_times are up to {DomainConstants.MaxReminderTimes} distinct minutes, 0 to {DomainConstants.MaxReminderMinutesBefore}, before due_time."
+        + $" scheduled_reminders are up to {DomainConstants.MaxScheduledReminders} distinct same_day or day_before times."
+        + $" relative_reminders are up to {DomainConstants.MaxRelativeReminders} distinct entries, each minutes_before (-1439 to {DomainConstants.MaxReminderMinutesBefore}) or when with time."
+        + $" emoji has at most {DomainConstants.MaxHabitEmojiLength} characters.";
+
+    public static readonly string TimesAndReminders =
+        "A time of day in words that says when to do it is a due_time: de manhã or morning 08:00, meio-dia or noon 12:00, à tarde or afternoon 15:00, final da tarde or late afternoon 17:00, à noite or evening 20:00."
+        + $" A new habit or task with such a time, or a requested reminder, gets reminder_enabled=true and reminder_times=[{AppConstants.DefaultReminderMinutes}], unless the person gave another lead time or wants none."
+        + " A routine name such as morning routine is not a time. When the person wants a reminder and no time can be read from the words, ask one question about the time.";
+
+    public const string Schedule = "A Task is one-time: frequency_unit=OneTime in create tools, stored as null, with due_date and requested due_time. A dated event or single dated instruction is a Task unless repetition was requested. A Habit has Day, Week, Month or Year and a positive frequency_quantity. is_flexible tracks a quantity within a window. General is a one-time task with no date (is_general=true). Log completes; unlog reopens. No recurrence or avoid type. end_date is inclusive and only recurring items use it. A preparation that starts N days or hours before an event and continues until it is a Day/1 Habit: set due_date to the first local date and inclusive end_date to the event date. start_date is only the recurrence anchor and never replaces due_date. Keep a single dated action as a Task. For an activity lasting until a collection or other deadline, put its ending clock time in due_end_time, not due_time; omit due_time when its start was not specified. Never leave temporary preparation recurring indefinitely. " + EventPreparation;
 
     public const string Polarity = "Use is_bad_habit=true only for ongoing reduction or slip tracking, named for the behaviour itself: Fumar, Tomar multivitamínico, Smoking, Drinking soda. For quero parar de fumar or I want to drink less soda, choose that avoid form. An ongoing avoid habit defaults to frequency_unit=Day, frequency_quantity=1 and is_general=false unless the person requested another cadence. Include that recurrence in the tool call and approval preview; missing frequency is not daily. A temporary or dated abstinence is a positive commitment, is_bad_habit=false, once or within its explicit date range. Preserve the person's action wording, including stop multivitamins, parar com multivitamínico, don't go to Muay Thai and não ir ao Muay Thai. Normalize spelling and casing without substituting the action or negation. Never replace these with Skip Muay Thai, Pular Muay Thai or a generic preparation label. Never combine an avoid type with a negated name: não, sem, parar de, evitar, don't, stop, avoid.";
 
@@ -31,5 +52,5 @@ public static class HabitModelInstructions
 
     public const string Routine = "Recommend routine structure from the destination's checklist and sub-habits, then the account's structure pattern. Honor an explicit placement choice. For an addition to an existing routine, keep parent_habit_id and omit placement for the server recommendation; the preview offers checklist_item, sub_habit and new_parent with a reason. A brand-new routine on an account with no structure defaults to one parent with sub_habits. A morning or evening routine implies Day/1 unless another cadence was requested; weekday wording uses Day/1 with the requested days. Keep the parent's requested time and each child's own time, including lights out by 11 in an evening routine as 23:00. Durations belong to their activities. A missing hour does not block a preview: omit due_time when no hour was given. Propose the inferred cadence in the approval preview so the person can edit it. Only ask when no usable preview can be proposed. These rules apply equally to rotina da manhã, rotina da noite and dias úteis.";
 
-    public static string All => string.Join("\n\n", Coaching, Schedule, Polarity, Correction, Titles, DisplayDates, Batch, BrainDump, BrainDumpCompletion, Routine);
+    public static string All => string.Join("\n\n", Coaching, Schedule, ScheduleShape, TimesAndReminders, Polarity, Correction, Titles, DisplayDates, Batch, BrainDump, BrainDumpCompletion, Routine);
 }

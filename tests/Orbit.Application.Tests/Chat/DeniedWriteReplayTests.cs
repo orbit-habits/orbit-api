@@ -55,8 +55,8 @@ public partial class ProcessUserChatCommandHandlerTests
         }));
 
     private static string NotPreparedFor(string language) => language == "en"
-        ? "I couldn't prepare your whole request, so nothing is waiting for your approval. Please send it again."
-        : "Não consegui preparar o seu pedido inteiro, então nada ficou esperando a sua aprovação. Mande de novo, por favor.";
+        ? "We hit an error on our side, so nothing is waiting for your approval. Please try again later."
+        : "Tivemos um erro do nosso lado, então nada ficou esperando a sua aprovação. Tente de novo mais tarde.";
 
     private sealed record DeniedWriteRun(Result<ChatResponse> Result, Habit[] Children,
         List<IReadOnlyList<AiToolCallResult>> ToolResults, List<AgentExecuteOperationRequest> Held);

@@ -93,8 +93,11 @@ public partial class ProcessUserChatCommandHandler
     /// in the store after the withdrawal, whether the turn touched that preview or not.
     /// </summary>
     private static string RequestNotPreparedMessage(ToolExecutionAccumulator results, string? language) =>
-        ErrorCopy.Resolve(results.Previews.KeepsEarlierPreview ? "chat.answer.requestNotPreparedEarlierKept" : "chat.answer.requestNotPrepared",
-            LocaleHelper.IsPortuguese(language));
+        RefusalRepairs.Answer(
+            results.ListErrorCodes.Count > 0 ? results.ListErrorCodes
+                : [.. results.OperationResults.Where(operation => operation.Status == AgentOperationStatus.Failed)
+                    .Select(operation => operation.ErrorCode)],
+            results.Previews.KeepsEarlierPreview, LocaleHelper.IsPortuguese(language));
 
     /// <summary>A revision that removes every item of a preview discards it, through the preview ledger of the turn.</summary>
     private Task DiscardPreviewAsync(AiToolCall call, PendingPreviewDiscard discard, ProcessUserChatCommand request,

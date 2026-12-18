@@ -34,7 +34,7 @@ public static class ChangeDeclarations
     private const string PlanTitleDescription = "A title of at most 40 characters for the plan of this request, in the person's language, when the request holds two or more changes. Null for one change.";
 
     private const string SharedInstruction = "The server prepares every change of one response as one unit and saves nothing before the person's approval. "
-        + "When a change has an error, the server prepares nothing and returns the error list: each error names the change id, the argument path, a code, a message and, where the server knows them, the allowed values or the candidate records. Correct every listed error and send the whole change list again once, also the changes that had no error. "
+        + "When a change has an error, the server prepares nothing and returns the error list: each error names the change id, the argument path, a code, a message and, where the server knows them, the allowed values or the candidate records. Correct every listed error and send the whole change list again in this turn, also the changes that had no error. The person never sees these errors, so fix them without a word about them. "
         + "A change that names a record of an ask in the same response waits for the answer and returns waits_for_answer; send it again after the answer. "
         + "One response holds at most 3 previews: all changes that can share one preview count as one. "
         + "For many records of one kind, send one call of that kind with all records in items, habit_ids or a filter, never one call for each record. A skip uses bulk_skip_habits, never a log. "

@@ -22,8 +22,8 @@ public sealed partial class ChatWriteHoldHandlerTests
     private static readonly Guid UnknownHabitId = Guid.Parse("5d0c7a43-2f61-4b8e-9c3a-7e1f0b6d2a95");
 
     private static string EarlierKeptAnswer(string language) => language == "en"
-        ? "I couldn't prepare your whole request, so I left your earlier changes as they were. They are still waiting for your approval. Please send the request again."
-        : "Não consegui preparar o seu pedido inteiro, então deixei as alterações anteriores como estavam. Elas continuam esperando a sua aprovação. Mande o pedido de novo, por favor.";
+        ? "We hit an error on our side. Your earlier changes are still waiting for your approval. Please try again later."
+        : "Tivemos um erro do nosso lado. As alterações anteriores continuam esperando a sua aprovação. Tente de novo mais tarde.";
 
     /// <summary>A first turn prepares the creation of Zinc under Post Lunch, and it awaits approval.</summary>
     private async Task<PendingAgentOperation> PrepareEarlierZincAsync(Habit[] parents)
@@ -342,8 +342,8 @@ public sealed partial class ChatWriteHoldHandlerTests
     }
 
     private static string NothingWaitsAnswer(string language) => language == "en"
-        ? "I couldn't prepare your whole request, so nothing is waiting for your approval. Please send it again."
-        : "Não consegui preparar o seu pedido inteiro, então nada ficou esperando a sua aprovação. Mande de novo, por favor.";
+        ? "We hit an error on our side, so nothing is waiting for your approval. Please try again later."
+        : "Tivemos um erro do nosso lado, então nada ficou esperando a sua aprovação. Tente de novo mais tarde.";
 
     /// <summary>
     /// The tools of the handler, with a revision tool whose discard the store refuses, as it does when the preview

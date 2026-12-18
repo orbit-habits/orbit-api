@@ -11,10 +11,19 @@ internal static class ChatToolArgumentCheck
         var parameterSchema = tool.GetParameterSchema();
         args = OptionalToolArguments.OmitOptionalNulls(args, parameterSchema);
         if (!HasValidShape(tool, args))
-            return Result.Failure("Invalid tool arguments.");
+            return Result.Failure(InvalidShapeMessage(tool, args));
         var result = await prepare();
         return result.Success ? Result.Success()
             : result.ErrorCode is { } code ? Result.Failure(result.Error!, code) : Result.Failure(result.Error!);
+    }
+
+    private static string InvalidShapeMessage(IAiTool tool, JsonElement args)
+    {
+        var schema = JsonSerializer.SerializeToElement(tool.GetParameterSchema());
+        var fields = args.ValueKind != JsonValueKind.Object ? [] : ProactiveProposal.StripMetadata(args).EnumerateObject()
+            .Where(field => !AgentArgumentSchema.Accepts(schema, field.Name, field.Value) || !PreservesListEntries(field.Name, field.Value))
+            .Select(field => field.Name).ToArray();
+        return $"Invalid tool arguments. Send each field with the name and type of the tool schema. Wrong: {string.Join(", ", fields)}.";
     }
 
     internal static bool HasValidShape(IAiTool tool, JsonElement args)

@@ -38,8 +38,11 @@ public partial class ProcessUserChatCommandHandler
         /// <summary>The path of the turn (<see cref="ChatContext.Policy"/>).</summary>
         public TurnPolicy Policy { get; init; } = TurnPolicy.Legacy;
 
-        /// <summary>The change lists of the turn that failed to compile. The model gets one repair round.</summary>
+        /// <summary>The change lists of the turn that failed to compile. The model gets two repair rounds.</summary>
         public int FailedChangeLists { get; set; }
+
+        /// <summary>The error codes of the last failed change list, which decide what a turn with nothing held says.</summary>
+        public IReadOnlyList<string?> ListErrorCodes { get; set; } = [];
 
         /// <summary>
         /// A round of this turn issued an <c>ask</c> card or had an <c>ask</c> refused as <c>repeated_decision</c>. A question

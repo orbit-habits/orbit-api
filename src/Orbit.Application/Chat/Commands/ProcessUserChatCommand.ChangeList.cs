@@ -31,7 +31,7 @@ public partial class ProcessUserChatCommandHandler
 
     /// <summary>
     /// One round of the <c>ai_change_plan</c> path. A list with an error holds nothing and returns every error in one
-    /// typed list, and an earlier preview stays. The model gets one repair round; a second failed list ends the turn
+    /// typed list, and an earlier preview stays. The model gets two repair rounds; a third failed list ends the turn
     /// with no preview. The changes of an incomplete list join the next list that leaves them out. A refusal that a repair cannot fix ends it with the explanation of that refusal.
     /// </summary>
     private async Task<ToolRoundResult> ProcessChangeListRoundAsync(AiResponse response, ProcessUserChatCommand request,
@@ -83,6 +83,7 @@ public partial class ProcessUserChatCommandHandler
         var errors = WithOwedEdits(compiled.Errors, changes, emptyEdits, askDecision, results);
         if (errors.Count > 0)
         {
+            results.ListErrorCodes = [.. errors.Select(error => error.Code)];
             HoldNothing(writes, outcomes, errors, results);
             results.RefusedChanges.AddRange(changes);
             LogChangeListNotPrepared(logger, iteration, request.CorrelationId ?? string.Empty, ErrorCodesOf(errors));
@@ -101,7 +102,7 @@ public partial class ProcessUserChatCommandHandler
         RecordReadOfferIntents(response, request, results);
         results.CapturePreviewDiscussionText(response.TextMessage);
 
-        if (errors.Count > 0 && results.ChangesNotPrepared && results.FailedChangeLists > 1)
+        if (errors.Count > 0 && results.ChangesNotPrepared && results.FailedChangeLists > ChatTurnLimits.MaxChangeListRepairs)
             return new ToolRoundResult(new AiResponse());
         if (BulkNoChangesMessage(results, language) is { } noChanges)
             return new ToolRoundResult(new AiResponse { TextMessage = noChanges });

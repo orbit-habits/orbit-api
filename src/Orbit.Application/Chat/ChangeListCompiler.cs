@@ -567,7 +567,7 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
             { Status: AgentOperationStatus.Denied or AgentOperationStatus.UnsupportedByPolicy, PolicyReason: { Length: > 0 } reason } => reason,
             _ => failureKey ?? InvalidArguments
         };
-        return new(changeId, string.Empty, code, message);
+        return RefusalRepairs.Of(changeId, code, message);
     }
 
     /// <summary>The record ids that the arguments of a change or of an <c>ask</c> name, also inside JSON-text values.</summary>
