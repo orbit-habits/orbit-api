@@ -40,6 +40,7 @@ public partial class SuggestHabitSetupCommandHandler(
         var language = string.IsNullOrWhiteSpace(request.Language) ? "en" : request.Language;
         var stage = request.Stage ?? "full";
         var scheduleOnly = request.Stage == HabitSetupStages.Schedule;
+        HabitSetupSuggestion? paidSchedule = null;
 
         if (HabitSetupSuggestionCache.TryGet(cache, request.UserId, request.Title, language, out var cached)
             || (scheduleOnly && HabitSetupSuggestionCache.TryGetSchedule(
@@ -49,17 +50,22 @@ public partial class SuggestHabitSetupCommandHandler(
             return Result.Success(cached);
         }
 
-        var reservation = await payGate.TryConsumeAiMessage(
-            request.UserId,
-            unitOfWork,
-            cancellationToken);
-        if (reservation.IsFailure)
-            return reservation.PropagateError<HabitSetupSuggestion>();
+        var detailsOnly = request.Stage == HabitSetupStages.Details
+            && HabitSetupSuggestionCache.TryGetSchedule(
+                cache, request.UserId, request.Title, language, out paidSchedule);
+
+        if (!detailsOnly)
+        {
+            var reservation = await payGate.TryConsumeAiMessage(
+                request.UserId,
+                unitOfWork,
+                cancellationToken);
+            if (reservation.IsFailure)
+                return reservation.PropagateError<HabitSetupSuggestion>();
+        }
 
         var suggestionStarted = Stopwatch.GetTimestamp();
-        var suggestionResult = scheduleOnly
-            ? await suggestionService.SuggestScheduleAsync(request.Title, language, cancellationToken)
-            : await suggestionService.SuggestSetupAsync(request.Title, language, cancellationToken);
+        var suggestionResult = await CallModel(request.Title, language, scheduleOnly, detailsOnly, paidSchedule, cancellationToken);
         var suggestionMs = ElapsedMilliseconds(suggestionStarted);
         if (suggestionResult.IsFailure)
         {
@@ -68,13 +74,39 @@ public partial class SuggestHabitSetupCommandHandler(
         }
 
         if (scheduleOnly)
+        {
             HabitSetupSuggestionCache.SetSchedule(cache, request.UserId, request.Title, language, suggestionResult.Value);
+        }
         else
+        {
             HabitSetupSuggestionCache.Set(cache, request.UserId, request.Title, language, suggestionResult.Value);
+            if (detailsOnly)
+                HabitSetupSuggestionCache.RemoveSchedule(cache, request.UserId, request.Title, language);
+        }
 
         LogTiming(logger, stage, "ai", suggestionMs, ElapsedMilliseconds(started));
 
         return suggestionResult;
+    }
+
+    private async Task<Result<HabitSetupSuggestion>> CallModel(
+        string title,
+        string language,
+        bool scheduleOnly,
+        bool detailsOnly,
+        HabitSetupSuggestion? paidSchedule,
+        CancellationToken cancellationToken)
+    {
+        if (scheduleOnly)
+            return await suggestionService.SuggestScheduleAsync(title, language, cancellationToken);
+
+        if (!detailsOnly)
+            return await suggestionService.SuggestSetupAsync(title, language, cancellationToken);
+
+        var details = await suggestionService.SuggestDetailsAsync(title, language, cancellationToken);
+        return details.IsFailure
+            ? details
+            : Result.Success(HabitSetupSuggestion.Merge(paidSchedule!, details.Value));
     }
 
     private static long ElapsedMilliseconds(long started) =>
