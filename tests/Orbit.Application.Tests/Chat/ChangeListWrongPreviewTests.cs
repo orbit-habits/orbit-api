@@ -1,8 +1,11 @@
 using System.Text.Json;
 using FluentAssertions;
+using NSubstitute;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Commands;
 using Orbit.Application.Chat.Models;
+using Orbit.Application.Tests.Common;
+using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Models;
 
@@ -77,6 +80,45 @@ public partial class ProcessUserChatCommandHandlerTests
             _ => [Text(language)], history: WaterExchange(language == "pt-BR").Take(2).ToList(), message: answer);
 
         ShouldHoldTheWholeSplit(run);
+    }
+
+    [Fact]
+    public async Task WrongPreview_ACardAnswerKeepsItsRecordsAfterATypedEnd()
+    {
+        _unitOfWork.PassThroughTransactions<Result<PreparedAiBlockAnswer>>();
+        AiBlockAnswer Answer(Habit[] children)
+        {
+            var block = IssuedAiBlock.Create(UserId, new(AiBlockKinds.Question, string.Empty, [], [],
+                Questions: [new AiQuestion("record", "multipleChoice", "Quais 2 você quer excluir?",
+                    [.. children.Select(child => new AiQuestionOption(child.Id.ToString(), child.Title))], false)]));
+            _blockStore.GetAsync(block.Id, UserId, Arg.Any<CancellationToken>()).Returns(block);
+            _blockStore.MarkAnsweredAsync(block.Id, UserId, Arg.Any<DateTime>(), Arg.Any<CancellationToken>())
+                .Returns(call => { block.MarkAnswered(call.ArgAt<DateTime>(2)); return true; });
+            _blockStore.CheckpointAnswerAsync(block.Id, UserId, Arg.Any<DateTime>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true);
+            return new(block.Id, [], Answers: [new("record", [.. children[..2].Select(child => child.Id.ToString())])]);
+        }
+        AiResponse Chosen(Habit[] children) => ChangeList(null, true, DeleteChange("delete", children[..2]), ItemsRename(children[2..]));
+
+        var run = await RunChangeListAsync("pt-BR", Chosen, children => [Chosen(children), Text("pt-BR")],
+            history: WaterExchange(true), message: "Answer", blockAnswer: Answer);
+
+        var items = run.Result.Value.PendingOperations.Should().ContainSingle().Subject.Items!;
+        items.Where(item => item.Fields.Any(field => field.Field == "delete")).Select(item => item.EntityId)
+            .Should().BeEquivalentTo(run.Children[..2].Select(child => child.Id));
+    }
+
+    [Fact]
+    public async Task WrongPreview_AnEmptyTagListOnAHabitWithAUniqueTitleIsNoFieldOfTheUpdate()
+    {
+        var run = await RunChangeListAsync("en",
+            children => ChangeList(null, true, ("rename", "bulk_update_habits", new
+            {
+                items = new[] { new { habit_id = children[0].ParentHabitId, updates = new { title = "Hydration" }, tag_ids = Array.Empty<Guid>() } }
+            })),
+            _ => [Text("en")], message: "rename Water to Hydration");
+
+        var items = run.Result.Value.PendingOperations.Should().ContainSingle().Subject.Items!;
+        items.Should().ContainSingle().Subject.Fields.Select(field => field.Field).Should().Equal("title");
     }
 
     [Theory]

@@ -73,7 +73,8 @@ public partial class ProcessUserChatCommandHandler
             kept: ask is null ? results.KeptChanges : [],
             owed: OwedBeside(ask, results),
             personMessages: PersonMessages(request),
-            storedTitles: askDecision is { WillIssue: true } ? null : [.. results.AllHabits.Select(habit => habit.Title)]);
+            storedTitles: askDecision is { WillIssue: true } ? null : [.. results.AllHabits.Select(habit => habit.Title)],
+            typedMessage: TypedThisTurn(request).LastOrDefault());
         changes = [.. changes, .. compiled.Joined];
         if (ask is null)
         {
@@ -146,9 +147,12 @@ public partial class ProcessUserChatCommandHandler
     /// </summary>
     private static IReadOnlyList<string> PersonMessages(ProcessUserChatCommand request) =>
         [.. (request.History ?? []).Where(message => message.Role == ChatHistoryMessage.UserRole).Select(message => message.Content),
-            .. request.BlockAnswer is { } answer
-                ? (answer.Answers ?? []).Select(value => value.FreeText).Append(answer.FreeText).OfType<string>()
-                : [request.Message]];
+            .. TypedThisTurn(request)];
+
+    private static IEnumerable<string> TypedThisTurn(ProcessUserChatCommand request) =>
+        request.BlockAnswer is { } answer
+            ? (answer.Answers ?? []).Select(value => value.FreeText).Append(answer.FreeText).OfType<string>()
+            : [request.Message];
 
     /// <summary>
     /// The change, the argument and the code of each error, with no message: a message can hold a record id or a title.
