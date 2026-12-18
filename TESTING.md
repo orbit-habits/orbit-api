@@ -20,6 +20,15 @@ A guard test scans the `src/` tree and lives in a `Guards` folder of its test pr
 
 - `tests/Orbit.Application.Tests/Guards/CardLabelTitleMatchGuardTests.cs` fails on a full-title match against text that can hold a shortened card label. Person text joins its allow list with a reason. Card text uses `CardLabel.Mentions`.
 
+## Analyzer mutation check
+
+`tests/Orbit.Analyzers.Tests/stryker-config.json` mutates `src/Orbit.Analyzers/*Analyzer.cs` with the `logical` mutator of Stryker.NET and fails below a 100% score. Every `&&` and `||` branch in an analyzer needs a test that fails without it.
+
+```sh
+dotnet tool restore
+cd tests/Orbit.Analyzers.Tests && dotnet stryker
+```
+
 ## Request cache and cost evidence
 
 `AiInputBudgetTests.Cache.cs` captures the real SDK request through a local HTTP transport. It checks that the system bytes and the tool bytes stay identical between requests and that the tool-loop input only grows at the end. `AiInputBudgetTests.LiveCache.cs` does the same for a four-turn sequence.
