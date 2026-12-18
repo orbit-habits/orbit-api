@@ -53,10 +53,10 @@ public class LegacyHabitScheduleTests
         IAiTool[] writes = [bulk, new CreateHabitTool(dates, mediator), new CreateSubHabitTool(mediator), new BulkUpdateHabitsTool(mediator)];
 
         writes.Should().OnlyContain(tool => tool.Description.Contains(HabitModelInstructions.ScheduleShape));
-        HabitModelInstructions.All.Should().Contain(HabitModelInstructions.ScheduleShape).And.Contain(HabitModelInstructions.TimesAndReminders);
+        HabitModelInstructions.All.Should().Contain(HabitModelInstructions.ScheduleShape);
         JsonSerializer.SerializeToElement(bulk.GetParameterSchema()).GetProperty("properties").GetProperty("habits")
             .GetProperty("items").GetProperty("properties").GetProperty("days").GetProperty("description").GetString()
-            .Should().Be(HabitModelInstructions.WeekdayShape);
+            .Should().Be("Needs Day and quantity 1.");
         LegacyHabitSchedule.Resolve(false, false, FrequencyUnit.Day, 1,
             days: [DayOfWeek.Monday, DayOfWeek.Wednesday, DayOfWeek.Friday]).Value.Should().Be(HabitSchedule.Recurring);
         LegacyHabitSchedule.Resolve(false, false, FrequencyUnit.Week, 3, days: [DayOfWeek.Monday])

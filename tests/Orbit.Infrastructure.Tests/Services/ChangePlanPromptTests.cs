@@ -33,6 +33,8 @@ public class ChangePlanPromptTests(ITestOutputHelper output)
 
         shortTokens.Should().BeLessThanOrEqualTo(ShortPromptTokenCap);
         shortTokens.Should().BeLessThan(oldTokens);
+        ShortPrompt(builder, request).Should().Contain(Orbit.Application.Chat.HabitModelInstructions.WeekdayShape)
+            .And.Contain(Orbit.Application.Chat.HabitModelInstructions.TimesAndReminders);
     }
 
     [Theory]
