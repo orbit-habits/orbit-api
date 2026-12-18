@@ -12,9 +12,9 @@ namespace Orbit.Application.Tests.Chat;
 public class PendingOperationExecuteTimingTests
 {
     [Theory]
-    [InlineData(2999, LogLevel.Debug)]
+    [InlineData(2999, LogLevel.Information)]
     [InlineData(3000, LogLevel.Warning)]
-    public void Timing_LogsAWarningOnlyFromThreeSeconds(int milliseconds, LogLevel expected)
+    public void Timing_LogsEveryExecute_AsAWarningOnlyFromThreeSeconds(int milliseconds, LogLevel expected)
     {
         var clock = new ChatTimingClock();
         var logger = new RecordingLogger();
