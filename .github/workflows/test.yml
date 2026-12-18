@@ -318,6 +318,8 @@ jobs:
         with: { dotnet-version: "10.0.x" }
       - name: Restore local tools
         run: dotnet tool restore
+      - name: Restore
+        run: dotnet restore
       - name: Mutate the changed src lines
         env:
           MUTATION_BASE: ${{ inputs.mutation_base || format('origin/{0}', github.base_ref) }}
@@ -332,8 +334,10 @@ jobs:
           git clone -q . "$RUNNER_TEMP/canary"
           cd "$RUNNER_TEMP/canary"
           git checkout -q 81bc800a969dc2ecf7b73879a8d71e0ca3117d30
+          git fetch -q "$GITHUB_WORKSPACE" "+refs/remotes/origin/$GITHUB_BASE_REF:refs/remotes/origin/$GITHUB_BASE_REF"
           cp "$GITHUB_WORKSPACE/.config/dotnet-tools.json" .config/dotnet-tools.json
           dotnet tool restore
+          dotnet restore
           node "$GITHUB_WORKSPACE/tools/mutation-diff.mjs" 15067e9e230fe7dd7d595cfe0cbac3f2396dbe57 src/Orbit.Infrastructure/Services/ProactiveEngineService.cs 2>&1 | sed -u 's/^::error /known survivor: /' | tee canary.log
           grep -q 'ProactiveEngineService.cs,line=477::' canary.log
 

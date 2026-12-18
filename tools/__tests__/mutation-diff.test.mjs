@@ -55,7 +55,7 @@ function repository(t) {
   git("init", "-q", "-b", "main")
   git("config", "user.name", "t")
   git("config", "user.email", "t@example.org")
-  write({ "src/Orbit.Infrastructure/Services/A.cs": "int a;\n", "src/Orbit.Domain/Entities/B.cs": "int b;\n",
+  write({ "src/Orbit.Infrastructure/Services/A.cs": "int a;\n", "src/Orbit.Domain/Entities/B.cs": "int b;\n", "tests/CLAUDE.md": "# tests\n",
     ...Object.fromEntries(["Application", "Infrastructure", "Memory"].map((name) => [`tests/Orbit.${name}.Tests/Orbit.${name}.Tests.csproj`, '<ProjectReference Include="..\\..\\src\\Orbit.Infrastructure\\Orbit.Infrastructure.csproj" />'])) })
   git("add", ".")
   git("commit", "-q", "-m", "base")
