@@ -6,6 +6,13 @@ name: API Tests
 
 on:
   workflow_dispatch:
+    inputs:
+      mutation_base:
+        description: Base commit of the Mutation Tests diff
+        type: string
+      mutation_paths:
+        description: Space-separated src/ paths for Mutation Tests
+        type: string
   pull_request:
     branches: [main]
   push:
@@ -286,6 +293,62 @@ jobs:
         run: |
           echo "::error::A schema contraction has no deployment barrier. The step with this name in Unit Tests shows the failure."
           exit 1
+
+  # A mutant that survives on a changed src/ line is a branch that no test guards: https://stryker-mutator.io/docs/stryker-net/configuration/
+  mutation-tests:
+    name: Mutation Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    if: github.event_name == 'pull_request' || inputs.mutation_base != ''
+    services:
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_USER: orbit_test, POSTGRES_HOST_AUTH_METHOD: trust, POSTGRES_DB: postgres }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U orbit_test -d postgres" --health-interval 10s --health-timeout 5s --health-retries 5
+    env:
+      ORBIT_POSTGRES_TEST_CONNECTION: Host=localhost;Port=5432;Database=postgres;Username=orbit_test
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - name: Select the inputs that changed
+        id: inputs
+        run: bash .github/scripts/changed-inputs.sh mutation
+      - uses: actions/setup-dotnet@v6
+        with: { dotnet-version: "10.0.x" }
+      - name: Restore local tools
+        run: dotnet tool restore
+      - name: Mutate the changed src lines
+        env:
+          MUTATION_BASE: ${{ inputs.mutation_base || format('origin/{0}', github.base_ref) }}
+          MUTATION_PATHS: ${{ inputs.mutation_paths }}
+        run: |
+          read -r -a paths <<< "$MUTATION_PATHS"
+          node tools/mutation-diff.mjs "$MUTATION_BASE" "${paths[@]}"
+      # The merge of orbit-api#1264 holds a known survivor at ProactiveEngineService.cs:477, so a change to this check must still name it.
+      - name: Check out the known survivor of orbit-api#1264
+        if: github.event_name == 'pull_request' && steps.inputs.outputs.mutation == 'true'
+        uses: actions/checkout@v7
+        with:
+          ref: 81bc800a969dc2ecf7b73879a8d71e0ca3117d30
+          path: mutation-canary
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Fail unless the check names the known survivor
+        if: github.event_name == 'pull_request' && steps.inputs.outputs.mutation == 'true'
+        working-directory: mutation-canary
+        run: |
+          cp ../.config/dotnet-tools.json .config/dotnet-tools.json
+          dotnet tool restore
+          stop=$(uuidgen)
+          echo "::stop-commands::$stop"
+          node ../tools/mutation-diff.mjs 15067e9e230fe7dd7d595cfe0cbac3f2396dbe57 src/Orbit.Infrastructure/Services/ProactiveEngineService.cs | tee "$RUNNER_TEMP/canary.log"
+          status=${PIPESTATUS[0]}
+          echo "::$stop::"
+          if [ "$status" -ne 1 ] || ! grep -q 'ProactiveEngineService.cs,line=477::' "$RUNNER_TEMP/canary.log"; then
+            echo "::error::The check exited $status and did not name the known survivor at ProactiveEngineService.cs:477."
+            exit 1
+          fi
 
   openapi-breaking:
     name: OpenAPI Breaking-Change Gate
