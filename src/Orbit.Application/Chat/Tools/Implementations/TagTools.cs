@@ -97,6 +97,7 @@ public class UpdateTagTool(IMediator mediator) : IAiTool, IArgumentCheckTool, IT
         type = JsonSchemaTypes.Object,
         properties = new
         {
+            filter = TagNameFilter.Schema("Give every tag whose name starts with this text the same color, with no tag_id, name or items."),
             tag_id = new { type = JsonSchemaTypes.String },
             name = new { type = JsonSchemaTypes.String, description = "New tag name" },
             color = new { type = JsonSchemaTypes.String, description = "New hex color code, e.g. #FF5733" },
@@ -120,6 +121,13 @@ public class UpdateTagTool(IMediator mediator) : IAiTool, IArgumentCheckTool, IT
 
     private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
+        if (TagNameFilter.Present(args))
+        {
+            var expanded = await mediator.Send(new ExpandTagFilterQuery(userId, Name, args), ct);
+            if (expanded.IsFailure)
+                return ToolResult.FromFailure(expanded);
+            args = expanded.Value;
+        }
         if (BulkTagArguments.HasItems(args))
         {
             if (BulkTagArguments.MixesSingleArguments(args, "tag_id", "name", "color"))
@@ -168,6 +176,7 @@ public class DeleteTagTool(IMediator mediator) : IAiTool, IArgumentCheckTool, IT
         type = JsonSchemaTypes.Object,
         properties = new
         {
+            filter = TagNameFilter.Schema("Delete every tag whose name starts with this text, with no tag_id or items."),
             tag_id = new { type = JsonSchemaTypes.String },
             items = BulkTagArguments.ItemsSchema(new { tag_id = new { type = JsonSchemaTypes.String } }, ["tag_id"])
         },
@@ -184,6 +193,13 @@ public class DeleteTagTool(IMediator mediator) : IAiTool, IArgumentCheckTool, IT
 
     private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
+        if (TagNameFilter.Present(args))
+        {
+            var expanded = await mediator.Send(new ExpandTagFilterQuery(userId, Name, args), ct);
+            if (expanded.IsFailure)
+                return ToolResult.FromFailure(expanded);
+            args = expanded.Value;
+        }
         if (BulkTagArguments.HasItems(args))
         {
             if (BulkTagArguments.MixesSingleArguments(args, "tag_id"))
@@ -225,6 +241,7 @@ public class RestoreTagsTool(IMediator mediator) : IAiTool, IArgumentCheckTool, 
         type = JsonSchemaTypes.Object,
         properties = new
         {
+            filter = TagNameFilter.Schema("Restore every deleted tag whose name starts with this text, with no tag_ids."),
             tag_ids = new
             {
                 type = JsonSchemaTypes.Array,
@@ -232,7 +249,7 @@ public class RestoreTagsTool(IMediator mediator) : IAiTool, IArgumentCheckTool, 
                 maxItems = AppConstants.MaxBulkOperationSize
             }
         },
-        required = new[] { "tag_ids" }
+        required = Array.Empty<string>()
     };
 
     public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
@@ -243,6 +260,13 @@ public class RestoreTagsTool(IMediator mediator) : IAiTool, IArgumentCheckTool, 
 
     private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
+        if (TagNameFilter.Present(args))
+        {
+            var expanded = await mediator.Send(new ExpandTagFilterQuery(userId, Name, args), ct);
+            if (expanded.IsFailure)
+                return ToolResult.FromFailure(expanded);
+            args = expanded.Value;
+        }
         if (args.ValueKind != JsonValueKind.Object || !args.TryGetProperty("tag_ids", out var idsElement)
             || idsElement.ValueKind != JsonValueKind.Array)
             return new ToolResult(false, Error: "tag_ids must be an array of tag IDs.");
