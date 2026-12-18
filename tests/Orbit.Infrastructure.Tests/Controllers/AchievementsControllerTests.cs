@@ -1,24 +1,28 @@
 using System.Security.Claims;
 using FluentAssertions;
-using MediatR;
+using FluentValidation;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Orbit.Api.Controllers;
+using Orbit.Application.Gamification;
 using Orbit.Application.Gamification.Commands;
-using Orbit.Domain.Common;
+using Orbit.Domain.Interfaces;
 
 namespace Orbit.Infrastructure.Tests.Controllers;
 
-public class AchievementsControllerTests
+public sealed class AchievementsControllerTests : IDisposable
 {
-    private readonly IMediator _mediator = Substitute.For<IMediator>();
+    private readonly IGamificationService _gamification = Substitute.For<IGamificationService>();
+    private readonly ServiceProvider _services;
     private readonly AchievementsController _controller;
     private static readonly Guid UserId = Guid.NewGuid();
 
     public AchievementsControllerTests()
     {
-        _controller = new AchievementsController(_mediator);
+        _services = RealMediator.Create(services => services.AddSingleton(_gamification));
+        _controller = new AchievementsController(RealMediator.Of(_services));
         var claims = new[] { new Claim(ClaimTypes.NameIdentifier, UserId.ToString()) };
         var identity = new ClaimsIdentity(claims, "Test");
         var principal = new ClaimsPrincipal(identity);
@@ -28,27 +32,31 @@ public class AchievementsControllerTests
         };
     }
 
-    [Fact]
-    public async Task ReportEvent_Success_ReturnsOk()
-    {
-        _mediator.Send(Arg.Any<ReportEventCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success<ReportEventResponse>(default!));
+    public void Dispose() => _services.Dispose();
 
-        var body = new AchievementsController.ReportEventBody("habit_completed");
+    [Fact]
+    public async Task ReportEvent_KnownEvent_GrantsItsAchievementAndReturnsIt()
+    {
+        _gamification.TryGrantAchievementsAsync(UserId, Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+            .Returns([AchievementDefinitions.ShowOff]);
+
+        var body = new AchievementsController.ReportEventBody(AchievementEventMap.CardShared);
         var result = await _controller.ReportEvent(body, CancellationToken.None);
 
-        result.Should().BeOfType<OkObjectResult>();
+        var response = result.Should().BeOfType<OkObjectResult>().Subject.Value.Should().BeOfType<ReportEventResponse>().Subject;
+        response.Granted.Should().ContainSingle().Which.Id.Should().Be(AchievementDefinitions.ShowOff);
+        await _gamification.Received(1).TryGrantAchievementsAsync(
+            UserId, Arg.Is<IReadOnlyList<string>>(ids => ids.SequenceEqual(new[] { AchievementDefinitions.ShowOff })), Arg.Any<CancellationToken>());
     }
 
-    [Fact]
-    public async Task ReportEvent_Failure_ReturnsBadRequest()
+    [Theory]
+    [InlineData("")]
+    [InlineData("not_a_client_event")]
+    public async Task ReportEvent_UnknownEvent_IsRejectedByValidationBeforeAnyGrant(string eventKey)
     {
-        _mediator.Send(Arg.Any<ReportEventCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<ReportEventResponse>("Invalid event"));
+        var act = () => _controller.ReportEvent(new AchievementsController.ReportEventBody(eventKey), CancellationToken.None);
 
-        var body = new AchievementsController.ReportEventBody("");
-        var result = await _controller.ReportEvent(body, CancellationToken.None);
-
-        result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(400);
+        await act.Should().ThrowAsync<ValidationException>();
+        await _gamification.DidNotReceiveWithAnyArgs().TryGrantAchievementsAsync(default, default!, default);
     }
 }
