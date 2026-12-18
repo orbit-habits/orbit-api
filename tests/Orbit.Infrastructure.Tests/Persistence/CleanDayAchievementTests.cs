@@ -1,13 +1,19 @@
+using System.Text.Json;
 using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
+using Orbit.Application.Chat.Tools.Implementations;
+using Orbit.Application.Common;
 using Orbit.Application.Gamification;
 using Orbit.Application.Gamification.Services;
+using Orbit.Application.Habits.Queries;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
 using Orbit.Infrastructure.Configuration;
 using Orbit.Infrastructure.Persistence;
 using Orbit.Infrastructure.Services;
+using Orbit.Infrastructure.Tests.Controllers;
 
 namespace Orbit.Infrastructure.Tests.Persistence;
 
@@ -38,8 +44,7 @@ public sealed class CleanDayAchievementTests : IDisposable
         int startedDaysAgo, int? slippedDaysAgo, bool granted)
     {
         await SeedHabitToAvoidAsync(startedDaysAgo, slippedDaysAgo);
-        var gamification = RealGoalCompletion.CreateGamification(
-            _factory.Context, new UnitOfWork(_factory.Context, new DatabaseConnectionSettings()), _dates);
+        var gamification = Gamification();
 
         var first = await gamification.ReconcileFoundingAchievementsAsync(_user.Id);
         var second = await gamification.ReconcileFoundingAchievementsAsync(_user.Id);
@@ -88,7 +93,63 @@ public sealed class CleanDayAchievementTests : IDisposable
         after.Should().BeEmpty();
     }
 
-    private async Task SeedHabitToAvoidAsync(int startedDaysAgo, int? slippedDaysAgo)
+    [Fact]
+    public async Task DailySummaryRead_GrantsBadHabitBreaker_AndTheChatToolReadDoesNot()
+    {
+        await SeedHabitToAvoidAsync(31, null);
+        await using var provider = RealMediator.Create(RegisterDailySummaryPorts);
+        var mediator = RealMediator.Of(provider);
+
+        var chat = await new GetDailySummaryTool(mediator, _dates).ExecuteAsync(
+            JsonDocument.Parse("{}").RootElement, _user.Id, CancellationToken.None);
+        var grantedByChat = IsGranted();
+        var read = await mediator.Send(
+            new GetDailySummaryQuery(_user.Id, Today, Today, "en", GenerateNarrative: false));
+
+        chat.Success.Should().BeTrue(chat.Error);
+        grantedByChat.Should().BeFalse();
+        read.IsSuccess.Should().BeTrue(read.Error);
+        IsGranted().Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(29, false)]
+    [InlineData(30, true)]
+    public async Task LogPath_GrantsAtThirtyCleanDays_NotAtAThirtyDayStreak(int startedDaysAgo, bool granted)
+    {
+        var habit = await SeedHabitToAvoidAsync(startedDaysAgo, null);
+
+        await Gamification().ProcessHabitLogged(_user.Id, habit.Id);
+
+        IsGranted().Should().Be(granted);
+    }
+
+    private bool IsGranted() => _factory.Context.UserAchievements
+        .Any(achievement => achievement.AchievementId == AchievementDefinitions.BadHabitBreaker);
+
+    private IGamificationService Gamification() => RealGoalCompletion.CreateGamification(
+        _factory.Context, new UnitOfWork(_factory.Context, new DatabaseConnectionSettings()), _dates);
+
+    private void RegisterDailySummaryPorts(IServiceCollection services)
+    {
+        var context = _factory.Context;
+        services.AddSingleton<IGenericRepository<Habit>>(new GenericRepository<Habit>(context))
+            .AddSingleton<IGenericRepository<User>>(new GenericRepository<User>(context))
+            .AddSingleton<IGenericRepository<HabitLog>>(new GenericRepository<HabitLog>(context))
+            .AddSingleton<IUnitOfWork>(new UnitOfWork(context, new DatabaseConnectionSettings()))
+            .AddSingleton<IHabitSummaryLogReader>(new HabitSummaryLogReader(context))
+            .AddSingleton<IHabitScheduleLogReader>(new HabitScheduleLogReader(context))
+            .AddSingleton<IHabitSchedulePageLoader>(new HabitSchedulePageLoader(context))
+            .AddSingleton<IRepeatReminderReader>(new RepeatReminderReader(context, _dates, TimeProvider.System))
+            .AddSingleton<IPayGateService, PayGateService>()
+            .AddSingleton(Substitute.For<IAppConfigService>())
+            .AddSingleton(Substitute.For<IFeatureFlagService>())
+            .AddSingleton(Substitute.For<ISummaryService>())
+            .AddSingleton(_dates)
+            .AddSingleton(Gamification());
+    }
+
+    private async Task<Habit> SeedHabitToAvoidAsync(int startedDaysAgo, int? slippedDaysAgo)
     {
         var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, _user.Id, "Smoking",
             FrequencyUnit.Day, 1, Today.AddDays(-startedDaysAgo), IsBadHabit: true)).Value;
@@ -96,5 +157,6 @@ public sealed class CleanDayAchievementTests : IDisposable
             habit.Log(Today.AddDays(-days), advanceDueDate: false).IsSuccess.Should().BeTrue();
         _factory.Context.Habits.Add(habit);
         await _factory.Context.SaveChangesAsync();
+        return habit;
     }
 }
