@@ -39,7 +39,7 @@ public partial class ProcessUserChatCommandHandler
         if (await TryAskSameTitleAsync(request, context, executionResults, cancellationToken))
             return loop with { FinalResponse = new AiResponse(), HadToolFailure = false, ProviderError = null, TokenBudgetExceeded = false };
         WithdrawPartialPreview(request.UserId, executionResults, language, failed: false);
-        EndOnFailedWrite(request.UserId, loop, executionResults, language);
+        EndOnFailedWrite(request, loop, executionResults, language);
         return executionResults.RequestNotPrepared
             ? loop with
             {
@@ -73,14 +73,16 @@ public partial class ProcessUserChatCommandHandler
 
     /// <summary>
     /// A tool loop that stops on such a write, with nothing saved and no question for the person, is not prepared, so its
-    /// answer is a person error or a server error.
+    /// answer is a person error or a server error. A block answer keeps its failure path, which rolls back its writes and
+    /// releases its claim.
     /// </summary>
-    private void EndOnFailedWrite(Guid userId, ToolLoopResult loop, ToolExecutionAccumulator results, string? language)
+    private void EndOnFailedWrite(ProcessUserChatCommand request, ToolLoopResult loop, ToolExecutionAccumulator results, string? language)
     {
-        if (!loop.HadToolFailure || results.RequestNotPrepared || results.PendingSelection is not null || results.AskBlock is not null
+        if (request.BlockAnswer is not null || !loop.HadToolFailure || results.RequestNotPrepared
+            || results.PendingSelection is not null || results.AskBlock is not null
             || HasSucceededWrite(results) || !results.OperationResults.Any(IsUnsettledWrite))
             return;
-        results.Previews.ReadEarlierPreviews(userId, execution.PendingOperationStore);
+        results.Previews.ReadEarlierPreviews(request.UserId, execution.PendingOperationStore);
         results.SanitizeFailedActions(RequestNotPreparedMessage(results, language));
         results.RequestNotPrepared = true;
     }
