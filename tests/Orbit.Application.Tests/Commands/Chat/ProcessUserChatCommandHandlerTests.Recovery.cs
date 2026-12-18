@@ -108,7 +108,7 @@ public partial class ProcessUserChatCommandHandlerTests
         result.Value.Actions.Should().ContainSingle(action => action.Status == ActionStatus.Failed);
         result.Value.Operations.Should().ContainSingle(operation => operation.Status == AgentOperationStatus.Succeeded);
         result.Value.Operations.Should().ContainSingle(operation => operation.Status == AgentOperationStatus.Failed);
-        result.Value.AiMessage.Should().Be("I couldn't complete that. Please try again.");
+        result.Value.AiMessage.Should().Be(EnglishToolFailureMessage);
     }
 
     [Fact]
@@ -144,7 +144,7 @@ public partial class ProcessUserChatCommandHandlerTests
         result.Value.Actions.Should().HaveCount(2).And.OnlyContain(action => action.Status == ActionStatus.Failed);
         result.Value.Operations.Should().HaveCount(2)
             .And.OnlyContain(operation => operation.Status == AgentOperationStatus.Failed);
-        result.Value.AiMessage.Should().Be(EnglishToolFailureMessage);
+        result.Value.AiMessage.Should().Be(EnglishServerErrorMessage);
     }
 
     [Fact]
@@ -268,7 +268,7 @@ public partial class ProcessUserChatCommandHandlerTests
         result.Value.Actions.Should().ContainSingle(action => action.Status == ActionStatus.Failed);
         result.Value.Operations.Should().ContainSingle(operation => operation.Status == AgentOperationStatus.Failed);
         result.Value.PendingOperations.Should().BeNullOrEmpty();
-        result.Value.AiMessage.Should().Be(EnglishToolFailureMessage);
+        result.Value.AiMessage.Should().Be(EnglishServerErrorMessage);
     }
 
     private void QueueUnboundRecovery(AiToolCall replacement) =>

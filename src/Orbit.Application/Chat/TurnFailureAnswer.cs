@@ -39,11 +39,14 @@ internal static class TurnFailureAnswer
     internal static string Answer(IReadOnlyCollection<string?> codes, bool keepsEarlier, bool isPortuguese)
     {
         var changes = codes.Select(code => code is not null && PersonLimits.TryGetValue(code, out var values)
-            && ErrorCopy.TryResolve(code, isPortuguese, values, out var copy) ? copy : null).Distinct().ToArray();
+            && ErrorCopy.TryResolve(code, isPortuguese, values, out var copy) ? EndSentence(copy) : null).Distinct().ToArray();
         var suffix = keepsEarlier ? "EarlierKept" : string.Empty;
         return changes.Length > 0 && changes.All(change => change is not null)
             ? string.Format(CultureInfo.InvariantCulture, ErrorCopy.Resolve("chat.answer.changeNeeded" + suffix, isPortuguese),
                 string.Join(' ', changes))
             : ErrorCopy.Resolve("chat.answer.serverError" + suffix, isPortuguese);
     }
+
+    /// <summary>The copy as a sentence: some validation copy has no final period, and the answer goes on after it.</summary>
+    private static string EndSentence(string copy) => copy.EndsWith('.') || copy.EndsWith('!') || copy.EndsWith('?') ? copy : copy + ".";
 }

@@ -1,6 +1,7 @@
 using FluentAssertions;
 using NSubstitute;
 using Orbit.Application.Chat;
+using Orbit.Application.Common;
 using Orbit.Domain.Common;
 using Orbit.Domain.Models;
 
@@ -44,6 +45,13 @@ public partial class ProcessUserChatCommandHandlerTests
 
         run.Result.Value.AiMessage.Should().Be(expected);
     }
+
+    [Theory]
+    [InlineData(false, "A habit can have at most 10 reminder times. Nothing is waiting for your approval yet.")]
+    [InlineData(true, "Um hábito pode ter no máximo 10 horários de lembrete. Por enquanto, nada está esperando a sua aprovação.")]
+    public void TurnFailure_ALimitCopyWithNoFinalPeriodEndsItsSentence(bool isPortuguese, string expected) =>
+        TurnFailureAnswer.Answer([ValidationErrorCodes.ReminderTimeLimit], keepsEarlier: false, isPortuguese)
+            .Should().Be(expected);
 
     [Fact]
     public void TurnFailure_EachPersonLimitHasItsOwnCopyInBothLanguages()

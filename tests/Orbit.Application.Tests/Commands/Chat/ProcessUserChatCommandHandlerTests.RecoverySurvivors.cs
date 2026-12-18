@@ -70,7 +70,7 @@ public partial class ProcessUserChatCommandHandlerTests
         await _habitRepo.Received(1).AddAsync(Arg.Any<Habit>(), Arg.Any<CancellationToken>());
         await _aiIntentService.DidNotReceiveWithAnyArgs().ContinueWithToolResultsAsync(default!, default!, default, default);
         result.Value.Actions.Should().HaveCount(2).And.OnlyContain(action => action.Status == ActionStatus.Failed);
-        result.Value.AiMessage.Should().Be(EnglishToolFailureMessage);
+        result.Value.AiMessage.Should().Be(EnglishServerErrorMessage);
     }
 
     [Fact]
@@ -90,7 +90,7 @@ public partial class ProcessUserChatCommandHandlerTests
         await _habitRepo.DidNotReceive().AddAsync(Arg.Any<Habit>(), Arg.Any<CancellationToken>());
         checks.Should().Be(2);
         result.Value.Actions.Should().ContainSingle(action => action.Status == ActionStatus.Failed);
-        result.Value.AiMessage.Should().Be(EnglishToolFailureMessage);
+        result.Value.AiMessage.Should().Be(EnglishServerErrorMessage);
     }
 
     [Fact]
@@ -185,7 +185,7 @@ public partial class ProcessUserChatCommandHandlerTests
         await _habitRepo.DidNotReceive().AddAsync(Arg.Any<Habit>(), Arg.Any<CancellationToken>());
         result.Value.Actions.Should().HaveCount(2).And.OnlyContain(action => action.Status == ActionStatus.Failed);
         result.Value.Operations.Should().HaveCount(2).And.OnlyContain(operation => operation.Status == AgentOperationStatus.Failed);
-        result.Value.AiMessage.Should().Be(EnglishToolFailureMessage);
+        result.Value.AiMessage.Should().Be(EnglishServerErrorMessage);
     }
 
     [Fact]
@@ -251,7 +251,7 @@ public partial class ProcessUserChatCommandHandlerTests
         gateway.Requests.Should().HaveCount(2);
         result.Value.RelatedSurfaces.Should().BeNullOrEmpty();
         result.Value.Actions.Should().ContainSingle(action => action.Status == ActionStatus.Failed);
-        result.Value.AiMessage.Should().Be(EnglishToolFailureMessage);
+        result.Value.AiMessage.Should().Be(EnglishServerErrorMessage);
     }
 
     [Fact]
@@ -313,7 +313,7 @@ public partial class ProcessUserChatCommandHandlerTests
         gateway.Requests.Should().HaveCount(2);
         result.Value.PendingOperations.Should().BeNullOrEmpty();
         result.Value.Actions.Should().ContainSingle(action => action.Status == ActionStatus.Failed);
-        result.Value.AiMessage.Should().Be(EnglishToolFailureMessage);
+        result.Value.AiMessage.Should().Be(EnglishServerErrorMessage);
         await _habitRepo.DidNotReceive().AddAsync(Arg.Any<Habit>(), Arg.Any<CancellationToken>());
     }
 
