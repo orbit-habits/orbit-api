@@ -29,6 +29,16 @@ internal static class TagNameFilter
         arguments.ValueKind == JsonValueKind.Object && arguments.TryGetProperty(NameStart, out var nameStart)
         && nameStart.ValueKind != JsonValueKind.Null;
 
+    /// <summary>Gives a tag write the list form of its call before the tool reads the arguments.</summary>
+    public static async Task<ToolResult> RunAsync(IMediator mediator, ExpandTagFilterQuery call,
+        Func<JsonElement, Task<ToolResult>> write, CancellationToken ct)
+    {
+        if (!Present(call.Arguments))
+            return await write(call.Arguments);
+        var expanded = await mediator.Send(call, ct);
+        return expanded.IsFailure ? ToolResult.FromFailure(expanded) : await write(expanded.Value);
+    }
+
     /// <summary>A restore selects among the deleted tags, and every other write among the live ones.</summary>
     public static async Task<Result<JsonElement>> ExpandAsync(string operationId, JsonElement arguments,
         IGenericRepository<Tag> tagRepository, Guid userId, CancellationToken ct)

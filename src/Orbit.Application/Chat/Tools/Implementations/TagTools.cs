@@ -112,22 +112,15 @@ public class UpdateTagTool(IMediator mediator) : IAiTool, IArgumentCheckTool, IT
     };
 
     public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ExecuteCoreAsync(args, userId, ct, checkOnly: false);
+        TagNameFilter.RunAsync(mediator, new(userId, Name, args), call => ExecuteCoreAsync(call, userId, ct, checkOnly: false), ct);
 
     public Task<Orbit.Domain.Common.Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct) =>
         BulkTagArguments.NamesATag(args)
             ? Task.FromResult(Orbit.Domain.Common.Result.Failure(BulkTagArguments.TagIdError))
-            : ChatToolArgumentCheck.CheckAsync(this, args, () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
+            : ChatToolArgumentCheck.CheckAsync(this, args, () => TagNameFilter.RunAsync(mediator, new(userId, Name, args), call => ExecuteCoreAsync(call, userId, ct, checkOnly: true), ct));
 
     private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
-        if (TagNameFilter.Present(args))
-        {
-            var expanded = await mediator.Send(new ExpandTagFilterQuery(userId, Name, args), ct);
-            if (expanded.IsFailure)
-                return ToolResult.FromFailure(expanded);
-            args = expanded.Value;
-        }
         if (BulkTagArguments.HasItems(args))
         {
             if (BulkTagArguments.MixesSingleArguments(args, "tag_id", "name", "color"))
@@ -184,22 +177,15 @@ public class DeleteTagTool(IMediator mediator) : IAiTool, IArgumentCheckTool, IT
     };
 
     public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ExecuteCoreAsync(args, userId, ct, checkOnly: false);
+        TagNameFilter.RunAsync(mediator, new(userId, Name, args), call => ExecuteCoreAsync(call, userId, ct, checkOnly: false), ct);
 
     public Task<Orbit.Domain.Common.Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct) =>
         BulkTagArguments.NamesATag(args)
             ? Task.FromResult(Orbit.Domain.Common.Result.Failure(BulkTagArguments.TagIdError))
-            : ChatToolArgumentCheck.CheckAsync(this, args, () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
+            : ChatToolArgumentCheck.CheckAsync(this, args, () => TagNameFilter.RunAsync(mediator, new(userId, Name, args), call => ExecuteCoreAsync(call, userId, ct, checkOnly: true), ct));
 
     private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
-        if (TagNameFilter.Present(args))
-        {
-            var expanded = await mediator.Send(new ExpandTagFilterQuery(userId, Name, args), ct);
-            if (expanded.IsFailure)
-                return ToolResult.FromFailure(expanded);
-            args = expanded.Value;
-        }
         if (BulkTagArguments.HasItems(args))
         {
             if (BulkTagArguments.MixesSingleArguments(args, "tag_id"))
@@ -253,20 +239,13 @@ public class RestoreTagsTool(IMediator mediator) : IAiTool, IArgumentCheckTool, 
     };
 
     public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ExecuteCoreAsync(args, userId, ct, checkOnly: false);
+        TagNameFilter.RunAsync(mediator, new(userId, Name, args), call => ExecuteCoreAsync(call, userId, ct, checkOnly: false), ct);
 
     public Task<Orbit.Domain.Common.Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ChatToolArgumentCheck.CheckAsync(this, args, () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
+        ChatToolArgumentCheck.CheckAsync(this, args, () => TagNameFilter.RunAsync(mediator, new(userId, Name, args), call => ExecuteCoreAsync(call, userId, ct, checkOnly: true), ct));
 
     private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
-        if (TagNameFilter.Present(args))
-        {
-            var expanded = await mediator.Send(new ExpandTagFilterQuery(userId, Name, args), ct);
-            if (expanded.IsFailure)
-                return ToolResult.FromFailure(expanded);
-            args = expanded.Value;
-        }
         if (args.ValueKind != JsonValueKind.Object || !args.TryGetProperty("tag_ids", out var idsElement)
             || idsElement.ValueKind != JsonValueKind.Array)
             return new ToolResult(false, Error: "tag_ids must be an array of tag IDs.");
