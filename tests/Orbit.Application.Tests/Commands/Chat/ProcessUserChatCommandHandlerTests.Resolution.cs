@@ -576,7 +576,7 @@ public partial class ProcessUserChatCommandHandlerTests
         held.Should().BeEmpty();
         result.Value.PendingOperations.Should().BeEmpty();
         result.Value.Actions.Should().Contain(action => action.Status == ActionStatus.Failed
-            && action.MessageKey == "chat.toolResult.toolFailure" && action.Error == "Não consegui concluir isso. Tente novamente.");
+            && action.MessageKey == "chat.toolResult.toolFailure" && action.Error == PortugueseToolFailureMessage);
         await _aiIntentService.Received().ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
             Arg.Is<IReadOnlyList<AiToolCallResult>>(values => values.Any(value => !value.Success
                 && value.Error != null && value.Error.Contains("title", StringComparison.Ordinal))),
