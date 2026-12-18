@@ -52,9 +52,7 @@ Both API environment groups use the multitenant Orbit Windows Push application. 
 
 ## Free-service Terraform updates
 
-Render provider v1.9.1 always sends `MaintenanceMode` in the web service update body ([provider source](https://github.com/render-oss/terraform-provider-render/blob/v1.9.1/internal/provider/webservice/resource/internal/update.go#L53)), and Render rejects that field for a free-plan service. A targeted apply that updates `render_web_service.staging_web` fails until [provider issue 80](https://github.com/render-oss/terraform-provider-render/issues/80) is fixed. Change that service through the Render API or the dashboard, and keep the Terraform values equal to the values that you set there. Move a free service to a paid plan in the dashboard for the same reason.
-
-`render_web_service.staging_api` uses the plan of `render_web_service.production_api`. The free plan has [0.1 CPU](https://render.com/docs/free), and the kernel [throttles a CPU quota in 100 ms periods](https://docs.kernel.org/scheduler/sched-bwc.html). On the free plan, staging phase times were multiples of 100 ms, and a pending operation execute took more than 15 seconds. A latency measure on staging is valid only on the production CPU.
+Render provider v1.9.1 always sends `MaintenanceMode` in the web service update body ([provider source](https://github.com/render-oss/terraform-provider-render/blob/v1.9.1/internal/provider/webservice/resource/internal/update.go#L53)), and Render rejects that field for a free-plan service. A targeted apply that updates `render_web_service.staging_api` or `render_web_service.staging_web` fails until [provider issue 80](https://github.com/render-oss/terraform-provider-render/issues/80) is fixed. Change these two services through the Render API or the dashboard, and keep the Terraform values equal to the values that you set there.
 
 ## Staging API image source
 
