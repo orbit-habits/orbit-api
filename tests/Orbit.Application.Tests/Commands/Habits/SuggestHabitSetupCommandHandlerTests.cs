@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Orbit.Application.Common;
 using Orbit.Application.Habits.Commands;
+using Orbit.Application.Habits.Services;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
@@ -245,6 +246,120 @@ public class SuggestHabitSetupCommandHandlerTests
         MessagesUsed.Should().Be(FreeLimit);
         await _suggestionService.DidNotReceive()
             .SuggestScheduleAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    private static SuggestHabitSetupCommand DetailsCommand() =>
+        new(UserId, "Run", "en", HabitSetupStages.Details);
+
+    private static HabitSetupSuggestion SampleDetails() =>
+        new(null, null, null, [], IsFlexible: false, FlexibleTarget: null, DueTime: null,
+            SubHabits: ["Stretch", "Run"], ChecklistItems: [], IsComplete: false);
+
+    private void AnswerEveryModelCall()
+    {
+        AnswerBothModelCalls();
+        _suggestionService.SuggestDetailsAsync("Run", "en", Arg.Any<CancellationToken>())
+            .Returns(Result.Success(SampleDetails()));
+    }
+
+    [Fact]
+    public async Task Handle_ScheduleThenDetails_ConsumesOneMessageAndMakesTheDetailsCallOnce()
+    {
+        AnswerEveryModelCall();
+        var logger = Substitute.For<ILogger<SuggestHabitSetupCommandHandler>>();
+        logger.IsEnabled(LogLevel.Debug).Returns(true);
+        var handler = HandlerWithRealPayGate(logger);
+
+        await handler.Handle(ScheduleCommand(), CancellationToken.None);
+        var result = await handler.Handle(DetailsCommand(), CancellationToken.None);
+
+        MessagesUsed.Should().Be(1);
+        result.IsSuccess.Should().BeTrue();
+        await _suggestionService.Received(1).SuggestDetailsAsync("Run", "en", Arg.Any<CancellationToken>());
+        await _suggestionService.Received(1).SuggestScheduleAsync("Run", "en", Arg.Any<CancellationToken>());
+        await _suggestionService.DidNotReceive()
+            .SuggestSetupAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+        var states = logger.ReceivedCalls().Where(call => call.GetMethodInfo().Name == "Log")
+            .Select(call => ((IEnumerable<KeyValuePair<string, object?>>)call.GetArguments()[2]!)
+                .ToDictionary(item => item.Key, item => item.Value))
+            .ToArray();
+        states.Select(state => state["StageCode"]).Should().Equal("schedule", "details");
+        states.Select(state => state["OutcomeCode"]).Should().Equal("ai", "ai");
+    }
+
+    [Fact]
+    public async Task Handle_ScheduleThenDetails_ReturnsTheWholeSetupInTheOldShape()
+    {
+        AnswerEveryModelCall();
+        var handler = HandlerWithRealPayGate();
+
+        await handler.Handle(ScheduleCommand(), CancellationToken.None);
+        var result = await handler.Handle(DetailsCommand(), CancellationToken.None);
+
+        result.Value.Should().BeEquivalentTo(new HabitSetupSuggestion(
+            "R", FrequencyUnit.Day, 1, SuggestionDays, IsFlexible: false, FlexibleTarget: null, DueTime: null,
+            SubHabits: ["Stretch", "Run"], ChecklistItems: [], IsComplete: true));
+    }
+
+    [Fact]
+    public async Task Handle_DetailsWithoutScheduleAnswer_ConsumesOneMessageAndMakesTheFullCall()
+    {
+        AnswerEveryModelCall();
+        var handler = HandlerWithRealPayGate();
+
+        var result = await handler.Handle(DetailsCommand(), CancellationToken.None);
+
+        MessagesUsed.Should().Be(1);
+        result.Value.IsComplete.Should().BeTrue();
+        await _suggestionService.Received(1).SuggestSetupAsync("Run", "en", Arg.Any<CancellationToken>());
+        await _suggestionService.DidNotReceive()
+            .SuggestDetailsAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Handle_DetailsRepeated_IsAFullCacheHitAndTheScheduleEntryIsGone()
+    {
+        AnswerEveryModelCall();
+        var handler = HandlerWithRealPayGate();
+
+        await handler.Handle(ScheduleCommand(), CancellationToken.None);
+        var first = await handler.Handle(DetailsCommand(), CancellationToken.None);
+        var second = await handler.Handle(DetailsCommand(), CancellationToken.None);
+        var full = await handler.Handle(new SuggestHabitSetupCommand(UserId, "Run", "en"), CancellationToken.None);
+
+        MessagesUsed.Should().Be(1);
+        second.Value.Should().Be(first.Value);
+        full.Value.Should().Be(first.Value);
+        await _suggestionService.Received(1).SuggestDetailsAsync("Run", "en", Arg.Any<CancellationToken>());
+        HabitSetupSuggestionCache.TryGetSchedule(_cache, UserId, "Run", "en", out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Handle_DetailsFailsAfterPaidSchedule_KeepsTheScheduleEntryAndTheRetryIsFree()
+    {
+        AnswerEveryModelCall();
+        _suggestionService.SuggestDetailsAsync("Run", "en", Arg.Any<CancellationToken>())
+            .Returns(
+                Result.Failure<HabitSetupSuggestion>("AI service temporarily unavailable"),
+                Result.Success(SampleDetails()));
+        var logger = Substitute.For<ILogger<SuggestHabitSetupCommandHandler>>();
+        logger.IsEnabled(LogLevel.Debug).Returns(true);
+        var handler = HandlerWithRealPayGate(logger);
+
+        await handler.Handle(ScheduleCommand(), CancellationToken.None);
+        var failed = await handler.Handle(DetailsCommand(), CancellationToken.None);
+        var retry = await handler.Handle(DetailsCommand(), CancellationToken.None);
+
+        failed.IsFailure.Should().BeTrue();
+        retry.IsSuccess.Should().BeTrue();
+        retry.Value.IsComplete.Should().BeTrue();
+        MessagesUsed.Should().Be(1);
+        await _suggestionService.Received(2).SuggestDetailsAsync("Run", "en", Arg.Any<CancellationToken>());
+        var outcomes = logger.ReceivedCalls().Where(call => call.GetMethodInfo().Name == "Log")
+            .Select(call => ((IEnumerable<KeyValuePair<string, object?>>)call.GetArguments()[2]!)
+                .ToDictionary(item => item.Key, item => item.Value)["OutcomeCode"])
+            .ToArray();
+        outcomes.Should().Equal("ai", "failed", "ai");
     }
 
     [Fact]

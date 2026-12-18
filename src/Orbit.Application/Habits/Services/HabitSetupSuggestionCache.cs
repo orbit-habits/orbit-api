@@ -52,6 +52,9 @@ internal static class HabitSetupSuggestionCache
         HabitSetupSuggestion suggestion) =>
         cache.Set(BuildKey(SchedulePrefix, userId, title, language), suggestion, ScheduleTtl);
 
+    public static void RemoveSchedule(IMemoryCache cache, Guid userId, string title, string language) =>
+        cache.Remove(BuildKey(SchedulePrefix, userId, title, language));
+
     private static string BuildKey(string prefix, Guid userId, string title, string language)
     {
         var normalizedTitle = title.Trim().ToLowerInvariant();
