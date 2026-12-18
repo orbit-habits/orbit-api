@@ -147,7 +147,8 @@ public partial class AgentOperationExecutor(
     /// <summary>
     /// Checks the operation that a confirmation token confirms. An approval is stale when the offer refresh changed the
     /// stored arguments, when the execute route sends a token that confirms no stored operation, or when the preview
-    /// that the person approved is no longer current.
+    /// that the person approved is no longer current. A change set has its preview checked member by member inside
+    /// the transaction that applies it, so this check does not build the whole set again.
     /// </summary>
     private async Task<string?> ConfirmationDenialAsync(OperationExecutionContext execution, string token,
         bool offerChangedStoredArguments, CancellationToken cancellationToken)
@@ -161,10 +162,13 @@ public partial class AgentOperationExecutor(
             return "pending_operation_schema_changed";
         if (confirmed is null || request.Surface != AgentExecutionSurface.Chat)
             return null;
+        if (string.IsNullOrWhiteSpace(confirmed.PreviewFingerprint))
+            return StalePreviewReason;
+        if (execution.Operation.Id == AccountChangeSet.OperationName)
+            return null;
         var current = await changePreviewer.TryPreviewAsync(request.UserId, execution.Operation.Id,
             execution.Arguments, logger, cancellationToken, request.ClientContext);
-        return string.IsNullOrWhiteSpace(confirmed.PreviewFingerprint) || current.IsFailure
-            || current.Value?.Items is not { Count: > 0 }
+        return current.IsFailure || current.Value?.Items is not { Count: > 0 }
             || current.Value.PreviewFingerprint != confirmed.PreviewFingerprint ? StalePreviewReason : null;
     }
 
