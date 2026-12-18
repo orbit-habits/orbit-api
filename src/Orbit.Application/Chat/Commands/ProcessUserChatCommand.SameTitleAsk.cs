@@ -49,7 +49,8 @@ public partial class ProcessUserChatCommandHandler
 
     /// <summary>
     /// The <c>ask</c> about the one same-title set that a message of the person names and that the refused lists change,
-    /// or <c>null</c> when no set or more than one set fits.
+    /// or <c>null</c> when no set or more than one set fits. When the refused lists name no record, only the message of
+    /// this turn can name the set.
     /// </summary>
     private static AiToolCall? SameTitleQuestion(ProcessUserChatCommand request, ToolExecutionAccumulator results,
         string? language)
@@ -58,7 +59,7 @@ public partial class ProcessUserChatCommandHandler
         if (refused.Length == 0)
             return null;
         var named = refused.SelectMany(change => ChangeListCompiler.RecordIds(change.Arguments)).ToHashSet();
-        var messages = PersonMessages(request);
+        var messages = named.Count == 0 ? [request.Message] : PersonMessages(request);
         var sets = results.AllHabits.Where(habit => habit.UserId == request.UserId)
             .GroupBy(habit => HabitNameMatcher.TitleKey(habit.Title))
             .Where(set => set.Count() > 1

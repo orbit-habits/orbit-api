@@ -116,11 +116,14 @@ public partial class ProcessUserChatCommandHandlerTests
     [Theory]
     [InlineData("delete my walk and rename it", null)]
     [InlineData(null, "Which Water - 710ml habits should I delete?")]
-    public async Task EmptySelection_ATurnWithNoOpenSameTitleSetKeepsTheNotPreparedAnswer(string? message, string? asked)
+    [InlineData("delete my walk and rename it", null, "How many Water - 710ml habits do I have?")]
+    public async Task EmptySelection_ATurnWithNoOpenSameTitleSetKeepsTheNotPreparedAnswer(string? message, string? asked,
+        string? earlier = null)
     {
         var issued = CaptureIssuedBlocks();
-        List<ChatHistoryMessage>? history = asked is null ? null
-            : [new(ChatHistoryMessage.UserRole, OwnerSplitMessageEn), new(ChatHistoryMessage.AssistantRole, asked)];
+        List<ChatHistoryMessage>? history = asked is not null
+            ? [new(ChatHistoryMessage.UserRole, OwnerSplitMessageEn), new(ChatHistoryMessage.AssistantRole, asked)]
+            : earlier is null ? null : [new(ChatHistoryMessage.UserRole, earlier)];
 
         var run = await RunRefusedThreeTimesAsync(_ => EmptyWaterDelete(), history: history, message: message);
 
