@@ -4,6 +4,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
 using MediatR;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -15,7 +16,6 @@ using Orbit.Application.Common;
 using Orbit.Application.Gamification;
 using Orbit.Application.Habits.Commands;
 using Orbit.Application.Habits.Queries;
-using Orbit.Application.Habits.Validators;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
@@ -286,6 +286,7 @@ public class BulkSubtreePersistenceTests
         private readonly IAppConfigService _config = Substitute.For<IAppConfigService>();
         public UnitOfWork UnitOfWork { get; }
         private readonly HabitsController _controller;
+        private readonly ServiceProvider _services;
 
         public Fixture(params Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor[] interceptors)
         {
@@ -300,14 +301,10 @@ public class BulkSubtreePersistenceTests
             _payGate.CanCreateHabits(UserId, Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(Orbit.Domain.Common.Result.Success());
             _config.GetAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(call => call.ArgAt<int>(1));
             UnitOfWork = new(db, new DatabaseConnectionSettings());
-            var mediator = Substitute.For<IMediator>();
-            mediator.Send(Arg.Any<BulkCreateHabitsCommand>(), Arg.Any<CancellationToken>()).Returns(call =>
-            {
-                var command = call.Arg<BulkCreateHabitsCommand>();
-                new BulkCreateHabitsCommandValidator().Validate(command).IsValid.Should().BeTrue();
-                return Handler().Handle(command, call.Arg<CancellationToken>());
-            });
-            _controller = new(mediator, NullLogger<HabitsController>.Instance, Dates)
+            _services = RealMediator.Create(ports => ports
+                .AddSingleton<IUnitOfWork>(UnitOfWork)
+                .AddTransient<IRequestHandler<BulkCreateHabitsCommand, Orbit.Domain.Common.Result<BulkCreateResult>>>(_ => Handler()));
+            _controller = new(RealMediator.Of(_services), NullLogger<HabitsController>.Instance, Dates)
             {
                 ControllerContext = new()
                 {
@@ -337,6 +334,7 @@ public class BulkSubtreePersistenceTests
 
         public void Dispose()
         {
+            _services.Dispose();
             _cache.Dispose();
             Database.Dispose();
         }

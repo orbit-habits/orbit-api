@@ -64,8 +64,9 @@ public class ChatEmptySuccessTests
     {
         var logger = Substitute.For<ILogger<ProcessUserChatCommandHandler>>();
         var reads = new List<AgentExecuteOperationResponse>();
-        var (controller, body) = CreateController(text, composition, language, enforceGrounding, stream, logger, successfulRead, reads);
+        var (controller, body, services) = CreateController(text, composition, language, enforceGrounding, stream, logger, successfulRead, reads);
         using var responseBody = body;
+        using var pipeline = services;
         var client = JsonSerializer.Serialize(new AgentClientContext(SupportsParts: true, PartKinds: ["habitRanking"]));
         if (stream)
         {
@@ -106,7 +107,7 @@ public class ChatEmptySuccessTests
         }
     }
 
-    private static (ChatController Controller, MemoryStream Body) CreateController(string text, bool composition,
+    private static (ChatController Controller, MemoryStream Body, ServiceProvider Services) CreateController(string text, bool composition,
         string language, bool enforceGrounding, bool stream, ILogger<ProcessUserChatCommandHandler> logger,
         bool successfulRead = false, List<AgentExecuteOperationResponse>? reads = null)
     {
@@ -144,7 +145,6 @@ public class ChatEmptySuccessTests
         var config = Substitute.For<IAppConfigService>();
         config.GetAsync(AppConfigKeys.AiGroundingEnforce, false, Arg.Any<CancellationToken>()).Returns(enforceGrounding);
         var recorder = Substitute.For<IConversationTurnRecorder>();
-        var mediator = Substitute.For<IMediator>();
         IAiTool[] tools = successfulRead ? [new DescribeFeatureTool(new FeatureExplanationService(), new AppSurfaceCatalog())] : [];
         var catalog = new AgentCatalogService(tools);
         var policy = Substitute.For<IAgentPolicyEvaluator>();
@@ -176,7 +176,7 @@ public class ChatEmptySuccessTests
         scope.ServiceProvider.Returns(scopeProvider);
         var scopes = Substitute.For<IServiceScopeFactory>();
         scopes.CreateScope().Returns(scope);
-        var handler = new ProcessUserChatCommandHandler(
+        ProcessUserChatCommandHandler BuildHandler(IMediator mediator) => new(
             new ChatDataDependencies(habits, goals, users, Substitute.For<IGenericRepository<Tag>>(),
                 Substitute.For<IGenericRepository<ChecklistTemplate>>(), flags),
             new ChatAiDependencies(intent, new AiToolRegistry(tools), Substitute.For<ISystemPromptBuilder>(), catalog),
@@ -185,19 +185,19 @@ public class ChatEmptySuccessTests
                 progress, Substitute.For<IGamificationService>(), mediator, Substitute.For<IProductAnalytics>(),
                 Substitute.For<IHabitScheduleLogReader>(), Substitute.For<IIssuedAiBlockStore>(), Substitute.For<IPendingAgentOperationStore>()),
             logger, config, ModerationTestDouble.Clean(), recorder);
-        mediator.Send(Arg.Any<ProcessUserChatCommand>(), Arg.Any<CancellationToken>())
-            .Returns(call => handler.Handle(call.Arg<ProcessUserChatCommand>(), call.Arg<CancellationToken>()));
+        var services = RealMediator.Create(ports => ports.AddSingleton<IRequestHandler<ProcessUserChatCommand, Result<ChatResponse>>>(
+            provider => BuildHandler(provider.GetRequiredService<IMediator>())));
         var body = new MemoryStream();
         var http = new DefaultHttpContext
         {
             User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, user.Id.ToString())], "Test"))
         };
         http.Response.Body = body;
-        var controller = new ChatController(mediator, Substitute.For<IImageValidationService>(), NullLogger<ChatController>.Instance)
+        var controller = new ChatController(RealMediator.Of(services), Substitute.For<IImageValidationService>(), NullLogger<ChatController>.Instance)
         {
             ControllerContext = new ControllerContext { HttpContext = http }
         };
-        return (controller, body);
+        return (controller, body, services);
     }
 
     private sealed class ReplyHandler(string text, bool stream, bool successfulRead) : HttpMessageHandler

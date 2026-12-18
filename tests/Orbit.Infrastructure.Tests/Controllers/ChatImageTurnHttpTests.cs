@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Claims;
@@ -6,6 +7,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using Asp.Versioning;
 using FluentAssertions;
+using Hangfire;
 using MediatR;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
@@ -22,6 +24,12 @@ using Orbit.Api.Idempotency;
 using Orbit.Api.RateLimiting;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Commands;
+using Orbit.Application.Chat.Tools;
+using Orbit.Application.Common;
+using Orbit.Application.Gamification.Services;
+using Orbit.Application.Goals.Services;
+using Orbit.Application.Habits.Services;
+using Orbit.Infrastructure.Tests.AI;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
@@ -69,15 +77,13 @@ public sealed class ChatImageTurnHttpTests
             .ToArray();
         events.Should().Equal("started", "final");
 
-        var command = factory.Commands.Should().ContainSingle().Subject;
-        command.Message.Should().Be("cria pra mim");
-        command.ImageMimeType.Should().Be("image/jpeg");
-        command.ImageData.Should().Equal(image);
-        command.TurnId.Should().NotBeNull();
-        command.StreamSink.Should().NotBeNull();
-        command.ClientContext!.Locale.Should().Be("pt-BR");
-        command.ClientContext.ConversationId.Should().Be(conversationId);
+        var modelRequest = factory.ModelRequests.Should().ContainSingle().Subject;
+        modelRequest.UserMessage.Should().Be("cria pra mim");
+        modelRequest.ImageMimeType.Should().Be("image/jpeg");
+        modelRequest.ImageData.Should().Equal(image);
+        modelRequest.UserId.Should().Be(factory.UserId);
         factory.CompletedTerminalEvents.Should().ContainSingle().Which.Should().Contain("\"type\":\"final\"");
+        await factory.Previews.Received(1).GetLastConversationPreviewsAsync(factory.UserId, conversationId, Arg.Any<CancellationToken>());
     }
 
     private static HttpRequestMessage AndroidStreamRequest(byte[] image, string encodedFileName, out Guid conversationId)
@@ -171,10 +177,12 @@ public sealed class ChatImageTurnHttpTests
 
     private sealed class ChatImageApiFactory : WebApplicationFactory<ChatController>
     {
-        private readonly Guid _userId = Guid.NewGuid();
+        private readonly User _user = User.Create("Alex", "alex@example.com").Value;
         private readonly RecordingTurnStore _turns = new();
-        internal List<ProcessUserChatCommand> Commands { get; } = [];
+        internal List<AiToolRequest> ModelRequests { get; } = [];
+        internal Guid UserId => _user.Id;
         internal IReadOnlyList<string> CompletedTerminalEvents => _turns.TerminalEvents;
+        internal IPendingAgentOperationStore Previews { get; } = Substitute.For<IPendingAgentOperationStore>();
 
         protected override IHostBuilder CreateHostBuilder() => Host.CreateDefaultBuilder()
             .UseEnvironment("Staging")
@@ -191,13 +199,9 @@ public sealed class ChatImageTurnHttpTests
                 services.AddAuthentication("JwtBearer").AddScheme<AuthenticationSchemeOptions, ChatAuthenticationHandler>("JwtBearer", _ => { });
                 services.AddAuthorization();
                 services.AddSingleton<IImageValidationService, ImageValidationService>();
-                var mediator = Substitute.For<IMediator>();
-                mediator.Send(Arg.Any<ProcessUserChatCommand>(), Arg.Any<CancellationToken>()).Returns(call =>
-                {
-                    Commands.Add(call.Arg<ProcessUserChatCommand>());
-                    return Result.Success(new ChatResponse("Pronto.", []));
-                });
-                services.AddSingleton(mediator);
+                services.AddRealMediator();
+                services.AddSingleton<IRequestHandler<ProcessUserChatCommand, Result<ChatResponse>>>(
+                    provider => BuildChatHandler(provider.GetRequiredService<IMediator>(), provider.GetRequiredService<IUnitOfWork>()));
                 var limits = Substitute.For<IDistributedRateLimitService>();
                 var allowed = new DistributedRateLimitDecision(true, 20, 1, DateTime.UtcNow.AddMinutes(5));
                 limits.TryAcquireAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(allowed);
@@ -213,7 +217,7 @@ public sealed class ChatImageTurnHttpTests
             {
                 app.Use(async (context, next) =>
                 {
-                    context.Request.Headers["X-Test-User"] = _userId.ToString();
+                    context.Request.Headers["X-Test-User"] = UserId.ToString();
                     await next(context);
                 });
                 app.UseRouting();
@@ -221,6 +225,65 @@ public sealed class ChatImageTurnHttpTests
                 app.UseAuthorization();
                 app.UseEndpoints(endpoints => endpoints.MapControllers());
             }));
+
+        private ProcessUserChatCommandHandler BuildChatHandler(IMediator mediator, IUnitOfWork work)
+        {
+            var users = Substitute.For<IGenericRepository<User>>();
+            users.GetByIdAsync(_user.Id, Arg.Any<CancellationToken>()).Returns(_user);
+            users.FindOneTrackedAsync(Arg.Any<Expression<Func<User, bool>>>(), Arg.Any<Func<IQueryable<User>, IQueryable<User>>?>(), Arg.Any<CancellationToken>())
+                .Returns(_user);
+            var flags = Substitute.For<IFeatureFlagService>();
+            flags.GetEnabledKeysForUserAsync(_user.Id, Arg.Any<CancellationToken>()).Returns([]);
+            var habits = Substitute.For<IGenericRepository<Habit>>();
+            habits.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>>(), Arg.Any<CancellationToken>())
+                .Returns(Array.Empty<Habit>());
+            var goals = Substitute.For<IGenericRepository<Goal>>();
+            goals.FindAsync(Arg.Any<Expression<Func<Goal, bool>>>(), Arg.Any<Func<IQueryable<Goal>, IQueryable<Goal>>>(), Arg.Any<CancellationToken>())
+                .Returns(Array.Empty<Goal>());
+            var dates = Substitute.For<IUserDateService>();
+            dates.GetUserTodayAsync(_user.Id, Arg.Any<CancellationToken>()).Returns(new DateOnly(2026, 11, 5));
+            goals.FindAsync(Arg.Any<Expression<Func<Goal, bool>>>(), Arg.Any<CancellationToken>()).Returns(Array.Empty<Goal>());
+            var progress = new GoalProgressReadSyncer(goals, dates);
+            work.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task>>(), Arg.Any<CancellationToken>())
+                .Returns(call => call.Arg<Func<CancellationToken, Task>>()(call.Arg<CancellationToken>()));
+            var config = Substitute.For<IAppConfigService>();
+            config.GetAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(call => call.ArgAt<int>(1));
+            var payGate = new PayGateService(habits, users, config, dates, flags);
+            var xpAwards = Substitute.For<IGenericRepository<XpAwardLog>>();
+            var gamification = new GamificationService(
+                new GamificationRepositories(users, habits, Substitute.For<IGenericRepository<HabitLog>>(), goals,
+                    Substitute.For<IGenericRepository<UserAchievement>>(), Substitute.For<IGenericRepository<Notification>>(), xpAwards,
+                    Substitute.For<IFoundingAchievementReader>()),
+                Substitute.For<IBackgroundJobClient>(), dates, new XpAwarder(xpAwards), work, flags,
+                Substitute.For<ILogger<GamificationService>>(), new HabitScheduleSnapshotStore(habits));
+            var model = Substitute.For<IAiIntentService>();
+            model.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+                .Returns(call =>
+                {
+                    ModelRequests.Add(call.Arg<AiToolRequest>());
+                    return Result.Success(new AiResponse { TextMessage = "Pronto." });
+                });
+            var catalog = new AgentCatalogService([]);
+            var operationPort = Substitute.For<IAgentOperationExecutor>();
+            var clarifications = Substitute.For<IPendingClarificationStore>();
+            var scopeProvider = Substitute.For<IServiceProvider>();
+            scopeProvider.GetService(typeof(IAgentOperationExecutor)).Returns(operationPort);
+            scopeProvider.GetService(typeof(IPendingClarificationStore)).Returns(clarifications);
+            var scope = Substitute.For<IServiceScope>();
+            scope.ServiceProvider.Returns(scopeProvider);
+            var scopes = Substitute.For<IServiceScopeFactory>();
+            scopes.CreateScope().Returns(scope);
+            return new ProcessUserChatCommandHandler(
+                new ChatDataDependencies(habits, goals, users, Substitute.For<IGenericRepository<Tag>>(),
+                    Substitute.For<IGenericRepository<ChecklistTemplate>>(), flags),
+                new ChatAiDependencies(model, new AiToolRegistry([]), Substitute.For<ISystemPromptBuilder>(), catalog),
+                new ChatExecutionDependencies(dates, Substitute.For<IUserStreakService>(), payGate, work,
+                    scopes, operationPort, clarifications,
+                    progress, gamification, mediator, Substitute.For<IProductAnalytics>(),
+                    Substitute.For<IHabitScheduleLogReader>(), Substitute.For<IIssuedAiBlockStore>(), Previews),
+                Substitute.For<ILogger<ProcessUserChatCommandHandler>>(), config,
+                ModerationTestDouble.Clean(), Substitute.For<IConversationTurnRecorder>());
+        }
     }
 
     private sealed class RecordingTurnStore : IChatTurnStore
