@@ -115,6 +115,7 @@ public class FoundingAchievementReaderTests
 
         context.UserAchievements.AddRange(
             UserAchievement.Create(skippedUser.Id, AchievementDefinitions.FirstOrbit),
+            UserAchievement.Create(badHabitUser.Id, AchievementDefinitions.BadHabitBreaker),
             UserAchievement.Create(badHabitUser.Id, AchievementDefinitions.FirstOrbit));
         await context.SaveChangesAsync();
         context.ChangeTracker.Clear();
@@ -170,6 +171,39 @@ public class FoundingAchievementReaderTests
             .ReadCandidatePageAsync(null, 100);
 
         candidates.Select(candidate => candidate.UserId).Should().Equal(eligible.Id);
+    }
+
+    [Fact]
+    public async Task ReadCandidatePageAsync_CleanRun_SelectsOnlyAPersonWithARunningHabitToAvoid()
+    {
+        using var factory = new SqliteOrbitDbContextFactory();
+        var context = factory.Context;
+        var started = new DateOnly(2026, 8, 1);
+        Habit Seed(string name, bool isBadHabit = true, HabitSchedule schedule = HabitSchedule.Recurring)
+        {
+            var user = User.Create(name, $"{name}@example.com").Value;
+            var habit = Habit.Create(new HabitCreateParams(schedule, user.Id, name,
+                schedule == HabitSchedule.OneTime ? null : FrequencyUnit.Day,
+                schedule == HabitSchedule.OneTime ? null : 1,
+                DueDate: started, IsBadHabit: isBadHabit)).Value;
+            context.Users.Add(user);
+            context.Habits.Add(habit);
+            context.UserAchievements.Add(UserAchievement.Create(user.Id, AchievementDefinitions.FirstOrbit));
+            return habit;
+        }
+
+        var running = Seed("running");
+        Seed("good", isBadHabit: false);
+        Seed("one-time", schedule: HabitSchedule.OneTime);
+        Seed("deleted").SoftDelete();
+        var ended = Seed("ended");
+        context.Entry(ended).Property(habit => habit.IsCompleted).CurrentValue = true;
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+
+        var candidates = await new FoundingAchievementReader(context).ReadCandidatePageAsync(null, 100);
+
+        candidates.Select(candidate => candidate.UserId).Should().Equal(running.UserId);
     }
 
     [Fact]
