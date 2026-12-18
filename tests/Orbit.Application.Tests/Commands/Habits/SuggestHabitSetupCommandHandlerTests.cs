@@ -74,6 +74,7 @@ public class SuggestHabitSetupCommandHandlerTests
 
         result.IsSuccess.Should().BeTrue();
         result.Value.Emoji.Should().Be("R");
+        result.Value.IsComplete.Should().BeTrue();
         calls.Should().Equal("reserve", "provider");
         await _suggestionService.Received(1).SuggestSetupAsync("Run", "en", Arg.Any<CancellationToken>());
     }
@@ -111,6 +112,92 @@ public class SuggestHabitSetupCommandHandlerTests
             .TryConsumeAiMessage(UserId, _unitOfWork, Arg.Any<CancellationToken>());
     }
 
+    private static SuggestHabitSetupCommand ScheduleCommand() =>
+        new(UserId, "Run", "en", HabitSetupStages.Schedule);
+
+    private static HabitSetupSuggestion SampleSchedule() =>
+        SampleSuggestion() with { SubHabits = [], IsComplete = false };
+
+    private void AllowBothCalls()
+    {
+        _payGate.TryConsumeAiMessage(UserId, _unitOfWork, Arg.Any<CancellationToken>()).Returns(Result.Success());
+        _suggestionService.SuggestSetupAsync("Run", "en", Arg.Any<CancellationToken>())
+            .Returns(Result.Success(SampleSuggestion()));
+        _suggestionService.SuggestScheduleAsync("Run", "en", Arg.Any<CancellationToken>())
+            .Returns(Result.Success(SampleSchedule()));
+    }
+
+    [Fact]
+    public async Task Handle_ScheduleStageTwice_ConsumesOneMessageAndMakesOnlyTheShortCall()
+    {
+        AllowBothCalls();
+
+        var first = await _handler.Handle(ScheduleCommand(), CancellationToken.None);
+        var second = await _handler.Handle(ScheduleCommand(), CancellationToken.None);
+
+        first.Value.IsComplete.Should().BeFalse();
+        second.Value.Should().Be(first.Value);
+        await _payGate.Received(1).TryConsumeAiMessage(UserId, _unitOfWork, Arg.Any<CancellationToken>());
+        await _suggestionService.Received(1).SuggestScheduleAsync("Run", "en", Arg.Any<CancellationToken>());
+        await _suggestionService.DidNotReceive()
+            .SuggestSetupAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Handle_ScheduleStageAfterFullAnswer_ReturnsTheWholeSetupWithoutASecondMessage()
+    {
+        AllowBothCalls();
+
+        await _handler.Handle(new SuggestHabitSetupCommand(UserId, "Run", "en"), CancellationToken.None);
+        var result = await _handler.Handle(ScheduleCommand(), CancellationToken.None);
+
+        result.Value.IsComplete.Should().BeTrue();
+        result.Value.SubHabits.Should().Equal(SubHabits);
+        await _payGate.Received(1).TryConsumeAiMessage(UserId, _unitOfWork, Arg.Any<CancellationToken>());
+        await _suggestionService.DidNotReceive()
+            .SuggestScheduleAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Handle_FullRouteAfterScheduleStage_DoesNotReadTheScheduleAnswer()
+    {
+        AllowBothCalls();
+
+        await _handler.Handle(ScheduleCommand(), CancellationToken.None);
+        var result = await _handler.Handle(new SuggestHabitSetupCommand(UserId, "Run", "en"), CancellationToken.None);
+
+        result.Value.IsComplete.Should().BeTrue();
+        await _suggestionService.Received(1).SuggestSetupAsync("Run", "en", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Handle_ScheduleStageFails_PropagatesFailureAndKeepsNoPaidEntry()
+    {
+        AllowBothCalls();
+        _suggestionService.SuggestScheduleAsync("Run", "en", Arg.Any<CancellationToken>())
+            .Returns(Result.Failure<HabitSetupSuggestion>("AI service temporarily unavailable"));
+
+        var first = await _handler.Handle(ScheduleCommand(), CancellationToken.None);
+        var second = await _handler.Handle(ScheduleCommand(), CancellationToken.None);
+
+        first.IsFailure.Should().BeTrue();
+        second.IsFailure.Should().BeTrue();
+        await _payGate.Received(2).TryConsumeAiMessage(UserId, _unitOfWork, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Handle_ScheduleStageAtTheLimit_ReturnsThePayGateFailure()
+    {
+        _payGate.TryConsumeAiMessage(UserId, _unitOfWork, Arg.Any<CancellationToken>())
+            .Returns(Result.PayGateFailure("Monthly AI message limit reached"));
+
+        var result = await _handler.Handle(ScheduleCommand(), CancellationToken.None);
+
+        result.ErrorCode.Should().Be(Result.PayGateErrorCode);
+        await _suggestionService.DidNotReceive()
+            .SuggestScheduleAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
     [Fact]
     public async Task Handle_NewThenRepeatedTitle_LogsBothDurationsWithoutTheTitle()
     {
@@ -130,6 +217,7 @@ public class SuggestHabitSetupCommandHandlerTests
         var states = logs.Select(call => ((IEnumerable<KeyValuePair<string, object?>>)call.GetArguments()[2]!)
                 .ToDictionary(item => item.Key, item => item.Value))
             .ToArray();
+        states.Select(state => state["StageCode"]).Should().Equal("full", "full");
         states.Select(state => state["OutcomeCode"]).Should().Equal("ai", "cache");
         states.Should().OnlyContain(state => state.ContainsKey("SuggestionMs") && state.ContainsKey("LatencyMs"));
         states.SelectMany(state => state.Values).Should().NotContain("Call Alice");

@@ -66,6 +66,18 @@ public class HabitsControllerTests
     }
 
     [Fact]
+    public async Task SuggestSetup_ForwardsTheStageForTheAuthenticatedAccount()
+    {
+        _mediator.Send(Arg.Any<SuggestHabitSetupCommand>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Success(new HabitSetupSuggestion(null, null, null, [], false, null, null, [], [])));
+
+        await _controller.SuggestSetup(new("Ler", "pt-BR", "schedule"), CancellationToken.None);
+
+        await _mediator.Received(1).Send(new SuggestHabitSetupCommand(UserId, "Ler", "pt-BR", "schedule"),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public void ReadPhrase_RequiresASignedInAccount()
     {
         typeof(HabitsController).GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), true)

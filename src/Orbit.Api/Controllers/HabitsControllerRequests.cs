@@ -181,7 +181,7 @@ public partial class HabitsController
 
     public record InterpretDateRequest(string Phrase, string Language);
 
-    public record SuggestHabitSetupRequest(string Title, string Language = "en");
+    public record SuggestHabitSetupRequest(string Title, string Language = "en", string? Stage = null);
 
     public record ReadHabitPhraseRequest(string Phrase, string Language = "en");
 }

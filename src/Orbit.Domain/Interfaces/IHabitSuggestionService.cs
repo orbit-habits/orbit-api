@@ -14,7 +14,8 @@ public interface IHabitSuggestionService
 
     /// <summary>
     /// Asks the AI for the emoji and the schedule only, which is a shorter and faster call than
-    /// <see cref="SuggestSetupAsync"/>. The sub-habits and the checklist items of the result are empty.
+    /// <see cref="SuggestSetupAsync"/>. The sub-habits and the checklist items of the result are empty,
+    /// and <see cref="HabitSetupSuggestion.IsComplete"/> is false.
     /// </summary>
     Task<Result<HabitSetupSuggestion>> SuggestScheduleAsync(string title, string language, CancellationToken ct = default);
 }

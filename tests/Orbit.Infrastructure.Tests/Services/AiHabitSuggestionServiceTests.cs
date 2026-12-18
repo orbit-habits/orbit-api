@@ -160,7 +160,7 @@ public class AiHabitSuggestionServiceTests
         var result = await BuildService(handler).SuggestScheduleAsync("Ler", "pt-BR");
 
         result.Value.Should().BeEquivalentTo(new HabitSetupSuggestion(
-            "📖", FrequencyUnit.Day, 1, [], false, null, null, [], []));
+            "📖", FrequencyUnit.Day, 1, [], false, null, null, [], [], IsComplete: false));
         handler.RequestBody.Should().Contain("\"max_output_tokens\":512");
     }
 
