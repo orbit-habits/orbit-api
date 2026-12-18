@@ -49,8 +49,7 @@ public sealed class FoundingAchievementReader(OrbitDbContext context) : IFoundin
         var habitLogs = context.HabitLogs.IgnoreQueryFilters();
         var goals = context.Goals.IgnoreQueryFilters();
         var achievements = context.UserAchievements;
-
-        var cleanRunCandidates = BuildCleanRunCandidateQuery();
+        var cleanRunCandidates = CleanRunCandidates();
 
         var query = context.Users
             .AsNoTracking()
@@ -92,11 +91,8 @@ public sealed class FoundingAchievementReader(OrbitDbContext context) : IFoundin
             .Take(pageSize);
     }
 
-    private IQueryable<Guid> BuildCleanRunCandidateQuery() => context.Habits.IgnoreQueryFilters()
-        .Where(habit => habit.IsBadHabit
-            && !habit.IsDeleted
-            && !habit.IsCompleted
-            && habit.Schedule != HabitSchedule.OneTime
+    private IQueryable<Guid> CleanRunCandidates() => context.Habits.IgnoreQueryFilters()
+        .Where(habit => habit.IsBadHabit && !habit.IsDeleted && !habit.IsCompleted && habit.Schedule != HabitSchedule.OneTime
             && !context.UserAchievements.Any(achievement => achievement.UserId == habit.UserId
                 && achievement.AchievementId == AchievementDefinitions.BadHabitBreaker))
         .Select(habit => habit.UserId);

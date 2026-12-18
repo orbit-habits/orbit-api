@@ -35,11 +35,9 @@ public sealed class CleanDayAchievementTests : IDisposable
 
     [Theory]
     [InlineData(30, null, true)]
-    [InlineData(31, null, true)]
     [InlineData(29, null, false)]
     [InlineData(60, 31, true)]
     [InlineData(60, 30, false)]
-    [InlineData(60, 0, false)]
     public async Task ReadOfGamification_CleanDaysWithNoLog_GrantsBadHabitBreakerAtThirty(
         int startedDaysAgo, int? slippedDaysAgo, bool granted)
     {

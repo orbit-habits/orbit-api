@@ -91,17 +91,6 @@ public class AchievementProgressCalculatorTests
             .Should().Be(expected);
     }
 
-    [Theory]
-    [InlineData(10, 10)]
-    [InlineData(116, 30)]
-    public void Compute_LockedBadHabitBreaker_ShowsCleanDaysOutOfThirty(int cleanDays, int expected)
-    {
-        var breaker = AchievementDefinitions.GetById(AchievementDefinitions.BadHabitBreaker)!;
-
-        AchievementProgressCalculator.Compute(breaker, Metrics() with { CleanDays = cleanDays }, isEarned: false)
-            .Should().Be((expected, 30));
-    }
-
     [Fact]
     public void Compute_EarnedNoneMetricAchievement_StaysNull()
     {

@@ -19,19 +19,13 @@ public static class HabitCleanDays
         return Math.Max(0, endExclusive - firstCleanDay);
     }
 
-    /// <summary>
-    /// Reads every running habit to avoid of the user with its last slip in one query.
-    /// </summary>
+    /// <summary>Reads every running habit to avoid of the user with its last slip in one query.</summary>
     public static async Task<IReadOnlyDictionary<Guid, int>> LoadAsync(
         IGenericRepository<Habit> habitRepository, Guid userId, DateOnly today, CancellationToken cancellationToken)
     {
         var runs = await habitRepository.ProjectAsync(
-            habit => habit.UserId == userId && habit.IsBadHabit && !habit.IsCompleted
-                && habit.Schedule != HabitSchedule.OneTime,
-            query => query.Select(habit => new CleanRunSource(
-                habit.Id,
-                habit.StartDate,
-                habit.EndDate,
+            habit => habit.UserId == userId && habit.IsBadHabit && !habit.IsCompleted && habit.Schedule != HabitSchedule.OneTime,
+            query => query.Select(habit => new CleanRunSource(habit.Id, habit.StartDate, habit.EndDate,
                 habit.Logs.Where(log => !log.IsDeleted && log.Value > 0 && log.Date <= today)
                     .Max(log => (DateOnly?)log.Date))),
             cancellationToken);

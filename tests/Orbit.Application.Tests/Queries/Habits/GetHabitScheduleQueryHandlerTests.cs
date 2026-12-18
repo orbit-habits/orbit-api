@@ -3,6 +3,7 @@ using FluentAssertions;
 using NSubstitute;
 using Orbit.Application.Common;
 using Orbit.Application.Habits.Queries;
+using Orbit.Application.Habits.Services;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
@@ -119,6 +120,29 @@ public class GetHabitScheduleQueryHandlerTests
                     .Select(habit => habit.Id)
                     .ToHashSet();
             });
+    }
+
+    [Fact]
+    public async Task Handle_HabitToAvoid_ReturnsItsCleanDaysAndOmitsThemForOtherHabits()
+    {
+        var avoided = CreateTestHabit("Smoking", dueDate: Today.AddDays(-12), isBadHabit: true);
+        var child = CreateTestHabit("Vaping", dueDate: Today.AddDays(-4), parentHabitId: avoided.Id, isBadHabit: true);
+        var good = CreateTestHabit("Reading");
+        SetupHabits(avoided, child, good);
+        _habitRepo.ProjectAsync(
+                Arg.Any<Expression<Func<Habit, bool>>>(),
+                Arg.Any<Func<IQueryable<Habit>, IQueryable<CleanRunSource>>>(),
+                Arg.Any<CancellationToken>())
+            .Returns(call => call.ArgAt<Func<IQueryable<Habit>, IQueryable<CleanRunSource>>>(1)(
+                new[] { avoided, child, good }.AsQueryable()
+                    .Where(call.ArgAt<Expression<Func<Habit, bool>>>(0))).ToList());
+
+        var result = await _handler.Handle(new GetHabitScheduleQuery(UserId), CancellationToken.None);
+
+        var item = result.Value.Items.Single(entry => entry.Id == avoided.Id);
+        item.CleanDays.Should().Be(12);
+        item.Children.Single().CleanDays.Should().Be(4);
+        result.Value.Items.Single(entry => entry.Id == good.Id).CleanDays.Should().BeNull();
     }
 
     [Theory]

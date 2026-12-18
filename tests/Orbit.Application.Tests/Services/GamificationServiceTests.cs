@@ -947,8 +947,7 @@ public class GamificationServiceTests
         var result = await _sut.ReconcileCleanDayAchievementAsync(UserId);
 
         result.Contains(AchievementDefinitions.BadHabitBreaker).Should().Be(granted);
-        _pushJobs.Should().HaveCountGreaterThanOrEqualTo(granted ? 1 : 0);
-        if (!granted) _pushJobs.Should().BeEmpty();
+        _pushJobs.Any().Should().Be(granted);
     }
 
     [Fact]
