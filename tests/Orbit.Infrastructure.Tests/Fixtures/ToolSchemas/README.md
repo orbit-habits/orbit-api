@@ -31,6 +31,11 @@ at 114 existing description sites of the legacy, composition and offer streams. 
 entries keep their descriptions, because MCP reads the tool classes. Every type, constraint,
 enum, required entry and inlined structure is retained.
 
+The tag name filter of thomasluizon/orbit-tickets#2850 amends the `create_tag`, `update_tag`,
+`delete_tag` and `restore_tags` entries. Three of them gain `name_prefix`, and `restore_tags` no
+longer requires `tag_ids`. The descriptions that repeated a field name or `maxItems` are shorter or
+gone, so the compact catalog stays inside its cost ceilings.
+
 ## Regenerate the inlined fixture
 
 Run this from the repository root. The exporter does not depend on the compactor, so the command copies it into the pinned source tree. The temporary tree is an offline build checkout. It does not start a server.
