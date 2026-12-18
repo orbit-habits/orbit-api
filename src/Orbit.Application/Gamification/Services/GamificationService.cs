@@ -489,13 +489,27 @@ public partial class GamificationService(
 
     public async Task<IReadOnlyList<string>> ReconcileCleanDayAchievementAsync(Guid userId, CancellationToken ct = default)
     {
-        var earned = await LoadEarnedAchievementIds(userId, ct);
-        if (earned.Contains(AchievementDefinitions.BadHabitBreaker)
-            || !await HasEarnedCleanRunAsync(userId, ct)
-            || !await IsGamificationUnlockedForUserAsync(userId, ct))
-            return [];
+        return await ConcurrencyRetry.RunAsync(unitOfWork, async ct =>
+        {
+            var pushes = new List<PendingPush>();
+            var granted = await unitOfWork.ExecuteInTransactionAsync(async transactionCt =>
+            {
+                await unitOfWork.AcquireAdvisoryLockAsync(ClosedMonthRecapLock.ForUser(userId), transactionCt);
+                var earned = await LoadEarnedAchievementIds(userId, transactionCt);
+                if (earned.Contains(AchievementDefinitions.BadHabitBreaker)
+                    || !await HasEarnedCleanRunAsync(userId, transactionCt)
+                    || !await IsGamificationUnlockedForUserAsync(userId, transactionCt))
+                    return (IReadOnlyList<string>)[];
 
-        return await TryGrantAchievementsAsync(userId, [AchievementDefinitions.BadHabitBreaker], ct);
+                var result = await ComputeGrantAchievementsAsync(
+                    userId, [AchievementDefinitions.BadHabitBreaker], pushes, transactionCt);
+                if (result.Count > 0)
+                    await unitOfWork.SaveChangesAsync(transactionCt);
+                return result;
+            }, ct);
+            EnqueuePushes(pushes);
+            return granted;
+        }, ct, IsRetryableGamificationConflict);
     }
 
     private async Task<bool> HasEarnedCleanRunAsync(Guid userId, CancellationToken ct)
