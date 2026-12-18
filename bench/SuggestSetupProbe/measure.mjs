@@ -6,6 +6,16 @@ const origin = 'https://api-staging.useorbit.org'
 const listFields = ['days', 'subHabits', 'checklistItems']
 const fields = ['emoji', 'frequencyUnit', 'frequencyQuantity', 'isFlexible', 'flexibleTarget', 'dueTime', ...listFields]
 
+export const stages = ['full', 'schedule']
+
+export function parseStage(args) {
+  const at = args.findIndex(arg => arg === '--stage' || arg.startsWith('--stage='))
+  if (at === -1) return 'full'
+  const stage = args[at].includes('=') ? args[at].slice('--stage='.length) : args[at + 1]
+  if (!stages.includes(stage)) throw new Error(`Unknown --stage "${stage ?? ''}". Allowed values: ${stages.join(', ')}`)
+  return stage
+}
+
 export function cadence({ frequencyUnit: unit, frequencyQuantity: quantity, days, isFlexible, flexibleTarget }) {
   if (unit === null) return 'once'
   if (isFlexible) {
@@ -27,15 +37,16 @@ export function percentile(values, share) {
   return sorted[Math.ceil(sorted.length * share) - 1]
 }
 
-export async function measure(titles, { token, fetcher = fetch, log = console.log, now = () => performance.now(),
+export async function measure(titles, { token, stage = 'full', fetcher = fetch, log = console.log, now = () => performance.now(),
   pause = ms => new Promise(done => setTimeout(done, ms)) }) {
   if (!token) throw new Error('Set ORBIT_TOKEN to the session token of a staging Pro test account')
+  if (!stages.includes(stage)) throw new Error(`Unknown --stage "${stage}". Allowed values: ${stages.join(', ')}`)
   const ask = async ({ title, language }) => {
     const started = now()
     const response = await fetcher(new URL('/api/habits/suggest-setup', origin), {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(90_000),
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title, language }),
+      body: JSON.stringify(stage === 'full' ? { title, language } : { title, language, stage }),
     })
     const text = await response.text()
     const ms = Math.round(now() - started)
@@ -44,6 +55,8 @@ export async function measure(titles, { token, fetcher = fetch, log = console.lo
     const missing = fields.filter(field => answer[field] === undefined)
       .concat(listFields.filter(field => !Array.isArray(answer[field])))
     if (missing.length > 0) throw new Error(`The answer for "${title}" breaks the old shape: ${missing.join(', ')}`)
+    if (stage === 'schedule' && typeof answer.isComplete !== 'boolean')
+      throw new Error(`The schedule answer for "${title}" has no boolean isComplete`)
     return { ms, answer }
   }
   await fetcher(new URL('/health', origin), { signal: AbortSignal.timeout(90_000) })
@@ -59,7 +72,7 @@ export async function measure(titles, { token, fetcher = fetch, log = console.lo
     await pause(4500)
   }
   const repeat = await ask(titles[0])
-  const summary = { titles: titles.length, p50: percentile(times, 0.5), p95: percentile(times, 0.95),
+  const summary = { stage, titles: titles.length, p50: percentile(times, 0.5), p95: percentile(times, 0.95),
     fastest: Math.min(...times), repeated: repeat.ms, correct }
   log(JSON.stringify(summary))
   return summary
@@ -67,5 +80,5 @@ export async function measure(titles, { token, fetcher = fetch, log = console.lo
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const titles = JSON.parse(readFileSync(new URL('titles.json', import.meta.url), 'utf8'))
-  await measure(titles, { token: process.env.ORBIT_TOKEN })
+  await measure(titles, { token: process.env.ORBIT_TOKEN, stage: parseStage(process.argv.slice(2)) })
 }
