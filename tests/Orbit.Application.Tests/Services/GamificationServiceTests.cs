@@ -926,6 +926,31 @@ public class GamificationServiceTests
             Arg.Any<CancellationToken>());
     }
 
+    [Theory]
+    [InlineData(true, 30, true)]
+    [InlineData(true, 29, false)]
+    [InlineData(false, 30, false)]
+    public async Task ReconcileCleanDayAchievement_GrantsWithThePushOnlyWhenUnlockedAndDue(
+        bool isPro, int cleanDays, bool granted)
+    {
+        SetupUserLookup(isPro ? CreateProUser() : CreateFreeUser());
+        SetupNoEarnedAchievements();
+        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring,
+            UserId, "Smoking", FrequencyUnit.Day, 1, DueDate: Today.AddDays(-cleanDays), IsBadHabit: true)).Value;
+        _habitRepo.ProjectAsync(
+                Arg.Any<Expression<Func<Habit, bool>>>(),
+                Arg.Any<Func<IQueryable<Habit>, IQueryable<CleanRunSource>>>(),
+                Arg.Any<CancellationToken>())
+            .Returns(call => call.ArgAt<Func<IQueryable<Habit>, IQueryable<CleanRunSource>>>(1)(
+                new[] { habit }.AsQueryable()).ToList());
+
+        var result = await _sut.ReconcileCleanDayAchievementAsync(UserId);
+
+        result.Contains(AchievementDefinitions.BadHabitBreaker).Should().Be(granted);
+        _pushJobs.Should().HaveCountGreaterThanOrEqualTo(granted ? 1 : 0);
+        if (!granted) _pushJobs.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task ProcessHabitsLogged_ThreeHabits_LoadsSharedContextOnceAndGrantsXpPerHabit()
     {

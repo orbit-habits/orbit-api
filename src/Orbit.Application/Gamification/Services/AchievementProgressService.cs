@@ -40,6 +40,11 @@ public class AchievementProgressService(
         var maxCurrentStreak = await LoadMaxCurrentStreakAsync(
             goodHabits, earnedIds, today, user.WeekStartDay, userTimeZone, cancellationToken);
 
+        var cleanDays = earnedIds.Contains(AchievementDefinitions.BadHabitBreaker) || !habits.Any(h => h.IsBadHabit)
+            ? 0
+            : (await HabitCleanDays.LoadAsync(habitRepository, user.Id, today, cancellationToken))
+                .Values.DefaultIfEmpty().Max();
+
         var totalCompletionCutoff = today.AddDays(-AppConstants.TotalCompletionWindowDays);
         var totalCompletions = habitIds.Count == 0
             ? 0
@@ -59,7 +64,8 @@ public class AchievementProgressService(
             goalsCreated,
             goalsCompleted,
             earlyLogs,
-            nightLogs);
+            nightLogs,
+            cleanDays);
     }
 
     private async Task<int> LoadMaxCurrentStreakAsync(

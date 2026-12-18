@@ -13,7 +13,8 @@ public sealed record AchievementProgressMetrics(
     int GoalsCreated,
     int GoalsCompleted,
     int EarlyLogs,
-    int NightLogs)
+    int NightLogs,
+    int CleanDays = 0)
 {
     public static readonly AchievementProgressMetrics Empty = new(0, 0, 0, 0, 0, 0);
 
@@ -25,6 +26,7 @@ public sealed record AchievementProgressMetrics(
         ProgressMetric.GoalsCompleted => GoalsCompleted,
         ProgressMetric.EarlyLogs => EarlyLogs,
         ProgressMetric.NightLogs => NightLogs,
+        ProgressMetric.CleanDays => CleanDays,
         _ => 0,
     };
 }

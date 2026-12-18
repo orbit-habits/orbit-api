@@ -50,10 +50,12 @@ public sealed class FoundingAchievementReader(OrbitDbContext context) : IFoundin
         var goals = context.Goals.IgnoreQueryFilters();
         var achievements = context.UserAchievements;
 
+        var cleanRunCandidates = BuildCleanRunCandidateQuery();
+
         var query = context.Users
             .AsNoTracking()
-            .Where(user => !user.IsDeactivated
-                && (
+            .Where(user => !user.IsDeactivated)
+            .Where(user => (
                 (!achievements.Any(achievement => achievement.UserId == user.Id
                     && achievement.AchievementId == AchievementDefinitions.Liftoff)
                     && habits.Any(habit => habit.UserId == user.Id
@@ -73,7 +75,8 @@ public sealed class FoundingAchievementReader(OrbitDbContext context) : IFoundin
                             && (goal.Status == GoalStatus.Completed || goal.FirstCompletedAtUtc != null))))
                 || (!achievements.Any(achievement => achievement.UserId == user.Id
                     && achievement.AchievementId == AchievementDefinitions.OnboardingComplete)
-                    && user.HasCompletedOnboardingChecklist)));
+                    && user.HasCompletedOnboardingChecklist)
+                || cleanRunCandidates.Contains(user.Id)));
 
         if (cursor is not null)
         {
@@ -88,6 +91,15 @@ public sealed class FoundingAchievementReader(OrbitDbContext context) : IFoundin
             .Select(user => new FoundingAchievementCursor(user.Id, user.CreatedAtUtc))
             .Take(pageSize);
     }
+
+    private IQueryable<Guid> BuildCleanRunCandidateQuery() => context.Habits.IgnoreQueryFilters()
+        .Where(habit => habit.IsBadHabit
+            && !habit.IsDeleted
+            && !habit.IsCompleted
+            && habit.Schedule != HabitSchedule.OneTime
+            && !context.UserAchievements.Any(achievement => achievement.UserId == habit.UserId
+                && achievement.AchievementId == AchievementDefinitions.BadHabitBreaker))
+        .Select(habit => habit.UserId);
 
     private static async Task<IReadOnlyList<FoundingAchievementCursor>> ReadPageAsync(
         IQueryable<FoundingAchievementCursor> query,

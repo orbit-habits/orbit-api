@@ -186,8 +186,8 @@ public partial class GamificationService(
                 user, habit, logs, new AchievementAccumulator(earned, newAchievements), context, today, metrics.CurrentStreak, ct);
 
         if (habit.IsBadHabit
-            && !earned.Contains(AchievementDefinitions.BadHabitBreaker)
-            && metrics.CurrentStreak >= 30)
+            && HabitCleanDays.Count(habit.StartDate, logs.Where(l => l.Value > 0 && l.Date <= today).Max(l => (DateOnly?)l.Date),
+                habit.EndDate, today) >= AchievementChecks.TargetFor(AchievementDefinitions.BadHabitBreaker))
         {
             AchievementChecks.TryGrant(AchievementDefinitions.BadHabitBreaker, user, earned, newAchievements);
         }
@@ -439,23 +439,26 @@ public partial class GamificationService(
             return [];
 
         var earned = await LoadEarnedAchievementIds(userId, ct);
-        if (FoundingAchievementIds.All(earned.Contains))
-            return [];
+        var eligible = new List<string>(FoundingAchievementIds.Length + 1);
+        if (!FoundingAchievementIds.All(earned.Contains))
+        {
+            var evidence = prefetchedEvidence ?? await repos.FoundingAchievementReader.ReadEvidenceAsync(userId, ct);
+            if (evidence is null)
+                return [];
 
-        var evidence = prefetchedEvidence ?? await repos.FoundingAchievementReader.ReadEvidenceAsync(userId, ct);
-        if (evidence is null)
-            return [];
+            AddIfEligible(AchievementDefinitions.Liftoff, evidence.HasHabitLog, earned, eligible);
+            AddIfEligible(AchievementDefinitions.FirstOrbit, evidence.HasTopLevelHabit, earned, eligible);
+            AddIfEligible(AchievementDefinitions.MissionControl, evidence.HasGoal, earned, eligible);
+            AddIfEligible(AchievementDefinitions.GoalCrusher, evidence.HasCompletedGoal, earned, eligible);
+            AddIfEligible(
+                AchievementDefinitions.OnboardingComplete,
+                evidence.HasCompletedOnboardingChecklist,
+                earned,
+                eligible);
+        }
 
-        var eligible = new List<string>(FoundingAchievementIds.Length);
-        AddIfEligible(AchievementDefinitions.Liftoff, evidence.HasHabitLog, earned, eligible);
-        AddIfEligible(AchievementDefinitions.FirstOrbit, evidence.HasTopLevelHabit, earned, eligible);
-        AddIfEligible(AchievementDefinitions.MissionControl, evidence.HasGoal, earned, eligible);
-        AddIfEligible(AchievementDefinitions.GoalCrusher, evidence.HasCompletedGoal, earned, eligible);
-        AddIfEligible(
-            AchievementDefinitions.OnboardingComplete,
-            evidence.HasCompletedOnboardingChecklist,
-            earned,
-            eligible);
+        if (!earned.Contains(AchievementDefinitions.BadHabitBreaker) && await HasEarnedCleanRunAsync(userId, ct))
+            eligible.Add(AchievementDefinitions.BadHabitBreaker);
 
         if (eligible.Count == 0 || !await IsGamificationUnlockedForUserAsync(userId, ct))
             return [];
@@ -483,6 +486,26 @@ public partial class GamificationService(
             candidate => candidate.Id == userId,
             cancellationToken: ct);
         return user is not null && await IsGamificationUnlockedAsync(user, ct);
+    }
+
+    public async Task<IReadOnlyList<string>> ReconcileCleanDayAchievementAsync(
+        Guid userId, CancellationToken ct = default)
+    {
+        var earned = await LoadEarnedAchievementIds(userId, ct);
+        if (earned.Contains(AchievementDefinitions.BadHabitBreaker)
+            || !await HasEarnedCleanRunAsync(userId, ct)
+            || !await IsGamificationUnlockedForUserAsync(userId, ct))
+            return [];
+
+        return await TryGrantAchievementsAsync(userId, [AchievementDefinitions.BadHabitBreaker], ct);
+    }
+
+    private async Task<bool> HasEarnedCleanRunAsync(Guid userId, CancellationToken ct)
+    {
+        var today = await userDateService.GetUserTodayAsync(userId, ct);
+        var cleanDays = await HabitCleanDays.LoadAsync(repos.HabitRepository, userId, today, ct);
+        var target = AchievementChecks.TargetFor(AchievementDefinitions.BadHabitBreaker);
+        return cleanDays.Values.Any(days => days >= target);
     }
 
     public async Task<IReadOnlyList<string>> TryGrantAchievementsAsync(
