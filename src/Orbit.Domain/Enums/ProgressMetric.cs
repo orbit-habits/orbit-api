@@ -9,6 +9,7 @@ public enum ProgressMetric
 {
     None,
     CurrentStreak,
+    CleanDays,
     TotalCompletions,
     GoalsCreated,
     GoalsCompleted,
