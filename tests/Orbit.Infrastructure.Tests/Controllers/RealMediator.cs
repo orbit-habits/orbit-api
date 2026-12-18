@@ -13,13 +13,12 @@ namespace Orbit.Infrastructure.Tests.Controllers;
 internal static class RealMediator
 {
     /// <summary>
-    /// Builds the MediatR pipeline of the API: each handler, the three behaviors in production order and each
-    /// validator. A test registers the ports of the handlers that it dispatches in <paramref name="ports"/>. The
-    /// unit of work and the two idempotency ports fall back to substitutes when the test registers none.
+    /// Registers the MediatR pipeline of the API: each handler, the three behaviors in production order and each
+    /// validator. The unit of work and the two idempotency ports are substitutes. A registration that a test adds
+    /// afterwards replaces them, and it replaces a handler.
     /// </summary>
-    public static ServiceProvider Create(Action<IServiceCollection> ports)
+    public static IServiceCollection AddRealMediator(this IServiceCollection services)
     {
-        var services = new ServiceCollection();
         services.AddLogging();
         services.AddMemoryCache();
         services.AddMediatR(configuration =>
@@ -30,10 +29,17 @@ internal static class RealMediator
             configuration.AddOpenBehavior(typeof(IdempotencyBehavior<,>));
         });
         services.AddValidatorsFromAssemblyContaining<CreateHabitCommandValidator>();
-        ports(services);
         services.TryAddSingleton(Substitute.For<IUnitOfWork>());
         services.TryAddSingleton(Substitute.For<IIdempotencyContext>());
         services.TryAddSingleton(Substitute.For<IIdempotencyStore>());
+        return services;
+    }
+
+    /// <summary>Builds the pipeline and lets a test register the ports of the handlers that it dispatches.</summary>
+    public static ServiceProvider Create(Action<IServiceCollection> ports)
+    {
+        var services = new ServiceCollection().AddRealMediator();
+        ports(services);
         return services.BuildServiceProvider();
     }
 

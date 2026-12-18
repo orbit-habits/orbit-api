@@ -191,13 +191,9 @@ public sealed class ChatImageTurnHttpTests
                 services.AddAuthentication("JwtBearer").AddScheme<AuthenticationSchemeOptions, ChatAuthenticationHandler>("JwtBearer", _ => { });
                 services.AddAuthorization();
                 services.AddSingleton<IImageValidationService, ImageValidationService>();
-                var mediator = Substitute.For<IMediator>();
-                mediator.Send(Arg.Any<ProcessUserChatCommand>(), Arg.Any<CancellationToken>()).Returns(call =>
-                {
-                    Commands.Add(call.Arg<ProcessUserChatCommand>());
-                    return Result.Success(new ChatResponse("Pronto.", []));
-                });
-                services.AddSingleton(mediator);
+                services.AddRealMediator();
+                services.AddSingleton<IRequestHandler<ProcessUserChatCommand, Result<ChatResponse>>>(
+                    new RecordingChatHandler(Commands));
                 var limits = Substitute.For<IDistributedRateLimitService>();
                 var allowed = new DistributedRateLimitDecision(true, 20, 1, DateTime.UtcNow.AddMinutes(5));
                 limits.TryAcquireAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(allowed);
@@ -221,6 +217,16 @@ public sealed class ChatImageTurnHttpTests
                 app.UseAuthorization();
                 app.UseEndpoints(endpoints => endpoints.MapControllers());
             }));
+    }
+
+    private sealed class RecordingChatHandler(List<ProcessUserChatCommand> commands)
+        : IRequestHandler<ProcessUserChatCommand, Result<ChatResponse>>
+    {
+        public Task<Result<ChatResponse>> Handle(ProcessUserChatCommand request, CancellationToken cancellationToken)
+        {
+            commands.Add(request);
+            return Task.FromResult(Result.Success(new ChatResponse("Pronto.", [])));
+        }
     }
 
     private sealed class RecordingTurnStore : IChatTurnStore
