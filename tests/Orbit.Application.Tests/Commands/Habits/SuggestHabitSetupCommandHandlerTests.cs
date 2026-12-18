@@ -293,16 +293,12 @@ public class SuggestHabitSetupCommandHandlerTests
         AnswerEveryModelCall();
         var handler = HandlerWithRealPayGate();
 
-        var schedule = await handler.Handle(ScheduleCommand(), CancellationToken.None);
+        await handler.Handle(ScheduleCommand(), CancellationToken.None);
         var result = await handler.Handle(DetailsCommand(), CancellationToken.None);
 
-        result.Value.IsComplete.Should().BeTrue();
-        result.Value.Should().BeEquivalentTo(HabitSetupSuggestion.Merge(schedule.Value, SampleDetails()));
-        result.Value.Emoji.Should().Be("R");
-        result.Value.FrequencyUnit.Should().Be(FrequencyUnit.Day);
-        result.Value.Days.Should().Equal(SuggestionDays);
-        result.Value.SubHabits.Should().Equal("Stretch", "Run");
-        result.Value.ChecklistItems.Should().BeEmpty();
+        result.Value.Should().BeEquivalentTo(new HabitSetupSuggestion(
+            "R", FrequencyUnit.Day, 1, SuggestionDays, IsFlexible: false, FlexibleTarget: null, DueTime: null,
+            SubHabits: ["Stretch", "Run"], ChecklistItems: [], IsComplete: true));
     }
 
     [Fact]
