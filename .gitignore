@@ -30,6 +30,7 @@
 
 ## Test results
 TestResults/
+StrykerOutput/
 *.trhx
 
 ## BenchmarkDotNet
