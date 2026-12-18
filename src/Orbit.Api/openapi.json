@@ -27824,6 +27824,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "isComplete": {
+            "type": "boolean",
+            "default": true
           }
         }
       },
@@ -32615,6 +32619,12 @@
           "language": {
             "type": "string",
             "default": "en"
+          },
+          "stage": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },

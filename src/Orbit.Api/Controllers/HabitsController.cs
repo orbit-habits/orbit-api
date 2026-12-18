@@ -257,7 +257,8 @@ public partial class HabitsController(IMediator mediator, ILogger<HabitsControll
         var command = new SuggestHabitSetupCommand(
             HttpContext.GetUserId(),
             request.Title,
-            request.Language);
+            request.Language,
+            request.Stage);
 
         var result = await mediator.Send(command, cancellationToken);
         return result.ToPayGateAwareResult(v => Ok(v));

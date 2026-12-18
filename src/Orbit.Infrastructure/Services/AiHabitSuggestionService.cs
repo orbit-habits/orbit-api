@@ -59,7 +59,7 @@ public sealed partial class AiHabitSuggestionService(
         var result = await RequestSuggestionAsync(prompt, language, ScheduleMaxOutputTokens, ct);
 
         return result.IsSuccess
-            ? Result.Success(result.Value with { SubHabits = [], ChecklistItems = [] })
+            ? Result.Success(result.Value with { SubHabits = [], ChecklistItems = [], IsComplete = false })
             : result;
     }
 

@@ -13,7 +13,17 @@ namespace Orbit.Application.Habits.Commands;
 public record SuggestHabitSetupCommand(
     Guid UserId,
     string Title,
-    string Language) : IRequest<Result<HabitSetupSuggestion>>;
+    string Language,
+    string? Stage = null) : IRequest<Result<HabitSetupSuggestion>>;
+
+/// <summary>
+/// The values of the suggest-setup <c>stage</c> field. A request without a stage asks for the whole setup.
+/// </summary>
+public static class HabitSetupStages
+{
+    public const string Schedule = "schedule";
+    public const string Details = "details";
+}
 
 public partial class SuggestHabitSetupCommandHandler(
     IPayGateService payGate,
@@ -28,10 +38,14 @@ public partial class SuggestHabitSetupCommandHandler(
     {
         var started = Stopwatch.GetTimestamp();
         var language = string.IsNullOrWhiteSpace(request.Language) ? "en" : request.Language;
+        var stage = request.Stage ?? "full";
+        var scheduleOnly = request.Stage == HabitSetupStages.Schedule;
 
-        if (HabitSetupSuggestionCache.TryGet(cache, request.UserId, request.Title, language, out var cached))
+        if (HabitSetupSuggestionCache.TryGet(cache, request.UserId, request.Title, language, out var cached)
+            || (scheduleOnly && HabitSetupSuggestionCache.TryGetSchedule(
+                cache, request.UserId, request.Title, language, out cached)))
         {
-            LogTiming(logger, "cache", 0, ElapsedMilliseconds(started));
+            LogTiming(logger, stage, "cache", 0, ElapsedMilliseconds(started));
             return Result.Success(cached);
         }
 
@@ -43,17 +57,22 @@ public partial class SuggestHabitSetupCommandHandler(
             return reservation.PropagateError<HabitSetupSuggestion>();
 
         var suggestionStarted = Stopwatch.GetTimestamp();
-        var suggestionResult = await suggestionService.SuggestSetupAsync(
-            request.Title, language, cancellationToken);
+        var suggestionResult = scheduleOnly
+            ? await suggestionService.SuggestScheduleAsync(request.Title, language, cancellationToken)
+            : await suggestionService.SuggestSetupAsync(request.Title, language, cancellationToken);
         var suggestionMs = ElapsedMilliseconds(suggestionStarted);
         if (suggestionResult.IsFailure)
         {
-            LogTiming(logger, "failed", suggestionMs, ElapsedMilliseconds(started));
+            LogTiming(logger, stage, "failed", suggestionMs, ElapsedMilliseconds(started));
             return suggestionResult;
         }
 
-        HabitSetupSuggestionCache.Set(cache, request.UserId, request.Title, language, suggestionResult.Value);
-        LogTiming(logger, "ai", suggestionMs, ElapsedMilliseconds(started));
+        if (scheduleOnly)
+            HabitSetupSuggestionCache.SetSchedule(cache, request.UserId, request.Title, language, suggestionResult.Value);
+        else
+            HabitSetupSuggestionCache.Set(cache, request.UserId, request.Title, language, suggestionResult.Value);
+
+        LogTiming(logger, stage, "ai", suggestionMs, ElapsedMilliseconds(started));
 
         return suggestionResult;
     }
@@ -61,6 +80,6 @@ public partial class SuggestHabitSetupCommandHandler(
     private static long ElapsedMilliseconds(long started) =>
         (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
 
-    [LoggerMessage(Level = LogLevel.Debug, Message = "Habit setup suggestion outcome {OutcomeCode} suggestion {SuggestionMs} latency {LatencyMs}")]
-    private static partial void LogTiming(ILogger logger, string outcomeCode, long suggestionMs, long latencyMs);
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Habit setup suggestion stage {StageCode} outcome {OutcomeCode} suggestion {SuggestionMs} latency {LatencyMs}")]
+    private static partial void LogTiming(ILogger logger, string stageCode, string outcomeCode, long suggestionMs, long latencyMs);
 }
