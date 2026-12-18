@@ -16,6 +16,9 @@ public partial class ProcessUserChatCommandHandler
     private const int MaxChoiceRecords = 4;
     private const int MaxQuestionRecords = 10;
 
+    /// <summary>The questions of one turn that <c>items_already_named</c> refuses, so a model that asks again still gets the refusal.</summary>
+    private const int MaxNamedItemsRefusals = 3;
+
     private sealed record ChangePlanAskDecision(AiToolCall Call, AiBlockDefinition? Definition, User? User, ToolCallOutcome? Refusal)
     {
         public bool WillIssue => Definition is not null;
@@ -75,7 +78,10 @@ public partial class ProcessUserChatCommandHandler
             var answered = settled.Code == "repeated_decision";
             results.AskCalled |= answered;
             results.AskRefusedAsAnswered |= answered;
-            return new(call, null, user, TypedAskError(call, settled.Code, new Dictionary<string, object?> { ["detail"] = settled.Detail }));
+            var details = new Dictionary<string, object?> { ["detail"] = settled.Detail };
+            if (settled.Records.Count > 0)
+                details["records"] = settled.Records;
+            return new(call, null, user, TypedAskError(call, settled.Code, details));
         }
         return kinds.Contains(card.Definition!.Form, StringComparer.Ordinal)
             ? new(call, card.Definition, user, null)
@@ -114,7 +120,9 @@ public partial class ProcessUserChatCommandHandler
         var cardIds = LastAssistantOptionIds(request.History);
         var account = AccountHabits.Of(results.AllHabits);
         var owned = account.Habits.Where(habit => habit.UserId == request.UserId).ToDictionary(habit => habit.Id);
-        var refused = new List<ChangeError>();
+        var refused = new List<ChangeError>(MissingNamedRecords(request, changes, owned, results));
+        if (refused.Count > 0)
+            return refused;
         foreach (var change in changes)
         {
             var named = NamedRecords(change.Arguments, owned);
@@ -142,16 +150,40 @@ public partial class ProcessUserChatCommandHandler
     }
 
     /// <summary>
-    /// The records that a change names: each habit id of its arguments, or, when it names none, each record whose title the
-    /// <c>search</c> of its filter matches, because the filter selects those records when the change runs.
+    /// The refusal, once for each turn, of a list that holds only some of the habits that the message counts and names. The
+    /// habit index shows part of a large account, so a model that writes from it leaves the other habits out.
+    /// </summary>
+    private static IReadOnlyList<ChangeError> MissingNamedRecords(ProcessUserChatCommand request,
+        IReadOnlyList<ProposedChange> changes, IReadOnlyDictionary<Guid, Habit> owned, ToolExecutionAccumulator results)
+    {
+        if (results.MissingRecordsRefused || request.BlockAnswer is not null)
+            return [];
+        var named = HabitSetRequestScope.CountedSet(request.Message, [.. owned.Values]);
+        var set = named.Select(habit => habit.Id).ToHashSet();
+        var partial = changes.Where(change => NamedRecords(change.Arguments, owned).Overlaps(set)).ToArray();
+        var held = partial.Concat(results.KeptChanges).SelectMany(change => NamedRecords(change.Arguments, owned)).ToHashSet();
+        var missing = named.Where(habit => !held.Contains(habit.Id)).Select(NamedHabit.Of).ToArray();
+        if (partial.Length == 0 || missing.Length == 0)
+            return [];
+        results.MissingRecordsRefused = true;
+        return [.. partial.Select(change => new ChangeError(change.Id, "arguments", ChangeListCompiler.RecordsMissing,
+            $"The message names {set.Count} habits and this response leaves out {missing.Length} of them, listed in records. Send one change that holds all {set.Count}. Send this change again only when the message excludes those records.",
+            Records: missing))];
+    }
+
+    /// <summary>
+    /// The records that a change names: each habit id of its arguments, and, when it names none but the shared destination,
+    /// each record whose title the <c>search</c> of its filter matches, because the filter selects those records when the change runs.
     /// </summary>
     private static HashSet<Guid> NamedRecords(JsonElement arguments, IReadOnlyDictionary<Guid, Habit> owned)
     {
         var named = ChangeListCompiler.RecordIds(arguments).Where(owned.ContainsKey).ToHashSet();
-        if (named.Count > 0 || arguments.ValueKind != JsonValueKind.Object
+        var destination = Guid.TryParse(StringProperty(arguments, SharedParentItems.Parent), out var parent) ? parent : (Guid?)null;
+        if (named.Any(id => id != destination) || arguments.ValueKind != JsonValueKind.Object
             || !arguments.TryGetProperty("filter", out var filter) || StringProperty(filter, "search") is not { Length: > 0 } search)
             return named;
-        return [.. owned.Values.Where(habit => HabitNameMatcher.Matches(habit.Title, search)).Select(habit => habit.Id)];
+        named.UnionWith(owned.Values.Where(habit => HabitNameMatcher.Matches(habit.Title, search)).Select(habit => habit.Id));
+        return named;
     }
 
     /// <summary>
@@ -263,9 +295,14 @@ public partial class ProcessUserChatCommandHandler
     /// question sent again is issued. Both replies are recorded in
     /// https://github.com/thomasluizon/orbit-tickets/issues/2668
     /// </summary>
-    private static (string Code, string Detail)? SettledAskRefusal(AiBlockDefinition definition, JsonElement args,
+    private static (string Code, string Detail, IReadOnlyList<NamedHabit> Records)? SettledAskRefusal(AiBlockDefinition definition, JsonElement args,
         ProcessUserChatCommand request, ToolExecutionAccumulator results)
     {
+        if (results.NamedItemsRefusals < MaxNamedItemsRefusals && AsksWhichOfTheNamedItems(definition, args, request))
+        {
+            results.NamedItemsRefusals++;
+            return NamedItemsRefusal(request, results);
+        }
         if (results.SettledAskRefused)
             return null;
         (string, string)? refusal = null;
@@ -278,11 +315,67 @@ public partial class ProcessUserChatCommandHandler
             && HabitSetRequestScope.NamesMembersByOrder(request.Message, record.Title))
             refusal = ("repeated_decision",
                 "The person answered your last question and named the records by their order. Prepare the change from that answer. Send this question again only when the answer does not settle the records.");
+        else if (AsksSetupBeforeAnyChange(definition, args, request, results))
+            refusal = ("setup_before_change",
+                "The image and the message hold the values of the new habit: write its create change from them now, and the preview lets the person edit every value. Send this question again only when the image and the message give no value for a required field.");
         else if (AskNamesNoRecordOfTheSplitSet(definition, args, request, results))
             refusal = ("ask_names_no_record",
                 "The message splits the habits of one title into groups, and no option of this card selects one of those habits. When the message or the conversation tells which habits each action takes, write the change of each action now. Otherwise ask with form choice and about set to the IDs of those habits, and name the action in the question.");
         results.SettledAskRefused = refusal is not null;
-        return refusal;
+        return refusal is { } found ? (found.Item1, found.Item2, []) : null;
+    }
+
+    /// <summary>The <c>items_already_named</c> refusal. It holds the habits of a counted set, so the next call can be the write.</summary>
+    private static (string Code, string Detail, IReadOnlyList<NamedHabit> Records) NamedItemsRefusal(
+        ProcessUserChatCommand request, ToolExecutionAccumulator results)
+    {
+        var records = HabitSetRequestScope.CountedSet(request.Message, [.. results.AllHabits.Where(habit => habit.UserId == request.UserId)])
+            .Select(NamedHabit.Of).ToArray();
+        var source = records.Length > 0
+            ? "The records are every habit that the request names, in its order. Make the one write call for all of them now from these records, with no lookup."
+            : "The habit index may show only some of them: read the rest with the lookup tool, or use a filter. Make the one write call for all of them now.";
+        return ("items_already_named",
+            $"The request already names every item of this action, and the preview asks the person to approve. {source} Send this question again only when the request does not say which items.",
+            records);
+    }
+
+    /// <summary>
+    /// A bulk selection question although nothing is left to select: the message names the whole set, or it holds the name
+    /// of every new habit that the pickList offers to create. The preview is the one confirmation. A pickList to log or skip
+    /// habits stays, because its items are the choice itself.
+    /// </summary>
+    private static bool AsksWhichOfTheNamedItems(AiBlockDefinition definition, JsonElement args, ProcessUserChatCommand request)
+    {
+        if (request.BlockAnswer is not null || definition.Action is "log_habits" or "skip_habits"
+            || JsonArgumentParser.GetOptionalString(args, "missing_input") != "bulk_selection")
+            return false;
+        var created = definition.Action == "create_habits" ? definition.Items.Select(item => item.Label).ToArray() : [];
+        return HabitSetRequestScope.NamesEveryItem(request.Message)
+            || created.Length > 1 && created.Distinct(StringComparer.OrdinalIgnoreCase).Count() == created.Length
+                && created.All(label => HabitNameMatcher.MentionsTitle(request.Message, label));
+    }
+
+    /// <summary>
+    /// A question with labels about a value of a new habit (missing_input habit_setup or preference) in a message with an image,
+    /// before any change of the turn and before a create returned missing_field. The image holds the values, and the options name
+    /// no record, so the question asks what the preview lets the person edit. A message with no image keeps its question.
+    /// habit_setup is always about a new habit. preference labels any input that only the person can give, so it counts only
+    /// when the message names no existing habit and no read of the account ran in the turn.
+    /// </summary>
+    private static bool AsksSetupBeforeAnyChange(AiBlockDefinition definition, JsonElement args,
+        ProcessUserChatCommand request, ToolExecutionAccumulator results)
+    {
+        if (request.ImageData is not { Length: > 0 } || request.BlockAnswer is not null
+            || definition.Form is not (AiBlockKinds.Choice or AiBlockKinds.Question)
+            || JsonArgumentParser.GetOptionalString(args, "draft_call_id") is not null
+            || JsonArgumentParser.GetOptionalString(args, "missing_input") is not ("habit_setup" or "preference")
+            || results.Previews.Prepared.Any())
+            return false;
+        if (JsonArgumentParser.GetOptionalString(args, "missing_input") == "preference" && (results.HasSuccessfulAccountRead
+            || results.AllHabits.Any(habit => habit.UserId == request.UserId && HabitNameMatcher.MentionsTitle(request.Message, habit.Title))))
+            return false;
+        var targets = AskTargets(definition).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return !results.AllHabits.Any(habit => targets.Contains(habit.Id.ToString()));
     }
 
     /// <summary>

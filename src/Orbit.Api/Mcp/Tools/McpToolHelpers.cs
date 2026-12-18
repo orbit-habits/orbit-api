@@ -92,7 +92,12 @@ internal static class McpToolHelpers
         days = dto.Days,
         interval_weeks = dto.IntervalWeeks,
         month_days = dto.MonthDays,
-        slip_alert_enabled = dto.SlipAlertEnabled
+        slip_alert_enabled = dto.SlipAlertEnabled,
+        tag_names = dto.Tags,
+        tag_ids = dto.TagIds,
+        goal_ids = dto.GoalIds,
+        parent_habit_id = dto.ParentHabitId,
+        placement = dto.Placement
     };
 
     public static string FormatHabitLine(HabitLineData data, int indent)
@@ -179,6 +184,24 @@ internal static class McpToolHelpers
         }
     }
 
+    public static IEnumerable<object> ToArgs(IEnumerable<BulkUpdateItemDto> items) =>
+        items.Select(item =>
+        {
+            var args = new Dictionary<string, object?> { ["habit_id"] = item.HabitId, ["updates"] = item.Updates };
+            if (item.TagIds is not null)
+                args["tag_ids"] = item.TagIds;
+            if (item.GoalIds is not null)
+                args["goal_ids"] = item.GoalIds;
+            if (item.ParentHabitId is not null)
+                args["parent_habit_id"] = item.ParentHabitId;
+            if (item.ClearParent is not null)
+                args["clear_parent"] = item.ClearParent;
+            return (object)args;
+        });
+
+    public static IEnumerable<object> ToArgs(IEnumerable<BulkDatedItemDto> items) =>
+        items.Select(item => (object)new { habit_id = item.HabitId, date = item.Date });
+
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public sealed record BulkHabitItemDto(
         string Title,
@@ -204,7 +227,12 @@ internal static class McpToolHelpers
         string[]? Days = null,
         int? IntervalWeeks = null,
         int[]? MonthDays = null,
-        bool? SlipAlertEnabled = null);
+        bool? SlipAlertEnabled = null,
+        string[]? Tags = null,
+        string[]? TagIds = null,
+        string[]? GoalIds = null,
+        string? ParentHabitId = null,
+        string? Placement = null);
 
     public sealed record HabitPositionDto(string HabitId, int Position);
 

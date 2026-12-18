@@ -21,7 +21,7 @@ public partial class ProcessUserChatCommandHandlerTests
     private AskTool RealAskTool()
     {
         var planner = new BulkHabitReplayPlanner(Substitute.For<IIdempotencyContext>(), Substitute.For<IIdempotencyStore>(), _unitOfWork);
-        return new AskTool(new BulkCreateHabitsTool(_mediator), new BulkLogHabitsTool(_mediator, _habitRepo, _userDateService, planner),
+        return new AskTool(new BulkCreateHabitsTool(HabitCommands), new BulkLogHabitsTool(_mediator, _habitRepo, _userDateService, planner),
             new BulkSkipHabitsTool(_mediator, _habitRepo, _userDateService, planner), _userDateService);
     }
 

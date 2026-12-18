@@ -36,7 +36,7 @@ public class SendCodeCommandHandlerTests
     public SendCodeCommandHandlerTests()
     {
         _backgroundJobClient.Create(Arg.Do<Job>(job => _enqueuedJob = job), Arg.Any<IState>());
-        _handler = new SendCodeCommandHandler(ChallengeTestDatabase.For(_cache).Store(), _environment, _backgroundJobClient);
+        _handler = new SendCodeCommandHandler(ChallengeTestDatabase.For(_cache).Store(), _environment, _backgroundJobClient, Substitute.For<IAuthUserStore>());
     }
 
     [Theory]

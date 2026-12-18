@@ -94,7 +94,7 @@ public class DuplicateHabitCommandHandler(
             .ToDictionary(g => g.Key, g => g.OrderByDescending(l => l.Date).First());
     }
 
-    private static IEnumerable<Habit> EnumerateSubtree(Habit root, ILookup<Guid?, Habit> childLookup)
+    internal static IEnumerable<Habit> EnumerateSubtree(Habit root, ILookup<Guid?, Habit> childLookup)
     {
         yield return root;
         foreach (var child in childLookup[root.Id])
@@ -102,7 +102,7 @@ public class DuplicateHabitCommandHandler(
                 yield return descendant;
     }
 
-    private static async Task DuplicateChildren(
+    internal static async Task DuplicateChildren(
         Guid originalParentId,
         Guid newParentId,
         ILookup<Guid?, Habit> childLookup,
@@ -125,7 +125,7 @@ public class DuplicateHabitCommandHandler(
         }
     }
 
-    private static Result<Habit> CloneHabit(
+    internal static Result<Habit> CloneHabit(
         Habit source,
         Guid? parentHabitId,
         int position,

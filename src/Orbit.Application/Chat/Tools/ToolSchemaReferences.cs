@@ -7,6 +7,9 @@ namespace Orbit.Application.Chat.Tools;
 /// <summary>Compacts exported schemas while retaining bounded tool schemas for server validation.</summary>
 public static class ToolSchemaReferences
 {
+    /// <summary>Marks an object of a list whose optional fields the model writes only when they have a value.</summary>
+    public const string Sparse = "x-sparse";
+
     public static JsonObject Compact(object parameterSchema)
     {
         var root = JsonSerializer.SerializeToNode(parameterSchema)!.AsObject();

@@ -155,6 +155,64 @@ public class NotificationToolsTests
     }
 
     [Fact]
+    public async Task MarkNotificationRead_Items_SendsOneRequestWithEveryId()
+    {
+        var ids = Enumerable.Range(0, 3).Select(_ => Guid.NewGuid()).ToList();
+        StubExecutor(AgentOperationStatus.Succeeded);
+
+        string result = string.Empty;
+        var request = await CapturedRequestAsync(async () => result = (await _tools.MarkNotificationRead(
+            _user, items: System.Text.Json.JsonSerializer.Serialize(ids))).AsText());
+
+        request.OperationId.Should().Be("update_notifications");
+        request.Arguments.GetProperty("notification_ids").EnumerateArray().Select(id => id.GetGuid()).Should().Equal(ids);
+        result.Should().Be("Marked 3 notifications as read.");
+        _executor.ReceivedCalls().Count(call => call.GetMethodInfo().Name == nameof(IAgentOperationExecutor.ExecuteAsync)).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task DeleteNotification_Items_SendsOneRequestWithEveryId()
+    {
+        var ids = Enumerable.Range(0, 3).Select(_ => Guid.NewGuid()).ToList();
+        StubExecutor(AgentOperationStatus.Succeeded);
+
+        string result = string.Empty;
+        var request = await CapturedRequestAsync(async () => result = (await _tools.DeleteNotification(
+            _user, items: System.Text.Json.JsonSerializer.Serialize(ids))).AsText());
+
+        request.OperationId.Should().Be("delete_notifications");
+        request.Arguments.GetProperty("action").GetString().Should().Be("delete_selected");
+        request.Arguments.GetProperty("notification_ids").EnumerateArray().Select(id => id.GetGuid()).Should().Equal(ids);
+        result.Should().Be("Deleted 3 notifications.");
+    }
+
+    [Theory]
+    [InlineData(101)]
+    [InlineData(0)]
+    public async Task NotificationItems_OverTheMaximumOrEmpty_AreRefusedBeforeTheExecutor(int count)
+    {
+        var items = System.Text.Json.JsonSerializer.Serialize(Enumerable.Range(0, count).Select(_ => Guid.NewGuid()));
+
+        var read = (await _tools.MarkNotificationRead(_user, items: items)).AsText();
+        var deleted = (await _tools.DeleteNotification(_user, items: items)).AsText();
+
+        read.Should().Contain("1 to 100");
+        deleted.Should().Contain("1 to 100");
+        await _executor.DidNotReceive().ExecuteAsync(Arg.Any<AgentExecuteOperationRequest>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task NotificationItems_BesideASingleId_AreRefused()
+    {
+        var items = System.Text.Json.JsonSerializer.Serialize(new[] { Guid.NewGuid() });
+
+        var result = (await _tools.MarkNotificationRead(_user, Guid.NewGuid().ToString(), items)).AsText();
+
+        result.Should().Contain("not both");
+        await _executor.DidNotReceive().ExecuteAsync(Arg.Any<AgentExecuteOperationRequest>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task MarkNotificationRead_NotFound_ReturnsError()
     {
         StubExecutor(AgentOperationStatus.Failed, policyReason: "Notification not found.");

@@ -6,7 +6,7 @@ Release API reads `/health/stripe` three times. Before the production deploy, it
 
 Before you release a `Stripe.net` update that changes the major release, change the endpoint version in each environment. Production uses Stripe live mode and the service `orbit-api`. Staging uses Stripe test mode and the service `orbit-api-staging`. Do these steps in order:
 
-1. In the Stripe Dashboard, in the mode of the environment, open **Developers > Webhooks**. Add an endpoint at the new version with the same URL. It must deliver `checkout.session.completed`, `invoice.paid`, `invoice.payment_failed`, `customer.subscription.deleted`, and `customer.subscription.updated`. Keep the old endpoint enabled.
+1. In the Stripe Dashboard, in the mode of the environment, open **Developers > Webhooks**. Add an endpoint at the new version with the same URL. It must deliver `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `invoice.paid`, `invoice.payment_failed`, `customer.subscription.deleted`, and `customer.subscription.updated`. Keep the old endpoint enabled.
 2. Write the signing secret of the new endpoint to the SecureString `/orbit/<environment>/api/Stripe__WebhookSecret`.
 3. Apply a reviewed plan targeted only to `render_env_group.production_api` or `render_env_group.staging_api`. Its only change must be the masked `Stripe__WebhookSecret`. Confirm in Render that no service override exists.
 4. Run **Actions > Release API** from `main` for the environment, directly after step 3. The API reads the secret only at process start, so until then the signature check can refuse events.

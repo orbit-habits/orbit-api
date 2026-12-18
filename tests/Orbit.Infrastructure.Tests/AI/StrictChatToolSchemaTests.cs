@@ -14,6 +14,7 @@ using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Models;
+using Orbit.Infrastructure.AI;
 using Orbit.Infrastructure.Services;
 
 namespace Orbit.Infrastructure.Tests.AI;
@@ -320,6 +321,14 @@ public sealed class StrictChatToolSchemaTests(ITestOutputHelper output)
                 ? names.EnumerateArray().Select(name => name.GetString()).ToHashSet() : [];
             foreach (var property in properties.EnumerateObject())
             {
+                if (source.TryGetProperty(ToolSchemaReferences.Sparse, out _) && !required.Contains(property.Name))
+                {
+                    var entry = wire.GetProperty("properties").GetProperty(SparseToolObject.Field).GetProperty("items").GetProperty("anyOf")
+                        .EnumerateArray().Single(option => option.GetProperty("properties").TryGetProperty(property.Name, out _));
+                    entry.GetProperty("required").EnumerateArray().Select(name => name.GetString()).Should().Equal(property.Name);
+                    AssertOptionalFields(property.Value, ToolSchemaReferences.Resolve(entry.GetProperty("properties").GetProperty(property.Name), root), root);
+                    continue;
+                }
                 var normalized = ToolSchemaReferences.Resolve(wire.GetProperty("properties").GetProperty(property.Name), root);
                 var optional = !required.Contains(property.Name) || (property.Value.TryGetProperty("nullable", out var marker) && marker.GetBoolean());
                 if (optional)

@@ -139,4 +139,18 @@ public class ApiKeyToolsTests
 
         result.Should().Contain("Step-up verification required");
     }
+
+    [Fact]
+    public async Task ManageApiKeys_Ids_SendsOneOperationWithTheWholeList()
+    {
+        var ids = new[] { Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid() };
+        StubExecutor(AgentOperationStatus.Succeeded, payload: new Orbit.Application.ApiKeys.Commands.BulkRevokeApiKeysResult(
+            ids.Select((id, index) => new Orbit.Application.ApiKeys.Commands.BulkRevokeApiKeyItemResult(
+                index, Orbit.Application.ApiKeys.Commands.BulkRevokeStatuses.Success, id)).ToList()));
+
+        var result = (await _tools.ManageApiKeys(_user, "revoke", keyIds: string.Join(',', ids))).AsText();
+
+        SingleExecutorRequest().OperationId.Should().Be("manage_api_keys");
+        result.Should().Contain("Revoked 3 of 3 API keys.");
+    }
 }

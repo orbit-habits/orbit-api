@@ -60,9 +60,16 @@ public partial class OAuthController
         var client = await ValidateClientAsync(context.ClientId, context.RedirectUri, cancellationToken);
         if (client.Error is not null)
             return InvalidGoogleState();
+        if (result.Value.Login.IsFailure)
+        {
+            var refused = RedirectToSignInPage(context.ClientId, context.RedirectUri, context.State,
+                context.CodeChallenge, context.Nonce, DisposableEmailError, context.Scopes);
+            Response.Headers.Location = refused.Url;
+            return StatusCode(StatusCodes.Status303SeeOther);
+        }
         if (IsBrowserBound(context.State, context.BrowserBindingHash))
             RenewBrowser(context.State, Request.Cookies[CookieName(context.State)]!);
-        var ticket = authStore.CreatePendingConsent(context with { UserId = result.Value.Login.UserId, ClientName = client.ClientName });
+        var ticket = authStore.CreatePendingConsent(context with { UserId = result.Value.Login.Value.UserId, ClientName = client.ClientName });
         Response.Headers.Location = $"/oauth/consent?ticket={Uri.EscapeDataString(ticket)}";
         return StatusCode(StatusCodes.Status303SeeOther);
     }

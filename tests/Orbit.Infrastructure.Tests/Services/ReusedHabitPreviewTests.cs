@@ -73,27 +73,8 @@ public sealed class ReusedHabitPreviewTests : IDisposable
         var gate = Substitute.For<IPayGateService>();
         gate.CanCreateHabits(_userId, Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
         var work = new UnitOfWork(db, new DatabaseConnectionSettings());
-        var update = new UpdateHabitCommandHandler(habits, new GenericRepository<SentReminder>(db), goals,
-            gate, new GoalCompletionService(goals, Substitute.For<IGamificationService>(), work, dates),
-            dates, work, _cache, tags, config);
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<UpdateHabitFieldsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(call => update.Handle(call.Arg<UpdateHabitFieldsCommand>(), call.Arg<CancellationToken>()));
-        var getTags = new GetTagsQueryHandler(tags, _cache);
-        var assignTags = new AssignTagsCommandHandler(habits, tags, config, work);
-        mediator.Send(Arg.Any<GetTagsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(call => getTags.Handle(call.Arg<GetTagsQuery>(), call.Arg<CancellationToken>()));
-        mediator.Send(Arg.Any<AssignTagsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(call => assignTags.Handle(call.Arg<AssignTagsCommand>(), call.Arg<CancellationToken>()));
-        var create = new CreateHabitCommandHandler(new(habits, tags, goals), dates, gate,
-            Substitute.For<IGamificationService>(), Substitute.For<IGoalCompletionService>(), work, _cache,
-            NullLogger<CreateHabitCommandHandler>.Instance);
-        var bulk = new BulkCreateHabitsCommandHandler(new(habits, new GenericRepository<GoogleCalendarSyncSuggestion>(db), tags),
-            gate, dates, work, _cache, config);
-        mediator.Send(Arg.Any<CreateHabitCommand>(), Arg.Any<CancellationToken>())
-            .Returns(call => create.Handle(call.Arg<CreateHabitCommand>(), call.Arg<CancellationToken>()));
-        mediator.Send(Arg.Any<BulkCreateHabitsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(call => bulk.Handle(call.Arg<BulkCreateHabitsCommand>(), call.Arg<CancellationToken>()));
+        var mediator = Orbit.Tests.Shared.HabitToolCommandMediator.Create(habits, tags, goals, dates, gate, work,
+            configureTransactions: false, creation: HabitCreationServices.Over(db, work, dates));
         _tool = new BulkCreateHabitsTool(mediator);
         _previewer = new(habits, goals, tags, dates, new AiToolRegistry([_tool]));
     }

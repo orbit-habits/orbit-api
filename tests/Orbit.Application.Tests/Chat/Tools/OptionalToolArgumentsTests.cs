@@ -1,7 +1,5 @@
 using System.Text.Json;
 using FluentAssertions;
-using MediatR;
-using NSubstitute;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
 
@@ -28,7 +26,8 @@ public sealed class OptionalToolArgumentsTests
     [Fact]
     public void ModelNulls_LeaveRequiredAndUnknownArgumentsForRuntimeValidation()
     {
-        var schema = new BulkUpdateHabitsTool(Substitute.For<IMediator>()).GetParameterSchema();
+        using var pipeline = new ChatToolPipeline();
+        var schema = new BulkUpdateHabitsTool(pipeline.Mediator).GetParameterSchema();
         var args = JsonSerializer.Deserialize<JsonElement>("""
             {"filter":{"all":true,"tag":null,"unknown":null},"updates":{"title":null,"unknown":null},"unknown":null}
             """);
@@ -38,10 +37,10 @@ public sealed class OptionalToolArgumentsTests
         result.GetProperty("filter").GetProperty("unknown").ValueKind.Should().Be(JsonValueKind.Null);
         result.GetProperty("filter").TryGetProperty("tag", out _).Should().BeFalse();
         result.GetProperty("updates").TryGetProperty("title", out _).Should().BeFalse();
-        var required = OptionalToolArguments.OmitOptionalNulls(
+        var forms = OptionalToolArguments.OmitOptionalNulls(
             JsonSerializer.Deserialize<JsonElement>("""{"filter":null,"updates":null}"""), schema);
-        required.GetProperty("filter").ValueKind.Should().Be(JsonValueKind.Null);
-        required.GetProperty("updates").ValueKind.Should().Be(JsonValueKind.Null);
+        forms.TryGetProperty("filter", out _).Should().BeFalse();
+        forms.TryGetProperty("updates", out _).Should().BeFalse();
     }
 
     [Theory]
@@ -116,17 +115,21 @@ public sealed class OptionalToolArgumentsTests
     public void ExternalBulkRevisions_KeepExplicitClears()
     {
         var arguments = JsonSerializer.Deserialize<JsonElement>("""
-            {"revised_items":[{"emoji":null},{"description":null,"clear_fields":["due_time"]}]}
+            {"items":[{"habit_id":"3f1c0a52-7a54-4d56-9f6a-1c3d2b6e8a10","updates":{"emoji":null}},
+            {"habit_id":"8b2d4c10-5e3a-4f7b-8c9d-0a1b2c3d4e5f","updates":{"description":null,"clear_fields":["due_time"]}}]}
             """);
         var external = OptionalToolArguments.NormalizeExternalClears("bulk_update_habits", arguments);
-        var items = external.GetProperty("revised_items").EnumerateArray().ToArray();
-        var first = OptionalToolArguments.ResolveClears(items[0], OptionalToolArguments.BulkHabitClearFields);
-        var second = OptionalToolArguments.ResolveClears(items[1], OptionalToolArguments.BulkHabitClearFields);
+        var items = external.GetProperty("items").EnumerateArray().ToArray();
+        var first = BulkHabitToolArguments.ParseChanges(items[0]);
+        var second = BulkHabitToolArguments.ParseChanges(items[1]);
 
         first.Error.Should().BeNull();
-        first.Arguments.GetProperty("emoji").ValueKind.Should().Be(JsonValueKind.Null);
+        first.Changes!.HasEmoji.Should().BeTrue();
+        first.Changes.Emoji.Should().BeNull();
         second.Error.Should().BeNull();
-        second.Arguments.GetProperty("description").ValueKind.Should().Be(JsonValueKind.Null);
-        second.Arguments.GetProperty("due_time").ValueKind.Should().Be(JsonValueKind.Null);
+        second.Changes!.HasDescription.Should().BeTrue();
+        second.Changes.Description.Should().BeNull();
+        second.Changes.HasDueTime.Should().BeTrue();
+        second.Changes.DueTime.Should().BeNull();
     }
 }

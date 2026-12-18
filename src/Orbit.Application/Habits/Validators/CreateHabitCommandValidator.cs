@@ -31,25 +31,7 @@ public class CreateHabitCommandValidator : AbstractValidator<CreateHabitCommand>
             .WithCopy(ValidationErrorCodes.FrequencyQuantityRequired)
             .When(x => x.FrequencyUnit is not null);
 
-        SharedHabitRules.AddStartDateRules(this, x => x.StartDate, x => x.DueDate, x => x.IsGeneral, x => x.FrequencyUnit);
-        RuleFor(x => x.StartDate)
-            .Must((x, date) => !date.HasValue || x.Options?.EndDate is not { } end || end >= date.Value)
-            .WithCopy(ValidationErrorCodes.DateRangeOrderLower);
-
         SharedHabitRules.AddIntervalWeeksRules(RuleFor(x => x.IntervalWeeks));
-        SharedHabitRules.AddMonthDaysRules(this, x => x.MonthDays, x => x.FrequencyUnit,
-            x => x.Options != null && x.Options.IsFlexible, x => x.Options?.Days, allowEmpty: false);
-
-        SharedHabitRules.AddDaysRules(this,
-            x => x.Options != null ? x.Options.Days : null,
-            x => x.FrequencyQuantity,
-            x => x.FrequencyUnit,
-            x => x.Options != null && x.Options.IsFlexible);
-
-        SharedHabitRules.AddOneTimeTaskEndDateRules(this,
-            x => x.Options != null ? x.Options.EndDate : null,
-            x => x.FrequencyUnit);
-
         RuleFor(x => x.SubHabits)
             .Must(subs => subs is null || subs.Count <= AppConstants.MaxSubHabits)
             .WithCopy(ValidationErrorCodes.SubHabitLimit);
@@ -60,22 +42,15 @@ public class CreateHabitCommandValidator : AbstractValidator<CreateHabitCommand>
             .MaximumLength(AppConstants.MaxHabitTitleLength)
             .WithCopy(ValidationErrorCodes.SubHabitTitleLength);
 
-        SharedHabitRules.AddGeneralHabitRules(this,
-            x => x.IsGeneral,
-            x => x.FrequencyUnit,
-            x => x.FrequencyQuantity,
-            x => x.Options != null ? x.Options.Days : null);
-
-        RuleFor(x => x.IsBadHabit)
-            .Equal(false)
-            .When(x => x.IsGeneral)
-            .WithCopy(ValidationErrorCodes.GeneralHabitNotBad);
-
-        SharedHabitRules.AddScheduledReminderRules(RuleFor(x => x.Options != null ? x.Options.ScheduledReminders : null));
-
-        SharedHabitRules.AddReminderTimesRules(RuleFor(x => x.Options != null ? x.Options.ReminderTimes : null));
+        SharedHabitRules.AddCreateScheduleRules(this, new SharedHabitRules.CreateScheduleSelectors<CreateHabitCommand>(
+            x => x.FrequencyUnit, x => x.FrequencyQuantity, x => x.Options != null ? x.Options.Days : null,
+            x => x.MonthDays, x => x.StartDate, x => x.Options != null ? x.Options.EndDate : null, x => x.DueDate,
+            x => x.Options != null && x.Options.IsFlexible, x => x.IsGeneral, x => x.IsBadHabit,
+            x => x.Options != null ? x.Options.ScheduledReminders : null,
+            x => x.Options != null ? x.Options.ReminderTimes : null), isRoot: true);
         SharedHabitRules.AddRelativeReminderRules(RuleFor(x => x.Options != null ? x.Options.RelativeReminders : null));
 
         SharedHabitRules.AddGoalIdsRules(this, x => x.GoalIds);
+        SharedHabitRules.AddTagIdsRules(this, x => x.TagIds);
     }
 }

@@ -23,13 +23,20 @@ internal static class HabitUpdateValidation
     public static async Task<Result> ValidateAsync(Guid userId, Habit habit, HabitUpdateParams update,
         IGenericRepository<Habit> repository, CancellationToken ct, IReadOnlyList<Habit>? related = null)
     {
-        var command = ToCommand(userId, habit.Id, update);
-        var validation = await new UpdateHabitCommandValidator(repository).ValidateAsync(command, ct);
-        if (!validation.IsValid)
-            return Result.Failure(validation.ToString());
+        var fields = await ValidateFieldsAsync(userId, habit, update, repository, ct);
+        if (fields.IsFailure)
+            return fields;
         return update.Schedule != habit.Schedule || update.ResetCompletion
             ? ValidateGeneral(habit, update.Schedule == HabitSchedule.General, related ?? await LoadRelatedAsync([habit], userId, repository, ct))
             : Result.Success();
+    }
+
+    /// <summary>The rules of the fields alone. The caller checks the habit against its parent and its sub-habits.</summary>
+    public static async Task<Result> ValidateFieldsAsync(Guid userId, Habit habit, HabitUpdateParams update,
+        IGenericRepository<Habit> repository, CancellationToken ct)
+    {
+        var validation = await new UpdateHabitCommandValidator(repository).ValidateAsync(ToCommand(userId, habit.Id, update), ct);
+        return validation.IsValid ? Result.Success() : Result.Failure(validation.ToString());
     }
 
     public static Task<IReadOnlyList<Habit>> LoadRelatedAsync(IReadOnlyList<Habit> habits, Guid userId,

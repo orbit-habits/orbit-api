@@ -28,7 +28,7 @@ public class SyncControllerTests : IDisposable
         _dbContext = new OrbitDbContext(options);
         _dbContext.Database.EnsureCreated();
 
-        _controller = new SyncController(_dbContext, Substitute.For<ILogger<SyncController>>(), Orbit.Infrastructure.Tests.Sync.SyncBatchTestSender.Create(_dbContext))
+        _controller = new SyncController(_dbContext, Substitute.For<ILogger<SyncController>>())
         {
             ControllerContext = new ControllerContext
             {
@@ -204,105 +204,5 @@ public class SyncControllerTests : IDisposable
         json.Should().NotContain("UserId");
         json.Should().NotContain("IsDeleted");
         json.Should().NotContain("DeletedAtUtc");
-    }
-
-    [Fact]
-    public async Task ProcessBatch_NoMutations_ReturnsBadRequest()
-    {
-        var result = await _controller.ProcessBatch(new SyncController.SyncBatchRequest([]), CancellationToken.None);
-
-        result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(400);
-    }
-
-    [Fact]
-    public async Task ProcessBatch_TooManyMutations_ReturnsBadRequest()
-    {
-        var mutations = Enumerable.Range(0, 101)
-            .Select(i => new SyncController.SyncMutation("habit", "delete", Guid.NewGuid(), null))
-            .ToList();
-
-        var result = await _controller.ProcessBatch(new SyncController.SyncBatchRequest(mutations), CancellationToken.None);
-
-        result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(400);
-    }
-
-    [Fact]
-    public async Task ProcessBatch_ProcessesSupportedMutations()
-    {
-        var today = DateOnly.FromDateTime(DateTime.UtcNow);
-        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, "Exercise", FrequencyUnit.Day, 1, DueDate: today)).Value;
-        var goal = Goal.Create(UserId, "Read books", 12, "books").Value;
-        var tag = Tag.Create(UserId, "Health", "#00ff00").Value;
-        var notification = Notification.Create(UserId, "Reminder", "Drink water");
-
-        _dbContext.AddRange(habit, goal, tag, notification);
-        await _dbContext.SaveChangesAsync();
-
-        var request = new SyncController.SyncBatchRequest(
-        [
-            new SyncController.SyncMutation("habit", "delete", habit.Id, null),
-            new SyncController.SyncMutation("goal", "delete", goal.Id, null),
-            new SyncController.SyncMutation("tag", "delete", tag.Id, null),
-            new SyncController.SyncMutation("notification", "read", notification.Id, null)
-        ]);
-
-        var result = await _controller.ProcessBatch(request, CancellationToken.None);
-
-        var okResult = result.Should().BeOfType<OkObjectResult>().Subject;
-        var response = okResult.Value.Should().BeOfType<SyncController.SyncBatchResponse>().Subject;
-
-        response.Processed.Should().Be(4);
-        response.Failed.Should().Be(0);
-        response.Results.Should().OnlyContain(r => r.Status == "success");
-        habit.IsDeleted.Should().BeTrue();
-        goal.IsDeleted.Should().BeTrue();
-        tag.IsDeleted.Should().BeTrue();
-        notification.IsRead.Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task ProcessBatch_MissingAndForeignDeletes_AreSuccessfulReplaysWithoutChangingForeignRows()
-    {
-        var foreign = Habit.Create(new HabitCreateParams(HabitSchedule.OneTime, Guid.NewGuid(), "Foreign", null, null, DueDate: new DateOnly(2026, 1, 1))).Value;
-        _dbContext.Habits.Add(foreign);
-        await _dbContext.SaveChangesAsync();
-        var result = await _controller.ProcessBatch(new SyncController.SyncBatchRequest([
-            new("habit", "delete", Guid.NewGuid(), null),
-            new("habit", "delete", foreign.Id, null)
-        ]), CancellationToken.None);
-        var response = result.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeOfType<SyncController.SyncBatchResponse>().Subject;
-        response.Processed.Should().Be(2);
-        response.Failed.Should().Be(0);
-        foreign.IsDeleted.Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task ProcessBatch_InvalidMutations_ReportFailuresAndContinue()
-    {
-        var notification = Notification.Create(UserId, "Reminder", "Drink water");
-        _dbContext.Notifications.Add(notification);
-        await _dbContext.SaveChangesAsync();
-
-        var request = new SyncController.SyncBatchRequest(
-        [
-            new SyncController.SyncMutation("unknown", "delete", Guid.NewGuid(), null),
-            new SyncController.SyncMutation("habit", "delete", null, null),
-            new SyncController.SyncMutation("goal", "update", Guid.NewGuid(), null),
-            new SyncController.SyncMutation("notification", "read", notification.Id, null)
-        ]);
-
-        var result = await _controller.ProcessBatch(request, CancellationToken.None);
-
-        var okResult = result.Should().BeOfType<OkObjectResult>().Subject;
-        var response = okResult.Value.Should().BeOfType<SyncController.SyncBatchResponse>().Subject;
-
-        response.Processed.Should().Be(1);
-        response.Failed.Should().Be(3);
-        response.Results.Should().ContainInOrder(
-            new SyncController.SyncMutationResult(0, "failed", ErrorMessages.MutationFailed.Message),
-            new SyncController.SyncMutationResult(1, "failed", ErrorMessages.MutationFailed.Message),
-            new SyncController.SyncMutationResult(2, "failed", ErrorMessages.MutationFailed.Message),
-            new SyncController.SyncMutationResult(3, "success"));
-        _dbContext.Notifications.Single(n => n.Id == notification.Id).IsRead.Should().BeTrue();
     }
 }

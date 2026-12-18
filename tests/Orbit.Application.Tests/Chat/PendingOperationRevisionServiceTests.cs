@@ -158,6 +158,38 @@ public sealed class PendingOperationRevisionServiceTests : IDisposable
             Arg.Any<string>(), Arg.Any<string>(), result.Preview);
     }
 
+    [Fact]
+    public async Task ReviseAsync_RewritesAStoredRevisedItemsPlanAsItems()
+    {
+        var first = CreateHabit("First");
+        var second = CreateHabit("Second");
+        SetupHabits([first, second]);
+        var pendingId = Guid.NewGuid();
+        var arguments = JsonDocument.Parse($$$"""
+            {"revised_items":[{"habit_id":"{{{first.Id}}}","updates":{"emoji":"A"}},{"habit_id":"{{{second.Id}}}","updates":{"emoji":"A"}}]}
+            """).RootElement.Clone();
+        _store.GetExecution(_userId, pendingId).Returns(new PendingAgentOperationExecution(
+            pendingId, AgentCapabilityIds.HabitsBulkWrite, "bulk_update_habits", arguments,
+            AgentExecutionSurface.Chat, AgentConfirmationRequirement.FreshConfirmation));
+        _store.Revise(_userId, pendingId, Arg.Any<string>(), Arg.Any<string>(),
+            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<PendingOperationChangePreview?>()).Returns(true);
+        var previewer = new PendingOperationChangePreviewer(_habits, _goals, _tags, _dateService, _tools);
+        var original = (await previewer.PreviewAsync(_userId, "bulk_update_habits", arguments)).Value;
+        var service = new PendingOperationRevisionService(_store, previewer,
+            new RevisePendingOperationRequestValidator(), _tools);
+        using var edits = JsonDocument.Parse("{\"emoji\":\"B\"}");
+
+        var result = await service.ReviseAsync(_userId, pendingId,
+            new RevisePendingOperationRequest(original!.PreviewFingerprint!,
+                [new RevisedPendingOperationItem(second.Id.ToString(), edits.RootElement.Clone())]),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        _store.Received(1).Revise(_userId, pendingId, Arg.Any<string>(),
+            Arg.Is<string>(value => RevisedArgsMatch(value, second.Id, "B") && !value.Contains("revised_items")),
+            Arg.Any<string>(), Arg.Any<string>(), result.Preview);
+    }
+
     [Theory]
     [InlineData("unlisted_item")]
     [InlineData("forbidden_field")]
@@ -458,7 +490,7 @@ public sealed class PendingOperationRevisionServiceTests : IDisposable
     private static bool RevisedArgsMatch(string json, Guid id, string emoji)
     {
         using var document = JsonDocument.Parse(json);
-        var items = document.RootElement.GetProperty("revised_items");
+        var items = document.RootElement.GetProperty("items");
         return items.GetArrayLength() == 1
             && items[0].GetProperty("habit_id").GetString() == id.ToString()
             && items[0].GetProperty("updates").GetProperty("emoji").GetString() == emoji;

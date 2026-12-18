@@ -19,6 +19,7 @@ public static partial class ErrorCopy
         (ErrorCodes.GoogleRedirectUriNotAllowed, "Google sign-in redirect URI is not allowed", "O endereço de retorno do acesso com o Google não é permitido."),
         (ErrorCodes.GoogleCodeExchangeFailed, "Could not exchange Google sign-in code", "Não foi possível trocar o código de acesso do Google."),
         (ErrorCodes.GoogleEmailUnavailable, "Google did not share an email address. Allow email access and try again.", "O Google não compartilhou um e-mail. Permita o acesso ao e-mail e tente de novo."),
+        (ErrorCodes.DisposableEmail, "Orbit does not accept temporary email addresses. Use a permanent one.", "O Orbit não aceita e-mails temporários. Use um e-mail permanente."),
         (ErrorCodes.InvalidUnsubscribeToken, "That unsubscribe link expired. Use the link in a newer email.", "Esse link para cancelar inscrição expirou. Use o link de um e-mail mais recente."),
         (ErrorCodes.InvalidWaitlistConfirmation, "That confirmation link expired. Join the list again to get a new one.", "Esse link de confirmação expirou. Entre na lista de novo para receber outro."),
         (ErrorCodes.UpgradeRequired, "This version of Orbit is no longer supported. Update the app to continue.", "Esta versão do Orbit não é mais suportada. Atualize o aplicativo para continuar."),
@@ -122,6 +123,10 @@ public static partial class ErrorCopy
         (ErrorCodes.NoGoalsData, "There is nothing to review yet.", "Ainda não há nada para revisar."),
         (DomainErrors.TargetValueInvalid.Code, "Set the target above 0.", "Defina o alvo acima de 0."),
         (DomainErrors.UnitRequired.Code, "Name what you are counting, such as pages or minutes.", "Diga o que você conta, como páginas ou minutos."),
+        (DomainErrors.GoalTitleTooLong.Code, "Keep the goal title to 200 characters.", "Mantenha o título da meta em até 200 caracteres."),
+        (DomainErrors.GoalUnitTooLong.Code, "Keep the unit to 50 characters.", "Mantenha a unidade em até 50 caracteres."),
+        (DomainErrors.GoalDescriptionTooLong.Code, "Keep the goal description to 500 characters.", "Mantenha a descrição da meta em até 500 caracteres."),
+        (DomainErrors.GoalTypeInvalid.Code, "Choose a valid goal type.", "Escolha um tipo de meta válido."),
         (DomainErrors.GoalNotActive.Code, "Only an active goal takes progress. Reopen it first.", "Só uma meta ativa recebe progresso. Reabra a meta primeiro."),
         (DomainErrors.ProgressValueNegative.Code, "Progress cannot go below 0.", "O progresso não pode ficar abaixo de 0."),
         (DomainErrors.GoalProgressDerived.Code, "This goal counts progress from its linked habits, so it cannot be set by hand.", "Esta meta conta o progresso pelos hábitos ligados, então ela não pode ser ajustada à mão."),
@@ -287,8 +292,6 @@ public static partial class ErrorCopy
     private static readonly (string Code, string En, string PtBr)[] SyncAndSupport =
     [
         (ErrorCodes.SyncWindowExceeded, "This device was offline too long to catch up from where it stopped. Open Orbit again to load your data fresh.", "Este aparelho ficou offline tempo demais para continuar de onde parou. Abra o Orbit de novo para carregar seus dados do zero."),
-        (ErrorCodes.NoMutations, "There is nothing to sync.", "Não há nada para sincronizar."),
-        (ErrorCodes.TooManyMutations, "Orbit syncs {0} changes at a time. The rest are still on this device. Try again to send them.", "O Orbit sincroniza {0} mudanças por vez. O resto continua neste aparelho. Tente de novo para enviá-las."),
         (ErrorCodes.MutationFailed, "We could not apply one of your offline changes. Open the item and redo it.", "Não conseguimos aplicar uma das suas mudanças offline. Abra o item e refaça."),
         (ErrorCodes.SubjectRequired, "Enter a subject.", "Digite um assunto."),
         (ErrorCodes.MessageRequired, "Write your message.", "Escreva sua mensagem."),

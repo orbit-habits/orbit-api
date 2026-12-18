@@ -54,7 +54,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var month = new GetHabitMonthQueryHandler(_mediator, _userDateService);
         _mediator.Send(Arg.Any<GetHabitMonthQuery>(), Arg.Any<CancellationToken>())
             .Returns(call => month.Handle(call.Arg<GetHabitMonthQuery>(), call.Arg<CancellationToken>()));
-        var bulk = new BulkCreateHabitsTool(_mediator);
+        var bulk = new BulkCreateHabitsTool(HabitCommands);
         Orbit.Application.Chat.Tools.IAiTool[] reads = [new QueryHabitsTool(_habitRepo, _userRepo, _userDateService, _scheduleLogReader),
             new SuggestHabitsTool(_mediator), new GetProfileTool(_mediator), new GetHabitMonthTool(_mediator)];
         var handler = CreateHandler([bulk, .. reads]);

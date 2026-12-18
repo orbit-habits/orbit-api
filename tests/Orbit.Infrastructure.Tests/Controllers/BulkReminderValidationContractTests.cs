@@ -1,3 +1,4 @@
+using Orbit.Application.Goals.Services;
 using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
@@ -268,10 +269,12 @@ public class BulkReminderValidationContractTests
             var config = Substitute.For<IAppConfigService>();
             config.GetAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
                 .Returns(call => call.ArgAt<int>(1));
+            var unitOfWork = new UnitOfWork(db, new DatabaseConnectionSettings());
+            var services = HabitCreationServices.Over(db, unitOfWork, dates);
             var handler = new BulkCreateHabitsCommandHandler(new(new GenericRepository<Habit>(db),
-                    new GenericRepository<GoogleCalendarSyncSuggestion>(db), new GenericRepository<Tag>(db)),
-                payGate, dates, new UnitOfWork(db, new DatabaseConnectionSettings()), _cache,
-                config);
+                    new GenericRepository<GoogleCalendarSyncSuggestion>(db), new GenericRepository<Tag>(db), new GenericRepository<Goal>(db)),
+                payGate, dates, unitOfWork, _cache,
+                config, services.Goals, services.Gamification, NullLogger<BulkCreateHabitsCommandHandler>.Instance);
             var mediator = Substitute.For<IMediator>();
             mediator.Send(Arg.Any<BulkCreateHabitsCommand>(), Arg.Any<CancellationToken>()).Returns(call =>
             {

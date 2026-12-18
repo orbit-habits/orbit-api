@@ -17,6 +17,8 @@ public static class PendingOperationActionKeys
             "bulk_skip_habits" => "skipHabits",
             "bulk_create_habits" => "createHabits",
             "bulk_delete_habits" => "deleteHabits",
+            "restore_habits" => "restoreHabits",
+            "restore_tags" => "restoreTags",
             "delete_goal" => "deleteGoal",
             "delete_tag" => "deleteTag",
             "delete_notifications" => action switch
@@ -64,7 +66,7 @@ public static class PendingOperationActionKeys
             "set_proactive_astra" => "setProactiveAstra",
             "update_notifications" => action switch
             {
-                "mark_read" => "markNotificationRead",
+                "mark_read" => HasList(argumentsJson, "notification_ids") ? "markNotificationsRead" : "markNotificationRead",
                 "mark_all_read" => "markAllNotificationsRead",
                 "subscribe_push" => "subscribePush",
                 "unsubscribe_push" => "unsubscribePush",
@@ -95,6 +97,21 @@ public static class PendingOperationActionKeys
             },
             _ => throw new InvalidOperationException($"Pending operation '{operationId}' has no action key.")
         };
+    }
+
+    private static bool HasList(string argumentsJson, string property)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(argumentsJson);
+            return document.RootElement.ValueKind == JsonValueKind.Object &&
+                document.RootElement.TryGetProperty(property, out var value) &&
+                value.ValueKind == JsonValueKind.Array;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     private static string? GetAction(string argumentsJson)

@@ -1,11 +1,9 @@
 using System.Text.Json;
 using FluentAssertions;
-using MediatR;
 using NSubstitute;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
-using Orbit.Domain.Common;
 
 namespace Orbit.Application.Tests.Chat.Tools;
 
@@ -21,7 +19,8 @@ public class ToolSchemaReferencesTests
     [Fact]
     public void RecursiveSchema_AcceptsNestedValuesAndRejectsInvalidNestedFields()
     {
-        var tool = new BulkCreateHabitsTool(Substitute.For<IMediator>());
+        using var pipeline = new ChatToolPipeline();
+        var tool = new BulkCreateHabitsTool(pipeline.Mediator);
         var schema = JsonSerializer.SerializeToElement(ToolSchemaReferences.Compact(tool.GetParameterSchema()));
         var valid = JsonSerializer.Deserialize<JsonElement>("""
             [{"title":"Routine","sub_habits":[{"title":"Read","frequency_unit":"Day","days":["Monday"]}]}]
@@ -39,7 +38,8 @@ public class ToolSchemaReferencesTests
     [Fact]
     public void RecursiveSchema_OmitsNestedOptionalNullsAndPreservesRequiredNulls()
     {
-        var tool = new BulkCreateHabitsTool(Substitute.For<IMediator>());
+        using var pipeline = new ChatToolPipeline();
+        var tool = new BulkCreateHabitsTool(pipeline.Mediator);
         var arguments = JsonSerializer.Deserialize<JsonElement>("""
             {"habits":[{"title":"Routine","sub_habits":[{"title":null,"frequency_unit":null,"repeat_reminder":null}]}]}
             """);
@@ -55,21 +55,20 @@ public class ToolSchemaReferencesTests
     [InlineData(6, false)]
     public async Task StructuredCall_RespectsTheExistingServerDepth(int levels, bool valid)
     {
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<CheckChatCommandQuery>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
-        var tool = new BulkCreateHabitsTool(mediator);
+        using var pipeline = new ChatToolPipeline();
+        var tool = new BulkCreateHabitsTool(pipeline.Mediator);
         var item = new System.Text.Json.Nodes.JsonObject { ["title"] = "Activity" };
         for (var level = 1; level < levels; level++)
             item = new() { ["title"] = "Routine", ["sub_habits"] = new System.Text.Json.Nodes.JsonArray(item) };
         var call = new Orbit.Domain.Models.AiToolCall(tool.Name, "depth", JsonSerializer.SerializeToElement(new { habits = new[] { item } }));
 
-        var result = await tool.CheckArgumentsAsync(call.Args, Guid.NewGuid(), default);
+        var result = await tool.CheckArgumentsAsync(call.Args, pipeline.User.Id, default);
 
         result.IsSuccess.Should().Be(valid);
         if (!valid)
         {
             result.Error.Should().Be("Invalid tool arguments.");
-            await mediator.DidNotReceive().Send(Arg.Any<CheckChatCommandQuery>(), Arg.Any<CancellationToken>());
+            await pipeline.UserDates.DidNotReceiveWithAnyArgs().GetUserTodayAsync(default, default);
         }
     }
 }

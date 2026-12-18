@@ -11,7 +11,7 @@ using Orbit.Domain.Interfaces;
 namespace Orbit.Application.Auth.Services;
 
 public sealed record AppleAuthorizationRequest(string ClientState, string Nonce, string Language, string? ReferralCode, string RedirectUri, string? McpContext = null);
-public sealed record AppleCallbackResult(LoginResponse Login, AppleAuthorizationRequest Request);
+public sealed record AppleCallbackResult(Result<LoginResponse> Login, AppleAuthorizationRequest Request);
 public sealed record AppleHandoff(string State, LoginResponse Login);
 
 public sealed class AppleAuthorizationFlow(IOAuthStateStore states, IAppleIdentityService apple, AppleSignInFlow signIn,
@@ -48,7 +48,8 @@ public sealed class AppleAuthorizationFlow(IOAuthStateStore states, IAppleIdenti
             var identity = await apple.AuthenticateWebAsync(code, request.Nonce, request.RedirectUri, cancellationToken);
             var name = ReadName(userJson);
             var login = await signIn.CompleteAsync(identity, name, request.Language, request.ReferralCode, cancellationToken);
-            return login.IsSuccess ? Result.Success(new AppleCallbackResult(login.Value, request)) : login.PropagateError<AppleCallbackResult>();
+            return login.IsSuccess || login.ErrorCode == ErrorCodes.DisposableEmail
+                ? Result.Success(new AppleCallbackResult(login, request)) : login.PropagateError<AppleCallbackResult>();
         }
         catch (AppleVerificationException)
         {
@@ -61,6 +62,8 @@ public sealed class AppleAuthorizationFlow(IOAuthStateStore states, IAppleIdenti
         var result = await CompleteAsync(state, code, userJson, false, cancellationToken);
         if (result.IsFailure)
             return result.PropagateError<string>();
+        if (result.Value.Login.IsFailure)
+            return result.Value.Login.PropagateError<string>();
         var handoff = IssueHandoff(result.Value);
         return handoff is null ? Result.Failure<string>(ErrorMessages.InvalidSession)
             : Result.Success($"{_settings.WebOrigin.TrimEnd('/')}/auth-callback#provider=apple&handoff={Uri.EscapeDataString(handoff)}&state={Uri.EscapeDataString(result.Value.Request.ClientState)}");
@@ -69,7 +72,7 @@ public sealed class AppleAuthorizationFlow(IOAuthStateStore states, IAppleIdenti
     public string? IssueHandoff(AppleCallbackResult result)
     {
         var handoff = NewSecret();
-        return states.Put(handoff, "apple-handoff", JsonSerializer.Serialize(new AppleHandoff(result.Request.ClientState, result.Login)),
+        return states.Put(handoff, "apple-handoff", JsonSerializer.Serialize(new AppleHandoff(result.Request.ClientState, result.Login.Value)),
             time.GetUtcNow().UtcDateTime.AddSeconds(60), 1_000) ? handoff : null;
     }
 

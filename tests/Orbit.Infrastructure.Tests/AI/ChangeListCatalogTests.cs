@@ -27,8 +27,8 @@ public sealed class ChangeListCatalogTests(ITestOutputHelper output)
         "bulk_skip_habits", "bulk_update_habit_emojis", "bulk_update_habits", "create_checklist_template", "create_goal",
         "create_tag", "delete_checklist_template", "delete_goal", "delete_notifications", "delete_tag", "duplicate_habit",
         "get_referral_code", "link_goals_to_habit", "link_habits_to_goal", "manage_account", "manage_api_keys",
-        "manage_calendar_sync", "manage_subscription", "move_habit", "move_habit_parent", "reorder_goals", "reorder_habits",
-        "send_support_request", "set_ai_summary", "set_proactive_astra", "undo_skip_habit", "unlog_habit",
+        "manage_calendar_sync", "manage_subscription", "move_habit_parent", "reorder_goals", "reorder_habits",
+        "restore_habits", "restore_tags", "send_support_request", "set_ai_summary", "set_proactive_astra", "undo_skip_habit", "unlog_habit",
         "update_checklist", "update_checklist_template", "update_goal", "update_goal_progress", "update_goal_status",
         "update_habit", "update_notifications", "update_profile_preferences", "update_tag"
     ];
@@ -157,6 +157,21 @@ public sealed class ChangeListCatalogTests(ITestOutputHelper output)
     public static TheoryData<string> KindNames() => [.. Kinds];
 
     /// <summary>
+    /// The record that each delete and edit kind selects. The compiler refuses such a call with no selector as
+    /// <see cref="ChangeListCompiler.NoRecordSelected"/>.
+    /// </summary>
+    private static readonly Dictionary<string, (string Name, object Value)> SelectedRecord = new(StringComparer.Ordinal)
+    {
+        ["bulk_delete_habits"] = ("habit_ids", new[] { Guid.NewGuid() }),
+        ["bulk_update_habits"] = ("filter", new { search = "probe" }),
+        ["bulk_reschedule_habits"] = ("filter", new { search = "probe" }),
+        ["update_habit"] = ("habit_id", Guid.NewGuid()),
+        ["update_goal"] = ("goal_id", Guid.NewGuid()),
+        ["update_goal_status"] = ("goal_id", Guid.NewGuid()),
+        ["delete_goal"] = ("goal_id", Guid.NewGuid())
+    };
+
+    /// <summary>
     /// Each change kind of the real registry runs its own write tool call with its own arguments, and its preview is the
     /// preview that the executor gives for that call.
     /// </summary>
@@ -166,7 +181,10 @@ public sealed class ChangeListCatalogTests(ITestOutputHelper output)
     {
         var registry = new AiToolRegistry(StrictChatToolSchemaTests.AllTools());
         var store = Substitute.For<IPendingAgentOperationStore>();
-        var arguments = JsonSerializer.SerializeToElement(new { probe = kind });
+        var probe = new Dictionary<string, object> { ["probe"] = kind };
+        if (SelectedRecord.TryGetValue(kind, out var selector))
+            probe[selector.Name] = selector.Value;
+        var arguments = JsonSerializer.SerializeToElement(probe);
         var preview = new PendingAgentOperation(Guid.NewGuid(), kind, kind, kind, AgentRiskClass.Low,
             AgentConfirmationRequirement.FreshConfirmation, DateTime.UtcNow.AddMinutes(10));
         AiToolCall? dispatched = null;

@@ -8,7 +8,7 @@ public partial class BulkCreateHabitsTool
 {
     internal JsonElement PrepareArguments(JsonElement arguments)
     {
-        var root = JsonNode.Parse(OptionalToolArguments.OmitOptionalNulls(arguments, GetParameterSchema()).GetRawText())!;
+        var root = JsonNode.Parse(OptionalToolArguments.OmitOptionalNulls(SameSettingsEntries.Expand(Name, arguments), GetParameterSchema()).GetRawText())!;
         if (root is JsonObject obj && obj["habits"] is JsonArray habits)
             PrepareItems(habits);
         return JsonSerializer.SerializeToElement(root);

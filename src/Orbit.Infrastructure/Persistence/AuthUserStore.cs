@@ -8,8 +8,12 @@ namespace Orbit.Infrastructure.Persistence;
 /// Uses an email-keyed upsert so returning accounts also incur a write. A conflicting candidate
 /// never replaces profile, subscription, trial, language, or handle values on the stored account.
 /// </summary>
-public sealed class AuthUserStore(OrbitDbContext context) : IAuthUserStore
+public sealed class AuthUserStore(OrbitDbContext context, IDisposableEmailDomains disposableDomains) : IAuthUserStore
 {
+    public async Task<bool> RefusesNewAccountAsync(string email, CancellationToken cancellationToken) =>
+        disposableDomains.Contains(email)
+        && !await context.Users.IgnoreQueryFilters().AnyAsync(u => u.Email == email, cancellationToken);
+
     public async Task<User> UpsertAsync(User candidate, CancellationToken cancellationToken)
     {
         await context.Database.ExecuteSqlInterpolatedAsync($"""

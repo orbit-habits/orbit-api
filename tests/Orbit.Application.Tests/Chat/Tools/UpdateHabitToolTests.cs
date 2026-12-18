@@ -1,15 +1,12 @@
 using System.Linq.Expressions;
 using System.Text.Json;
-using MediatR;
-using Microsoft.Extensions.Caching.Memory;
-using Orbit.Application.Habits.Commands;
-using Orbit.Application.Habits.Validators;
-using Orbit.Application.Goals.Services;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
+using Orbit.Application.Common;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
@@ -19,12 +16,13 @@ using Orbit.Infrastructure.Persistence;
 
 namespace Orbit.Application.Tests.Chat.Tools;
 
-public class UpdateHabitToolTests
+public class UpdateHabitToolTests : IDisposable
 {
     private readonly IGenericRepository<Habit> _habitRepo = Substitute.For<IGenericRepository<Habit>>();
     private readonly IUserDateService _userDateService = Substitute.For<IUserDateService>();
     private readonly IUnitOfWork _unitOfWork = Substitute.For<IUnitOfWork>();
-    private readonly IPayGateService _payGate = Substitute.For<IPayGateService>();
+    private readonly IGenericRepository<User> _userRepo = Substitute.For<IGenericRepository<User>>();
+    private readonly List<ChatToolPipeline> _pipelines = [];
     private readonly UpdateHabitTool _tool;
     private readonly IGenericRepository<SentReminder> _sentReminders = Substitute.For<IGenericRepository<SentReminder>>();
 
@@ -36,9 +34,16 @@ public class UpdateHabitToolTests
         _userDateService.GetUserTodayAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>())
             .Returns(Today);
         ConfigureTransaction(_unitOfWork);
-        _payGate.CanCreateHabits(UserId, 1, Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
-        _tool = CreateTool(_habitRepo, _unitOfWork, _payGate);
+        var owner = User.Create("Alex", "alex@example.com").Value;
+        owner.GrantLifetimePro();
+        _userRepo.GetByIdAsync(UserId, Arg.Any<CancellationToken>()).Returns(owner);
+        _tool = CreateTool(_habitRepo, _unitOfWork);
+    }
+
+    public void Dispose()
+    {
+        foreach (var pipeline in _pipelines)
+            pipeline.Dispose();
     }
 
     [Theory]
@@ -84,8 +89,8 @@ public class UpdateHabitToolTests
             .Returns(call => new[] { today, yesterday }.Where(call.Arg<Expression<Func<SentReminder, bool>>>().Compile()).ToList());
         var result = await Execute($$"""{"habit_id":"{{habit.Id}}","due_time":"10:00"}""");
         result.Success.Should().BeTrue();
-        reminders.Received(1).Remove(today);
-        reminders.DidNotReceive().Remove(yesterday);
+        reminders.Received(1).RemoveRange(Arg.Is<IEnumerable<SentReminder>>(rows => rows.Contains(today)));
+        reminders.DidNotReceive().RemoveRange(Arg.Is<IEnumerable<SentReminder>>(rows => rows.Contains(yesterday)));
     }
 
     [Fact]
@@ -115,7 +120,6 @@ public class UpdateHabitToolTests
         var habit = Habit.Create(new HabitCreateParams(HabitSchedule.OneTime, UserId, "Read", null, null, Today,
             DueTime: new TimeOnly(9, 0))).Value;
         SetupHabitFound(habit);
-        _payGate.CanUseSlipAlerts(UserId, Arg.Any<CancellationToken>()).Returns(Result.Success());
         var result = await Execute($$"""{"habit_id":"{{habit.Id}}","{{field}}":{{value}}}""");
         result.Success.Should().BeTrue();
         switch (field)
@@ -161,9 +165,12 @@ public class UpdateHabitToolTests
     {
         var habit = CreateHabit("Read", FrequencyUnit.Day, 1);
         SetupHabitFound(habit);
-        _payGate.CanUseSlipAlerts(UserId, Arg.Any<CancellationToken>()).Returns(Result.PayGateFailure("Pro required"));
+        var freeOwner = User.Create("Alex", "alex@example.com").Value;
+        freeOwner.StartTrial(DateTime.UtcNow.AddDays(-1));
+        _userRepo.GetByIdAsync(UserId, Arg.Any<CancellationToken>()).Returns(freeOwner);
         var result = await Execute($$"""{"habit_id":"{{habit.Id}}","slip_alert_enabled":true}""");
         result.Success.Should().BeFalse();
+        result.ErrorCode.Should().Be(Result.PayGateErrorCode);
         habit.SlipAlertEnabled.Should().BeFalse();
         await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
@@ -214,16 +221,14 @@ public class UpdateHabitToolTests
     {
         var habit = CreateCompletedRecurringHabit();
         SetupHabitFound(habit);
-        var payGate = Substitute.For<IPayGateService>();
-        payGate.CanCreateHabits(UserId, 1, Arg.Any<CancellationToken>())
-            .Returns(Result.PayGateFailure("Habit limit reached"));
-        var tool = CreateTool(_habitRepo, _unitOfWork, payGate);
+        _habitRepo.CountAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns(AppConstants.DefaultFreeMaxHabits);
 
         var args = JsonDocument.Parse($$$"""{"habit_id": "{{{habit.Id}}}", "clear_fields": ["end_date"]}""").RootElement;
-        var result = await tool.ExecuteAsync(args, UserId, CancellationToken.None);
+        var result = await _tool.ExecuteAsync(args, UserId, CancellationToken.None);
 
         result.Success.Should().BeFalse();
-        result.ErrorCode.Should().Be(Result.PayGateErrorCode);
+        result.ErrorCode.Should().Be(ErrorCodes.HabitLimitReached);
         habit.IsCompleted.Should().BeTrue();
         habit.EndDate.Should().Be(Today);
     }
@@ -233,13 +238,9 @@ public class UpdateHabitToolTests
     {
         var habit = CreateCompletedRecurringHabit();
         SetupHabitFound(habit);
-        var payGate = Substitute.For<IPayGateService>();
-        payGate.CanCreateHabits(UserId, 1, Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
-        var tool = CreateTool(_habitRepo, _unitOfWork, payGate);
 
         var args = JsonDocument.Parse($$$"""{"habit_id": "{{{habit.Id}}}", "clear_fields": ["end_date"]}""").RootElement;
-        var result = await tool.ExecuteAsync(args, UserId, CancellationToken.None);
+        var result = await _tool.ExecuteAsync(args, UserId, CancellationToken.None);
 
         result.Success.Should().BeTrue();
         habit.IsCompleted.Should().BeFalse();
@@ -856,7 +857,7 @@ public class UpdateHabitToolTests
         ConfigureTransaction(unitOfWork);
         unitOfWork.SaveChangesAsync(Arg.Any<CancellationToken>())
             .Returns(call => context.SaveChangesAsync(call.Arg<CancellationToken>()));
-        var tool = CreateTool(new GenericRepository<Habit>(context), unitOfWork, _payGate);
+        var tool = CreateTool(new GenericRepository<Habit>(context), unitOfWork);
 
         var attackerId = Guid.NewGuid();
         var attackerResult = await tool.ExecuteAsync(RenameArgs(habitId, "Hijacked"), attackerId, CancellationToken.None);
@@ -879,19 +880,16 @@ public class UpdateHabitToolTests
     private static JsonElement RenameArgs(Guid habitId, string title) =>
         JsonDocument.Parse($$"""{"habit_id":"{{habitId}}","title":"{{title}}"}""").RootElement;
 
-    private UpdateHabitTool CreateTool(IGenericRepository<Habit> repository, IUnitOfWork unitOfWork, IPayGateService gate)
+    private UpdateHabitTool CreateTool(IGenericRepository<Habit> repository, IUnitOfWork unitOfWork)
     {
-        var mediator = Substitute.For<IMediator>();
-        var handler = new UpdateHabitCommandHandler(repository, _sentReminders, Substitute.For<IGenericRepository<Goal>>(),
-            gate, Substitute.For<IGoalCompletionService>(), _userDateService, unitOfWork,
-            new MemoryCache(new MemoryCacheOptions()), Substitute.For<IGenericRepository<Tag>>(), Substitute.For<IAppConfigService>());
-        mediator.Send(Arg.Any<UpdateHabitFieldsCommand>(), Arg.Any<CancellationToken>()).Returns(async call =>
-        {
-            var command = call.Arg<UpdateHabitFieldsCommand>();
-            var validation = await new UpdateHabitFieldsCommandValidator().ValidateAsync(command, call.Arg<CancellationToken>());
-            return validation.IsValid ? await handler.Handle(command, call.Arg<CancellationToken>()) : Result.Failure<string>(validation.ToString());
-        });
-        return new UpdateHabitTool(repository, _userDateService, mediator);
+        var pipeline = new ChatToolPipeline(services => services
+            .AddSingleton(repository)
+            .AddSingleton(_userRepo)
+            .AddSingleton(_sentReminders)
+            .AddSingleton(_userDateService)
+            .AddSingleton(unitOfWork));
+        _pipelines.Add(pipeline);
+        return new UpdateHabitTool(repository, _userDateService, pipeline.Mediator);
     }
 
     private static void ConfigureTransaction(IUnitOfWork unitOfWork)
@@ -954,7 +952,7 @@ public class UpdateHabitToolTests
         ConfigureTransaction(unitOfWork);
         unitOfWork.SaveChangesAsync(Arg.Any<CancellationToken>())
             .Returns(call => context.SaveChangesAsync(call.Arg<CancellationToken>()));
-        var tool = CreateTool(new GenericRepository<Habit>(context), unitOfWork, _payGate);
+        var tool = CreateTool(new GenericRepository<Habit>(context), unitOfWork);
 
         var result = await tool.ExecuteAsync(JsonDocument.Parse(
             $$"""{"habit_id":"{{habitId}}","month_days":[10,15]}""").RootElement, UserId, CancellationToken.None);

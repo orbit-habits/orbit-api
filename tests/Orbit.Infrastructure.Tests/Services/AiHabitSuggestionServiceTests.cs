@@ -1,7 +1,22 @@
+#pragma warning disable OPENAI001
+
+using System.ClientModel;
+using System.ClientModel.Primitives;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+using OpenAI.Responses;
+using Orbit.Application.Common;
 using Orbit.Domain.Enums;
+using Orbit.Domain.Interfaces;
+using Orbit.Domain.Models;
+using Orbit.Infrastructure.AI;
 using Orbit.Infrastructure.Services;
+using Orbit.Infrastructure.Tests.AI;
 using Dto = Orbit.Infrastructure.Services.AiHabitSuggestionService.HabitSuggestionDto;
 
 namespace Orbit.Infrastructure.Tests.Services;
@@ -95,6 +110,166 @@ public class AiHabitSuggestionServiceTests
     {
         AiHabitSuggestionService.BuildPrompt("Ler", "pt-BR")
             .Should().Contain("Brazilian Portuguese");
+    }
+
+    [Fact]
+    public void BuildPrompt_AsksToKeepFrequencyUnitAndDropEmptyFields()
+    {
+        var prompt = AiHabitSuggestionService.BuildPrompt("Ler", "pt-BR");
+
+        prompt.Should().Contain("Always write \"frequencyUnit\"").And.Contain("Leave out every other field");
+    }
+
+    [Fact]
+    public void BuildPrompt_FullRoute_KeepsItsExactText()
+    {
+        var prompt = AiHabitSuggestionService.BuildPrompt("Ler", "pt-BR").ReplaceLineEndings("\n");
+
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(prompt)))
+            .Should().Be("38473D8675E1672DAC82C5615BC158706E5152127739667DDB348C8060B00B53");
+    }
+
+    [Fact]
+    public void BuildSchedulePrompt_AsksForTheScheduleFieldsOnly()
+    {
+        var prompt = AiHabitSuggestionService.BuildSchedulePrompt("Ler", "pt-BR");
+
+        prompt.Should().ContainAll("\"emoji\"", "\"frequencyUnit\"", "\"frequencyQuantity\"", "\"days\"",
+            "\"isFlexible\"", "\"flexibleTarget\"", "\"dueTime\"");
+        prompt.Should().ContainAll("ONE-TIME vs RECURRING", "CADENCE", "TIME OF DAY", "Leave out every other field",
+            "Brazilian Portuguese");
+        prompt.Should().NotContain("subHabits").And.NotContain("checklistItems").And.NotContain("SUB-HABITS");
+    }
+
+    [Fact]
+    public async Task SuggestScheduleAsync_AnswerWithLists_ReturnsTheScheduleWithEmptyLists()
+    {
+        var handler = new CannedHandler(HttpStatusCode.OK, ResponsesTestData.Text(
+            """{"emoji":"📖","frequencyUnit":"Day","frequencyQuantity":1,"subHabits":["Brush teeth"],"checklistItems":["Eggs"]}"""));
+
+        var result = await BuildService(handler).SuggestScheduleAsync("Ler", "pt-BR");
+
+        result.Value.Should().BeEquivalentTo(new HabitSetupSuggestion(
+            "📖", FrequencyUnit.Day, 1, [], false, null, null, [], [], IsComplete: false));
+        handler.RequestBody.Should().Contain("\"max_output_tokens\":512");
+    }
+
+    [Fact]
+    public async Task SuggestScheduleAsync_ProviderFails_ReturnsAiUnavailable()
+    {
+        var handler = new CannedHandler(HttpStatusCode.BadRequest, """{"error":{"message":"bad"}}""");
+
+        var result = await BuildService(handler).SuggestScheduleAsync("Ler", "pt-BR");
+
+        result.IsFailure.Should().BeTrue();
+        result.Error.Should().Be(ErrorMessages.AiUnavailable.Message);
+    }
+
+    [Fact]
+    public void BuildDetailsPrompt_AsksForTheListsOnlyWithTheSharedRule()
+    {
+        var prompt = AiHabitSuggestionService.BuildDetailsPrompt("Ler", "pt-BR");
+
+        prompt.Should().ContainAll("\"subHabits\"", "\"checklistItems\"", "SUB-HABITS vs CHECKLIST", "Brazilian Portuguese");
+        prompt.Should().NotContain("\"emoji\"").And.NotContain("\"frequencyUnit\"").And.NotContain("CADENCE");
+        AiHabitSuggestionService.BuildPrompt("Ler", "pt-BR").Should().Contain("SUB-HABITS vs CHECKLIST: choose at most ONE");
+    }
+
+    [Fact]
+    public async Task SuggestDetailsAsync_AnswerWithScheduleFields_ReturnsTheListsWithAnEmptySchedule()
+    {
+        var handler = new CannedHandler(HttpStatusCode.OK, ResponsesTestData.Text(
+            """{"emoji":"📖","frequencyUnit":"Day","frequencyQuantity":1,"checklistItems":["Eggs","Milk"]}"""));
+
+        var result = await BuildService(handler).SuggestDetailsAsync("Mercado", "pt-BR");
+
+        result.Value.Should().BeEquivalentTo(new HabitSetupSuggestion(
+            null, null, null, [], false, null, null, [], ["Eggs", "Milk"], IsComplete: false));
+        handler.RequestBody.Should().Contain("\"max_output_tokens\":1024");
+    }
+
+    [Fact]
+    public async Task SuggestDetailsAsync_BothLists_KeepsOnlyTheSubHabits()
+    {
+        var handler = new CannedHandler(HttpStatusCode.OK, ResponsesTestData.Text(
+            """{"subHabits":["Brush teeth","Shower"],"checklistItems":["Soap"]}"""));
+
+        var result = await BuildService(handler).SuggestDetailsAsync("Rotina", "en");
+
+        result.Value.SubHabits.Should().Equal("Brush teeth", "Shower");
+        result.Value.ChecklistItems.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task SuggestDetailsAsync_EmptyObject_ReturnsEmptyLists()
+    {
+        var handler = new CannedHandler(HttpStatusCode.OK, ResponsesTestData.Text("{}"));
+
+        var result = await BuildService(handler).SuggestDetailsAsync("Ler", "en");
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value.SubHabits.Should().BeEmpty();
+        result.Value.ChecklistItems.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task SuggestDetailsAsync_ProviderFails_ReturnsAiUnavailable()
+    {
+        var handler = new CannedHandler(HttpStatusCode.BadRequest, """{"error":{"message":"bad"}}""");
+
+        var result = await BuildService(handler).SuggestDetailsAsync("Ler", "pt-BR");
+
+        result.IsFailure.Should().BeTrue();
+        result.Error.Should().Be(ErrorMessages.AiUnavailable.Message);
+    }
+
+    private static AiHabitSuggestionService BuildService(CannedHandler handler)
+    {
+        var responses = new ResponsesClient(new ApiKeyCredential("test-key"), new ResponsesClientOptions
+        {
+            Endpoint = new Uri("https://orbit.test/v1"),
+            Transport = new HttpClientPipelineTransport(new HttpClient(handler)),
+        });
+        var client = new AiCompletionClient(
+            responses, NullLogger<AiCompletionClient>.Instance, Substitute.For<IAiUsageRecorder>());
+        return new AiHabitSuggestionService(
+            AiBudgetTestDouble.Wrap(client), NullLogger<AiHabitSuggestionService>.Instance);
+    }
+
+    private sealed class CannedHandler(HttpStatusCode status, string body) : HttpMessageHandler
+    {
+        public string? RequestBody { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            RequestBody = await request.Content!.ReadAsStringAsync(cancellationToken);
+            return new HttpResponseMessage(status)
+            {
+                RequestMessage = request,
+                Content = new StringContent(body, Encoding.UTF8, "application/json"),
+            };
+        }
+    }
+
+    [Fact]
+    public void MapSuggestion_AnswerWithoutEmptyFields_ReturnsEveryFieldWithItsDefault()
+    {
+        var dto = Deserialize("""{"emoji":"📖","frequencyUnit":"Day","frequencyQuantity":1}""");
+
+        var result = AiHabitSuggestionService.MapSuggestion(dto);
+
+        result.Value.Should().BeEquivalentTo(new HabitSetupSuggestion(
+            "📖", FrequencyUnit.Day, 1, [], false, null, null, [], []));
+    }
+
+    [Fact]
+    public void MapSuggestion_AnswerWithOnlyANullUnit_IsAOneTimeTask()
+    {
+        var result = AiHabitSuggestionService.MapSuggestion(Deserialize("""{"frequencyUnit":null}"""));
+
+        result.Value.Should().BeEquivalentTo(new HabitSetupSuggestion(
+            null, null, null, [], false, null, null, [], []));
     }
 
     [Fact]

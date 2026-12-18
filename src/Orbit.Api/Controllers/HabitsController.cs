@@ -257,7 +257,8 @@ public partial class HabitsController(IMediator mediator, ILogger<HabitsControll
         var command = new SuggestHabitSetupCommand(
             HttpContext.GetUserId(),
             request.Title,
-            request.Language);
+            request.Language,
+            request.Stage);
 
         var result = await mediator.Send(command, cancellationToken);
         return result.ToPayGateAwareResult(v => Ok(v));
@@ -431,6 +432,21 @@ public partial class HabitsController(IMediator mediator, ILogger<HabitsControll
         });
     }
 
+    /// <summary>Restores up to 100 deleted habits, each with the sub-habits that its delete cascaded, in one call.</summary>
+    [HttpPost("bulk/restore")]
+    [ProducesResponseType<BulkRestoreResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> BulkRestore(
+        [FromBody] BulkRestoreHabitsRequest request,
+        CancellationToken cancellationToken)
+    {
+        var result = await mediator.Send(
+            new BulkRestoreHabitsCommand(HttpContext.GetUserId(), request.HabitIds), cancellationToken);
+        return result.ToPayGateAwareResult(v => Ok(v));
+    }
+
     /// <summary>Returns recent logs, or every log in an inclusive range of at most 366 calendar days.</summary>
     /// <param name="from">First date in the user's timezone (yyyy-MM-dd). Supply together with to.</param>
     /// <param name="to">Last date in the user's timezone (yyyy-MM-dd). Supply together with from.</param>
@@ -526,6 +542,32 @@ public partial class HabitsController(IMediator mediator, ILogger<HabitsControll
         return result.ToPayGateAwareResult(v => Ok(v));
     }
 
+    [HttpPut("bulk")]
+    [ProducesResponseType<BulkHabitMutationResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> BulkUpdate(
+        [FromBody] BulkUpdateHabitsRequest request,
+        CancellationToken cancellationToken)
+    {
+        var (items, error) = BulkHabitItemParser.Parse(System.Text.Json.JsonSerializer.SerializeToElement(
+            (request.Items ?? []).Select(item => new
+            {
+                habit_id = item.HabitId,
+                updates = item.Updates.ValueKind == System.Text.Json.JsonValueKind.Object ? (object)item.Updates : new { },
+                tag_ids = item.TagIds,
+                goal_ids = item.GoalIds,
+                parent_habit_id = item.ParentHabitId,
+                clear_parent = item.ClearParent
+            })));
+        if (items is null)
+            return Orbit.Domain.Common.Result.Failure(error!).ToErrorResult();
+
+        var result = await mediator.Send(
+            BulkUpdateHabitsCommand.ForItems(HttpContext.GetUserId(), items, request.RequireAll), cancellationToken);
+        return result.ToPayGateAwareResult(v => Ok(v));
+    }
+
     [HttpPost("bulk/log")]
     [ProducesResponseType<BulkLogResult>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -547,6 +589,34 @@ public partial class HabitsController(IMediator mediator, ILogger<HabitsControll
         return result.ToPayGateAwareResult(v => Ok(v));
     }
 
+    /// <summary>Undoes the completion of up to 100 habits in one call.</summary>
+    [HttpPost("bulk/unlog")]
+    [ProducesResponseType<BulkUnlogResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> BulkUnlog(
+        [FromBody] BulkUnlogHabitsRequest request,
+        CancellationToken cancellationToken)
+    {
+        var items = request.Items.Select(i => new BulkUnlogItem(i.HabitId, i.Date)).ToList();
+        var result = await mediator.Send(new BulkUnlogHabitsCommand(HttpContext.GetUserId(), items), cancellationToken);
+        return result.ToPayGateAwareResult(v => Ok(v));
+    }
+
+    /// <summary>Undoes the skip of up to 100 habits in one call.</summary>
+    [HttpPost("bulk/skip/undo")]
+    [ProducesResponseType<BulkUndoSkipResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> BulkUndoSkip(
+        [FromBody] BulkUndoSkipHabitsRequest request,
+        CancellationToken cancellationToken)
+    {
+        var items = request.Items.Select(i => new BulkUndoSkipItem(i.HabitId, i.SkipId)).ToList();
+        var result = await mediator.Send(new BulkUndoSkipHabitsCommand(HttpContext.GetUserId(), items), cancellationToken);
+        return result.ToPayGateAwareResult(v => Ok(v));
+    }
+
     [HttpPost("bulk/skip")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -555,7 +625,7 @@ public partial class HabitsController(IMediator mediator, ILogger<HabitsControll
         [FromBody] BulkSkipHabitsRequest request,
         CancellationToken cancellationToken)
     {
-        var items = request.Items.Select(i => new BulkSkipItem(i.HabitId, i.Date)).ToList();
+        var items = request.Items.Select(i => new BulkSkipItem(i.HabitId, i.Date, i.SkipId)).ToList();
         var command = new BulkSkipHabitsCommand(
             HttpContext.GetUserId(),
             items);
@@ -701,7 +771,9 @@ public partial class HabitsController(IMediator mediator, ILogger<HabitsControll
             IntervalWeeks: request.IntervalWeeks,
             RelativeReminders: request.RelativeReminders,
             RepeatReminder: request.RepeatReminder,
-            MonthDays: request.MonthDays);
+            MonthDays: request.MonthDays,
+            StartDate: request.StartDate,
+            SlipAlertEnabled: request.SlipAlertEnabled);
     }
 }
 

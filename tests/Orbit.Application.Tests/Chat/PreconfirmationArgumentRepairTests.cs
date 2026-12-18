@@ -113,7 +113,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var outcomes = R9fWriteExecutor(tool);
         using var checks = PreconfirmationChecks();
         var arguments = JsonNode.Parse(corrected.Args.GetRawText())!.AsObject();
-        if (operation == "bulk_reschedule_habits") arguments["revised_items"]![0]![field] = Guid.NewGuid().ToString();
+        if (operation == "bulk_reschedule_habits") arguments["items"]![0]![field] = Guid.NewGuid().ToString();
         else arguments[field] = field == "action" ? operation == "manage_calendar_sync" ? "run_sync" : "complete_tour" : Guid.NewGuid().ToString();
         SetupAiResponse(new AiResponse { ToolCalls = [invalid], ConversationContext = TestConversationContext });
         _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolCallResult>>(),
@@ -177,7 +177,7 @@ public partial class ProcessUserChatCommandHandlerTests
         {
             object values = operation switch
             {
-                "bulk_reschedule_habits" => new { restart_plan = false, revised_items = new[] { new { habit_id = habit.Id, updates = new { due_date = Today.AddDays(valid ? 1 : 2).ToString("yyyy-MM-dd") } } } },
+                "bulk_reschedule_habits" => new { restart_plan = false, items = new[] { new { habit_id = habit.Id, updates = new { due_date = Today.AddDays(valid ? 1 : 2).ToString("yyyy-MM-dd") } } } },
                 "update_checklist" => new { habit_id = habit.Id, item_to_add = valid ? "Open the bottle" : new string('a', DomainConstants.MaxChecklistItemTextLength + 1) },
                 "update_checklist_template" => new { template_id = template.Id, items = new[] { valid ? "Read" : new string('a', AppConstants.MaxChecklistItemTextLength + 1) } },
                 "update_profile_preferences" => new { action = "set_name", name = valid ? "Ana" : new string('a', AppConstants.MaxUserNameLength + 1) },
@@ -194,6 +194,7 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         var services = new ServiceCollection()
             .AddSingleton(_habitRepo).AddSingleton(_checklistTemplateRepo).AddSingleton(_userDateService)
+            .AddSingleton(_tagRepo).AddSingleton(_goalRepo).AddSingleton(_appConfig)
             .AddSingleton<IValidator<BulkUpdateHabitsCommand>>(new BulkUpdateHabitsCommandValidator())
             .AddSingleton<IValidator<AppendChecklistItemCommand>>(new AppendChecklistItemCommandValidator())
             .AddSingleton<IValidator<UpdateChecklistTemplateCommand>>(new UpdateChecklistTemplateCommandValidator())

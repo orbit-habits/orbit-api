@@ -15,12 +15,13 @@ using Orbit.Domain.Interfaces;
 
 namespace Orbit.Tests.Shared;
 
-public static class HabitToolCommandMediator
+internal static class HabitToolCommandMediator
 {
-    public static IMediator Create(IGenericRepository<Habit> habits, IGenericRepository<Tag> tags,
+    internal static IMediator Create(IGenericRepository<Habit> habits, IGenericRepository<Tag> tags,
         IGenericRepository<Goal> goals, IUserDateService dates, IPayGateService quota, IUnitOfWork work,
-        bool configureTransactions = true, IGenericRepository<User>? users = null)
+        bool configureTransactions = true, IGenericRepository<User>? users = null, HabitCreationServices? creation = null)
     {
+        creation ??= HabitCreationServices.OverEmptyPorts(work, dates, goals);
         if (configureTransactions)
         {
             work.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<Orbit.Domain.Models.AgentExecuteOperationResponse>>>(), Arg.Any<CancellationToken>())
@@ -31,6 +32,8 @@ public static class HabitToolCommandMediator
                 .Returns(call => call.ArgAt<Func<CancellationToken, Task<Result<Guid>>>>(0)(call.ArgAt<CancellationToken>(1)));
             work.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<Result<BulkCreateResult>>>>(), Arg.Any<CancellationToken>())
                 .Returns(call => call.ArgAt<Func<CancellationToken, Task<Result<BulkCreateResult>>>>(0)(call.ArgAt<CancellationToken>(1)));
+            work.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<Result<int>>>>(), Arg.Any<CancellationToken>())
+                .Returns(call => call.ArgAt<Func<CancellationToken, Task<Result<int>>>>(0)(call.ArgAt<CancellationToken>(1)));
         }
         var services = new ServiceCollection();
         services.AddLogging();
@@ -41,9 +44,10 @@ public static class HabitToolCommandMediator
         var config = Substitute.For<IAppConfigService>();
         config.GetAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(call => call.ArgAt<int>(1));
         services.AddSingleton(config);
-        services.AddSingleton(Substitute.For<IGamificationService>());
-        services.AddSingleton(Substitute.For<IGoalCompletionService>());
+        services.AddSingleton(creation.Gamification);
+        services.AddSingleton(creation.Goals);
         services.AddSingleton(Substitute.For<IGenericRepository<GoogleCalendarSyncSuggestion>>());
+        services.AddSingleton(Substitute.For<IGenericRepository<SentReminder>>());
         services.AddSingleton(users ?? Substitute.For<IGenericRepository<User>>());
         services.AddTransient<CreateHabitRepositories>();
         services.AddTransient<BulkCreateHabitsRepositories>();

@@ -1,59 +1,52 @@
 using System.Text.Json;
-using System.Linq.Expressions;
-using Microsoft.EntityFrameworkCore;
-using Orbit.Infrastructure.Persistence;
 using FluentAssertions;
-using MediatR;
+using Microsoft.EntityFrameworkCore;
 using NSubstitute;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
-using Orbit.Application.Habits.Commands;
+using Orbit.Application.Common;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
-using Orbit.Application.Common;
+using Orbit.Infrastructure.Persistence;
 
 namespace Orbit.Application.Tests.Chat.Tools;
 
-public class LogHabitToolTests
+public class LogHabitToolTests : IDisposable
 {
-    private readonly IGenericRepository<Habit> _habitRepo = Substitute.For<IGenericRepository<Habit>>();
-    private readonly IMediator _mediator = Substitute.For<IMediator>();
-    private readonly IUserDateService _userDateService = Substitute.For<IUserDateService>();
+    private readonly ChatToolPipeline _pipeline = new();
+    private IUserDateService _userDateService => _pipeline.UserDates;
     private readonly LogHabitTool _tool;
 
-    private static readonly Guid UserId = Guid.NewGuid();
+    private Guid UserId => _pipeline.User.Id;
     private static readonly DateOnly Today = new(2026, 4, 3);
 
     public LogHabitToolTests()
     {
-        _tool = new LogHabitTool(_mediator, _habitRepo, _userDateService);
-        _userDateService.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(Today);
-        _mediator.Send(Arg.Any<LogHabitCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new LogHabitResponse(Guid.NewGuid(), false, 0)));
+        _tool = new LogHabitTool(_pipeline.Mediator, _pipeline.HabitRepository, _userDateService);
+        _userDateService.GetUserTodayAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(Today);
     }
+
+    public void Dispose() => _pipeline.Dispose();
 
     [Fact]
     public async Task SuccessfulLog_ReturnsSuccessAndCreatesLog()
     {
         var habit = CreateHabit("Water", FrequencyUnit.Day, 1);
-        SetupHabitFound(habit);
+        _pipeline.Habits.Add(habit);
 
         var result = await Execute($$$"""{"habit_id": "{{{habit.Id}}}"}""");
 
         result.Success.Should().BeTrue();
         result.EntityName.Should().Be("Water");
-        await _mediator.Received(1).Send(
-            Arg.Is<LogHabitCommand>(command => command.HabitId == habit.Id && command.Date == Today),
-            Arg.Any<CancellationToken>());
+        _pipeline.HabitLogs.Should().ContainSingle(log => log.HabitId == habit.Id && log.Date == Today && log.Value > 0);
     }
 
     [Fact]
     public async Task HabitNotFound_ReturnsError()
     {
         var id = Guid.NewGuid();
-        _habitRepo.GetByIdAsync(id, Arg.Any<CancellationToken>()).Returns((Habit?)null);
 
         var result = await Execute($$$"""{"habit_id": "{{{id}}}"}""");
 
@@ -65,13 +58,14 @@ public class LogHabitToolTests
     public async Task WrongUser_CannotLogAnothersHabit()
     {
         var habit = CreateHabit("Owner-only habit", FrequencyUnit.Day, 1);
-        SetupHabitFound(habit);
+        _pipeline.Habits.Add(habit);
         var attackerId = Guid.NewGuid();
         var attackerResult = await _tool.ExecuteAsync(ArgsFor(habit.Id), attackerId, CancellationToken.None);
 
         attackerResult.Success.Should().BeFalse();
         attackerResult.Error.Should().Be(ErrorMessages.HabitNotOwned.Message);
-        await _mediator.DidNotReceive().Send(Arg.Any<LogHabitCommand>(), Arg.Any<CancellationToken>());
+        _pipeline.HabitLogs.Should().BeEmpty();
+        habit.Logs.Should().BeEmpty();
     }
 
     private static JsonElement ArgsFor(Guid habitId) =>
@@ -81,29 +75,25 @@ public class LogHabitToolTests
     public async Task IgnoresUnknownNoteArgument_AndLogsSuccessfully()
     {
         var habit = CreateHabit("Exercise", FrequencyUnit.Day, 1);
-        SetupHabitFound(habit);
+        _pipeline.Habits.Add(habit);
 
         var result = await Execute($$$"""{"habit_id": "{{{habit.Id}}}", "note": "30 min run"}""");
 
         result.Success.Should().BeTrue();
-        await _mediator.Received(1).Send(
-            Arg.Is<LogHabitCommand>(command => command.Date == Today),
-            Arg.Any<CancellationToken>());
+        _pipeline.HabitLogs.Should().ContainSingle(log => log.HabitId == habit.Id && log.Date == Today);
     }
 
     [Fact]
     public async Task AlreadyCompleted_ReturnsError()
     {
         var habit = Habit.Create(new HabitCreateParams(HabitSchedule.OneTime, UserId, "Task", null, null, DueDate: Today)).Value;
-        habit.Log(Today);
-        SetupHabitFound(habit);
-        _mediator.Send(Arg.Any<LogHabitCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<LogHabitResponse>(DomainErrors.CannotLogCompletedHabit));
+        habit.Log(Today.AddDays(-1));
+        _pipeline.Habits.Add(habit);
 
         var result = await Execute($$$"""{"habit_id": "{{{habit.Id}}}"}""");
 
         result.Success.Should().BeFalse();
-        result.Error.Should().NotBeNullOrEmpty();
+        result.Error.Should().Be(DomainErrors.CannotLogCompletedHabit.Message);
     }
 
     [Fact]
@@ -112,17 +102,7 @@ public class LogHabitToolTests
         var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Flexible,
             UserId, "Flexible", FrequencyUnit.Week, 2, DueDate: Today)).Value;
         habit.Log(Today).IsSuccess.Should().BeTrue();
-        SetupHabitFound(habit);
-        _mediator.Send(Arg.Any<LogHabitCommand>(), Arg.Any<CancellationToken>())
-            .Returns(call =>
-            {
-                var command = call.ArgAt<LogHabitCommand>(0);
-                var log = habit.Log(command.Date!.Value);
-                var response = log.IsSuccess
-                    ? Result.Success(new LogHabitResponse(log.Value.Id, false, 0))
-                    : Result.Failure<LogHabitResponse>(log.Error, log.ErrorCode!);
-                return Task.FromResult(response);
-            });
+        _pipeline.Habits.Add(habit);
 
         var accepted = await Execute($$$"""{"habit_id": "{{{habit.Id}}}"}""");
         var rejected = await Execute($$$"""{"habit_id": "{{{habit.Id}}}"}""");
@@ -137,7 +117,7 @@ public class LogHabitToolTests
     public async Task FutureDate_ReturnsError()
     {
         var habit = CreateHabit("Water", FrequencyUnit.Day, 1);
-        SetupHabitFound(habit);
+        _pipeline.Habits.Add(habit);
 
         var result = await Execute($$$"""{"habit_id": "{{{habit.Id}}}", "date": "2026-04-10"}""");
 
@@ -149,7 +129,7 @@ public class LogHabitToolTests
     public async Task InvalidDateFormat_ReturnsError()
     {
         var habit = CreateHabit("Water", FrequencyUnit.Day, 1);
-        SetupHabitFound(habit);
+        _pipeline.Habits.Add(habit);
 
         var result = await Execute($$$"""{"habit_id": "{{{habit.Id}}}", "date": "not-a-date"}""");
 
@@ -169,12 +149,14 @@ public class LogHabitToolTests
     [Fact]
     public async Task PastDate_LogsSuccessfully()
     {
-        var habit = CreateHabit("Read", FrequencyUnit.Day, 1);
-        SetupHabitFound(habit);
+        var pastDate = new DateOnly(2026, 4, 1);
+        var habit = CreateHabit("Read", FrequencyUnit.Day, 1, pastDate);
+        _pipeline.Habits.Add(habit);
 
         var result = await Execute($$$"""{"habit_id": "{{{habit.Id}}}", "date": "2026-04-01"}""");
 
         result.Success.Should().BeTrue();
+        _pipeline.HabitLogs.Should().ContainSingle(log => log.HabitId == habit.Id && log.Date == pastDate);
     }
 
     [Theory]
@@ -193,7 +175,7 @@ public class LogHabitToolTests
             await seed.SaveChangesAsync();
         }
         await using var context = new OrbitDbContext(options);
-        var tool = new LogHabitTool(_mediator, new GenericRepository<Habit>(context), _userDateService);
+        var tool = new LogHabitTool(_pipeline.Mediator, new GenericRepository<Habit>(context), _userDateService);
         var args = explicitPastDate
             ? JsonSerializer.SerializeToElement(new { habit_id = habit.Id, date = date.ToString("yyyy-MM-dd") })
             : ArgsFor(habit.Id);
@@ -202,7 +184,8 @@ public class LogHabitToolTests
 
         result.Success.Should().BeFalse();
         result.Error.Should().Contain("already");
-        await _mediator.DidNotReceive().Send(Arg.Any<LogHabitCommand>(), Arg.Any<CancellationToken>());
+        _pipeline.HabitLogs.Should().BeEmpty();
+        await _pipeline.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
         (await context.SaveChangesAsync()).Should().Be(0);
         (await context.HabitLogs.IgnoreQueryFilters().ToListAsync()).Should().ContainSingle()
             .Which.IsDeleted.Should().BeFalse();
@@ -211,38 +194,32 @@ public class LogHabitToolTests
     [Fact]
     public async Task SuccessfulLog_DisablesToggleForTheRequestedDate()
     {
-        var habit = CreateHabit("Water", FrequencyUnit.Day, 1);
-        SetupHabitFound(habit);
         var date = Today.AddDays(-1);
+        var habit = CreateHabit("Water", FrequencyUnit.Day, 1, date);
+        var general = Habit.Create(new HabitCreateParams(HabitSchedule.General, UserId, "Pack bag", null, null, DueDate: Today)).Value;
+        general.Log(Today.AddDays(-2)).IsSuccess.Should().BeTrue();
+        _pipeline.Habits.AddRange([habit, general]);
 
         var result = await _tool.ExecuteAsync(JsonSerializer.SerializeToElement(new
         {
             habit_id = habit.Id,
             date = date.ToString("yyyy-MM-dd")
         }), UserId, default);
+        var repeat = await _tool.ExecuteAsync(JsonSerializer.SerializeToElement(new
+        {
+            habit_id = general.Id,
+            date = date.ToString("yyyy-MM-dd")
+        }), UserId, default);
 
         result.Success.Should().BeTrue();
-        await _mediator.Received(1).Send(Arg.Is<LogHabitCommand>(command =>
-            command.HabitId == habit.Id && command.Date == date && !command.ToggleExisting),
-            Arg.Any<CancellationToken>());
+        _pipeline.HabitLogs.Should().ContainSingle(log => log.HabitId == habit.Id && log.Date == date && !log.IsDeleted);
+        repeat.Success.Should().BeFalse();
+        general.IsCompleted.Should().BeTrue();
     }
 
-    private static Habit CreateHabit(string title, FrequencyUnit? freq, int? qty)
-    {
-        return Habit.Create(new HabitCreateParams(((FrequencyUnit?)(freq)) is null ? HabitSchedule.OneTime : HabitSchedule.Recurring, UserId, title, freq, qty, DueDate: Today)).Value;
-    }
+    private Habit CreateHabit(string title, FrequencyUnit? freq, int? qty, DateOnly? dueDate = null) =>
+        Habit.Create(new HabitCreateParams(freq is null ? HabitSchedule.OneTime : HabitSchedule.Recurring, UserId, title, freq, qty, DueDate: dueDate ?? Today)).Value;
 
-    private void SetupHabitFound(Habit habit)
-    {
-        _habitRepo.GetByIdAsync(habit.Id, Arg.Any<CancellationToken>()).Returns(habit);
-        _habitRepo.FindOneTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
-                Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>())
-            .Returns(call => call.Arg<Expression<Func<Habit, bool>>>().Compile()(habit) ? habit : null);
-    }
-
-    private async Task<ToolResult> Execute(string json)
-    {
-        var args = JsonDocument.Parse(json).RootElement;
-        return await _tool.ExecuteAsync(args, UserId, CancellationToken.None);
-    }
+    private async Task<ToolResult> Execute(string json) =>
+        await _tool.ExecuteAsync(JsonDocument.Parse(json).RootElement, UserId, CancellationToken.None);
 }

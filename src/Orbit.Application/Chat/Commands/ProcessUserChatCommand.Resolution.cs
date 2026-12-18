@@ -116,7 +116,7 @@ public partial class ProcessUserChatCommandHandler
 
     private static bool ResolveSearchFilter(string operationId, JsonObject arguments, ToolExecutionAccumulator results)
     {
-        if (!BulkNoChangesOutcome.Supports(operationId) || arguments["revised_items"] is not null
+        if (!BulkNoChangesOutcome.Supports(operationId) || BulkItemsArgument.Get(operationId, arguments) is not null
             || arguments["filter"] is not JsonObject)
             return true;
         var (filter, error) = BulkHabitToolArguments.ParseRequiredFilter(JsonSerializer.SerializeToElement(arguments));
@@ -352,43 +352,6 @@ public partial class ProcessUserChatCommandHandler
         }
     }
 
-    private static void CoalesceTagCalls(Dictionary<string, AiToolCall?> calls, ToolExecutionAccumulator results)
-    {
-        var tags = calls.Values.OfType<AiToolCall>().Where(call => call.Name == "assign_tags" && call.Args.ValueKind == JsonValueKind.Object)
-            .GroupBy(call =>
-            {
-                var arguments = JsonNode.Parse(call.Args.GetRawText())!.AsObject();
-                arguments.Remove(HabitId);
-                arguments.Remove("habit_ids");
-                return Orbit.Domain.Common.AgentOperationFingerprint.Compute("tags", arguments.ToJsonString());
-            });
-        foreach (var group in tags.Select(group => group.ToList()).ToList())
-        {
-            if (group.Count < 2)
-                continue;
-            var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var call in group)
-            {
-                if (call.Args.TryGetProperty(HabitId, out var id) && id.ValueKind == JsonValueKind.String)
-                    ids.Add(id.GetString()!);
-                if (call.Args.TryGetProperty("habit_ids", out var values) && values.ValueKind == JsonValueKind.Array)
-                    foreach (var value in values.EnumerateArray())
-                        if (value.ValueKind == JsonValueKind.String)
-                            ids.Add(value.GetString()!);
-            }
-            var first = group[0];
-            var arguments = JsonNode.Parse(first.Args.GetRawText())!.AsObject();
-            arguments.Remove(HabitId);
-            arguments["habit_ids"] = new JsonArray(ids.Order(StringComparer.Ordinal).Select(id => (JsonNode?)JsonValue.Create(id)).ToArray());
-            calls[first.Id] = first with { Args = JsonSerializer.SerializeToElement(arguments) };
-            foreach (var call in group.Skip(1))
-            {
-                results.MergedCallIds.Add(call.Id);
-                calls[call.Id] = null;
-            }
-        }
-    }
-
     private static Habit? ResolveHabitName(ToolExecutionAccumulator results, string name)
     {
         var resolved = HabitNameMatcher.Resolve(results.Habits, name);
@@ -405,16 +368,19 @@ public partial class ProcessUserChatCommandHandler
     private static ToolCallOutcome ResolvedWithoutWrite(AiToolCall call, ToolExecutionAccumulator results, string? language)
     {
         var merged = results.MergedCallIds.Contains(call.Id);
+        var alreadyLogged = results.AlreadyLoggedCallIds.Contains(call.Id);
         var error = results.InvalidCalls.GetValueOrDefault(call.Id);
         return new ToolCallOutcome(new AiToolCallResult(call.Name, call.Id, error is null, null, null,
             error, new
             {
-                status = merged ? "merged_into_preview" : "no_new_preview",
+                status = alreadyLogged ? "already_logged" : merged ? "merged_into_preview" : "no_new_preview",
                 unresolved_names = results.MissingHabitNames.ToArray(),
                 ambiguous_names = results.AmbiguousHabitNames,
                 existing_duplicates = results.ExistingDuplicateNames.ToArray(),
                 pending_duplicates = results.PendingDuplicateNames.ToArray(),
-                instruction = results.Policy.Instruction(merged
+                instruction = results.Policy.Instruction(alreadyLogged
+                    ? "These habits are already logged on that date, so this call changes nothing and holds no preview. Do not log them again."
+                    : merged
                     ? "This call was merged into the held preview for this intent. Do not repeat the call or prepare another preview. Nothing changes until approval."
                     : error is not null
                         ? "These arguments were rejected before dispatch and produced no preview. Correct the validation error using the person's request, preserve all other requested actions and fields, then call the write tool again. Do not claim anything was saved."

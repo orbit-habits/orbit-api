@@ -11,13 +11,17 @@ using Orbit.Domain.Interfaces;
 
 namespace Orbit.Application.Habits.Commands;
 
-public record BulkSkipItem(Guid HabitId, DateOnly? Date = null) : IBulkHabitItem;
+/// <param name="HabitId">The habit to skip.</param>
+/// <param name="Date">The day to skip. Today when it is absent.</param>
+/// <param name="SkipId">The id that a later undo sends. With no id, the skip of the item has no undo.</param>
+public record BulkSkipItem(Guid HabitId, DateOnly? Date = null, Guid? SkipId = null) : IBulkHabitItem;
 
 public record BulkSkipHabitsCommand(
     Guid UserId,
     IReadOnlyList<BulkSkipItem> Items) : IRequest<Result<BulkSkipResult>>, IBulkHabitCommand<BulkSkipItem>, IIdempotentCommand, IIdempotencyFingerprint
 {
-    public string IdempotencyFingerprint => BulkHabitCommandFingerprint.Create(Items, item => item.Date);
+    public string IdempotencyFingerprint => BulkHabitCommandFingerprint.Create(Items, item => item.Date)
+        + (Items.Any(item => item.SkipId.HasValue) ? $"|{string.Join(';', Items.Select(item => item.SkipId?.ToString("N")))}" : "");
 }
 
 public record BulkSkipResult(IReadOnlyList<BulkSkipItemResult> Results);
@@ -35,13 +39,15 @@ public class BulkSkipHabitsCommandHandler(
     IUserDateService userDateService,
     IUnitOfWork unitOfWork,
     IMemoryCache cache,
-    IGenericRepository<Notification> notifications) : IRequestHandler<BulkSkipHabitsCommand, Result<BulkSkipResult>>
+    IGenericRepository<Notification> notifications,
+    IGenericRepository<HabitSkipUndo> skipUndos) : IRequestHandler<BulkSkipHabitsCommand, Result<BulkSkipResult>>
 {
     public async Task<Result<BulkSkipResult>> Handle(BulkSkipHabitsCommand request, CancellationToken cancellationToken)
     {
         var today = await userDateService.GetUserTodayAsync(request.UserId, cancellationToken);
         var weekStartDay = await userDateService.GetUserWeekStartDayAsync(request.UserId, cancellationToken);
         var results = new List<BulkSkipItemResult>();
+        var receipts = new BulkSkipReceipts(skipUndos, habitLogRepository, request.UserId);
 
         /** A skip advances a due date or writes a skip log, both inputs a streak repair reads. */
         var refreshed = await HabitCeilingLock.ExecuteAsync(unitOfWork, request.UserId, async ct =>
@@ -49,10 +55,13 @@ public class BulkSkipHabitsCommandHandler(
             var ids = request.Items.Select(item => item.HabitId).ToArray();
             var needsRefresh = habitRepository is not ITrackedEntityLookup<Habit> tracked || tracked.HasTrackedEntities(ids);
             var habitMap = await BulkHabitLoader.LoadHabitsWithRecentLogsAsync(
-                habitRepository, habitLogRepository, ids, request.UserId, today, weekStartDay, ct, includeGoals: false);
+                habitRepository, habitLogRepository, ids, request.UserId, today, weekStartDay, ct,
+                includeGoals: false, includeUndoLinks: request.Items.Any(item => item.SkipId.HasValue));
             if (needsRefresh && !await habitRepository.TryRefreshRangeAsync(habitMap.Values.ToArray(), ct)) return false;
             var dueDateResolution = await HabitDueDateResolutionLoader.LoadAsync(request.UserId,
                 habitLogRepository, habitMap.Values, today.AddDays(-AppConstants.DefaultOverdueWindowDays), ct);
+
+            await receipts.LoadAsync(request.Items, ct);
 
             for (int i = 0; i < request.Items.Count; i++)
             {
@@ -61,7 +70,15 @@ public class BulkSkipHabitsCommandHandler(
 
                 try
                 {
-                    results.Add(await ProcessSkipItem(
+                    if (receipts.Repeat(item) is { } repeat)
+                    {
+                        results.Add(new BulkSkipItemResult(i, repeat.IsSuccess ? BulkItemStatus.Success : BulkItemStatus.Failed,
+                            item.HabitId, repeat.IsSuccess ? null : repeat.Error, repeat.IsSuccess ? null : repeat.ErrorCode));
+                        continue;
+                    }
+
+                    var pending = BulkSkipReceipts.Before(item, habitMap.GetValueOrDefault(item.HabitId));
+                    var result = await ProcessSkipItem(
                         i,
                         item.HabitId,
                         targetDate,
@@ -69,7 +86,10 @@ public class BulkSkipHabitsCommandHandler(
                         weekStartDay,
                         habitMap,
                         dueDateResolution,
-                        ct));
+                        ct);
+                    if (result.Status == BulkItemStatus.Success)
+                        receipts.Keep(pending);
+                    results.Add(result);
                 }
                 catch (Exception)
                 {
@@ -83,11 +103,14 @@ public class BulkSkipHabitsCommandHandler(
             }
 
             await HabitReminderInbox.MarkReadBatchAsync(notifications, request.UserId,
-                results.Where(r => r.Status == BulkItemStatus.Success).Select(result => (
+                results.Where(r => r.Status == BulkItemStatus.Success && habitMap.ContainsKey(r.HabitId)).Select(result => (
                     result.HabitId, habitMap[result.HabitId].Schedule is HabitSchedule.OneTime or HabitSchedule.General
                         ? today : request.Items[result.Index].Date ?? today)), ct);
             if (results.Any(result => result.Status == BulkItemStatus.Success))
+            {
                 await unitOfWork.SaveChangesAsync(ct);
+                await receipts.SaveAsync(unitOfWork, ct);
+            }
             return true;
         }, cancellationToken);
 

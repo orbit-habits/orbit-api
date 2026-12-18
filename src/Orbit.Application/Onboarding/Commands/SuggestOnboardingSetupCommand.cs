@@ -25,6 +25,7 @@ public sealed class SuggestOnboardingSetupCommandHandler(IOnboardingAccessServic
         var stopwatch = Stopwatch.StartNew();
         var result = OnboardingSetupResult.Unavailable;
         var calls = 0;
+        var suggestionWatch = new Stopwatch();
         try
         {
             var input = OnboardingInput.Create(request.Title, request.Language);
@@ -42,7 +43,9 @@ public sealed class SuggestOnboardingSetupCommandHandler(IOnboardingAccessServic
             if (checkedInput.Flagged || checkedInput.Unavailable)
                 return result;
             calls = 1;
+            suggestionWatch.Start();
             var suggestion = await suggestions.SuggestAsync(input.Value, cancellationToken);
+            suggestionWatch.Stop();
             if (suggestion is null || !HabitSetupSuggestionGuard.IsValid(suggestion))
                 return result;
             return result = new OnboardingSetupResult(suggestion, authorization.InstallId, null);
@@ -57,8 +60,8 @@ public sealed class SuggestOnboardingSetupCommandHandler(IOnboardingAccessServic
         }
         finally
         {
-            logger.LogDebug("Onboarding outcome {OutcomeCode} calls {CallCount} latency {LatencyMs}",
-                result.Code ?? "SUCCESS", calls, stopwatch.ElapsedMilliseconds);
+            logger.LogDebug("Onboarding outcome {OutcomeCode} calls {CallCount} suggestion {SuggestionMs} latency {LatencyMs}",
+                result.Code ?? "SUCCESS", calls, suggestionWatch.ElapsedMilliseconds, stopwatch.ElapsedMilliseconds);
         }
     }
 }

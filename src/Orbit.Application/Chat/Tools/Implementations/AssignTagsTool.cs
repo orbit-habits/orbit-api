@@ -24,7 +24,7 @@ public class AssignTagsTool(
         properties = new
         {
             habit_id = new { type = JsonSchemaTypes.String },
-            habit_ids = new { type = JsonSchemaTypes.Array, items = new { type = JsonSchemaTypes.String }, description = "IDs of all existing habits to tag in one approval. Use instead of habit_id for multiple habits." },
+            habit_ids = new { type = JsonSchemaTypes.Array, maxItems = Orbit.Application.Common.AppConstants.MaxBulkOperationSize, items = new { type = JsonSchemaTypes.String }, description = "IDs of all existing habits to tag in one approval. Use instead of habit_id for multiple habits." },
             tag_names = new
             {
                 type = JsonSchemaTypes.Array,

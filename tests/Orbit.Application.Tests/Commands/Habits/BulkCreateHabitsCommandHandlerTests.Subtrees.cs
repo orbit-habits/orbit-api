@@ -40,7 +40,7 @@ public partial class BulkCreateHabitsCommandHandlerTests
         var (_, saved) = CaptureTagAndHabitAdds();
         var command = new BulkCreateHabitsCommand(UserId, [Chain(maxDepth + (over ? 1 : 0))]);
 
-        var check = await BulkCreateHabitsCommandHandler.CheckArgumentsAsync(command, _userDateService, _config, CancellationToken.None);
+        var check = await BulkCreateHabitsCommandHandler.CheckArgumentsAsync(command, Repositories, _userDateService, _config, CancellationToken.None);
         var result = await _handler.Handle(command, CancellationToken.None);
 
         check.IsSuccess.Should().Be(!over);
@@ -60,7 +60,7 @@ public partial class BulkCreateHabitsCommandHandlerTests
     public async Task ChatPreflight_UsesTheConfiguredDepth(int levels, bool valid)
     {
         _config.GetAsync(AppConfigKeys.MaxHabitDepth, AppConstants.MaxHabitDepth, Arg.Any<CancellationToken>()).Returns(2);
-        using var services = new ServiceCollection().AddSingleton(_userDateService).AddSingleton(_config)
+        using var services = new ServiceCollection().AddSingleton(Repositories).AddSingleton(_userDateService).AddSingleton(_config)
             .AddSingleton<IValidator<BulkCreateHabitsCommand>, BulkCreateHabitsCommandValidator>().BuildServiceProvider();
 
         var result = await new CheckChatCommandQueryHandler(services).Handle(
@@ -232,7 +232,7 @@ public partial class BulkCreateHabitsCommandHandlerTests
                 new("Later sibling", null, null, null, SubHabits: [new("Earlier leaf", null, null, null), invalid])]);
         var command = new BulkCreateHabitsCommand(UserId, [new("Before", null, null, null), affected, new("After", null, null, null)]);
 
-        var check = await BulkCreateHabitsCommandHandler.CheckArgumentsAsync(command, _userDateService, _config, CancellationToken.None);
+        var check = await BulkCreateHabitsCommandHandler.CheckArgumentsAsync(command, Repositories, _userDateService, _config, CancellationToken.None);
         var result = await _handler.Handle(command, CancellationToken.None);
 
         check.IsFailure.Should().BeTrue();

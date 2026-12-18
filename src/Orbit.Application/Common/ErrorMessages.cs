@@ -85,6 +85,7 @@ public static class ErrorMessages
     public static readonly AppError GoogleRedirectUriNotAllowed = From(ErrorCodes.GoogleRedirectUriNotAllowed);
     public static readonly AppError GoogleCodeExchangeFailed = From(ErrorCodes.GoogleCodeExchangeFailed);
     public static readonly AppError GoogleEmailUnavailable = From(ErrorCodes.GoogleEmailUnavailable);
+    public static readonly AppError DisposableEmail = From(ErrorCodes.DisposableEmail);
     public static readonly AppError TemplateNotFound = From(ErrorCodes.TemplateNotFound);
     public static readonly AppError SuggestionNotFound = From(ErrorCodes.SuggestionNotFound);
     public static readonly AppError PushEndpointInvalid = From(ErrorCodes.PushEndpointInvalid);
@@ -151,8 +152,6 @@ public static class ErrorMessages
     public static readonly AppError UnexpectedServerError = From(ErrorCodes.InternalServerError);
     public static readonly AppError TooManyRequests = From(ErrorCodes.RateLimited);
     public static readonly AppError SyncWindowExceeded = From(ErrorCodes.SyncWindowExceeded);
-    public static readonly AppError NoMutations = From(ErrorCodes.NoMutations);
-    public static readonly AppError TooManyMutations = From(ErrorCodes.TooManyMutations);
     public static readonly AppError MutationFailed = From(ErrorCodes.MutationFailed);
     public static readonly AppError BulkLogItemFailed = From(ErrorCodes.MutationFailed);
     public static readonly AppError UpgradeRequired = From(ErrorCodes.UpgradeRequired);

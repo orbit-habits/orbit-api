@@ -57,7 +57,7 @@ public partial class ProcessUserChatCommandHandlerTests
 
     /// <summary>
     /// The first round prepares the bulk rename of Water 1 to 3. The model then repeats it as three single renames, which
-    /// the handler turns down as repeated single writes, and answers in words. The earlier bulk rename already carries
+    /// the turn joins into one bulk rename that the earlier preview already holds, and answers in words. The earlier bulk rename already carries
     /// the three refused renames, so the turn keeps its preview.
     /// </summary>
     [Theory]
@@ -71,9 +71,9 @@ public partial class ProcessUserChatCommandHandlerTests
                 Rename("rename-three", children[2].Id.ToString())), Text(language)]);
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
-        run.ToolResults[1].Should().HaveCount(3).And.OnlyContain(result => !result.Success);
+        run.ToolResults[1].Should().HaveCount(3).And.OnlyContain(result => result.Success);
         run.Result.Value.AiMessage.Should().NotBe(NotPreparedFor(language));
-        PreparedIds(run).Should().BeEquivalentTo(run.Children[..3].Select(child => child.Id));
+        PreparedIds(run).Should().Contain(run.Children[..3].Select(child => child.Id));
     }
 
     /// <summary>A creation that the habit proposal check turns down: an avoid habit with no recurrence.</summary>

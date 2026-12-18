@@ -98,16 +98,39 @@ public partial class HabitsController
         int? IntervalWeeks = null,
         IReadOnlyList<RelativeReminderTime>? RelativeReminders = null,
         RepeatReminderOptions? RepeatReminder = null,
-        IReadOnlyList<int>? MonthDays = null);
+        IReadOnlyList<int>? MonthDays = null,
+        DateOnly? StartDate = null,
+        bool SlipAlertEnabled = false);
 
     public record BulkMoveHabitParentRequest(IReadOnlyList<Guid> HabitIds, Guid? ParentId);
 
     public record BulkDeleteHabitsRequest(IReadOnlyList<Guid> HabitIds);
 
+    /// <summary>
+    /// One habit with its own changes. <c>Updates</c> holds the same fields as the <c>updates</c> of the AI tool, such as title,
+    /// due_date, start_date and clear_fields. <c>TagIds</c> and <c>GoalIds</c> replace the links of the habit (an empty list clears
+    /// them). <c>ParentHabitId</c> moves it under an existing habit and <c>ClearParent</c> makes it a top-level habit.
+    /// </summary>
+    public record BulkUpdateHabitItem(
+        Guid HabitId,
+        System.Text.Json.JsonElement Updates,
+        IReadOnlyList<Guid>? TagIds = null,
+        IReadOnlyList<Guid>? GoalIds = null,
+        Guid? ParentHabitId = null,
+        bool? ClearParent = null);
+    public record BulkUpdateHabitsRequest(IReadOnlyList<BulkUpdateHabitItem> Items, bool RequireAll = false);
+    public record BulkRestoreHabitsRequest(IReadOnlyList<Guid> HabitIds);
+
     public record BulkLogHabitItem(Guid HabitId, DateOnly? Date = null);
     public record BulkLogHabitsRequest(IReadOnlyList<BulkLogHabitItem> Items);
 
-    public record BulkSkipHabitItem(Guid HabitId, DateOnly? Date = null);
+    public record BulkUnlogHabitItem(Guid HabitId, DateOnly? Date = null);
+    public record BulkUnlogHabitsRequest(IReadOnlyList<BulkUnlogHabitItem> Items);
+
+    public record BulkUndoSkipHabitItem(Guid HabitId, Guid SkipId);
+    public record BulkUndoSkipHabitsRequest(IReadOnlyList<BulkUndoSkipHabitItem> Items);
+
+    public record BulkSkipHabitItem(Guid HabitId, DateOnly? Date = null, Guid? SkipId = null);
     public record BulkSkipHabitsRequest(IReadOnlyList<BulkSkipHabitItem> Items);
 
     public record ReorderHabitsRequest(IReadOnlyList<HabitPositionRequest> Positions);
@@ -158,7 +181,7 @@ public partial class HabitsController
 
     public record InterpretDateRequest(string Phrase, string Language);
 
-    public record SuggestHabitSetupRequest(string Title, string Language = "en");
+    public record SuggestHabitSetupRequest(string Title, string Language = "en", string? Stage = null);
 
     public record ReadHabitPhraseRequest(string Phrase, string Language = "en");
 }

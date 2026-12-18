@@ -53,11 +53,35 @@ public partial class ProcessUserChatCommandHandler
         /// <summary>The same-title records whose split <c>check_split</c> returned once in this turn. The next list on them is held.</summary>
         public HashSet<Guid> CheckedSplits { get; } = [];
 
+        /// <summary>The changes of the last incomplete change list, which the next list takes when it leaves them out.</summary>
+        public IReadOnlyList<ProposedChange> KeptChanges { get; set; } = [];
+
+        /// <summary>
+        /// The actions that a refused change list of the turn named and no list of the turn held yet. The next list holds a
+        /// change of each of them, or it is refused as well.
+        /// </summary>
+        public IReadOnlyList<string> OwedActions { get; set; } = [];
+
+        /// <summary>The turn returned a change list once because it only lacked an action. The next one is a failed list.</summary>
+        public bool MissingActionReturned { get; set; }
+
         /// <summary>This turn refused one question that it already answers. The next question is issued.</summary>
         public bool SettledAskRefused { get; set; }
 
+        /// <summary>The log calls that name only habits that are already logged on their date, so they hold no preview.</summary>
+        public HashSet<string> AlreadyLoggedCallIds { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>The questions of this turn that <c>items_already_named</c> refused.</summary>
+        public int NamedItemsRefusals { get; set; }
+
+        /// <summary>True after the turn refused a change list that left out habits that the message counts and names.</summary>
+        public bool MissingRecordsRefused { get; set; }
+
         /// <summary>The turn refused a question as <c>repeated_decision</c>: the person already answered it, so the model owes the change.</summary>
         public bool AskRefusedAsAnswered { get; set; }
+
+        /// <summary>The changes of each refused list of the turn.</summary>
+        public List<ProposedChange> RefusedChanges { get; } = [];
 
         /// <summary>The last change list of the turn failed, so the turn holds no preview of it.</summary>
         public bool ChangesNotPrepared { get; set; }
@@ -82,6 +106,9 @@ public partial class ProcessUserChatCommandHandler
         public HashSet<string> PreviewedCalls { get; } = new(StringComparer.Ordinal);
         public HashSet<string> MergedCallIds { get; } = new(StringComparer.Ordinal);
         public List<AiToolCall> PreviousWriteCalls { get; } = [];
+
+        /// <summary>The kinds that went over <see cref="ChatTurnLimits.MaxItemsPerKind"/>: the model sends the rest in a second call.</summary>
+        public HashSet<string> CappedKinds { get; } = new(StringComparer.Ordinal);
         internal List<CorrectionOccurrence> CorrectionOccurrences { get; } = [];
 
         /// <summary>

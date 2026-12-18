@@ -7,6 +7,8 @@ using Orbit.Application.Common;
 
 namespace Orbit.Api.Controllers;
 
+public sealed record DeleteConversationsRequest(IReadOnlyList<Guid> Ids);
+
 public partial class ChatController
 {
     [HttpGet("conversations/latest")]
@@ -51,5 +53,17 @@ public partial class ChatController
         if (!CanAccessChat() || HttpContext.User.IsReadOnlyCredential()) return Forbid();
         var result = await mediator.Send(new DeleteConversationCommand(HttpContext.GetUserId(), conversationId), cancellationToken);
         return result.ToPayGateAwareResult(() => NoContent());
+    }
+
+    [HttpDelete("conversations/bulk")]
+    [ProducesResponseType<DeleteConversationsResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> DeleteConversations([FromBody] DeleteConversationsRequest request, CancellationToken cancellationToken)
+    {
+        if (!CanAccessChat() || HttpContext.User.IsReadOnlyCredential()) return Forbid();
+        var result = await mediator.Send(new DeleteConversationsCommand(HttpContext.GetUserId(), request.Ids), cancellationToken);
+        return result.ToPayGateAwareResult(value => Ok(value));
     }
 }

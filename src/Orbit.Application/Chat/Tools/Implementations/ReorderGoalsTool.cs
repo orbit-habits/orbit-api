@@ -21,6 +21,7 @@ public class ReorderGoalsTool(
             {
                 type = JsonSchemaTypes.Array,
                 description = "Goal positions to apply.",
+                maxItems = Orbit.Application.Common.AppConstants.MaxBulkOperationSize,
                 items = new
                 {
                     type = JsonSchemaTypes.Object,
@@ -46,6 +47,9 @@ public class ReorderGoalsTool(
     {
         if (!args.TryGetProperty("positions", out var positionsEl) || positionsEl.ValueKind != JsonValueKind.Array)
             return new ToolResult(false, Error: "positions is required and must be an array.");
+
+        if (positionsEl.GetArrayLength() > Orbit.Application.Common.AppConstants.MaxBulkOperationSize)
+            return new ToolResult(false, Error: $"Send at most {Orbit.Application.Common.AppConstants.MaxBulkOperationSize} positions in one call.");
 
         var positions = new List<GoalPositionUpdate>();
         foreach (var item in positionsEl.EnumerateArray())

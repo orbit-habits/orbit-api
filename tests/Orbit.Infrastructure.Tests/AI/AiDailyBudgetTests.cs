@@ -334,7 +334,7 @@ public partial class AiDailyBudgetTests(ITestOutputHelper output)
     public async Task SixCallToolLoops_StopAtConfiguredDollarCeilingBeforeNextCompletion()
     {
         using var fixture = new BudgetFixture(pro: true);
-        fixture.Config.GetAsync(AppConfigKeys.ProAiMicroDollarsPerWeek, Arg.Any<long>(), Arg.Any<CancellationToken>()).Returns(120_000L);
+        fixture.Config.GetAsync(AppConfigKeys.ProAiMicroDollarsPerWeek, Arg.Any<long>(), Arg.Any<CancellationToken>()).Returns(330_000L);
         fixture.Handler.FullToolLoops = true;
         var service = new AiIntentService(fixture.Client, fixture.Recorder, NullLogger<AiIntentService>.Instance);
         var loops = 0;
@@ -357,7 +357,7 @@ public partial class AiDailyBudgetTests(ITestOutputHelper output)
         fixture.Handler.Completions.Should().Be(26);
         using var read = fixture.Database.CreateContext();
         read.AiBudgetCalls.Count().Should().Be(26);
-        read.AiBudgetCalls.Sum(call => call.ChargedMicroDollars).Should().Be(116_948);
+        read.AiBudgetCalls.Sum(call => call.ChargedMicroDollars).Should().Be(329_940);
     }
 
     [Fact]
@@ -482,7 +482,7 @@ public partial class AiDailyBudgetTests(ITestOutputHelper output)
         using var read = fixture.Database.CreateContext();
         read.AiUsageDaily.Should().BeEmpty();
         var charged = read.AiBudgetCalls.Single();
-        charged.ChargedMicroDollars.Should().Be(4498);
+        charged.ChargedMicroDollars.Should().Be(12_690);
         charged.IsSettled.Should().BeTrue();
     }
 
@@ -490,7 +490,7 @@ public partial class AiDailyBudgetTests(ITestOutputHelper output)
     public async Task RepeatedDisconnectedStreams_HitDailyCeiling()
     {
         using var fixture = new BudgetFixture();
-        fixture.Config.GetAsync(AppConfigKeys.FreeAiMicroDollarsPerDay, Arg.Any<long>(), Arg.Any<CancellationToken>()).Returns(20_000L);
+        fixture.Config.GetAsync(AppConfigKeys.FreeAiMicroDollarsPerDay, Arg.Any<long>(), Arg.Any<CancellationToken>()).Returns(52_000L);
         fixture.Handler.OmitTerminalEvent = true;
         var service = new AiIntentService(fixture.Client, fixture.Recorder, NullLogger<AiIntentService>.Instance);
         var deltas = 0;
@@ -513,7 +513,7 @@ public partial class AiDailyBudgetTests(ITestOutputHelper output)
         fixture.Handler.Completions.Should().Be(4);
         deltas.Should().Be(4);
         using var read = fixture.Database.CreateContext();
-        read.AiBudgetCalls.Sum(call => call.ChargedMicroDollars).Should().Be(17_992);
+        read.AiBudgetCalls.Sum(call => call.ChargedMicroDollars).Should().Be(50_760);
     }
 
     [Theory]

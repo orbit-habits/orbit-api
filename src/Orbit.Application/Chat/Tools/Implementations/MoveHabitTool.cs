@@ -21,9 +21,10 @@ public class MoveHabitTool(
         properties = new
         {
             habit_id = new { type = JsonSchemaTypes.String },
-            new_parent_id = new { type = new[] { JsonSchemaTypes.String, "null" } }
+            new_parent_id = new { type = new[] { JsonSchemaTypes.String, "null" } },
+            items = MoveHabitItems.ItemsSchema("new_parent_id")
         },
-        required = new[] { "habit_id" }
+        required = Array.Empty<string>()
     };
 
     public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
@@ -34,6 +35,16 @@ public class MoveHabitTool(
 
     private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
+        if (MoveHabitItems.HasItems(args))
+        {
+            var (bulk, error) = MoveHabitItems.Parse(args, userId, "new_parent_id");
+            if (bulk is null)
+                return new ToolResult(false, Error: error);
+            return checkOnly
+                ? await ChatToolArgumentCheck.CheckCommandAsync(mediator, bulk, ct)
+                : await MoveHabitItems.ExecuteAsync(mediator, bulk, ct);
+        }
+
         if (!HabitToolHelpers.TryParseHabitId(args, out var habitId))
             return HabitToolHelpers.InvalidHabitIdResult();
 

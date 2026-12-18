@@ -18,7 +18,7 @@ public partial class ProcessUserChatCommandHandlerTests
     public async Task PendingPreview_GroundingIsEnforcedWithoutTheGlobalFlagAndUsesOnlyPreviewFacts()
     {
         SetupExistingParents("en");
-        var bulk = new BulkCreateHabitsTool(_mediator);
+        var bulk = new BulkCreateHabitsTool(HabitCommands);
         var handler = CreateHandler(bulk);
         HoldReplayWrites(bulk);
         SetupAiResponse(ReplayCall("bulk_create_habits", """{"habits":[{"title":"Take vitamin D","frequency_unit":"Week","frequency_quantity":1}]}""").Value);
@@ -47,7 +47,7 @@ public partial class ProcessUserChatCommandHandlerTests
     public async Task ExistingHeadings_OnePreviewBindsEachItemToItsAccountParent(string language, string message)
     {
         var parents = SetupExistingParents(language);
-        var bulk = new BulkCreateHabitsTool(_mediator);
+        var bulk = new BulkCreateHabitsTool(HabitCommands);
         var handler = CreateHandler(bulk);
         var held = HoldReplayWrites(bulk);
         var vitamin = language == "en" ? "Take vitamin D" : "Tomar vitamina D";

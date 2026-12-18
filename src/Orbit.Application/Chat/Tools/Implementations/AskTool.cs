@@ -20,7 +20,7 @@ public sealed class AskTool(
     public const string AccountReadInstruction = "Before a successful typed account read in this turn, ask is unavailable unless a create tool returned a typed missing-field result for a new habit draft. Submit the requested draft to its create tool first, preserving unspecified fields as null; do not invent missing values to avoid that result. Then ask only for the returned missing_field of its draft_call_id. Never create a draft for advice, a reminder, an existing record, a preference or a check-in. Read account records to resolve those requests; when the read answers the request, return it with orbit_read_complete=true and do not ask.";
 
     public string Name => "ask";
-    public string Description => "Ask for missing input with a choice, a pick list for a bulk preview, or a multi-field question form. Read account data first. Only a valid, accepted ask ends the reply. Never request approval or repeat a preview question. "
+    public string Description => "Ask for missing input with a choice, a pick list for a bulk preview, or a multi-field question form. Read account data first. Only a valid, accepted ask ends the reply. Never request approval, confirm a count or repeat a preview question: send the write, and its preview shows the records. "
         + "Do not call ask for a clear request you can act on, including a batch of dated items or a request to show habits and goals. Null fields are absent; form question requires nonempty questions. "
         + "An explicit request for the person to choose habits requires ask, even with one candidate. Use pickList for selecting habits to log or skip, with action and items; it prepares no write. "
         + "For a single choice among existing records, use form choice with top-level question and options, even when form question is supported. Reserve form question for multiple fields. If the change is also missing, ask for both target and change in the choice question with allowFreeText=true. Use only a form the client supports. "
@@ -203,7 +203,7 @@ public sealed class AskTool(
         {
             ["type"] = "array",
             ["minItems"] = 2,
-            ["description"] = "The IDs of the existing habits that fit equally. The server builds one option for each of them.",
+            ["description"] = "The IDs of the existing habits that a change fits equally. The server builds one option for each of them. A request to add a habit with its own name creates the new habit, so never ask which existing habit it means. Ask only when the new habit goes under a parent, and two or more existing habits fit that parent.",
             ["items"] = new JsonObject { ["type"] = "string" }
         };
         forms.Add(new JsonObject

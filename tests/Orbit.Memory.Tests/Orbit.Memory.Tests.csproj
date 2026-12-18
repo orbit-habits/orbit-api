@@ -14,8 +14,10 @@
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2" PrivateAssets="all" />
     <Using Include="Xunit" />
+    <Using Include="Orbit.Tests.Shared" />
     <ProjectReference Include="../../src/Orbit.Api/Orbit.Api.csproj" />
     <Compile Include="../Shared/ChatRankingWorkload.cs" Link="ChatRankingWorkload.cs" />
+    <Compile Include="../Shared/HabitCreationServices.cs" Link="HabitCreationServices.cs" />
     <Compile Include="../Orbit.Infrastructure.Tests/Persistence/SqliteOrbitDbContextFactory.cs" Link="SqliteOrbitDbContextFactory.cs" />
     <Compile Include="../Orbit.Infrastructure.Tests/Persistence/CountingDbCommandInterceptor.cs" Link="CountingDbCommandInterceptor.cs" />
     <Compile Include="../Orbit.Infrastructure.Tests/Persistence/RowCountingDbDataReader.cs" Link="RowCountingDbDataReader.cs" />

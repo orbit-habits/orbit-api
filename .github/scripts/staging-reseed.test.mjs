@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { spawnSync } from "node:child_process"
 import { test } from "node:test"
+import { buildJobOptions, writeMocks } from "../../infra/fixtures/staging-reseed/mocks.mjs"
 
 const root = resolve(import.meta.dirname, "../..")
 const workflow = readFileSync(join(root, ".github/workflows/staging-reseed.yml"), "utf8")
@@ -42,95 +43,7 @@ function runStep(t, name, options = {}) {
   const script = stepScript(name)
   const directory = mkdtempSync(join(tmpdir(), "orbit-reseed-test-"))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
-  const planPath = join(directory, "plan.json")
-  const callsPath = join(directory, "calls")
-  const outputPath = join(directory, "output")
-  const summaryPath = join(directory, "summary")
-  writeFileSync(join(directory, "plans.json"), JSON.stringify(plans))
-  writeFileSync(callsPath, "")
-  writeFileSync(outputPath, "")
-  writeFileSync(summaryPath, "")
-  writeFileSync(join(directory, "terraform"), `#!/usr/bin/env node
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs"
-const args = process.argv.slice(2)
-const command = args[1]
-appendFileSync(process.env.MOCK_CALLS, JSON.stringify(args) + "\\n")
-if (command === process.env.MOCK_FAILURE) process.exit(42)
-if (command === "plan") {
-  const plans = JSON.parse(readFileSync(process.env.MOCK_PLANS, "utf8"))
-  const targeted = args.includes("-target=render_postgres.staging") && args.includes("-target=render_env_group.staging_database")
-  const plan = process.env.MOCK_UNSAFE === "true" ? plans.untargeted : targeted ? plans.targeted : plans.untargeted
-  writeFileSync(process.env.MOCK_PLAN, JSON.stringify(plan))
-} else if (command === "show") {
-  process.stdout.write(readFileSync(process.env.MOCK_PLAN, "utf8"))
-} else if (command === "output") {
-  process.stdout.write(args.at(-1) === "staging_external_connection_string"
-    ? process.env.MOCK_DATABASE_URL
-    : "dpg-dasotg8jo6nc73cok6g0-a")
-}
-`, { mode: 0o755 })
-  writeFileSync(join(directory, "curl"), `#!/usr/bin/env bash
-printf 'curl %s\\n' "$*" >> "$MOCK_CALLS"
-if [[ "$MOCK_FAILURE" == "curl" ]]; then exit 22; fi
-printf '%s' "$MOCK_POSTGRES"
-`, { mode: 0o755 })
-  writeFileSync(join(directory, "dotnet"), "#!/usr/bin/env bash\nprintf 'dotnet\\n' >> \"$MOCK_CALLS\"\n", { mode: 0o755 })
-  writeFileSync(join(directory, "connection.mjs"), `
-export function requireConnection(args) {
-  if (!process.env.PGHOST || !process.env.PGDATABASE || process.env.PGDATABASE.includes("://")) {
-    console.error("PostgreSQL client requires an explicit host and database")
-    process.exit(45)
-  }
-  const expected = JSON.parse(process.env.MOCK_CONNECTION)
-  for (const [key, value] of Object.entries(expected)) {
-    if (process.env[key] !== value) {
-      console.error("PostgreSQL client has incorrect " + key)
-      process.exit(45)
-    }
-  }
-  if (args.some(arg => arg.includes("://") || arg.includes(expected.PGPASSWORD))) {
-    console.error("PostgreSQL client credentials must stay out of arguments")
-    process.exit(45)
-  }
-  const dbname = args.indexOf("--dbname")
-  if (dbname >= 0 && args[dbname + 1] !== expected.PGDATABASE) process.exit(45)
-}
-`)
-  writeFileSync(join(directory, "psql"), `#!/usr/bin/env node
-import { appendFileSync } from "node:fs"
-import { requireConnection } from "./connection.mjs"
-requireConnection(process.argv.slice(2))
-let input = "", exported = false
-process.stdin.setEncoding("utf8")
-process.stdin.on("data", chunk => {
-  input += chunk
-  if (!exported && input.includes("SELECT pg_export_snapshot();")) {
-    exported = true
-    if (process.env.MOCK_FAILURE === "snapshot") process.exit(43)
-    process.stdout.write("00000003-0000001B-1\\n")
-  }
-})
-process.stdin.on("end", () => {
-  appendFileSync(process.env.MOCK_CALLS, JSON.stringify({command: "psql", input}) + "\\n")
-  if (process.env.MOCK_FAILURE === (exported ? "source counts" : "destination counts")) process.exit(43)
-  process.stdout.write(process.env.MOCK_COUNTS)
-})
-`, { mode: 0o755 })
-  for (const command of ["pg_dump", "pg_restore"]) {
-    writeFileSync(join(directory, command), `#!/usr/bin/env node
-import { appendFileSync, existsSync, writeFileSync } from "node:fs"
-import { requireConnection } from "./connection.mjs"
-const args = process.argv.slice(2)
-const operation = ${JSON.stringify(command)} === "pg_dump" ? "dump" : args.includes("--list") ? "archive" : "restore"
-if (operation !== "archive") requireConnection(args)
-if (operation === "restore" && !args.includes("--dbname")) process.exit(45)
-appendFileSync(process.env.MOCK_CALLS, JSON.stringify({command: ${JSON.stringify(command)}, args}) + "\\n")
-if (process.env.MOCK_FAILURE === operation) process.exit(43)
-if (operation === "dump") {
-  writeFileSync(args.find(arg => arg.startsWith("--file=")).slice(7), "custom archive double")
-} else if (!existsSync(args.at(-1))) process.exit(44)
-`, { mode: 0o755 })
-  }
+  const { planPath, callsPath, outputPath, summaryPath, serviceStatePath } = writeMocks(directory, plans, options)
   const scriptPath = join(directory, "step.sh")
   writeFileSync(scriptPath, [options.script ?? script, ...(options.then ?? []).map(stepScript)].join("\n"))
   const bashEnv = workflow.match(/^      BASH_ENV: (.+)$/m)?.[1]
@@ -146,16 +59,19 @@ if (operation === "dump") {
     MOCK_PLAN: planPath,
     MOCK_PLANS: join(directory, "plans.json"),
     MOCK_FAILURE: options.failure ?? "",
+    MOCK_SERVICE_STATE: serviceStatePath,
+    MOCK_SERVICE_STUCK: String(options.stuck ?? false),
+    STAGING_SERVICE_ATTEMPTS: "3",
+    TF_VAR_staging_api_service_id: "srv-reseed-test",
+    STAGING_APPLY_MARKER: join(directory, "apply-started"),
+    ...options.env,
     MOCK_UNSAFE: String(options.unsafe ?? false),
     MOCK_DATABASE_URL: (options.connection ?? defaultConnection).url,
     MOCK_CONNECTION: JSON.stringify((options.connection ?? defaultConnection).env),
     MOCK_COUNTS: options.counts ?? '["public", "Users", 4]\n["public", "Habits", 12]\n["public", "EmptyTable", 0]\n["public", "__EFMigrationsHistory", 7]\n',
     STAGING_CARRY_DIRECTORY: options.carryDirectory ?? join(directory, "carry"),
   }
-  delete env.BASH_ENV
-  delete env.POSTGRES_ID
-  delete env.STAGING_RESEED_STEP
-  for (const key of Object.keys(defaultConnection.env)) delete env[key]
+  for (const key of ["BASH_ENV", "POSTGRES_ID", "STAGING_RESEED_STEP", ...Object.keys(defaultConnection.env)]) delete env[key]
   if (bashEnv) env.BASH_ENV = bashEnv.replace("${{ github.workspace }}", root)
   if (/^          POSTGRES_ID: /m.test(step.body)) env.POSTGRES_ID = options.postgresId ?? databaseId
   if (stepName) env.STAGING_RESEED_STEP = stepName
@@ -167,6 +83,11 @@ if (operation === "dump") {
 const replaceStep = "Replace staging database and refresh its API connection"
 const ageStep = "Read staging database age"
 const expiryStep = "Record replacement staging database expiry"
+const lookupFailures = [
+  { failure: "curl" },
+  { postgres: { id: databaseId, createdAt: null } },
+  { postgres: { id: "dpg-other", createdAt: defaultPostgres.createdAt } },
+]
 
 for (const [label, postgres, expires, replace] of [
   ["a young free database", { id: databaseId, createdAt: new Date().toISOString(), expiresAt: "2099-01-01T00:00:00Z" },
@@ -207,11 +128,7 @@ test("replacement targets only the database and its environment group, leaving t
 test("a Render lookup failure cannot abort restore, migrations or seed after replacement", t => {
   const recovery = [replaceStep, "Restore and verify staging data",
     "Apply migrations to the replacement database", "Seed the owner account"]
-  for (const options of [
-    { failure: "curl" },
-    { postgres: { id: databaseId, createdAt: null } },
-    { postgres: { id: "dpg-other", createdAt: defaultPostgres.createdAt } },
-  ]) {
+  for (const options of lookupFailures) {
     const result = runStep(t, "Back up staging data", { ...options, then: recovery })
     assert.equal(result.status, 0, result.stderr)
     assert.equal(result.calls.match(/^dotnet$/gm)?.length, 2)
@@ -237,11 +154,7 @@ test("replacement expiry step records none when the replacement database has no 
 })
 
 test("replacement expiry step stops when Render fails or returns another database", t => {
-  for (const options of [
-    { failure: "curl" },
-    { postgres: { id: databaseId, createdAt: null } },
-    { postgres: { id: "dpg-other", createdAt: defaultPostgres.createdAt } },
-  ]) {
+  for (const options of lookupFailures) {
     const result = runStep(t, expiryStep, options)
     assert.notEqual(result.status, 0)
     assert.equal(result.summary, "")
@@ -427,3 +340,63 @@ for (const { name } of steps) {
     })
   }
 }
+
+const [suspendStep, resumeStep, deployStep, liveStep, settleStep] = [
+  "Suspend the staging API before replacing its database", "Resume the staging API before its deploy",
+  "Deploy the staging API and wait for that deploy", "Confirm the staging API is live after its deploy", "Settle the staging API after a failed replacement",
+]
+const serviceUrl = "https://api.render.com/v1/services/srv-reseed-test"
+const runJob = (t, names, options) => runStep(t, names[0], buildJobOptions(steps, stepScript, ageStep, settleStep, names, options))
+
+test("the API is suspended before replacement and resumed after migrations and before deploy", () => {
+  const idx = name => steps.findIndex(step => step.name === name)
+  assert.ok(idx(suspendStep) > idx("Back up staging data") && idx(suspendStep) < idx(replaceStep))
+  assert.ok(idx(resumeStep) > idx("Apply migrations to the replacement database") && idx(resumeStep) < idx(deployStep) && idx(liveStep) > idx(deployStep) && idx(settleStep) > idx(liveStep))
+  for (const name of [suspendStep, resumeStep, liveStep]) assert.match(steps[idx(name)].body, /^        if: steps\.age\.outputs\.replace == 'true'$/m)
+  assert.match(steps[idx(settleStep)].body, /^        if: \(failure\(\) \|\| cancelled\(\)\) && steps\.suspend\.outputs\.requested == 'true' && steps\.resume\.outputs\.resumed != 'true'$/m)
+  assert.match(workflow, /^  group: api-release-staging$/m)
+})
+test("a replacement run suspends, applies, restores, migrates, resumes, deploys and checks live", t => {
+  const result = runJob(t, [suspendStep, replaceStep, "Restore and verify staging data", "Apply migrations to the replacement database", resumeStep, deployStep, liveStep], { carryDirectory: runStep(t, "Back up staging data").carryDirectory })
+  assert.equal(result.status, 0, result.stderr)
+  const calls = result.calls.split("\n").filter(Boolean)
+  const indices = [`${serviceUrl}/suspend`, '"apply"', '"--single-transaction"', "dotnet", `${serviceUrl}/resume`, `${serviceUrl}/deploys`, serviceUrl]
+    .map((token, i) => i === 6 ? calls.findLastIndex(line => line.endsWith(token)) : calls.findIndex(line => line === token || line.endsWith(token) || line.includes(token)))
+  assert.ok(indices.every((pos, i) => pos >= 0 && (i === 0 || pos > indices[i - 1])) && calls.filter(line => line.endsWith("/suspend") || line.endsWith("/resume")).length === 2, result.calls)
+  assert.ok(result.output === `requested=true\ndatabase_id=${databaseId}\nresumed=true\n` && !(result.stdout + result.stderr + result.summary).includes(renderKey))
+})
+test("a young database run makes no suspend or resume call", t => {
+  const result = runJob(t, [ageStep, suspendStep, replaceStep, resumeStep, deployStep, liveStep], { postgres: { id: databaseId, createdAt: new Date().toISOString(), expiresAt: "2099-01-01T00:00:00Z" } })
+  assert.ok(result.status === 0 && !/\/suspend|\/resume|"apply"|\/deploys/.test(result.calls), result.stderr)
+})
+for (const failure of ["suspend", "resume"]) test(`${failure} answering a non-2xx status fails the step`, t => {
+  const result = runStep(t, failure === "suspend" ? suspendStep : resumeStep, { failure })
+  assert.ok(result.status !== 0 && result.output === "" && new RegExp(`Render ${failure} request for srv-reseed-test answered HTTP 409: service is busy`).test(result.stderr))
+})
+test("failed or stuck suspend and resume states enforce safe stop and live checks", t => {
+  const refused = runJob(t, [suspendStep, replaceStep], { failure: "suspend" })
+  const stuckSuspend = runJob(t, [suspendStep, replaceStep], { stuck: true })
+  const stuckResume = runStep(t, resumeStep, { serviceState: "suspended", stuck: true })
+  assert.ok(refused.status !== 0 && !/"apply"|"plan"|\/resume/.test(refused.calls))
+  assert.ok(stuckSuspend.status !== 0 && /reports not_suspended, not suspended/.test(stuckSuspend.stderr) && !/"apply"/.test(stuckSuspend.calls) && /\/resume/.test(stuckSuspend.calls))
+  assert.ok(stuckResume.status !== 0 && /reports suspended, not not_suspended/.test(stuckResume.stderr) && stuckResume.output === "")
+  assert.ok(runStep(t, liveStep, { serviceState: "suspended" }).status !== 0 && runStep(t, liveStep).status === 0)
+})
+for (const [label, options] of [["the plan fails", { failure: "plan" }], ["the plan guard rejects the plan", { unsafe: true }]]) test(`a failure before the apply resumes the service: ${label}`, t => {
+  const result = runJob(t, [suspendStep, replaceStep], options)
+  assert.ok(result.status !== 0 && !/"apply"/.test(result.calls) && result.calls.includes(`${serviceUrl}/resume`) && /resumed on the old database/.test(result.summary))
+})
+for (const [label, names, options] of [["the apply fails", [suspendStep, replaceStep], { failure: "apply" }], ["the restore fails after the apply", [suspendStep, replaceStep, "Restore and verify staging data"], {}], ["the resume fails after the apply", [suspendStep, replaceStep, resumeStep], { failure: "resume" }]]) test(`a failure after the apply leaves the service suspended and names it: ${label}`, t => {
+  const result = runJob(t, names, options), summary = result.summary.trimEnd()
+  assert.ok(result.status !== 0 && /"apply"/.test(result.calls) && result.calls.split("\n").filter(l => l.endsWith("/resume")).length === (names.includes(resumeStep) ? 1 : 0))
+  assert.ok(summary.split("\n").length === 1 && summary.includes("srv-reseed-test stays suspended") && summary.includes(`${serviceUrl}/resume`) && !(result.stdout + result.stderr + summary).includes(renderKey))
+})
+test("the state wait retries a failed GET and the suspend step refuses a service that is not the staging one", t => {
+  const wrong = runJob(t, [suspendStep, replaceStep], { env: { MOCK_SERVICE_NAME: "orbit-api" } })
+  assert.ok(runStep(t, resumeStep, { serviceState: "suspended", getFailures: 2 }).status === 0 && runStep(t, resumeStep, { serviceState: "suspended", getFailures: 3 }).status !== 0 && runStep(t, suspendStep, { getFailures: 3 }).status !== 0)
+  assert.ok(wrong.status !== 0 && /is named orbit-api, not orbit-api-staging/.test(wrong.stderr) && !/\/suspend|"plan"/.test(wrong.calls) && /name\s+= "orbit-api-staging"/.test(readFileSync(join(root, "infra/staging.tf"), "utf8")))
+})
+test("a failure after the resume does not suspend or settle the service again", t => {
+  const result = runJob(t, [suspendStep, replaceStep, resumeStep, "Restore and verify staging data"])
+  assert.ok(result.status !== 0 && result.summary === "" && result.calls.split("\n").filter(line => line.endsWith("/resume")).length === 1)
+})

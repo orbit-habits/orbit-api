@@ -84,6 +84,15 @@ test('CI does not wait for a run that is not the selected evidence', async () =>
   await assert.rejects(requireCI(api, 'owner/repo', sha, { ...waits, pause }), /API Tests/)
   assert.deepEqual(pauses, [])
 })
+test('CI reruns a cancelled push run once and admits the release after it passes', async () => {
+  const reruns = [], seq = [{ id: 77, status: 'queued', conclusion: null }, { id: 77, status: 'completed', conclusion: 'cancelled' }, { id: 77, status: 'in_progress', conclusion: null }, { id: 77, status: 'completed', conclusion: 'success' }]
+  let reads = 0
+  await requireCI(async (path, method = 'GET') => method === 'POST' ? (reruns.push(path), {}) : path.includes('/check-suites/') ? { check_runs: [{ head_sha: sha, status: 'completed', conclusion: 'success' }] } : { workflow_runs: [{ ...successfulRun, event: 'push', ...(path.includes('/test.yml/') ? seq[Math.min(reads++, seq.length - 1)] : { status: 'completed', conclusion: 'success' }) }] }, 'owner/repo', sha, { ...waits, pause: async () => {} })
+  assert.deepEqual(reruns, ['repos/owner/repo/actions/runs/77/rerun'])
+  const posts = []
+  await assert.rejects(requireCI(async (_, m = 'GET') => m === 'POST' ? (posts.push(1), {}) : ({ workflow_runs: [{ ...successfulRun, id: 88, event: 'push', status: 'completed', conclusion: 'cancelled' }] }), 'owner/repo', sha, { ...waits, pause: async () => {} }), /API Tests/)
+  assert.equal(posts.length, 1)
+})
 test('smoke requires latest trusted success, without a stale success fallback', async () => {
   for (const state of ['failure', 'pending']) {
     await assert.rejects(requireSmoke(async () => [

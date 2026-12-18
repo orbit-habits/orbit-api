@@ -36,6 +36,7 @@ public class ToolResultMessagesTests
     [InlineData("assign_tags", "assignedTags")]
     [InlineData("create_tag", "createdTag")]
     [InlineData("update_tag", "updatedTag")]
+    [InlineData("restore_tags", "restoredTags")]
     [InlineData("create_checklist_template", "createdChecklistTemplate")]
     public void EntityCard_PreservesUserContent(string tool, string key)
     {
@@ -55,6 +56,7 @@ public class ToolResultMessagesTests
     [InlineData("bulk_log_habits", "Logged", "loggedHabits")]
     [InlineData("bulk_skip_habits", "Skipped", "skippedHabits")]
     [InlineData("bulk_delete_habits", "Deleted", "deletedHabits")]
+    [InlineData("restore_habits", "Restored", "restoredHabits")]
     public void BulkCard_UsesActualFormatterPayloadAndPreservesLegacyText(string tool, string verb, string key)
     {
         foreach (var applied in new[] { 0, 1, 185 })
@@ -71,6 +73,27 @@ public class ToolResultMessagesTests
             card.EntityName.Should().Be($"{verb} {applied} of 185 matching habit(s). Skipped {185 - applied}. {(partial ? "Partial" : "Complete")} result.");
             WithoutMetadata(card).Should().Be(WithoutMetadata(legacy));
         }
+    }
+
+    [Theory]
+    [InlineData("move_habit_parent", 3, 3, "movedHabits")]
+    [InlineData("move_habit", 2, 3, "movedHabitsPartial")]
+    [InlineData("unlog_habit", 3, 3, "unloggedHabits")]
+    [InlineData("undo_skip_habit", 2, 3, "undidSkipHabitsPartial")]
+    [InlineData("duplicate_habit", 3, 3, "duplicatedHabits")]
+    [InlineData("update_checklist", 1, 3, "updatedChecklistsPartial")]
+    [InlineData("link_goals_to_habit", 3, 3, "linkedGoals")]
+    public void ItemsOfASingleTool_UseTheBulkCardKeyAndTheCounts(string tool, int applied, int total, string key)
+    {
+        var result = BulkUpdateHabitsTool.BuildResult(
+            new BulkHabitMutationResult(applied, total, total - applied, applied != total), "Moved");
+
+        var card = new ActionResult("Tool", ActionStatus.Success, EntityName: result.EntityName)
+            .WithToolResultMessage(Call(tool, """{"items":[{"habit_id":"a"}]}"""), result.Payload);
+
+        card.MessageKey.Should().Be("chat.toolResult." + key);
+        card.Params.Should().Be(new ToolResultMessageParams(Count: applied, TotalCount: total,
+            SkippedCount: total - applied, Partial: applied != total));
     }
 
     [Theory]

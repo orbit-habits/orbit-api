@@ -17,6 +17,9 @@ namespace Orbit.Application.Tests.Commands.Chat;
 
 public partial class ProcessUserChatCommandHandlerTests
 {
+    private MediatR.IMediator HabitCommands => Orbit.Tests.Shared.HabitToolCommandMediator.Create(
+        _habitRepo, _tagRepo, _goalRepo, _userDateService, _payGate, _unitOfWork);
+
     [Fact]
     public async Task Replay_GoalWithReadingLink_ResolvesAndCreatesLinkedGoal()
     {
@@ -63,28 +66,27 @@ public partial class ProcessUserChatCommandHandlerTests
     public async Task Replay_BreakdownUsesExistingGym_ApprovalCreatesChildren()
     {
         var habits = SetupResolutionAccount();
-        var bulk = new BulkCreateHabitsTool(_mediator);
+        var bulk = new BulkCreateHabitsTool(HabitCommands);
         var single = new CreateHabitTool(_userDateService, Orbit.Tests.Shared.HabitToolCommandMediator.Create(_habitRepo, _tagRepo, _goalRepo, _userDateService, _payGate, _unitOfWork));
         var handler = CreateHandler(bulk, single);
         var held = HoldReplayWrites(bulk, single);
         _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(ReplayCall("create_habit", """{"title":"academia","sub_habits":[{"title":"Aquecimento"},{"title":"Treino"},{"title":"Alongamento"}]}"""));
         ReplyToReplay("Revise a divisão.");
-        _mediator.Send(Arg.Any<CreateSubHabitCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success(Guid.NewGuid()));
 
         var result = await handler.Handle(new(UserId, "Divida a academia em aquecimento, treino e alongamento."), default);
 
         result.Value.PendingOperations.Should().ContainSingle().Which.Items.Should().HaveCount(3);
         held.Should().ContainSingle().Which.Arguments.GetProperty("parent_habit_id").GetString().Should().Be(habits[2].Id.ToString());
         (await bulk.ExecuteAsync(held[0].Arguments, UserId, default)).Success.Should().BeTrue();
-        await _mediator.Received(3).Send(Arg.Is<CreateSubHabitCommand>(command => command.ParentHabitId == habits[2].Id), Arg.Any<CancellationToken>());
+        await _habitRepo.Received(3).AddAsync(Arg.Is<Habit>(habit => habit.ParentHabitId == habits[2].Id), Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task Replay_HealthTag_DoesNotRecreateExistingHabits()
     {
         var habits = SetupResolutionAccount();
-        var bulk = new BulkCreateHabitsTool(_mediator);
+        var bulk = new BulkCreateHabitsTool(HabitCommands);
         var tags = new AssignTagsTool(_habitRepo, _tagRepo, _unitOfWork);
         var handler = CreateHandler(bulk, tags);
         var held = HoldReplayWrites(bulk, tags);
@@ -110,7 +112,7 @@ public partial class ProcessUserChatCommandHandlerTests
     public async Task Replay_PreviewReturnsNumericFactsToModel()
     {
         SetupResolutionAccount();
-        var bulk = new BulkCreateHabitsTool(_mediator);
+        var bulk = new BulkCreateHabitsTool(HabitCommands);
         var handler = CreateHandler(bulk);
         HoldReplayWrites(bulk);
         _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
@@ -150,7 +152,7 @@ public partial class ProcessUserChatCommandHandlerTests
     public async Task Replay_PreviousCreateProposal_IsRefusedAcrossTurns(string previousName, string proposedName)
     {
         SetupResolutionAccount();
-        var bulk = new BulkCreateHabitsTool(_mediator);
+        var bulk = new BulkCreateHabitsTool(HabitCommands);
         var handler = CreateHandler(bulk);
         var held = HoldReplayWrites(bulk);
         _pendingOperationStore.GetPendingHabitCreations(UserId).Returns([new PendingHabitCreation(previousName)]);
@@ -236,7 +238,7 @@ public partial class ProcessUserChatCommandHandlerTests
     public async Task Replay_BreakdownWithoutParent_AsksInsteadOfCreatingRoot()
     {
         SetupResolutionAccount();
-        var bulk = new BulkCreateHabitsTool(_mediator);
+        var bulk = new BulkCreateHabitsTool(HabitCommands);
         var handler = CreateHandler(bulk);
         var held = HoldReplayWrites(bulk);
         _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
@@ -254,7 +256,7 @@ public partial class ProcessUserChatCommandHandlerTests
     public async Task Replay_DuplicateNamesInCreateBatch_AreRefused()
     {
         SetupResolutionAccount();
-        var bulk = new BulkCreateHabitsTool(_mediator);
+        var bulk = new BulkCreateHabitsTool(HabitCommands);
         var handler = CreateHandler(bulk);
         var held = HoldReplayWrites(bulk);
         _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
@@ -277,7 +279,7 @@ public partial class ProcessUserChatCommandHandlerTests
     public async Task Replay_EmojiOnlyTitlesUnderOneParent_CountAsTheirOwnTitles(string first, string second, string[] created)
     {
         var habits = SetupResolutionAccount();
-        var bulk = new BulkCreateHabitsTool(_mediator);
+        var bulk = new BulkCreateHabitsTool(HabitCommands);
         var handler = CreateHandler(bulk);
         var held = HoldReplayWrites(bulk);
         _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
@@ -306,7 +308,7 @@ public partial class ProcessUserChatCommandHandlerTests
     public async Task Replay_WaitingEmojiOnlyPreview_RefusesOnlyItsOwnTitle(string waiting, string proposed, bool prepared)
     {
         SetupResolutionAccount();
-        var bulk = new BulkCreateHabitsTool(_mediator);
+        var bulk = new BulkCreateHabitsTool(HabitCommands);
         var handler = CreateHandler(bulk);
         var held = HoldReplayWrites(bulk);
         _pendingOperationStore.GetPendingHabitCreations(UserId).Returns([new PendingHabitCreation(waiting)]);
@@ -334,7 +336,7 @@ public partial class ProcessUserChatCommandHandlerTests
         SetupResolutionAccount();
         if (changePlan)
             EnableChangePlan();
-        var bulk = new BulkCreateHabitsTool(_mediator);
+        var bulk = new BulkCreateHabitsTool(HabitCommands);
         var create = new CreateHabitTool(_userDateService, _mediator);
         var handler = CreateHandler(bulk, create);
         var held = HoldReplayWrites(bulk, create);
@@ -363,7 +365,7 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         SetupResolutionAccount();
         if (changePlan) EnableChangePlan();
-        var bulk = new BulkCreateHabitsTool(_mediator);
+        var bulk = new BulkCreateHabitsTool(HabitCommands);
         var handler = CreateHandler(bulk);
         var held = HoldReplayWrites(bulk);
         _pendingOperationStore.GetPendingHabitCreations(UserId).Returns([new PendingHabitCreation("Novo")]);
@@ -394,7 +396,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var existing = CreateHabit(existingTitle);
         _habitRepo.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<CancellationToken>()).Returns([existing]);
         _habitRepo.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>()).Returns([existing]);
-        var bulk = new BulkCreateHabitsTool(_mediator);
+        var bulk = new BulkCreateHabitsTool(HabitCommands);
         var handler = CreateHandler(bulk);
         var held = HoldReplayWrites(bulk);
         _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
@@ -422,7 +424,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var matching = new[] { CreateHabit(existing) };
         _habitRepo.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<CancellationToken>()).Returns(matching);
         _habitRepo.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>()).Returns(matching);
-        var bulk = new BulkCreateHabitsTool(_mediator);
+        var bulk = new BulkCreateHabitsTool(HabitCommands);
         var handler = CreateHandler(bulk);
         var held = HoldReplayWrites(bulk);
         _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
@@ -463,7 +465,7 @@ public partial class ProcessUserChatCommandHandlerTests
     public async Task RoundThree_PendingDuplicate_AsksAndNextExplicitRequestCanReplaceIt(string replacementRequest)
     {
         SetupResolutionAccount();
-        var bulk = new BulkCreateHabitsTool(_mediator);
+        var bulk = new BulkCreateHabitsTool(HabitCommands);
         var handler = CreateHandler(bulk);
         var held = HoldReplayWrites(bulk);
         _pendingOperationStore.GetPendingHabitCreations(UserId).Returns([new PendingHabitCreation("Novo")]);
@@ -486,7 +488,7 @@ public partial class ProcessUserChatCommandHandlerTests
     public async Task RoundThree_ExistingExactDuplicate_ReusesItsIdentityInPreview()
     {
         SetupResolutionAccount();
-        var bulk = new BulkCreateHabitsTool(_mediator);
+        var bulk = new BulkCreateHabitsTool(HabitCommands);
         var handler = CreateHandler(bulk);
         HoldReplayWrites(bulk);
         _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
@@ -542,7 +544,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var result = await handler.Handle(new(UserId, "Registre água."), default);
 
         result.Value.PendingOperations.Should().ContainSingle();
-        await _habitRepo.Received(3).FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
+        await _habitRepo.Received(4).FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
             Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>());
         await _aiIntentService.Received().ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
             Arg.Is<IReadOnlyList<AiToolCallResult>>(values => values.Where(value => value.Payload != null)
@@ -562,7 +564,7 @@ public partial class ProcessUserChatCommandHandlerTests
     public async Task RoundFour_MalformedCreateAfterDuplicate_DoesNotReachExecutor()
     {
         SetupResolutionAccount();
-        var bulk = new BulkCreateHabitsTool(_mediator);
+        var bulk = new BulkCreateHabitsTool(HabitCommands);
         var handler = CreateHandler(bulk);
         var held = HoldReplayWrites(bulk);
         _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
@@ -590,7 +592,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var user = User.Create("Test", "copy@example.com").Value;
         user.SetLanguage(language);
         SetupUserAndPayGate(user);
-        var bulk = new BulkCreateHabitsTool(_mediator);
+        var bulk = new BulkCreateHabitsTool(HabitCommands);
         var handler = CreateHandler(bulk);
         HoldReplayWrites(bulk);
         _pendingOperationStore.GetPendingHabitCreations(UserId).Returns([new PendingHabitCreation("Novo")]);
@@ -608,7 +610,7 @@ public partial class ProcessUserChatCommandHandlerTests
     public async Task RoundFour_Replacement_UsesStoredProposalWithUnrelatedReplyCopy()
     {
         SetupResolutionAccount();
-        var bulk = new BulkCreateHabitsTool(_mediator);
+        var bulk = new BulkCreateHabitsTool(HabitCommands);
         var handler = CreateHandler(bulk);
         var held = HoldReplayWrites(bulk);
         var replaced = Guid.NewGuid();
@@ -640,7 +642,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var user = User.Create("Test", "copy@example.com").Value;
         user.SetLanguage(language);
         SetupUserAndPayGate(user);
-        var bulk = new BulkCreateHabitsTool(_mediator);
+        var bulk = new BulkCreateHabitsTool(HabitCommands);
         var handler = CreateHandler(bulk);
         var held = HoldReplayWrites(bulk);
         _pendingOperationStore.GetPendingHabitCreations(UserId).Returns([
@@ -708,7 +710,7 @@ public partial class ProcessUserChatCommandHandlerTests
     public async Task ExplicitChildrenUnderNamedParent_UsesExistingParent()
     {
         var habits = SetupResolutionAccount();
-        var bulk = new BulkCreateHabitsTool(_mediator);
+        var bulk = new BulkCreateHabitsTool(HabitCommands);
         var handler = CreateHandler(bulk);
         var held = HoldReplayWrites(bulk);
         _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
@@ -734,10 +736,10 @@ public partial class ProcessUserChatCommandHandlerTests
         var handler = CreateHandler(log);
         var held = HoldReplayWrites(log);
         _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(ReplayCall("bulk_log_habits", JsonSerializer.Serialize(new { habit_ids = new[] { habits[^1].Id }, date = Today.ToString("yyyy-MM-dd") })));
+            .Returns(ReplayCall("bulk_log_habits", JsonSerializer.Serialize(new { habit_ids = new[] { habits[^1].Id }, date = Today.AddDays(-1).ToString("yyyy-MM-dd") })));
         ReplyToReplay("Revise os registros.");
 
-        var result = await handler.Handle(new(UserId, "Registre Concluído."), default);
+        var result = await handler.Handle(new(UserId, "Registre Concluído ontem."), default);
 
         result.Value.PendingOperations.Should().ContainSingle().Which.Items.Should().ContainSingle();
         held.Should().ContainSingle();

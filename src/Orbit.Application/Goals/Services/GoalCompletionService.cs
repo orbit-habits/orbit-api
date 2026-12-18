@@ -22,6 +22,11 @@ public interface IGoalCompletionService
         Guid goalId,
         CancellationToken cancellationToken = default);
 
+    Task SaveCompletedGoalsAsync(
+        Guid userId,
+        IReadOnlyCollection<Guid> goalIds,
+        CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<GoalCompletionUpdate>> SyncDerivedGoalsAsync(
         Guid userId,
         IReadOnlyCollection<Guid> goalIds,
@@ -46,6 +51,26 @@ public sealed class GoalCompletionService(
         {
             await unitOfWork.SaveChangesAsync(transactionToken);
             await AwardCompletedGoalAsync(userId, goalId, transactionToken);
+        }, cancellationToken);
+    }
+
+    public Task SaveCompletedGoalsAsync(
+        Guid userId,
+        IReadOnlyCollection<Guid> goalIds,
+        CancellationToken cancellationToken = default)
+    {
+        return unitOfWork.ExecuteInTransactionAsync(async transactionToken =>
+        {
+            await unitOfWork.SaveChangesAsync(transactionToken);
+            var goals = await goalRepository.FindTrackedAsync(
+                g => goalIds.Contains(g.Id) && g.UserId == userId,
+                transactionToken);
+            foreach (var goal in goals)
+            {
+                if (goal.Status != GoalStatus.Completed)
+                    throw new InvalidOperationException($"Goal {goal.Id} was not persisted as completed before its rewards were processed.");
+                await gamificationService.ProcessGoalCompleted(userId, goal.Id, transactionToken);
+            }
         }, cancellationToken);
     }
 

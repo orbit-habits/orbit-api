@@ -21,24 +21,21 @@ namespace Orbit.Infrastructure.Tests.Persistence;
 
 public sealed class ConversationOfferSelectionTests
 {
-    [Theory]
+    [PostgresTheory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task SelectionResolvesAnExactKeyOutsideBoundedHistory(bool reissue)
+    public Task SelectionResolvesAnExactKeyOutsideBoundedHistory(bool reissue) => PostgresTestDatabase.WithDatabase(async db =>
     {
-        var encryption = Substitute.For<IEncryptionService>();
-        encryption.IsConfigured.Returns(true);
-        encryption.Encrypt(Arg.Any<string>()).Returns(call => "cipher:" + call.Arg<string>());
-        encryption.Decrypt(Arg.Any<string>()).Returns(call => call.Arg<string>()[7..]);
-        using var factory = new SqliteOrbitDbContextFactory(encryption);
+        var encryption = ConversationOfferStoreTests.PlainEncryption();
+        await using var stored = ConversationOfferStoreTests.EncryptedContext(db.Database.GetConnectionString(), encryption);
         var user = User.Create("Offer User", "selection@example.com").Value;
-        factory.Context.Users.Add(user);
-        await factory.Context.SaveChangesAsync();
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
         var conversation = Guid.NewGuid();
         var today = new DateOnly(2026, 10, 30);
         var source = new ReadBlockMetadata(Guid.NewGuid(), "query_habits", JsonSerializer.SerializeToElement(new { date = "today" }),
             "revision", "complete", "refresh-token");
-        var store = new ConversationOfferStore(factory.Context, encryption);
+        var store = new ConversationOfferStore(stored, encryption);
         var facts = Enumerable.Range(0, 200).Select(index =>
         {
             var key = "smallStep:" + index;
@@ -47,7 +44,7 @@ public sealed class ConversationOfferSelectionTests
             { Source = source, SourceKind = "habitList" };
         }).ToArray();
         foreach (var fact in facts) await store.IssueAsync(user.Id, conversation, fact, default);
-        (await factory.Context.ConversationOffers.CountAsync()).Should().Be(200);
+        (await stored.ConversationOffers.CountAsync()).Should().Be(200);
         var history = await store.IssuedAsync(user.Id, conversation, default);
         history.Should().HaveCount(100);
         var selected = facts.First(fact => history.All(issued => issued.Action.OfferKey != fact.Action.OfferKey));
@@ -55,7 +52,7 @@ public sealed class ConversationOfferSelectionTests
         (await store.IssuedAsync(user.Id, conversation, default)).Should().NotContain(fact => fact.Action.OfferKey == selected.Action.OfferKey);
         (await store.DismissedAsync(user.Id, conversation, default)).Should().BeEmpty();
 
-        using var fresh = factory.CreateContext();
+        await using var fresh = ConversationOfferStoreTests.EncryptedContext(db.Database.GetConnectionString(), encryption);
         var reloaded = new ConversationOfferStore(fresh, encryption);
         var mediator = Substitute.For<IMediator>();
         mediator.Send(Arg.Any<RefreshReadBlockQuery>(), Arg.Any<CancellationToken>())
@@ -76,7 +73,7 @@ public sealed class ConversationOfferSelectionTests
         (await reloaded.DismissedAsync(user.Id, conversation, default)).Should().Contain(selected.Action.OfferKey);
         await reloaded.IssueAsync(user.Id, conversation, selected, default);
         (await handler.Handle(new(user.Id, "Select this action.", ClientContext: client), default)).Error.Should().Be("stale_offer");
-    }
+    });
 
     private static ProcessUserChatCommandHandler Handler(OrbitDbContext db, IConversationOfferStore store, Guid userId,
         DateOnly today, IMediator mediator, IAiIntentService intent)

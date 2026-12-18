@@ -190,28 +190,55 @@ public sealed partial class PendingOperationRevisionService(
     private static PendingOperationRevisionResult PreparationFailure(Result result) =>
         Failure(result.ErrorCode ?? result.Error);
 
-    public async Task<bool> IsCurrentAsync(Guid userId, PendingAgentOperationExecution execution,
-        CancellationToken cancellationToken, AgentClientContext? clientContext = null)
+    public Task<bool> IsCurrentAsync(Guid userId, PendingAgentOperationExecution execution,
+        CancellationToken cancellationToken, AgentClientContext? clientContext = null) =>
+        IsCurrentAsync(execution, PreviewOnce(userId, execution, cancellationToken, clientContext));
+
+    public async Task<bool> CanApproveAsync(Guid userId, PendingAgentOperationExecution execution,
+        CancellationToken cancellationToken, AgentClientContext? clientContext = null) =>
+        await ApprovalErrorAsync(userId, execution, cancellationToken, clientContext) is null;
+
+    public Task<string?> ApprovalErrorAsync(Guid userId, PendingAgentOperationExecution execution,
+        CancellationToken cancellationToken, AgentClientContext? clientContext = null) =>
+        ApprovalErrorAsync(execution, clientContext, PreviewOnce(userId, execution, cancellationToken, clientContext));
+
+    /// <summary>
+    /// The two checks of an execute over one preview: the approval error, then whether the approved preview is
+    /// still current. A preview reads each habit that the change touches, so the route builds it once.
+    /// </summary>
+    public async Task<(string? ApprovalError, bool IsCurrent)> CheckExecutionAsync(Guid userId,
+        PendingAgentOperationExecution execution, CancellationToken cancellationToken, AgentClientContext? clientContext = null)
+    {
+        var preview = PreviewOnce(userId, execution, cancellationToken, clientContext);
+        var error = await ApprovalErrorAsync(execution, clientContext, preview);
+        return error is not null ? (error, false) : (null, await IsCurrentAsync(execution, preview));
+    }
+
+    private Func<Task<Result<PendingOperationChangePreview?>>> PreviewOnce(Guid userId,
+        PendingAgentOperationExecution execution, CancellationToken cancellationToken, AgentClientContext? clientContext)
+    {
+        Task<Result<PendingOperationChangePreview?>>? preview = null;
+        return () => preview ??= previewer.PreviewAsync(userId, execution.OperationId,
+            execution.Arguments, cancellationToken, clientContext);
+    }
+
+    private async Task<bool> IsCurrentAsync(PendingAgentOperationExecution execution,
+        Func<Task<Result<PendingOperationChangePreview?>>> preview)
     {
         if (execution.RequiresReproposal)
             return false;
         if (string.IsNullOrWhiteSpace(execution.PreviewFingerprint))
             return execution.Surface != AgentExecutionSurface.Chat
                 || toolRegistry.GetTool(execution.OperationId)?.IsReadOnly == true;
-        var currentResult = await previewer.PreviewAsync(userId, execution.OperationId,
-            execution.Arguments, cancellationToken, clientContext);
+        var currentResult = await preview();
         if (currentResult.IsFailure)
             return false;
         var current = currentResult.Value;
         return current?.PreviewFingerprint == execution.PreviewFingerprint;
     }
 
-    public async Task<bool> CanApproveAsync(Guid userId, PendingAgentOperationExecution execution,
-        CancellationToken cancellationToken, AgentClientContext? clientContext = null) =>
-        await ApprovalErrorAsync(userId, execution, cancellationToken, clientContext) is null;
-
-    public async Task<string?> ApprovalErrorAsync(Guid userId, PendingAgentOperationExecution execution,
-        CancellationToken cancellationToken, AgentClientContext? clientContext = null)
+    private static async Task<string?> ApprovalErrorAsync(PendingAgentOperationExecution execution,
+        AgentClientContext? clientContext, Func<Task<Result<PendingOperationChangePreview?>>> preview)
     {
         if (execution.RequiresReproposal)
             return "pending_operation_schema_changed";
@@ -221,12 +248,10 @@ public sealed partial class PendingOperationRevisionService(
         if (execution.OperationId is not (BulkCreateHabits or AccountChangeSet.OperationName))
             return null;
 
-        var previewResult = await previewer.PreviewAsync(userId, execution.OperationId,
-            execution.Arguments, cancellationToken, clientContext);
+        var previewResult = await preview();
         if (previewResult.IsFailure)
             return previewResult.ErrorCode ?? "validation_error";
-        var preview = previewResult.Value;
-        if (preview?.Items is not { Count: > 0 } items)
+        if (previewResult.Value?.Items is not { Count: > 0 } items)
             return "preview_unavailable";
         return items.SelectMany(item => item.ValidationErrors ?? [])
             .FirstOrDefault(error => error.ErrorCode == "parent_choice_required")?.ErrorCode
@@ -326,6 +351,35 @@ public sealed partial class PendingOperationRevisionService(
             root["habit_ids"] = new JsonArray(selected.Select(item => (JsonNode?)JsonValue.Create(item.ItemId)).ToArray());
             return true;
         }
+        if (operationId is "restore_habits" or "restore_tags")
+        {
+            if (selected.Count == 0 || selected.Any(HasEdits))
+                return false;
+            root[operationId == "restore_tags" ? "tag_ids" : "habit_ids"] =
+                new JsonArray(selected.Select(item => (JsonNode?)JsonValue.Create(item.ItemId)).ToArray());
+            return true;
+        }
+        if (PendingOperationChangePreviewer.EntriesField(operationId, JsonSerializer.SerializeToElement(root)) is { } entries)
+            return KeepSelectedEntries(root, entries, selected);
+        if (operationId == "delete_tag" && root["items"] is JsonArray)
+        {
+            if (selected.Any(HasEdits))
+                return false;
+            root["items"] = new JsonArray(selected.Select(item =>
+                (JsonNode?)new JsonObject { ["tag_id"] = item.ItemId }).ToArray());
+            return true;
+        }
+        if (operationId == "delete_checklist_template" && root["templates"] is JsonArray)
+        {
+            if (selected.Any(HasEdits))
+                return false;
+            root["templates"] = new JsonArray(selected.Select(item =>
+                (JsonNode?)new JsonObject { ["template_id"] = item.ItemId }).ToArray());
+            return true;
+        }
+        if (operationId is "create_goal" or "update_goal" or "delete_goal" or "update_goal_progress" or "update_goal_status"
+            && root["items"] is JsonArray goalItems)
+            return KeepSelectedGoalItems(root, goalItems, operationId, selected);
         if (operationId is "delete_goal" or "delete_tag" or "delete_checklist_template")
             return selected.Count == 1 && !HasEdits(selected[0]);
         if (operationId == "manage_calendar_sync")
@@ -339,6 +393,40 @@ public sealed partial class PendingOperationRevisionService(
         }
         if (selected.Count != 1 || !ApplyEdits(root, selected[0].Edits, operationId)) return false;
         ApplyPlacement(root, selected[0]);
+        return true;
+    }
+
+    /// <summary>Keeps the entries whose preview line the person left selected.</summary>
+    private static bool KeepSelectedEntries(JsonObject root, string field, IReadOnlyList<RevisedPendingOperationItem> selected)
+    {
+        if (selected.Count == 0 || selected.Any(HasEdits))
+            return false;
+        var selectedKeys = selected.Select(item => item.ItemId).ToHashSet(StringComparer.Ordinal);
+        var entries = (JsonArray)root[field]!;
+        var kept = entries.Zip(PendingOperationChangePreviewer.EntryKeys(JsonSerializer.SerializeToElement(entries)))
+            .Where(pair => selectedKeys.Contains(pair.Second)).Select(pair => pair.First!.DeepClone()).ToArray();
+        root[field] = new JsonArray(kept);
+        return kept.Length == selectedKeys.Count;
+    }
+
+    private static bool KeepSelectedGoalItems(JsonObject root, JsonArray goalItems, string operationId,
+        IReadOnlyList<RevisedPendingOperationItem> selected)
+    {
+        if (selected.Count == 0 || selected.Any(HasEdits))
+            return false;
+        var kept = new JsonArray();
+        for (var index = 0; index < goalItems.Count; index++)
+        {
+            var key = operationId == "create_goal"
+                ? index.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                : (goalItems[index] as JsonObject)?["goal_id"]?.ToString();
+            if (selected.Any(item => string.Equals(item.ItemId, key, StringComparison.OrdinalIgnoreCase)))
+                kept.Add(goalItems[index]!.DeepClone());
+        }
+
+        if (kept.Count != selected.Count)
+            return false;
+        root["items"] = kept;
         return true;
     }
 
@@ -439,24 +527,24 @@ public sealed partial class PendingOperationRevisionService(
         var updates = operationId == "bulk_reschedule_habits"
             ? new JsonObject { [DueDate] = root[DueDate]?.DeepClone() }
             : root["updates"]?.DeepClone() as JsonObject;
-        if (updates is null)
+        var previous = BulkItemsArgument.Get(operationId, root);
+        if (updates is null && previous is null)
             return false;
         var items = new JsonArray();
         foreach (var item in selected)
         {
-            var previous = root["revised_items"] as JsonArray;
-            var previousUpdates = previous?.OfType<JsonObject>().FirstOrDefault(candidate =>
-                candidate[HabitId]?.ToString() == item.ItemId)?["updates"] as JsonObject;
-            var copy = (JsonObject)(previousUpdates ?? updates).DeepClone();
+            var previousItem = previous?.OfType<JsonObject>().FirstOrDefault(candidate =>
+                candidate[HabitId]?.ToString() == item.ItemId);
+            if (previousItem is null && updates is null)
+                return false;
+            var copy = (JsonObject)(previousItem?["updates"] ?? updates ?? []).DeepClone();
             if (!ApplyEdits(copy, item.Edits, "bulk_update_habits"))
                 return false;
-            items.Add(new JsonObject
-            {
-                [HabitId] = item.ItemId,
-                ["updates"] = copy
-            });
+            var kept = (JsonObject?)previousItem?.DeepClone() ?? new JsonObject { [HabitId] = item.ItemId };
+            kept["updates"] = copy;
+            items.Add(kept);
         }
-        root["revised_items"] = items;
+        BulkItemsArgument.Set(operationId, root, items);
         root.Remove("filter");
         return true;
     }

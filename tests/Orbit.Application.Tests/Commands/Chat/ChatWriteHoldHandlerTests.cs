@@ -81,7 +81,8 @@ public sealed partial class ChatWriteHoldHandlerTests : IDisposable
         _dbContext.Users.Add(_user);
         _dbContext.SaveChanges();
 
-        _createHabitTool = new CreateHabitTool(_userDateService, Orbit.Tests.Shared.HabitToolCommandMediator.Create(_habitRepo, _tagRepo, _goalRepo, _userDateService, _payGate, _unitOfWork));
+        var habitCommands = Orbit.Tests.Shared.HabitToolCommandMediator.Create(_habitRepo, _tagRepo, _goalRepo, _userDateService, _payGate, _unitOfWork);
+        _createHabitTool = new CreateHabitTool(_userDateService, habitCommands);
         var emojiTool = new BulkUpdateHabitEmojisTool(_habitRepo, _emojiInference, _unitOfWork,
             NullLogger<BulkUpdateHabitEmojisTool>.Instance);
         var updateTool = new UpdateHabitTool(_habitRepo, _userDateService, _mediator);
@@ -93,8 +94,8 @@ public sealed partial class ChatWriteHoldHandlerTests : IDisposable
             new RevisePendingChangesTool(revisionServices),
             new QueryHabitsTool(_habitRepo, _userRepo, _userDateService, _scheduleLogReader),
             _createHabitTool,
-            new BulkCreateHabitsTool(_mediator),
-            new CreateSubHabitTool(_mediator),
+            new BulkCreateHabitsTool(habitCommands),
+            new CreateSubHabitTool(habitCommands),
             new LogHabitTool(_mediator, _habitRepo, _userDateService),
             new BulkLogHabitsTool(_mediator, _habitRepo, _userDateService,
                 new BulkHabitReplayPlanner(Substitute.For<IIdempotencyContext>(), Substitute.For<IIdempotencyStore>(), _unitOfWork)),
@@ -102,7 +103,7 @@ public sealed partial class ChatWriteHoldHandlerTests : IDisposable
             new BulkSkipHabitsTool(_mediator, _habitRepo, _userDateService,
                 new BulkHabitReplayPlanner(Substitute.For<IIdempotencyContext>(), Substitute.For<IIdempotencyStore>(), _unitOfWork)),
             new UnlogHabitTool(_habitRepo, _userDateService, _unitOfWork, _payGate,
-                _userStreakService, Substitute.For<IGoalCompletionService>()),
+                _userStreakService, Substitute.For<IGoalCompletionService>(), _mediator),
             emojiTool,
             updateTool,
             bulkUpdateTool,
@@ -313,11 +314,10 @@ public sealed partial class ChatWriteHoldHandlerTests : IDisposable
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        held.Should().HaveCount(3);
+        held.Should().HaveCount(2, "the two singles join into one call");
         var bulk = result.Value.PendingOperations.Should().ContainSingle().Subject;
         bulk.ChangeTargetCount.Should().Be(3);
-        foreach (var single in held.Take(2))
-            _pendingOperationStore.GetExecution(_userId, single.PendingOperation!.Id).Should().BeNull();
+        _pendingOperationStore.GetExecution(_userId, held[0].PendingOperation!.Id).Should().BeNull();
         _pendingOperationStore.GetExecution(_userId, bulk.Id).Should().NotBeNull();
     }
 
@@ -337,7 +337,12 @@ public sealed partial class ChatWriteHoldHandlerTests : IDisposable
         _mediator.Send(Arg.Any<CheckChatCommandQuery>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success());
         var bulkHandler = new BulkUpdateHabitsCommandHandler(_habitRepo, _userDateService, _payGate,
-            _unitOfWork, _flagCache, NullLogger<BulkUpdateHabitsCommandHandler>.Instance);
+            _unitOfWork, _flagCache, NullLogger<BulkUpdateHabitsCommandHandler>.Instance,
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Tag>>(),
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.Goal>>(),
+            HabitCreationServices.OverEmptyPorts(_unitOfWork, _userDateService).Goals,
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IAppConfigService>(),
+            NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Orbit.Domain.Entities.SentReminder>>());
         _mediator.Send(Arg.Any<BulkUpdateHabitsCommand>(), Arg.Any<CancellationToken>())
             .Returns(call => bulkHandler.Handle(call.Arg<BulkUpdateHabitsCommand>(), call.Arg<CancellationToken>()));
         return habits;

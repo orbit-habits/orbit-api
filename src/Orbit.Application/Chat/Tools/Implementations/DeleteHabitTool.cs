@@ -13,7 +13,7 @@ public class DeleteHabitTool(
     public string Name => "delete_habit";
 
     public string Description =>
-        "Delete a habit and its children. Single: execute immediately. Multiple: list them and request confirmation first.";
+        "Delete a habit and its children. For many habits send one bulk_delete_habits call with habit_ids.";
 
     public object GetParameterSchema() => new
     {

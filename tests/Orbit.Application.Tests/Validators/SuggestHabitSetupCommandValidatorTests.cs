@@ -53,6 +53,28 @@ public class SuggestHabitSetupCommandValidatorTests
         result.ShouldHaveValidationErrorFor(x => x.Language);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("schedule")]
+    [InlineData("details")]
+    public void Validate_KnownStage_NoErrors(string? stage)
+    {
+        var result = _validator.TestValidate(ValidCommand() with { Stage = stage });
+
+        result.ShouldNotHaveAnyValidationErrors();
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("full")]
+    [InlineData("Schedule")]
+    public void Validate_UnknownStage_HasError(string stage)
+    {
+        var result = _validator.TestValidate(ValidCommand() with { Stage = stage });
+
+        result.ShouldHaveValidationErrorFor(x => x.Stage);
+    }
+
     [Fact]
     public void Validate_EmptyUserId_HasError()
     {

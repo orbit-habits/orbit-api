@@ -25,13 +25,13 @@ public sealed class DestructiveOperationPreviewer(OrbitDbContext dbContext) : ID
             : operationId switch
             {
                 "delete_goal" => LoadAsync(dbContext.Goals, userId, operationId,
-                    ReadIds(arguments, "goal_id"), goal => goal.Title,
+                    ReadListedIds(arguments, "items", "goal_id"), goal => goal.Title,
                     goal => new { goal.Title, goal.Description, goal.UpdatedAtUtc, goal.IsDeleted }, cancellationToken),
                 "delete_tag" => LoadAsync(dbContext.Tags, userId, operationId,
-                    ReadIds(arguments, "tag_id"), tag => tag.Name,
+                    ReadListedIds(arguments, "items", "tag_id"), tag => tag.Name,
                     tag => new { tag.Name, tag.Color, tag.UpdatedAtUtc, tag.IsDeleted }, cancellationToken),
                 "delete_checklist_template" => LoadAsync(dbContext.ChecklistTemplates, userId, operationId,
-                    ReadIds(arguments, "template_id"), template => template.Name,
+                    ReadListedIds(arguments, "templates", "template_id"), template => template.Name,
                     template => new { template.Name, template.UpdatedAtUtc, template.IsDeleted }, cancellationToken),
                 "delete_notifications" => LoadNotificationsAsync(userId, operationId, arguments, cancellationToken),
                 "manage_calendar_sync" => LoadCalendarAsync(userId, operationId, arguments, cancellationToken),
@@ -65,7 +65,7 @@ public sealed class DestructiveOperationPreviewer(OrbitDbContext dbContext) : ID
     {
         if (ReadString(arguments, "action") == "dismiss_suggestion")
             return LoadAsync(dbContext.GoogleCalendarSyncSuggestions, userId, operationId,
-                ReadIds(arguments, "suggestion_id"), suggestion => suggestion.Title,
+                ReadIds(arguments, "suggestion_id", "suggestion_ids"), suggestion => suggestion.Title,
                 suggestion => new
                 {
                     suggestion.Title,
@@ -145,6 +145,21 @@ public sealed class DestructiveOperationPreviewer(OrbitDbContext dbContext) : ID
         var fingerprint = AgentOperationFingerprint.Compute(operationId, JsonSerializer.Serialize(items));
         return new PendingOperationChangePreview(items.Take(10).SelectMany(item => item.Fields).ToList(),
             items.Count, items, fingerprint);
+    }
+
+    /// <summary>The IDs of the list form of a call, or its single ID. An entry with no valid ID gives an empty list, so the call is refused.</summary>
+    private static IReadOnlyList<Guid>? ReadListedIds(JsonElement arguments, string list, string field)
+    {
+        if (!arguments.TryGetProperty(list, out var items) || items.ValueKind != JsonValueKind.Array)
+            return ReadIds(arguments, field);
+        var ids = new List<Guid>();
+        foreach (var item in items.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object || ReadIds(item, field) is not { Count: 1 } single)
+                return [];
+            ids.Add(single[0]);
+        }
+        return ids.Distinct().ToList();
     }
 
     private static IReadOnlyList<Guid>? ReadIds(JsonElement arguments, params string[] keys)

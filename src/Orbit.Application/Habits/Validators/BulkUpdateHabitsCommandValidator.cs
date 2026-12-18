@@ -15,7 +15,33 @@ public sealed class BulkUpdateHabitsCommandValidator : AbstractValidator<BulkUpd
             .WithCopy(ValidationErrorCodes.BulkFilterRequired);
         RuleFor(command => command.Changes)
             .Must(changes => changes.HasAnyChange)
-            .WithCopy(ValidationErrorCodes.BulkChangesRequired);
+            .WithCopy(ValidationErrorCodes.BulkChangesRequired)
+            .When(command => command.Items is null && !command.ForItem);
+        When(command => command.Items is not null, () =>
+        {
+            RuleFor(command => command.Items)
+                .NotEmpty()
+                .WithCopy(ValidationErrorCodes.BulkItemsRequired);
+            RuleFor(command => command.Items)
+                .Must(items => items!.Count <= AppConstants.MaxBulkOperationSize)
+                .WithCopy(ValidationErrorCodes.BulkUpdateLimit);
+            RuleFor(command => command.Items)
+                .Must(items => items!.Select(item => item.HabitId).Distinct().Count() == items!.Count)
+                .WithCopy(ValidationErrorCodes.BulkItemsUnique);
+            RuleForEach(command => command.Items).Custom((item, context) =>
+            {
+                if (!item.HasAnyChange)
+                {
+                    context.AddFailure(nameof(BulkUpdateHabitsCommand.Items), ErrorCopy.English(ValidationErrorCodes.BulkChangesRequired));
+                    return;
+                }
+                var oneItem = new BulkUpdateHabitsCommand(context.InstanceToValidate.UserId,
+                    new BulkHabitFilter(false, [item.HabitId], IncludeCompleted: true), item.Changes)
+                { ForItem = true };
+                foreach (var failure in Validate(oneItem).Errors)
+                    context.AddFailure(failure);
+            });
+        });
         RuleFor(command => command.Changes.Title)
             .NotEmpty()
             .MaximumLength(AppConstants.MaxHabitTitleLength)

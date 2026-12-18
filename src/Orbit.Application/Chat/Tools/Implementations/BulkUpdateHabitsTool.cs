@@ -13,7 +13,7 @@ public sealed class BulkUpdateHabitsTool(IMediator mediator) : IAiTool, IArgumen
     public string Description =>
         "Update the complete matching habit set in one call. Null keeps values; use clear_fields to clear them." + "\n" + HabitModelInstructions.All;
 
-    public object GetParameterSchema() => new
+    public object GetParameterSchema() => BulkHabitToolArguments.WithItems(new
     {
         type = JsonSchemaTypes.Object,
         properties = new
@@ -35,6 +35,7 @@ public sealed class BulkUpdateHabitsTool(IMediator mediator) : IAiTool, IArgumen
                     month_days = new { type = JsonSchemaTypes.Array, description = HabitModelInstructions.MonthDays + " [] clears.", items = new { type = JsonSchemaTypes.Integer } },
                     days = new { type = JsonSchemaTypes.Array, items = new { type = JsonSchemaTypes.String, @enum = JsonSchemaTypes.WeekdayEnum } },
                     due_date = new { type = JsonSchemaTypes.String },
+                    start_date = new { type = JsonSchemaTypes.String, description = "YYYY-MM-DD recurrence anchor. On a one-time task it sets the due date." },
                     end_date = new { description = "Use clear_fields to clear end_date.", type = new[] { JsonSchemaTypes.String, "null" } },
                     due_time = new { description = "Use clear_fields to clear due_time.", type = new[] { JsonSchemaTypes.String, "null" } },
                     due_end_time = new { type = new[] { JsonSchemaTypes.String, "null" }, description = "Use clear_fields to clear due_end_time." },
@@ -78,7 +79,7 @@ public sealed class BulkUpdateHabitsTool(IMediator mediator) : IAiTool, IArgumen
             }
         },
         required = new[] { "filter", "updates" }
-    };
+    }, withLinks: true);
 
     public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
         ExecuteCoreAsync(args, userId, ct, checkOnly: false);
@@ -91,10 +92,12 @@ public sealed class BulkUpdateHabitsTool(IMediator mediator) : IAiTool, IArgumen
 
     private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
-        if (args.TryGetProperty("revised_items", out var revisedItems))
-            return await ExecuteRevisedAsync(mediator, revisedItems, userId, "Updated", ct, checkOnly);
+        if (BulkItemsArgument.TryGet(Name, args, out var items))
+            return await ExecuteItemsAsync(mediator, items, userId, "Updated", ct, checkOnly);
 
         args = OptionalToolArguments.OmitOptionalNulls(args, GetParameterSchema());
+        if (args.TryGetProperty(SharedParentItems.Parent, out _))
+            return new ToolResult(false, Error: "Send a move as items: one entry for each habit, with its parent_habit_id.");
         var (filter, filterError) = BulkHabitToolArguments.ParseRequiredFilter(args);
         if (filterError is not null)
             return new ToolResult(false, Error: filterError);
@@ -111,53 +114,29 @@ public sealed class BulkUpdateHabitsTool(IMediator mediator) : IAiTool, IArgumen
         return BuildResult(result.Value, "Updated");
     }
 
-    internal static async Task<ToolResult> ExecuteRevisedAsync(IMediator mediator,
+    /// <summary>Runs the per-habit form as one command: one query by id and one save for all items.</summary>
+    internal static async Task<ToolResult> ExecuteItemsAsync(IMediator mediator,
         JsonElement items, Guid userId, string verb, CancellationToken ct, bool checkOnly = false, bool requireAll = false)
     {
         if (items.ValueKind != JsonValueKind.Array || items.GetArrayLength() == 0)
-            return new ToolResult(false, Error: "revised_items must be a non-empty array.");
+            return new ToolResult(false, Error: "items must be a non-empty array.");
+        if (items.GetArrayLength() > AppConstants.MaxBulkOperationSize)
+            return new ToolResult(false, Error: ErrorCopy.English(ValidationErrorCodes.BulkUpdateLimit),
+                ErrorCode: ValidationErrorCodes.BulkUpdateLimit);
 
-        var parsed = new List<(Guid Id, BulkHabitChanges Changes)>();
-        var seen = new HashSet<Guid>();
-        foreach (var item in items.EnumerateArray())
-        {
-            if (item.ValueKind != JsonValueKind.Object
-                || !item.TryGetProperty("habit_id", out var idValue)
-                || idValue.ValueKind != JsonValueKind.String
-                || !Guid.TryParse(idValue.GetString(), out var id)
-                || !seen.Add(id))
-                return new ToolResult(false, Error: "revised_items contains an invalid habit ID.");
-            var (changes, error) = BulkHabitToolArguments.ParseChanges(item);
-            if (error is not null || changes is null || !changes.HasAnyChange)
-                return new ToolResult(false, Error: error ?? "revised_items requires changes.");
-            parsed.Add((id, changes));
-        }
+        var (parsed, parseError) = BulkHabitItemParser.Parse(items);
+        if (parsed is null)
+            return new ToolResult(false, Error: parseError);
 
-        var applied = 0;
-        foreach (var item in parsed)
-        {
-            var command = new BulkUpdateHabitsCommand(userId,
-                new BulkHabitFilter(false, [item.Id], IncludeCompleted: true), item.Changes);
-            if (checkOnly)
-            {
-                var check = await ChatToolArgumentCheck.CheckCommandAsync(mediator, command, ct);
-                if (!check.Success)
-                    return check;
-                continue;
-            }
-            var result = await mediator.Send(command, ct);
-            if (result.IsFailure)
-                return requireAll || applied == 0 ? ToolResult.FromFailure(result)
-                    : BuildResult(new BulkHabitMutationResult(applied, parsed.Count,
-                        parsed.Count - applied, true), verb);
-            if (requireAll && (result.Value.Partial || result.Value.AppliedCount != 1 || result.Value.TotalMatched != 1))
-                return new ToolResult(false, Error: "The complete plan could not be applied.");
-            applied += result.Value.AppliedCount;
-        }
+        var command = BulkUpdateHabitsCommand.ForItems(userId, parsed, requireAll);
         if (checkOnly)
-            return new ToolResult(true);
-        return BuildResult(new BulkHabitMutationResult(applied, parsed.Count,
-            parsed.Count - applied, applied != parsed.Count), verb);
+            return await ChatToolArgumentCheck.CheckCommandAsync(mediator, command, ct);
+        var result = await mediator.Send(command, ct);
+        if (result.IsFailure)
+            return ToolResult.FromFailure(result);
+        return requireAll && (result.Value.Partial || result.Value.AppliedCount != parsed.Count)
+            ? new ToolResult(false, Error: "The complete plan could not be applied.")
+            : BuildResult(result.Value, verb);
     }
 
     internal static ToolResult BuildResult(
@@ -188,6 +167,19 @@ public sealed class BulkUpdateHabitsTool(IMediator mediator) : IAiTool, IArgumen
                 partial = result.Partial,
                 unchanged_count = result.UnchangedCount
             };
+        var failed = result.Items?.Where(item => item.Status != BulkHabitItemStatus.Success).ToList();
+        if (failed is { Count: > 0 })
+        {
+            var node = System.Text.Json.JsonSerializer.SerializeToNode(payload)!.AsObject();
+            node["failed_items"] = System.Text.Json.JsonSerializer.SerializeToNode(failed.Select(item => new
+            {
+                index = item.Index,
+                habit_id = item.HabitId,
+                status = item.Status == BulkHabitItemStatus.NotFound ? "not_found" : "invalid",
+                error = item.Error
+            }));
+            payload = node;
+        }
         return new ToolResult(
             true,
             EntityName: $"{verb} {result.AppliedCount} of {result.TotalMatched} matching habit(s).{unchanged} Skipped {result.SkippedCount}. {completion}",

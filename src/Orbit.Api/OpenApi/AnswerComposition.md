@@ -145,19 +145,19 @@ A restart request reads `query_habits` with `date: "today"`, `is_completed: fals
 ```json
 {
   "restart_plan": true,
-  "revised_items": [
+  "items": [
     { "habit_id": "owned habit UUID", "updates": { "due_date": "YYYY-MM-DD" } }
   ],
   "orbit_write_complete": true
 }
 ```
 
-`restart_plan` is a required boolean: `true` for a restart, `false` for an ordinary reschedule. `revised_items` replaces the shared `filter` and `due_date`.
+`restart_plan` is a required boolean: `true` for a restart, `false` for an ordinary reschedule. `items` replaces the shared `filter` and `due_date`.
 
 The server checks a declared restart before dispatch:
 
 - The same turn has a successful `query_habits` for the complete due and overdue set. The pages share one source revision.
-- `revised_items` matches that set exactly, has unique IDs and changes only `due_date`.
+- `items` matches that set exactly, has unique IDs and changes only `due_date`.
 - Each date is from local today to seven days later.
 - Strictly fewer habits stay today than the full set.
 
@@ -255,3 +255,5 @@ When `astra_conversation_recording` is on, `ChatResponse.conversationId` identif
 A habit tree has at most five levels with the root. A six-level call returns validation feedback and prepares no preview.
 
 An `Incomplete` `max_output_tokens` round with no output usage and no text gets one retry with the same input. A run of 257 whitespace characters in function-call arguments cancels the stream and uses the same one retry. A second failure stays truncated. The server never parses partial arguments.
+
+One answer holds a write call of 100 records: a per-habit entry lists only its changed fields in `set_fields`, and `same_settings` lists the titles that share one new entry.

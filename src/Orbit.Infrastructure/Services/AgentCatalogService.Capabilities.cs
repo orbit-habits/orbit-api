@@ -75,6 +75,7 @@ public partial class AgentCatalogService
                     "ChatController.GetLatestConversation",
                     "ChatController.GetConversationImage",
                     "ChatController.DeleteConversation",
+                    "ChatController.DeleteConversations",
                     "ChatController.CloseBlock",
                     "ChatController.DismissOffers",
                     "ChatController.RefineHabitSuggestion",
@@ -223,7 +224,7 @@ public partial class AgentCatalogService
                 IsMutation: true,
                 IsPhaseOneReadOnly: false,
                 AgentConfirmationRequirement.None,
-                ChatToolNames: ["create_habit", "update_habit", "bulk_update_habit_emojis", "create_sub_habit", "duplicate_habit", "move_habit", "move_habit_parent", "log_habit", "unlog_habit", "skip_habit", "undo_skip_habit", "update_checklist", "reorder_habits", "link_goals_to_habit"],
+                ChatToolNames: ["create_habit", "update_habit", "bulk_update_habit_emojis", "create_sub_habit", "duplicate_habit", "move_habit", "move_habit_parent", "log_habit", "unlog_habit", "skip_habit", "undo_skip_habit", "update_checklist", "reorder_habits", "link_goals_to_habit", "restore_habits"],
                 McpToolNames:
                 [
                     "create_habit",
@@ -237,7 +238,8 @@ public partial class AgentCatalogService
                     "duplicate_habit",
                     "reorder_habits",
                     "move_habit_parent",
-                    "link_goals_to_habit"
+                    "link_goals_to_habit",
+                    "restore_habits"
                 ],
                 ControllerActionKeys:
                 [
@@ -257,7 +259,8 @@ public partial class AgentCatalogService
                     "HabitsController.DuplicateHabit",
                     "HabitsController.CreateSubHabit",
                     "HabitsController.LinkGoals",
-                    "HabitsController.RestoreHabit"
+                    "HabitsController.RestoreHabit",
+                    "HabitsController.BulkRestore"
                 ]),
 
             new AgentCapability(
@@ -292,7 +295,7 @@ public partial class AgentCatalogService
                 AgentConfirmationRequirement.None,
                 ChatToolNames: ["bulk_update_habits", "bulk_reschedule_habits", "bulk_log_habits", "bulk_skip_habits", "bulk_create_habits"],
                 McpToolNames: ["bulk_update_habits", "bulk_reschedule_habits", "bulk_create_habits", "bulk_log_habits", "bulk_skip_habits"],
-                ControllerActionKeys: ["HabitsController.BulkCreate", "HabitsController.BulkLog", "HabitsController.BulkSkip", "HabitsController.BulkMoveHabitParent"]),
+                ControllerActionKeys: ["HabitsController.BulkCreate", "HabitsController.BulkUpdate", "HabitsController.BulkLog", "HabitsController.BulkSkip", "HabitsController.BulkUnlog", "HabitsController.BulkUndoSkip", "HabitsController.BulkMoveHabitParent"]),
 
             new AgentCapability(
                 AgentCapabilityIds.HabitsBulkDelete,
@@ -416,7 +419,10 @@ public partial class AgentCatalogService
                     "GoalsController.UpdateStatus",
                     "GoalsController.ReorderGoals",
                     "GoalsController.LinkHabits",
-                    "GoalsController.RestoreGoal"
+                    "GoalsController.RestoreGoal",
+                    "GoalsController.BulkCreateGoals",
+                    "GoalsController.BulkUpdateGoals",
+                    "GoalsController.BulkRestoreGoals"
                 ]),
 
             new AgentCapability(
@@ -431,7 +437,7 @@ public partial class AgentCatalogService
                 AgentConfirmationRequirement.FreshConfirmation,
                 ChatToolNames: ["delete_goal"],
                 McpToolNames: ["delete_goal"],
-                ControllerActionKeys: ["GoalsController.DeleteGoal"])
+                ControllerActionKeys: ["GoalsController.DeleteGoal", "GoalsController.BulkDeleteGoals"])
         ];
     }
 
@@ -463,9 +469,9 @@ public partial class AgentCatalogService
                 IsMutation: true,
                 IsPhaseOneReadOnly: false,
                 AgentConfirmationRequirement.None,
-                ChatToolNames: ["assign_tags", "create_tag", "update_tag"],
-                McpToolNames: ["create_tag", "update_tag", "assign_tags"],
-                ControllerActionKeys: ["TagsController.CreateTag", "TagsController.UpdateTag", "TagsController.AssignTags", "TagsController.SuggestTags", "TagsController.RestoreTag"]),
+                ChatToolNames: ["assign_tags", "create_tag", "update_tag", "restore_tags"],
+                McpToolNames: ["create_tag", "update_tag", "assign_tags", "restore_tags"],
+                ControllerActionKeys: ["TagsController.CreateTag", "TagsController.UpdateTag", "TagsController.AssignTags", "TagsController.SuggestTags", "TagsController.RestoreTag", "TagsController.BulkCreateTags", "TagsController.BulkUpdateTags", "TagsController.BulkRestoreTags"]),
 
             new AgentCapability(
                 AgentCapabilityIds.TagsDelete,
@@ -479,7 +485,7 @@ public partial class AgentCatalogService
                 AgentConfirmationRequirement.FreshConfirmation,
                 ChatToolNames: ["delete_tag"],
                 McpToolNames: ["delete_tag"],
-                ControllerActionKeys: ["TagsController.DeleteTag"])
+                ControllerActionKeys: ["TagsController.DeleteTag", "TagsController.BulkDeleteTags"])
         ];
     }
 
@@ -628,6 +634,7 @@ public partial class AgentCatalogService
                 ControllerActionKeys:
                 [
                     "NotificationController.MarkAsRead",
+                    "NotificationController.BulkMarkAsRead",
                     "NotificationController.MarkAllAsRead",
                     "NotificationController.Subscribe",
                     "NotificationController.Unsubscribe",
@@ -637,7 +644,7 @@ public partial class AgentCatalogService
             new AgentCapability(
                 AgentCapabilityIds.NotificationsDelete,
                 "Delete Notifications",
-                "Deletes one or all notifications.",
+                "Deletes one, many or all notifications.",
                 NotificationsDomain,
                 AgentScopes.DeleteNotifications,
                 AgentRiskClass.Destructive,
@@ -646,7 +653,7 @@ public partial class AgentCatalogService
                 AgentConfirmationRequirement.FreshConfirmation,
                 ChatToolNames: ["delete_notifications"],
                 McpToolNames: ["delete_notification"],
-                ControllerActionKeys: ["NotificationController.Delete", "NotificationController.DeleteAll"])
+                ControllerActionKeys: ["NotificationController.Delete", "NotificationController.BulkDelete", "NotificationController.DeleteAll"])
         ];
     }
 
@@ -693,6 +700,7 @@ public partial class AgentCatalogService
                     "CalendarController.DismissImport",
                     "CalendarController.SetAutoSync",
                     "CalendarController.DismissSuggestion",
+                    "CalendarController.DismissSuggestions",
                     "CalendarController.RunSyncNow",
                     "CalendarController.SetSelectedCalendars"
                 ])
@@ -801,7 +809,15 @@ public partial class AgentCatalogService
                 FeatureFlagKeys: ["checklist_templates"],
                 ChatToolNames: ["create_checklist_template", "update_checklist_template", "delete_checklist_template"],
                 McpToolNames: ["create_checklist_template", "update_checklist_template", "delete_checklist_template"],
-                ControllerActionKeys: ["ChecklistTemplatesController.CreateTemplate", "ChecklistTemplatesController.DeleteTemplate"])
+                ControllerActionKeys:
+                [
+                    "ChecklistTemplatesController.CreateTemplate",
+                    "ChecklistTemplatesController.UpdateTemplate",
+                    "ChecklistTemplatesController.DeleteTemplate",
+                    "ChecklistTemplatesController.BulkCreateTemplates",
+                    "ChecklistTemplatesController.BulkUpdateTemplates",
+                    "ChecklistTemplatesController.BulkDeleteTemplates"
+                ])
         ];
     }
 
@@ -930,7 +946,8 @@ public partial class AgentCatalogService
                     "ApiKeysController.CreateApiKey",
                     "ApiKeysController.RequestCreationChallenge",
                     "ApiKeysController.ConfirmCreationChallenge",
-                    "ApiKeysController.RevokeApiKey"
+                    "ApiKeysController.RevokeApiKey",
+                    "ApiKeysController.BulkRevokeApiKeys"
                 ])
         ];
     }
@@ -969,19 +986,7 @@ public partial class AgentCatalogService
                 IsMutation: false,
                 IsPhaseOneReadOnly: false,
                 AgentConfirmationRequirement.None,
-                ControllerActionKeys: ["SyncController.GetChangesV2", "EventsController.Stream", "EventsController.CreateTicket"]),
-
-            new AgentCapability(
-                AgentCapabilityIds.SyncWrite,
-                "Write Sync Data",
-                "Processes sync mutations from first-party clients.",
-                "sync",
-                AgentScopes.WriteSync,
-                AgentRiskClass.Destructive,
-                IsMutation: true,
-                IsPhaseOneReadOnly: false,
-                AgentConfirmationRequirement.FreshConfirmation,
-                ControllerActionKeys: ["SyncController.ProcessBatch"])
+                ControllerActionKeys: ["SyncController.GetChangesV2", "EventsController.Stream", "EventsController.CreateTicket"])
         ];
     }
 

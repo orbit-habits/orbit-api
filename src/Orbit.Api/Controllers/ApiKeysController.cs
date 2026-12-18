@@ -22,6 +22,7 @@ public partial class ApiKeysController(IMediator mediator, ILogger<ApiKeysContro
         bool IsReadOnly = false,
         DateTime? ExpiresAtUtc = null);
     public record ConfirmApiKeyCreationChallengeRequest(string Code);
+    public record BulkRevokeApiKeysRequest(IReadOnlyList<Guid> Ids);
 
     [HttpPost]
     [ProducesResponseType(StatusCodes.Status201Created)]
@@ -108,6 +109,21 @@ public partial class ApiKeysController(IMediator mediator, ILogger<ApiKeysContro
             return NoContent();
         }
         return result.ToErrorResult();
+    }
+
+    [HttpDelete("bulk")]
+    [ProducesResponseType<BulkRevokeApiKeysResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status428PreconditionRequired)]
+    public async Task<IActionResult> BulkRevokeApiKeys(
+        [FromBody] BulkRevokeApiKeysRequest request,
+        CancellationToken cancellationToken)
+    {
+        var command = new BulkRevokeApiKeysCommand(HttpContext.GetUserId(), request.Ids);
+        var result = await mediator.Send(command, cancellationToken);
+        return result.ToPayGateAwareResult(value => Ok(value));
     }
 }
 

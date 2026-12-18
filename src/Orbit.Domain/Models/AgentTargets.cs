@@ -22,15 +22,15 @@ public static class AgentTargets
     public static readonly AgentTargetResource Goal = new("goal", ["goal_id", "goal_ids"]);
     public static readonly AgentTargetResource Notification = new("notification", ["notification_id", "notification_ids"]);
     public static readonly AgentTargetResource Template = new("template", ["template_id"]);
-    public static readonly AgentTargetResource ApiKey = new("api_key", ["key_id"]);
-    public static readonly AgentTargetResource CalendarSuggestion = new("calendar_suggestion", ["suggestion_id"]);
+    public static readonly AgentTargetResource ApiKey = new("api_key", ["key_id", "key_ids"]);
+    public static readonly AgentTargetResource CalendarSuggestion = new("calendar_suggestion", ["suggestion_id", "suggestion_ids"]);
 
     /// <summary>Every resource, in the order that the ownership check reads them.</summary>
     public static IReadOnlyList<AgentTargetResource> Resources { get; } =
         [Habit, Tag, Goal, Notification, Template, ApiKey, CalendarSuggestion];
 
-    /// <summary>The fields whose objects hold more target fields: positions, habits, sub-habits and a filter.</summary>
-    private static readonly string[] Containers = ["positions", "habits", "sub_habits", "filter"];
+    /// <summary>The fields whose objects hold more target fields: positions, habits, sub-habits, items, templates and a filter.</summary>
+    private static readonly string[] Containers = ["positions", "habits", "sub_habits", "filter", "items", "templates"];
 
     public static bool IsTargetField(string name) => ResourceOf(name) is not null;
 

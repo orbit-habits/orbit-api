@@ -76,6 +76,12 @@ test('staging landing uses the widget and its host is admitted only by staging',
   assert.match(policy, /staging\s*=\s*\["orbit-landing-staging.onrender.com"\]/)
   assert.doesNotMatch(policy.split('staging')[0], /orbit-landing-staging/)
 })
+test('only the production landing site sends visits to PostHog', () => {
+  const site = (file, resource) => text(file).split(`resource "render_static_site" "${resource}" {`)[1].split('\nresource ')[0]
+  assert.match(site('production.tf', 'landing'), /PUBLIC_POSTHOG_KEY\s*=\s*\{ value = local.landing_posthog_key \}/)
+  assert.match(production, /^\s*landing_posthog_key\s*=\s*"phc_[A-Za-z0-9]+"\s*$/m, 'the landing build needs the public PostHog project key')
+  assert.doesNotMatch(site('staging.tf', 'staging_landing'), /POSTHOG/, 'staging test visits must not reach the production project')
+})
 test('neither landing site sets NODE_VERSION, so Render builds with the landing .node-version', () => {
   for (const [file, resource] of [['staging.tf', 'staging_landing'], ['production.tf', 'landing']]) {
     const site = text(file).split(`resource "render_static_site" "${resource}" {`)[1].split('\nresource ')[0]

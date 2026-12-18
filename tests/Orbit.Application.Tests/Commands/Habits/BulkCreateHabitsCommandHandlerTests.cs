@@ -1,3 +1,5 @@
+using Orbit.Application.Goals.Services;
+using Microsoft.Extensions.Logging.Abstractions;
 using System.Linq.Expressions;
 using System.Text.Json;
 using FluentAssertions;
@@ -7,6 +9,7 @@ using Orbit.Application.Calendar.Queries;
 using Orbit.Application.Common;
 using Orbit.Application.Habits.Commands;
 using Orbit.Application.Habits.Services;
+using Orbit.Application.Tests.Common;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
@@ -20,6 +23,8 @@ public partial class BulkCreateHabitsCommandHandlerTests
     private readonly IGenericRepository<Habit> _habitRepo = Substitute.For<IGenericRepository<Habit>>();
     private readonly IGenericRepository<GoogleCalendarSyncSuggestion> _suggestionRepo = Substitute.For<IGenericRepository<GoogleCalendarSyncSuggestion>>();
     private readonly IGenericRepository<Tag> _tagRepo = Substitute.For<IGenericRepository<Tag>>();
+    private readonly IGenericRepository<Goal> _goalRepo = Substitute.For<IGenericRepository<Goal>>();
+    private BulkCreateHabitsRepositories Repositories => new(_habitRepo, _suggestionRepo, _tagRepo, _goalRepo);
     private readonly IAppConfigService _config = Substitute.For<IAppConfigService>();
     private readonly IPayGateService _payGate = Substitute.For<IPayGateService>();
     private readonly IUserDateService _userDateService = Substitute.For<IUserDateService>();
@@ -34,9 +39,10 @@ public partial class BulkCreateHabitsCommandHandlerTests
 
     public BulkCreateHabitsCommandHandlerTests()
     {
+        var services = HabitCreationServices.OverEmptyPorts(_unitOfWork, _userDateService, _goalRepo);
         _handler = new BulkCreateHabitsCommandHandler(
-            new BulkCreateHabitsRepositories(_habitRepo, _suggestionRepo, _tagRepo), _payGate, _userDateService, _unitOfWork, _cache,
-            _config);
+            Repositories, _payGate, _userDateService, _unitOfWork, _cache,
+            _config, services.Goals, services.Gamification, NullLogger<BulkCreateHabitsCommandHandler>.Instance);
 
         _config.GetAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(call => call.ArgAt<int>(1));
@@ -61,6 +67,10 @@ public partial class BulkCreateHabitsCommandHandlerTests
                 var ct = call.ArgAt<CancellationToken>(1);
                 return operation(ct);
             });
+        _unitOfWork.PassThroughTransactions<IReadOnlyList<GoalCompletionUpdate>>();
+        _goalRepo.FindAsync(Arg.Any<Expression<Func<Goal, bool>>>(),
+                Arg.Any<Func<IQueryable<Goal>, IQueryable<Goal>>?>(), Arg.Any<CancellationToken>())
+            .Returns(new List<Goal>().AsReadOnly());
     }
 
     [Fact]
@@ -239,7 +249,7 @@ public partial class BulkCreateHabitsCommandHandlerTests
 
         if (preflight)
         {
-            var result = await BulkCreateHabitsCommandHandler.CheckArgumentsAsync(command, _userDateService, _config, CancellationToken.None);
+            var result = await BulkCreateHabitsCommandHandler.CheckArgumentsAsync(command, Repositories, _userDateService, _config, CancellationToken.None);
             result.IsFailure.Should().BeTrue();
         }
         else
@@ -286,6 +296,41 @@ public partial class BulkCreateHabitsCommandHandlerTests
         var childDates = HabitScheduleService.GetScheduledDates(child, Today, rangeEnd, weekStartDay: 1);
         childDates.Should().Equal(parentDates);
         childDates.Should().NotContain(Today.AddDays(3));
+    }
+
+    [Theory]
+    [InlineData(true, 0)]
+    [InlineData(false, -14)]
+    public async Task Handle_StartInThePast_CatchesUpOnlyForTheSingleCreateSchedule(bool singleCreate, int offsetDays)
+    {
+        var item = new BulkHabitItem("Read", null, FrequencyUnit.Week, 1, StartDate: Today.AddDays(-14))
+        {
+            SingleCreateSchedule = singleCreate
+        };
+        var addedHabits = new List<Habit>();
+        _habitRepo.AddAsync(Arg.Do<Habit>(addedHabits.Add), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
+
+        (await _handler.Handle(new BulkCreateHabitsCommand(UserId, [item]), CancellationToken.None)).IsSuccess.Should().BeTrue();
+
+        var created = addedHabits.Single();
+        created.StartDate.Should().Be(Today.AddDays(-14));
+        created.NextDueDate.Should().Be(Today.AddDays(offsetDays));
+    }
+
+    [Fact]
+    public async Task Handle_SingleCreateSchedule_LandsOnTheFirstWeekdayAndKeepsChildrenWithTheParent()
+    {
+        var item = new BulkHabitItem("Gym", null, FrequencyUnit.Day, 1, Days: [DayOfWeek.Monday], DueDate: Today,
+            SubHabits: [new("Warm up", null, null, null)])
+        { SingleCreateSchedule = true };
+        var addedHabits = new List<Habit>();
+        _habitRepo.AddAsync(Arg.Do<Habit>(addedHabits.Add), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
+
+        (await _handler.Handle(new BulkCreateHabitsCommand(UserId, [item]), CancellationToken.None)).IsSuccess.Should().BeTrue();
+
+        var parent = addedHabits.Single(habit => habit.ParentHabitId is null);
+        parent.NextDueDate.Should().Be(Today.AddDays(3));
+        addedHabits.Single(habit => habit.ParentHabitId == parent.Id).NextDueDate.Should().Be(parent.NextDueDate);
     }
 
     [Fact]
