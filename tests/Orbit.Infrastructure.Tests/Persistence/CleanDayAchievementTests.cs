@@ -76,6 +76,23 @@ public sealed class CleanDayAchievementTests : IDisposable
     }
 
     [Fact]
+    public async Task ReconciliationJob_PicksUpAPersonWithAHabitToAvoidUntilTheGrant()
+    {
+        await SeedHabitToAvoidAsync(40, null);
+        _factory.Context.UserAchievements.Add(UserAchievement.Create(_user.Id, AchievementDefinitions.FirstOrbit));
+        await _factory.Context.SaveChangesAsync();
+        var reader = new FoundingAchievementReader(_factory.Context);
+
+        var before = await reader.ReadCandidatePageAsync(null, 100);
+        _factory.Context.UserAchievements.Add(UserAchievement.Create(_user.Id, AchievementDefinitions.BadHabitBreaker));
+        await _factory.Context.SaveChangesAsync();
+        var after = await reader.ReadCandidatePageAsync(null, 100);
+
+        before.Select(candidate => candidate.UserId).Should().Equal(_user.Id);
+        after.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task DailySummaryRead_GrantsBadHabitBreaker_AndTheChatToolReadDoesNot()
     {
         await SeedHabitToAvoidAsync(31, null);
