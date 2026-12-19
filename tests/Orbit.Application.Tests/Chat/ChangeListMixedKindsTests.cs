@@ -316,7 +316,8 @@ public sealed class ChangeListMixedKindsTests
         HabitSchedule.Recurring, UserId, title, FrequencyUnit.Day, 1, new DateOnly(2026, 12, 17))).Value)];
 
     private static Task<ChangeListOutcome> CompileDeleteAsync(Habit[] group, IEnumerable<Habit> deleted, string[] messages,
-        IReadOnlyList<HeldPreview>? earlier = null, IReadOnlySet<Guid>? askRecords = null, params ProposedChange[] others)
+        IReadOnlyList<HeldPreview>? earlier = null, IReadOnlySet<Guid>? askRecords = null, HashSet<Guid>? checkedSplits = null,
+        params ProposedChange[] others)
     {
         ProposedChange[] changes = [new("c0", "bulk_delete_habits", AnyRecord, ["delete"]), .. others];
         IReadOnlyList<ChangeResult> prepared =
@@ -324,7 +325,7 @@ public sealed class ChangeListMixedKindsTests
 
         return new ChangeListCompiler(Registry).CompileAsync(UserId, changes, askRecords ?? new HashSet<Guid>(),
             (_, _) => Task.FromResult(prepared), Substitute.For<IPendingAgentOperationStore>(), default,
-            earlier: () => earlier ?? [], indexed: [group], personMessages: messages,
+            earlier: () => earlier ?? [], indexed: [group], checkedSplits: checkedSplits, personMessages: messages,
             namedDeletes: NamedDeleteCount.Of(messages), habitTitles: [group[0].Title, "Water - 710ml"]);
     }
 
@@ -357,23 +358,26 @@ public sealed class ChangeListMixedKindsTests
         var other = await CompileDeleteAsync(group, SameTitle("Reading")[..1], messages, [earlier]);
 
         outcome.Previews.Should().BeEmpty();
-        outcome.Errors.Should().ContainSingle().Which.Message.Should().Be(BeyondRequest(2, 3, "Water - 710ml"));
+        var error = outcome.Errors.Should().ContainSingle().Subject;
+        error.Path.Should().Be("habit_ids");
+        error.Message.Should().Be(BeyondRequest(2, 3, "Water - 710ml"));
         other.Errors.Should().BeEmpty("the list deletes no habit of the limited title");
     }
 
     [Theory]
-    [InlineData(1, ChangeListCompiler.DeletesBeyondRequest)]
-    [InlineData(2, null)]
-    public async Task ADeleteCountHoldsBesideAChangeThatWaitsForAnAnswer(int named, string? code)
+    [InlineData(true, 1, ChangeListCompiler.DeletesBeyondRequest)]
+    [InlineData(true, 2, null)]
+    [InlineData(false, 2, ChangeListCompiler.CheckSplit)]
+    public async Task ADeleteCountHoldsBesideAChangeThatWaitsForAnAnswerAndAfterTheSplitCheck(bool waits, int named, string? code)
     {
         var group = SameTitle("Water - 710ml");
         var asked = Guid.NewGuid();
-        var waiting = new ProposedChange("c1", "bulk_log_habits", JsonSerializer.SerializeToElement(new { habit_id = asked }));
+        ProposedChange[] waiting = waits ? [new("c1", "bulk_log_habits", JsonSerializer.SerializeToElement(new { habit_id = asked }))] : [];
 
         var outcome = await CompileDeleteAsync(group, group[..2], [$"delete {named} Water - 710ml"],
-            askRecords: new HashSet<Guid> { asked }, others: waiting);
+            askRecords: new HashSet<Guid> { asked }, checkedSplits: [], others: waiting);
 
-        outcome.Waiting.Should().ContainSingle();
+        outcome.Waiting.Should().HaveCount(waiting.Length);
         outcome.Errors.Select(error => error.Code).Should().Equal(code is null ? [] : [code]);
     }
 
@@ -398,6 +402,36 @@ public sealed class ChangeListMixedKindsTests
 
         outcome.Errors.Select(error => error.Message).Should()
             .Equal(refused ? [BeyondRequest(named, fromFirst + fromSecond, "Water")] : []);
+    }
+
+    [Theory]
+    [InlineData(true, ChangeListCompiler.DeletesBeyondRequest)]
+    [InlineData(false, null)]
+    public async Task ADeleteCountHoldsWithNoIndexAndNoMessages(bool withMessages, string? code)
+    {
+        var group = SameTitle("Water");
+        ProposedChange[] changes = [new("c0", "bulk_delete_habits", AnyRecord, ["delete"])];
+        IReadOnlyList<ChangeResult> prepared = [Prepared("c0", "bulk_delete_habits", "delete", group[0].Id, group[1].Id)];
+
+        var outcome = await new ChangeListCompiler(Registry).CompileAsync(UserId, changes, new HashSet<Guid>(),
+            (_, _) => Task.FromResult(prepared), Substitute.For<IPendingAgentOperationStore>(), default,
+            personMessages: withMessages ? ["delete one Water"] : null, namedDeletes: 1, habitTitles: ["Water"]);
+
+        outcome.Errors.Select(error => error.Code).Should().Equal(code is null ? [] : [code]);
+    }
+
+    [Fact]
+    public void ADeleteBeyondTheRequestBesideAnotherErrorKeepsNoChange()
+    {
+        ProposedChange[] list = [new("c0", "bulk_delete_habits", AnyRecord)];
+        ProposedChange[] kept = [new("k0", "bulk_update_habits", AnyRecord)];
+        ChangeError[] errors =
+        [
+            new("c0", "habit_ids", ChangeListCompiler.DeletesBeyondRequest, "beyond"),
+            new("c0", string.Empty, ChangeListCompiler.InvalidArguments, "invalid")
+        ];
+
+        KeptChanges.After(list, [], errors, kept).Should().BeEmpty();
     }
 
     [Fact]

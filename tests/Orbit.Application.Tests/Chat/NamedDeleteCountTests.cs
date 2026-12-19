@@ -59,6 +59,7 @@ public sealed class NamedDeleteCountTests
     {
         var titles = NamedDeleteCount.Limited(messages, [SameTitle(title)], [title, "Water - 710ml"]);
 
+        titles.Should().NotBeNull();
         titles.Contains(title).Should().Be(limited);
     }
 

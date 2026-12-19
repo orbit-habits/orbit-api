@@ -575,9 +575,12 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
         var missing = MissingActions(changes, held, required);
         errors = [.. errors, .. MissingActionErrors(changes, missing, errors.Length == 0 && KeptChanges.AllPrepared(changes, results))];
         if (errors.Length == 0)
+        {
+            var listedPreviews = results.Select(result => result.Preview?.Id).ToHashSet();
             errors = GroupErrors(check.Runnable, results,
-                [.. (earlier?.Invoke() ?? []).Where(preview => results.All(result => result.Preview?.Id != preview.Preview.Id))],
+                [.. (earlier?.Invoke() ?? []).Where(preview => !listedPreviews.Contains(preview.Preview.Id))],
                 indexed ?? [], check.Waiting.Count == 0 ? checkedSplits : null, personMessages ?? [], namedDeletes, habitTitles ?? []);
+        }
         var outcome = new ChangeListOutcome(results, errors, check.Waiting)
         {
             Joined = joined,
