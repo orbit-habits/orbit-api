@@ -1,5 +1,8 @@
+using System.Linq.Expressions;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
+using System.Text.Json;
+using Hangfire;
 using FluentAssertions;
 using MediatR;
 using Microsoft.AspNetCore.Authentication;
@@ -14,8 +17,13 @@ using Orbit.Api.Authentication;
 using Orbit.Api.Controllers;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Commands;
-using Orbit.Application.Chat.Queries;
-using Orbit.Application.Notifications.Queries;
+using Orbit.Application.Chat.FeatureExplanations;
+using Orbit.Application.Chat.Tools;
+using Orbit.Application.Chat.Tools.Implementations;
+using Orbit.Application.Common;
+using Orbit.Application.Gamification.Services;
+using Orbit.Application.Goals.Services;
+using Orbit.Application.Habits.Services;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
@@ -25,12 +33,22 @@ using Orbit.Infrastructure.Services;
 
 namespace Orbit.Infrastructure.Tests.Controllers;
 
-public class ChatControllerScopeTests
+public sealed class ChatControllerScopeTests : IDisposable
 {
-    private static readonly Guid UserId = Guid.NewGuid();
-    private readonly IMediator _mediator = Substitute.For<IMediator>();
+    private const string Reply = "Private habit context";
+    private readonly User _user = User.Create("Chat User", "scope@example.com").Value;
     private readonly IImageValidationService _imageValidation = Substitute.For<IImageValidationService>();
-    private readonly ChatResponse _chatResponse = new("Private habit context", []);
+    private readonly IGenericRepository<User> _users = Substitute.For<IGenericRepository<User>>();
+    private readonly IGenericRepository<Notification> _notifications = Substitute.For<IGenericRepository<Notification>>();
+    private readonly IAiIntentService _model = Substitute.For<IAiIntentService>();
+    private readonly IAgentOperationExecutor _executor = Substitute.For<IAgentOperationExecutor>();
+    private readonly IAudioTranscriptionService _transcription = Substitute.For<IAudioTranscriptionService>();
+    private readonly ServiceProvider _services;
+    private Guid UserId => _user.Id;
+
+    public ChatControllerScopeTests() => _services = BuildPipeline();
+
+    public void Dispose() => _services.Dispose();
 
     public static TheoryData<string, string> DeniedCredentials => Cases(
         "", AgentScopes.CatalogRead, AgentScopes.ReadHabits, "chat_interact_extra");
@@ -60,7 +78,8 @@ public class ChatControllerScopeTests
         var result = await InvokeAsync(controller, route);
 
         result.Should().BeOfType<ForbidResult>();
-        _mediator.ReceivedCalls().Should().BeEmpty();
+        foreach (object port in new object[] { _users, _notifications, _model, _executor, _transcription })
+            port.ReceivedCalls().Should().BeEmpty();
         _imageValidation.ReceivedCalls().Should().BeEmpty();
         controller.Response.Body.Length.Should().Be(0);
         controller.Response.ContentType.Should().BeNull();
@@ -80,13 +99,13 @@ public class ChatControllerScopeTests
             controller.Response.ContentType.Should().Be("text/event-stream");
             controller.Response.Body.Position = 0;
             var body = await new StreamReader(controller.Response.Body).ReadToEndAsync();
-            body.Should().Contain(_chatResponse.AiMessage);
+            body.Should().Contain(Reply);
         }
         else
         {
             var value = result.Should().BeOfType<OkObjectResult>().Which.Value;
             if (route == "chat")
-                value.Should().Be(_chatResponse);
+                value.Should().BeOfType<ChatResponse>().Which.AiMessage.Should().Be(Reply);
             else if (route == "records")
                 value.Should().BeOfType<RecordListCard>().Which.Items.Single().Title.Should().Be("Private notification");
             else
@@ -95,39 +114,25 @@ public class ChatControllerScopeTests
 
         if (route is "chat" or "stream")
         {
-            await _mediator.Received(1).Send(Arg.Is<ProcessUserChatCommand>(command =>
-                command.UserId == UserId &&
-                command.AuthMethod == (credential == "jwt" ? AgentAuthMethod.Jwt
+            await _executor.Received(1).ExecuteAsync(Arg.Is<AgentExecuteOperationRequest>(request =>
+                request.UserId == UserId &&
+                request.AuthMethod == (credential == "jwt" ? AgentAuthMethod.Jwt
                     : credential.StartsWith("oauth:") ? AgentAuthMethod.OAuth : AgentAuthMethod.ApiKey) &&
-                command.IsReadOnlyCredential == credential.EndsWith("read_only_chat")), Arg.Any<CancellationToken>());
+                request.IsReadOnlyCredential == credential.EndsWith("read_only_chat")), Arg.Any<CancellationToken>());
         }
         else if (route == "records")
         {
-            await _mediator.Received(1).Send(
-                new GetNotificationsQuery(UserId, RecordListCardBuilder.PageSize, RecordListCardBuilder.PageSize),
-                Arg.Any<CancellationToken>());
+            await _notifications.Received(1).FindAsync(Arg.Any<Expression<Func<Notification, bool>>>(),
+                Arg.Any<Func<IQueryable<Notification>, IQueryable<Notification>>?>(), Arg.Any<CancellationToken>());
         }
         else
         {
-            await _mediator.Received(1).Send(Arg.Is<TranscribeAudioCommand>(command => command.UserId == UserId),
-                Arg.Any<CancellationToken>());
+            await _users.Received(1).GetByIdAsync(UserId, Arg.Any<CancellationToken>());
         }
     }
 
     private async Task<ChatController> CreateControllerAsync(string route, string credential)
     {
-        _mediator.Send(Arg.Any<ProcessUserChatCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(_chatResponse));
-        _mediator.Send(Arg.Any<TranscribeAudioCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new TranscribeAudioResponse("Hello")));
-        var handler = new GetRecordListPageQueryHandler(_mediator);
-        _mediator.Send(Arg.Any<GetRecordListPageQuery>(), Arg.Any<CancellationToken>())
-            .Returns(call => handler.Handle(call.Arg<GetRecordListPageQuery>(), call.Arg<CancellationToken>()));
-        _mediator.Send(Arg.Any<GetNotificationsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new GetNotificationsResponse(
-                [new NotificationItemDto(Guid.NewGuid(), "Private notification", "Private habit", null, null, false, DateTime.UnixEpoch)],
-                1, 11)));
-
         var context = new DefaultHttpContext();
         context.Request.Path = route switch
         {
@@ -171,13 +176,82 @@ public class ChatControllerScopeTests
             context.User = authenticated.Principal!;
         }
 
-        return new ChatController(_mediator, _imageValidation, NullLogger<ChatController>.Instance)
+        return new ChatController(RealMediator.Of(_services), _imageValidation, NullLogger<ChatController>.Instance)
         {
             ControllerContext = new ControllerContext { HttpContext = context }
         };
     }
 
-    private static Task<IActionResult> InvokeAsync(ChatController controller, string route) => route switch
+    private ServiceProvider BuildPipeline()
+    {
+        _users.GetByIdAsync(UserId, Arg.Any<CancellationToken>()).Returns(_user);
+        _users.FindOneTrackedAsync(Arg.Any<Expression<Func<User, bool>>>(), Arg.Any<Func<IQueryable<User>, IQueryable<User>>?>(),
+            Arg.Any<CancellationToken>()).Returns(_user);
+        _notifications.FindAsync(Arg.Any<Expression<Func<Notification, bool>>>(),
+            Arg.Any<Func<IQueryable<Notification>, IQueryable<Notification>>?>(), Arg.Any<CancellationToken>())
+            .Returns([Notification.Create(UserId, "Private notification", "Private habit")]);
+        var inbox = Substitute.For<INotificationInboxAggregateReader>();
+        inbox.ReadAsync(UserId, Arg.Any<CancellationToken>()).Returns(new NotificationInboxAggregate(1, 11, "revision"));
+        _transcription.TranscribeAsync(Arg.Any<Stream>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Success("Hello"));
+        using var arguments = JsonDocument.Parse("""{"feature_key":"streaks"}""");
+        var toolCall = new AiToolCall("describe_feature", "feature", arguments.RootElement.Clone());
+        _model.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Success(new AiResponse { ToolCalls = [toolCall], ConversationContext = new AiConversationContext() }));
+        _model.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolCallResult>>(),
+            Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Success(new AiResponse { TextMessage = Reply }));
+        _executor.ExecuteAsync(Arg.Any<AgentExecuteOperationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new AgentExecuteOperationResponse(new AgentOperationResult("describe_feature", "describe_feature",
+                AgentRiskClass.Low, AgentConfirmationRequirement.None, AgentOperationStatus.Succeeded)));
+        var config = Substitute.For<IAppConfigService>();
+        config.GetAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(call => call.ArgAt<int>(1));
+        var work = Substitute.For<IUnitOfWork>();
+        work.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<Func<CancellationToken, Task>>()(call.Arg<CancellationToken>()));
+        IAiTool[] tools = [new DescribeFeatureTool(new FeatureExplanationService(), new AppSurfaceCatalog())];
+        return RealMediator.Create(ports => ports
+            .AddSingleton(_users)
+            .AddSingleton(_notifications)
+            .AddSingleton(_model)
+            .AddSingleton(_executor)
+            .AddSingleton(_transcription)
+            .AddSingleton(inbox)
+            .AddSingleton(config)
+            .AddSingleton(work)
+            .AddSingleton(new AiToolRegistry(tools))
+            .AddSingleton<IAgentCatalogService>(new AgentCatalogService(tools))
+            .AddSingleton(ModerationTestDouble.Clean())
+            .AddSingleton(Substitute.For<IGenericRepository<Habit>>())
+            .AddSingleton(Substitute.For<IGenericRepository<HabitLog>>())
+            .AddSingleton(Substitute.For<IGenericRepository<Goal>>())
+            .AddSingleton(Substitute.For<IGenericRepository<Tag>>())
+            .AddSingleton(Substitute.For<IGenericRepository<ChecklistTemplate>>())
+            .AddSingleton(Substitute.For<IGenericRepository<UserAchievement>>())
+            .AddSingleton(Substitute.For<IGenericRepository<XpAwardLog>>())
+            .AddSingleton(Substitute.For<IFoundingAchievementReader>())
+            .AddSingleton(Substitute.For<IFeatureFlagService>())
+            .AddSingleton(Substitute.For<IUserDateService>())
+            .AddSingleton(Substitute.For<IUserStreakService>())
+            .AddSingleton(Substitute.For<ISystemPromptBuilder>())
+            .AddSingleton(Substitute.For<IPendingClarificationStore>())
+            .AddSingleton(Substitute.For<IPendingAgentOperationStore>())
+            .AddSingleton(Substitute.For<IIssuedAiBlockStore>())
+            .AddSingleton(Substitute.For<IHabitScheduleLogReader>())
+            .AddSingleton(Substitute.For<IProductAnalytics>())
+            .AddSingleton(Substitute.For<IBackgroundJobClient>())
+            .AddSingleton<IPayGateService, PayGateService>()
+            .AddSingleton<IGoalProgressReadSyncer, GoalProgressReadSyncer>()
+            .AddSingleton<IGamificationService, GamificationService>()
+            .AddSingleton<IXpAwarder, XpAwarder>()
+            .AddSingleton<HabitScheduleSnapshotStore>()
+            .AddSingleton<GamificationRepositories>()
+            .AddSingleton<ChatDataDependencies>()
+            .AddSingleton<ChatAiDependencies>()
+            .AddSingleton<ChatExecutionDependencies>());
+    }
+
+    private Task<IActionResult> InvokeAsync(ChatController controller, string route) => route switch
     {
         "chat" => controller.ProcessChat("Hello", null, null, CancellationToken.None),
         "stream" => controller.ProcessChatStream("Hello", null, null, CancellationToken.None),
