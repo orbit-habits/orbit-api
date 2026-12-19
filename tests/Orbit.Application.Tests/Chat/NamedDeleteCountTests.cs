@@ -15,6 +15,7 @@ public sealed class NamedDeleteCountTests
     [InlineData("eu falei: apaga os dois últimos", 2)]
     [InlineData("to com 7 na lista, tira dois e bota 1.18L nos outros", 2)]
     [InlineData("delete 2 water and 3 gym", 5)]
+    [InlineData("delete 2 water, delete 3 gym", 5)]
     [InlineData("delete my walk and delete 2 water", null)]
     [InlineData("delete them all", null)]
     [InlineData("don't delete 2 of them", null)]
