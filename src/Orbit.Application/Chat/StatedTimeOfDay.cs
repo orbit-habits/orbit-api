@@ -4,22 +4,26 @@ namespace Orbit.Application.Chat;
 
 /// <summary>
 /// Reads the parts of the day that an English or Portuguese message names. Each part has the window of the clock times
-/// that the person can mean by it.
+/// that the person can mean by it, and the usual time that a create takes when the model sent none.
 /// </summary>
 internal static partial class StatedTimeOfDay
 {
-    internal sealed record Part(TimeOnly From, TimeOnly To)
+    internal sealed record Part(TimeOnly From, TimeOnly To, TimeOnly Usual)
     {
         public bool Holds(TimeOnly time) => time >= From && time <= To;
     }
 
-    private static readonly (string Name, Part Part)[] Parts =
+    /// <summary>
+    /// A property, so that no mutant is static. A static mutant runs each test and the mutation job passes its time limit:
+    /// https://stryker-mutator.io/docs/mutation-testing-elements/static-mutants/
+    /// </summary>
+    private static (string Name, Part Part)[] Parts =>
     [
-        ("morning", new(new(5, 0), new(11, 59))),
-        ("noon", new(new(11, 0), new(13, 0))),
-        ("afternoon", new(new(12, 0), new(18, 59))),
-        ("late", new(new(16, 0), new(19, 0))),
-        ("evening", new(new(18, 0), new(23, 59)))
+        ("morning", new(new(5, 0), new(11, 59), new(8, 0))),
+        ("noon", new(new(11, 0), new(13, 0), new(12, 0))),
+        ("afternoon", new(new(12, 0), new(18, 59), new(15, 0))),
+        ("late", new(new(16, 0), new(19, 0), new(17, 0))),
+        ("evening", new(new(18, 0), new(23, 59), new(20, 0)))
     ];
 
     internal static IReadOnlyList<Part> Named(string message)
