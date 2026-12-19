@@ -146,8 +146,8 @@ public partial class ProcessUserChatCommandHandler
     /// </summary>
     private async Task<AiResponse> RunLastChangeListAsync(AiResponse response, ProcessUserChatCommand request,
         ChatContext context, ToolExecutionAccumulator results, int iteration, string? language, CancellationToken ct) =>
-        iteration >= ChatTurnLimits.MaxToolIterations && results.ChangesNotPrepared
-        && !response.IsTruncated && response.ToolCalls is { } calls
+        iteration >= ChatTurnLimits.MaxToolIterations && results.Policy.ChangePlan && results.ChangesNotPrepared
+        && !response.IsTruncated && response.ToolCalls is { Count: > 0 } calls
         && calls.All(call => call.Name == "ask" || IsChangeListCall(call))
         && (calls.Any(call => call.Name == "ask") || TerminalWriteDirective.IsComplete(response))
             ? (await ProcessChangeListRoundAsync(HoldToOfferedHabit(response, request, results), request, context, results,
