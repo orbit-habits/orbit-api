@@ -23,10 +23,12 @@ public sealed partial class HabitCorrectionProposalValidator : AbstractValidator
             if (error is not null || changes is null)
                 return;
             var current = proposal.Current;
+            var editsSchedule = ScheduleEdit().IsMatch(proposal.Message)
+                || changes.Days is { } days && StatedSchedule.NamesWeekdayChange(proposal.Message, current.Days, days);
             var resolved = HabitUpdateValidation.ResolveSingleUpdate(current, changes, current.NextDueDate);
             if (resolved.IsFailure)
             {
-                if (!ScheduleEdit().IsMatch(proposal.Message))
+                if (!editsSchedule)
                     context.AddFailure(new ValidationFailure("frequency_unit", HabitModelInstructions.Correction)
                     { ErrorCode = "CORRECTION_PRESERVES_SCHEDULE" });
                 return;
@@ -39,7 +41,7 @@ public sealed partial class HabitCorrectionProposalValidator : AbstractValidator
                 { ErrorCode = "DATED_INSTRUCTION_REQUIRES_TASK" });
                 return;
             }
-            if (ScheduleEdit().IsMatch(proposal.Message))
+            if (editsSchedule)
                 return;
             var end = update.ClearEndDate == true ? null : update.EndDate ?? current.EndDate;
             if (update.FrequencyUnit != current.FrequencyUnit || update.FrequencyQuantity != current.FrequencyQuantity
