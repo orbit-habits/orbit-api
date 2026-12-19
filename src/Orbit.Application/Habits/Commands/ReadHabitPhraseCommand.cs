@@ -35,7 +35,8 @@ public partial class ReadHabitPhraseCommandHandler(
     {
         var language = string.IsNullOrWhiteSpace(request.Language) ? "en" : request.Language;
 
-        if (HabitSetupSuggestionCache.TryGet(cache, request.UserId, request.Phrase, language, out var cached))
+        if (HabitSetupSuggestionCache.TryGet(cache, request.UserId, request.Phrase, language, out var cached)
+            || HabitSetupSuggestionCache.TryGetSchedule(cache, request.UserId, request.Phrase, language, out cached))
             return Finish(request.UserId, "cache", HabitPhraseReading.From(cached));
 
         var enabledFlags = await featureFlags.GetEnabledKeysForUserAsync(request.UserId, cancellationToken);
@@ -50,14 +51,15 @@ public partial class ReadHabitPhraseCommandHandler(
                 : reservation.PropagateError<HabitPhraseReading>();
         }
 
-        var suggestion = await suggestionService.SuggestSetupAsync(request.Phrase, language, cancellationToken);
+        var suggestion = await suggestionService.SuggestScheduleAsync(request.Phrase, language, cancellationToken);
         if (suggestion.IsFailure)
         {
             LogReadFailed(logger, request.UserId, suggestion.ErrorCode);
             return Finish(request.UserId, "failed", HabitPhraseReading.Unread);
         }
 
-        HabitSetupSuggestionCache.Set(cache, request.UserId, request.Phrase, language, suggestion.Value);
+        HabitSetupSuggestionCache.SetSchedule(
+            cache, request.UserId, request.Phrase, language, suggestion.Value, isPaid: false);
         return Finish(request.UserId, "ai", HabitPhraseReading.From(suggestion.Value));
     }
 
