@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
@@ -63,7 +64,7 @@ public partial class ProcessUserChatCommandHandler
                 ordered = [.. others.Concat(writes).Select(NormalizeExecutionArguments)];
                 foreach (var (id, outcome) in await ExecuteToolCallsAsync(ordered, request, results, language, token))
                     outcomes[id] = outcome;
-                return [.. writes.Select(call => ChangeResultOf(call, outcomes[call.Id], results))];
+                return [.. writes.Select(call => ChangeResultOf(call, outcomes[call.Id]))];
             },
             execution.PendingOperationStore, ct,
             withdraw: prepared => results.Previews.WithdrawList(request.UserId, execution.PendingOperationStore, mark,
@@ -247,17 +248,19 @@ public partial class ProcessUserChatCommandHandler
             || ai.ToolRegistry.GetTool(call.Name) is not { IsReadOnly: true });
 
     /// <summary>The preview or the typed error of one change, from the outcome of its write tool call.</summary>
-    private static ChangeResult ChangeResultOf(AiToolCall call, ToolCallOutcome outcome, ToolExecutionAccumulator results)
+    internal static ChangeResult ChangeResultOf(AiToolCall call, ToolCallOutcome outcome)
     {
         if (outcome.ToolResult.Payload is HabitSetupMissingFieldResult missing)
             return new(call.Id, null, new ChangeError(call.Id, missing.MissingField, ChangeListCompiler.MissingField,
                 $"The new habit {missing.Title} needs a value for {missing.MissingField}."));
-        if (outcome.PendingOperation is { } preview)
-            return new(call.Id, preview, null);
-        if (outcome.ToolResult.Success && (results.MergedCallIds.Contains(call.Id) || results.AlreadyLoggedCallIds.Contains(call.Id)
-            || outcome.OperationResult is { Status: AgentOperationStatus.Succeeded }))
-            return new(call.Id, null, null);
-        return new(call.Id, null, ChangeListCompiler.ErrorOf(call.Id, outcome.OperationResult, outcome.ToolResult, outcome.FailureKey));
+        return outcome.Meaning switch
+        {
+            ChangeListMeaning.HoldsPreview => new(call.Id, outcome.PendingOperation, null),
+            ChangeListMeaning.NeedsNoChange => new(call.Id, null, null),
+            ChangeListMeaning.Error => new(call.Id, null, outcome.Resolution
+                ?? ChangeListCompiler.ErrorOf(call.Id, outcome.OperationResult, outcome.ToolResult, outcome.FailureKey)),
+            _ => throw new UnreachableException($"No change result for {outcome.Meaning}.")
+        };
     }
 
     /// <summary>
@@ -279,7 +282,7 @@ public partial class ProcessUserChatCommandHandler
             outcomes[call.Id] = new ToolCallOutcome(new AiToolCallResult(call.Name, call.Id, false, null, null,
                 ChangeListCompiler.NotPrepared, new { error = ChangeListCompiler.NotPrepared, errors }),
                 null, outcomes[call.Id].OperationResult is { ErrorCode: ErrorCodes.HabitLimitReached } limit ? limit : null, null, null,
-                FailureKey: ChangeListCompiler.NotPrepared);
+                ChangeListMeaning.Error, FailureKey: ChangeListCompiler.NotPrepared);
     }
 
     /// <summary>
@@ -291,7 +294,7 @@ public partial class ProcessUserChatCommandHandler
             || operation.Status is AgentOperationStatus.Denied or AgentOperationStatus.UnsupportedByPolicy);
 
     private static ToolCallOutcome TypedChangeOutcome(ProposedChange change, string code, object payload) => new(
-        new AiToolCallResult(change.Kind, change.Id, false, null, null, code, payload), null, null, null, null, FailureKey: code);
+        new AiToolCallResult(change.Kind, change.Id, false, null, null, code, payload), null, null, null, null, ChangeListMeaning.Error, FailureKey: code);
 
     /// <summary>
     /// A change list ends the turn with its previews alone when it covers the whole request: the response holds only
@@ -309,7 +312,7 @@ public partial class ProcessUserChatCommandHandler
         foreach (var edit in emptyEdits)
         {
             var result = EmptyEdits.ResultOf(edit, leftOut: changes.Count > 0 && errors.Count == 0);
-            outcomes[edit.Id] = new ToolCallOutcome(result, null, null, null, null, FailureKey: result.Error);
+            outcomes[edit.Id] = new ToolCallOutcome(result, null, null, null, null, ChangeListMeaning.Error, FailureKey: result.Error);
         }
         foreach (var waiting in waitingChanges)
             outcomes[waiting.Change] = TypedChangeOutcome(changes.First(change => change.Id == waiting.Change), waiting.Code,

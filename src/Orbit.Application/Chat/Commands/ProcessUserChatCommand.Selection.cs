@@ -60,7 +60,7 @@ public partial class ProcessUserChatCommandHandler
 
     private static ToolCallOutcome SelectionRequiredOutcome(AiToolCall call) => new(
         new AiToolCallResult(call.Name, call.Id, false, null, null, SelectionRule),
-        null, null, null, null, FailureKey: SelectionUnansweredKey);
+        null, null, null, null, ChangeListMeaning.Error, FailureKey: SelectionUnansweredKey);
 
     private const string SelectionUnansweredKey = "selection_unanswered";
 
@@ -140,7 +140,7 @@ public partial class ProcessUserChatCommandHandler
                 continue;
             outcomes[call.Id] = new ToolCallOutcome(new AiToolCallResult(call.Name, call.Id, false, null, null,
                 "Several targets share a title and have not been read in this turn. Call query_habits to resolve the requested scope. A singular name requires for_selection=true and ask with the returned IDs; do not pass every matching ID to a bulk write. An explicit request for the full set uses for_selection=false without a name search."),
-                null, null, null, null, FailureKey: "unread_duplicate_targets");
+                null, null, null, null, ChangeListMeaning.Error, FailureKey: "unread_duplicate_targets");
             resolvedCalls[call.Id] = null;
         }
     }

@@ -839,19 +839,22 @@ public partial class ProcessUserChatCommandHandler
                 null,
                 executionResponse.PolicyDenial,
                 executionResponse.PendingOperation,
+                MeaningOf(AgentOperationStatus.PendingConfirmation, executionResponse.PendingOperation),
                 AgentOperationStatus.PendingConfirmation),
             AgentOperationStatus.Denied or AgentOperationStatus.UnsupportedByPolicy => new ToolCallOutcome(
                 toolResult,
                 tool.IsReadOnly ? null : new ActionResult(ToolNameToPascalCase(call.Name), ActionStatus.Failed, Error: toolResult.Error).WithToolResultMessage(call),
                 operationResult,
                 executionResponse.PolicyDenial,
-                null),
+                null,
+                ChangeListMeaning.Error),
             _ => new ToolCallOutcome(
                 toolResult,
                 BuildActionResult(call, tool, ToToolResult(operationResult)),
                 operationResult,
                 executionResponse.PolicyDenial,
-                executionResponse.PendingOperation)
+                executionResponse.PendingOperation,
+                MeaningOf(operationResult.Status, executionResponse.PendingOperation))
         }) with
         {
             PreparedResponse = executionResponse as PreparedToolOperationResponse,
@@ -951,6 +954,7 @@ public partial class ProcessUserChatCommandHandler
                 AgentConfirmationRequirement.None,
                 Orbit.Application.Common.AgentPolicyReasons.UnsupportedByPolicy),
             null,
+            ChangeListMeaning.Error,
             FailureKey: "unknown_tool");
     }
 
@@ -974,7 +978,8 @@ public partial class ProcessUserChatCommandHandler
                 AgentRiskClass.Low,
                 AgentConfirmationRequirement.None,
                 Orbit.Application.Common.AgentPolicyReasons.UnsupportedByPolicy),
-            null);
+            null,
+            ChangeListMeaning.Error);
     }
 
     private static async Task<AgentExecuteOperationResponse> DispatchToolCallAsync(
@@ -1037,7 +1042,8 @@ public partial class ProcessUserChatCommandHandler
                     Error: "Tool arguments exceeded the clarification stash limit.").WithToolResultMessage(call),
                 operationResult,
                 executionResponse.PolicyDenial,
-                executionResponse.PendingOperation);
+                executionResponse.PendingOperation,
+                MeaningOf(operationResult.Status, executionResponse.PendingOperation));
         }
 
         var stashedId = await clarificationStore.CreateAsync(
@@ -1064,7 +1070,8 @@ public partial class ProcessUserChatCommandHandler
                 ClarificationRequest: clarification).WithToolResultMessage(call),
             operationResult,
             executionResponse.PolicyDenial,
-            executionResponse.PendingOperation);
+            executionResponse.PendingOperation,
+            MeaningOf(operationResult.Status, executionResponse.PendingOperation));
     }
 
     internal sealed record ToolCallOutcome(
@@ -1073,8 +1080,25 @@ public partial class ProcessUserChatCommandHandler
         AgentOperationResult? OperationResult,
         AgentPolicyDenial? PolicyDenial,
         PendingAgentOperation? PendingOperation,
+        ChangeListMeaning Meaning,
         AgentOperationStatus? TraceStatus = null,
         PreparedToolOperationResponse? PreparedResponse = null,
         bool ArgumentRepairAllowed = false,
-        string? FailureKey = null);
+        string? FailureKey = null,
+        ChangeError? Resolution = null);
+
+    /// <summary>What a tool call means for a change list. Each outcome states it, so no reader infers it.</summary>
+    internal enum ChangeListMeaning
+    {
+        HoldsPreview,
+        NeedsNoChange,
+        Error
+    }
+
+    private static ChangeListMeaning MeaningOf(AgentOperationStatus status, PendingAgentOperation? preview) => status switch
+    {
+        AgentOperationStatus.PendingConfirmation when preview is not null => ChangeListMeaning.HoldsPreview,
+        AgentOperationStatus.Succeeded => preview is null ? ChangeListMeaning.NeedsNoChange : ChangeListMeaning.HoldsPreview,
+        _ => ChangeListMeaning.Error
+    };
 }

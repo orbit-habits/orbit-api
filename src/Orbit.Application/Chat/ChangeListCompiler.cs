@@ -110,6 +110,8 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     public const string CheckSplit = "check_split";
     public const string RecordsMissing = "records_missing";
     public const string NoRecordSelected = "no_record_selected";
+    public const string RecordNotFound = "record_not_found";
+    public const string AmbiguousRecord = "ambiguous_record";
 
     /// <summary>
     /// The arguments that select the records of each delete and edit kind. A kind that is not here selects every record

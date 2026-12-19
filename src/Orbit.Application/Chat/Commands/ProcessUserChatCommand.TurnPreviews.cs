@@ -117,8 +117,11 @@ public partial class ProcessUserChatCommandHandler
     /// in the store after the withdrawal, whether the turn touched that preview or not.
     /// </summary>
     private static string RequestNotPreparedMessage(ToolExecutionAccumulator results, string? language) =>
-        TurnFailureAnswer.Answer(FailureCodesOf(results), results.Previews.KeepsEarlierPreview,
-            LocaleHelper.IsPortuguese(language));
+        results.ListErrorCodes.Count > 0 && results.ListErrorCodes.All(code =>
+            code is ChangeListCompiler.RecordNotFound or ChangeListCompiler.AmbiguousRecord)
+            ? AddResolutionQuestion(null, results, language)!
+            : TurnFailureAnswer.Answer(FailureCodesOf(results), results.Previews.KeepsEarlierPreview,
+                LocaleHelper.IsPortuguese(language));
 
     private static IReadOnlyCollection<string?> FailureCodesOf(ToolExecutionAccumulator results) =>
         results.ListErrorCodes.Count > 0 ? results.ListErrorCodes

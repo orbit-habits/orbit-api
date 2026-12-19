@@ -43,7 +43,7 @@ public partial class ProcessUserChatCommandHandler
         {
             results.RefusedAsk = asked;
             return new(asked, null, null, new ToolCallOutcome(new AiToolCallResult(asked.Name, asked.Id, false, null, null,
-                referenceFailure.Error() + AskRecoveryInstruction(request, results)), null, null, null, null,
+                referenceFailure.Error() + AskRecoveryInstruction(request, results)), null, null, null, null, ChangeListMeaning.Error,
                 FailureKey: NormalizedToolCall.ErrorCode));
         }
         return await DecideChangePlanAskAsync(asked, request, results, ct);
@@ -273,7 +273,7 @@ public partial class ProcessUserChatCommandHandler
             ? value.GetString() : null;
 
     private static ToolCallOutcome TypedAskError(AiToolCall call, string code, IReadOnlyDictionary<string, object?>? details = null) =>
-        new(TypedToolError(call, code, details), null, null, null, null, FailureKey: code);
+        new(TypedToolError(call, code, details), null, null, null, null, ChangeListMeaning.Error, FailureKey: code);
 
     private static IReadOnlyList<string>? AboutRecords(JsonElement args) =>
         args.ValueKind == JsonValueKind.Object && JsonArgumentParser.GetOptionalString(args, "form") == AiBlockKinds.Choice

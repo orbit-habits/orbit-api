@@ -120,6 +120,18 @@ public partial class ProcessUserChatCommandHandler
         public HashSet<string> MissingHabitNames { get; } = new(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> PreviewedCalls { get; } = new(StringComparer.Ordinal);
         public HashSet<string> MergedCallIds { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>The create calls with a title that a preview already holds or that another call proposes.</summary>
+        public HashSet<string> RepeatedCreateCalls { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>For each call, each habit name that it could not resolve, with the titles that the name matched.</summary>
+        public Dictionary<string, List<(string Name, string[] Matches)>> UnmatchedByCall { get; } = new(StringComparer.Ordinal);
+
+        public void RecordUnmatched(string callId, string name, string[] matches)
+        {
+            UnmatchedByCall.TryAdd(callId, []);
+            UnmatchedByCall[callId].Add((name, matches));
+        }
         public List<AiToolCall> PreviousWriteCalls { get; } = [];
 
         /// <summary>The kinds that went over <see cref="ChatTurnLimits.MaxItemsPerKind"/>: the model sends the rest in a second call.</summary>

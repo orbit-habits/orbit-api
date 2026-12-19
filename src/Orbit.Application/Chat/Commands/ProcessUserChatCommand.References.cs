@@ -122,6 +122,7 @@ public partial class ProcessUserChatCommandHandler
                 AgentOperationStatus.Denied, PolicyReason: reason, Access: access),
             new AgentPolicyDenial(call.Name, call.Name, AgentRiskClass.Low, AgentConfirmationRequirement.None, reason),
             null,
+            ChangeListMeaning.Error,
             FailureKey: NormalizedToolCall.ErrorCode);
     }
 
