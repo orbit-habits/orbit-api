@@ -89,4 +89,22 @@ public partial class ProcessUserChatCommandHandlerTests
             Arg.Is<AgentExecuteOperationRequest>(request => request.OperationId == "get_habit_metrics"),
             Arg.Any<CancellationToken>());
     }
+
+    /// <summary>
+    /// A read of an unknown habit leaves the correction list of a card answer turn, so a denied write beside a prepared
+    /// write still gets its one correction and prepares.
+    /// </summary>
+    [Fact]
+    public async Task CardAnswer_ReadOfAnUnknownHabitBesideADeniedWrite_StillCorrectsTheWrite()
+    {
+        _shortReferences = true;
+        var run = await RunDeniedAnswerTurnAsync("en", children => [Calls(CorrectedRename(children)), Text("en")],
+            first: children => Calls(ReadUnknown(), Run4Rename(children), Run4Delete(children)),
+            tools: [FakeTool("query_habits")]);
+
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        run.Result.Value.PendingOperations!.SelectMany(operation => operation.Items!).Select(item => item.EntityId)
+            .Should().BeEquivalentTo(run.Children.Select(child => child.Id));
+        run.Result.Value.PolicyDenials.Should().BeNullOrEmpty();
+    }
 }
