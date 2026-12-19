@@ -5,8 +5,8 @@ using Microsoft.AspNetCore.Mvc;
 using NSubstitute;
 using Orbit.Api.Controllers;
 using Orbit.Application.Chat.Commands;
-using Orbit.Application.Chat.Models;
-using Orbit.Domain.Common;
+using Orbit.Application.Common;
+using Orbit.Domain.Interfaces;
 
 namespace Orbit.Infrastructure.Tests.Controllers;
 
@@ -30,33 +30,40 @@ public partial class ChatControllerTests
         headerParameter!.IsOptional.Should().BeTrue();
         headerParameter.DefaultValue.Should().BeNull();
 
-        _controller.HttpContext.TraceIdentifier = "http-eval-request";
-        _controller.Response.Body = new MemoryStream();
-        _mediator.Send(Arg.Any<ProcessUserChatCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new ChatResponse("Done", [])));
+        GivenTracedAccount("http-eval-request");
 
-        if (stream)
-            await _controller.ProcessChatStream("Find my habits", null, null, CancellationToken.None, evalTrace: header);
-        else
-            await _controller.ProcessChat("Find my habits", null, null, CancellationToken.None, evalTrace: header);
+        var traceId = stream
+            ? await StreamedTraceId(header)
+            : ((ChatResponse)((OkObjectResult)await Real.ProcessChat("Find my habits", null, null,
+                CancellationToken.None, evalTrace: header)).Value!).EvalTrace?.TraceId;
 
-        await _mediator.Received(1).Send(Arg.Is<ProcessUserChatCommand>(command =>
-            command.EvalTraceRequested == requested && command.CorrelationId == "http-eval-request"
-            && command.UserId == UserId), Arg.Any<CancellationToken>());
+        traceId.Should().Be(requested ? "http-eval-request" : null);
+    }
+
+    private void GivenTracedAccount(string traceIdentifier)
+    {
+        Real.HttpContext.TraceIdentifier = traceIdentifier;
+        Port<IFeatureFlagService>().GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>())
+            .Returns([FeatureFlagKeys.AiEvalTrace]);
+        ModelReplies("Done");
+    }
+
+    private async Task<string?> StreamedTraceId(string? header)
+    {
+        await Real.ProcessChatStream("Find my habits", null, null, CancellationToken.None, evalTrace: header);
+        return ChatTurnStreamTests.Events(Real).Last().GetProperty("response").TryGetProperty("evalTrace", out var trace)
+            ? trace.GetProperty("traceId").GetString() : null;
     }
 
     [Fact]
     public async Task EvalTrace_StreamFinalCarriesTheResponseTrace()
     {
-        var trace = new ChatEvalTrace("request-trace", []);
-        _controller.Response.Body = new MemoryStream();
-        _mediator.Send(Arg.Any<ProcessUserChatCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new ChatResponse("Done", [], EvalTrace: trace)));
+        GivenTracedAccount("request-trace");
 
-        await _controller.ProcessChatStream("Find my habits", null, null, CancellationToken.None, evalTrace: "1");
+        await Real.ProcessChatStream("Find my habits", null, null, CancellationToken.None, evalTrace: "1");
 
-        _controller.Response.Body.Position = 0;
-        var body = await new StreamReader(_controller.Response.Body).ReadToEndAsync();
+        Real.Response.Body.Position = 0;
+        var body = await new StreamReader(Real.Response.Body).ReadToEndAsync();
         var finalLine = body.Split('\n').Single(line => line.StartsWith("data: ", StringComparison.Ordinal)
             && line.Contains("\"type\":\"final\"", StringComparison.Ordinal));
         using var final = JsonDocument.Parse(finalLine[6..]);

@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Orbit.Api.Controllers;
 using Orbit.Application.Chat;
+using Orbit.Domain.Common;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
 
@@ -36,6 +37,10 @@ public partial class ChatControllerTests : IDisposable
         controller.HttpContext.Request.Headers.Remove("Idempotency-Key");
         return controller;
     }
+
+    private void ModelReplies(string text) =>
+        Port<IAiIntentService>().SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(),
+            Arg.Any<CancellationToken>()).Returns(Result.Success(new AiResponse { TextMessage = text }));
 
     private void GivenReadTicket(string token, string tool, string kind, object arguments)
     {
