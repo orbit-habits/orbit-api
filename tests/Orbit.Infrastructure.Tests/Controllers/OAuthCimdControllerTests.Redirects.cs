@@ -50,7 +50,7 @@ public partial class OAuthCimdControllerTests
         Error(await _controller.Token("authorization_code", code, Verifier, requested, default, client_id: clientId))
             .Should().Be("invalid_redirect_uri");
         _db.Context.OAuthStates.Where(state => state.Kind != "browser" && state.Kind != "code").Should().BeEmpty();
-        await _mediator.DidNotReceive().Send(Arg.Any<VerifyCodeCommand>(), Arg.Any<CancellationToken>());
+        _challenges.HasCode(SignInKey).Should().BeTrue();
         _minted.Should().BeNull();
     }
 

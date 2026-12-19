@@ -16,8 +16,6 @@ using Microsoft.Extensions.Options;
 using NSubstitute;
 using Orbit.Api.Controllers;
 using Orbit.Api.OAuth;
-using Orbit.Application.Auth.Commands;
-using Orbit.Application.Auth.Queries;
 using Orbit.Application.Auth.Validators;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
@@ -28,6 +26,9 @@ using Orbit.Infrastructure.Persistence;
 using Orbit.Infrastructure.Services;
 using Orbit.Infrastructure.Tests.Persistence;
 using Orbit.Infrastructure.Tests.Services;
+using Microsoft.Extensions.DependencyInjection;
+using Orbit.Application.Auth.Queries;
+using Orbit.Tests.Shared;
 
 namespace Orbit.Infrastructure.Tests.Controllers;
 
@@ -41,7 +42,9 @@ public partial class OAuthCimdControllerTests : IDisposable
     private readonly MemoryCache _cache = new(new MemoryCacheOptions());
     private readonly DocumentHandler _handler = new();
     private readonly IHttpClientFactory _httpClients = Substitute.For<IHttpClientFactory>();
-    private readonly IMediator _mediator = Substitute.For<IMediator>();
+    private const string SignInKey = "verify:alex@example.com";
+    private readonly ChallengeTestDatabase _challenges = new();
+    private readonly ServiceProvider _services;
     private readonly IGenericRepository<ApiKey> _keys = Substitute.For<IGenericRepository<ApiKey>>();
     private readonly OAuthAuthorizationStore _store;
     private readonly OAuthController _controller;
@@ -59,8 +62,14 @@ public partial class OAuthCimdControllerTests : IDisposable
             .Returns(call => call.Arg<Func<CancellationToken, Task<IActionResult>>>()(default));
         work.SaveChangesAsync(Arg.Any<CancellationToken>()).Returns(call => _db.Context.SaveChangesAsync(call.Arg<CancellationToken>()));
         _keys.AddAsync(Arg.Do<ApiKey>(key => _minted = key), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
-        OAuthTestClient.RegisterWith(_mediator, new GenericRepository<OAuthClient>(_db.Context), work);
-        _controller = new OAuthController(_mediator, _store, _keys, work,
+        work.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<Result<LoginResponse>>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<Func<CancellationToken, Task<Result<LoginResponse>>>>()(default));
+        var google = Substitute.For<IGoogleAuthorizationCodeService>();
+        google.ExchangeAsync("google-code", Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Success(new GoogleCodeIdentity("alex@example.com", "Alex", null, null)));
+        _challenges.Seed(SignInKey, "123456");
+        _services = OAuthTestClient.Pipeline(_db.Context, work, _challenges, google);
+        _controller = new OAuthController(_services.GetRequiredService<IMediator>(), _store, _keys, work,
             Options.Create(new GoogleSettings { ClientId = "google-client", AllowedRedirectUris = ["https://api.useorbit.org/oauth/google/callback"] }),
             new ConfigurationBuilder().Build(), NullLogger<OAuthController>.Instance, metadata, new GenericRepository<OAuthClient>(_db.Context))
         {
@@ -69,9 +78,6 @@ public partial class OAuthCimdControllerTests : IDisposable
         OAuthTestClient.Bind(_controller.HttpContext, _store, "state");
         _controller.Request.Scheme = "https";
         _controller.Request.Host = new HostString("api.useorbit.org");
-        var login = Result.Success(new LoginResponse(UserId, "login-token", "Alex", "alex@example.com"));
-        _mediator.Send(Arg.Any<VerifyCodeCommand>(), Arg.Any<CancellationToken>()).Returns(login);
-        _mediator.Send(Arg.Any<GoogleCodeAuthCommand>(), Arg.Any<CancellationToken>()).Returns(login);
     }
 
     [Theory]
@@ -153,7 +159,7 @@ public partial class OAuthCimdControllerTests : IDisposable
         OAuthTestClient.ErrorPage(await Authorize(ClientId, unlisted));
         Error(await Verify(ClientId, unlisted)).Should().Be("invalid_redirect_uri");
         OAuthTestClient.ErrorPage(await _controller.GoogleStart(ClientId, unlisted, "state", Challenge(), "S256"));
-        await _mediator.DidNotReceive().Send(Arg.Any<VerifyCodeCommand>(), Arg.Any<CancellationToken>());
+        _challenges.HasCode(SignInKey).Should().BeTrue();
         _db.Context.OAuthStates.Where(state => state.Kind != "browser").Should().BeEmpty();
     }
 
@@ -221,6 +227,7 @@ public partial class OAuthCimdControllerTests : IDisposable
 
     public void Dispose()
     {
+        _services.Dispose();
         _db.Dispose();
         _cache.Dispose();
         _handler.Dispose();
