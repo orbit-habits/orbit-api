@@ -16,6 +16,13 @@ using Orbit.Infrastructure.Persistence;
 
 namespace Orbit.Infrastructure.Tests.Persistence;
 
+/// <summary>
+/// A wall-clock budget shares no processor with the parallel collections: xUnit runs this one after all of them.
+/// </summary>
+[CollectionDefinition("Bulk create budget", DisableParallelization = true)]
+public class BulkCreateBudgetCollection;
+
+[Collection("Bulk create budget")]
 public class BulkCreateNodeLimitPostgresTests(Xunit.Abstractions.ITestOutputHelper output)
 {
     private static readonly TimeSpan SaveBudget = TimeSpan.FromSeconds(2);
