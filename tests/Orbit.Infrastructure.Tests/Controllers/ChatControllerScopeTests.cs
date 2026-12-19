@@ -189,7 +189,8 @@ public sealed class ChatControllerScopeTests : IDisposable
             Arg.Any<CancellationToken>()).Returns(_user);
         _notifications.FindAsync(Arg.Any<Expression<Func<Notification, bool>>>(),
             Arg.Any<Func<IQueryable<Notification>, IQueryable<Notification>>?>(), Arg.Any<CancellationToken>())
-            .Returns([Notification.Create(UserId, "Private notification", "Private habit")]);
+            .Returns(call => call.Arg<Func<IQueryable<Notification>, IQueryable<Notification>>>()(Enumerable.Range(1, 11)
+                .Select(_ => Notification.Create(UserId, "Private notification", "Private habit")).AsQueryable()).ToList());
         var inbox = Substitute.For<INotificationInboxAggregateReader>();
         inbox.ReadAsync(UserId, Arg.Any<CancellationToken>()).Returns(new NotificationInboxAggregate(1, 11, "revision"));
         _transcription.TranscribeAsync(Arg.Any<Stream>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
