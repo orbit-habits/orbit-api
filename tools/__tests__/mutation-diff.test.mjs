@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { test } from "node:test"
-import { addedLines, main, plan, survivors, textSpans } from "../mutation-diff.mjs"
+import { addedLines, main, plan, survivors, testFilter, textSpans } from "../mutation-diff.mjs"
 
 const CHAIN = [
   "class A", "{", "    List<T> F(List<T> named)", "    {",
@@ -56,6 +56,12 @@ function repository(t) {
   git("config", "user.name", "t")
   git("config", "user.email", "t@example.org")
   write({ "src/Orbit.Infrastructure/Services/A.cs": "int a;\n", "src/Orbit.Domain/Entities/B.cs": "int b;\n", "tests/CLAUDE.md": "# tests\n",
+    "src/Orbit.Api/Caller.cs": "class Caller { A a; }\n", "src/Orbit.Api/Shapes.cs": "record struct Pair;\n",
+    "src/Orbit.Api/notes.md": "class Noted { A a; }\n", "src/Orbit.Infrastructure/Migrations/Old.cs": "class Old { A a; }\n",
+    "tests/Shared/CallerTests.cs": "class CallerTests { Caller c; }\n", "tests/Shared/PairTests.cs": "class PairTests { Pair p; }\n",
+    "tests/Shared/Builder.cs": "class Builder { A a; }\n", "tests/Shared/ZTests.cs": "partial class ATests { A a; }\n",
+    "tests/Shared/ZTests.More.cs": "partial class ATests { A more; }\n",
+    "tests/Shared/OtherTests.cs": "class OtherTests { Builder b; Noted n; Old o; string s = \"A\"; } // A\n",
     ...Object.fromEntries(["Application", "Infrastructure", "Memory"].map((name) => [`tests/Orbit.${name}.Tests/Orbit.${name}.Tests.csproj`, '<ProjectReference Include="..\\..\\src\\Orbit.Infrastructure\\Orbit.Infrastructure.csproj" />'])) })
   git("add", ".")
   git("commit", "-q", "-m", "base")
@@ -81,6 +87,12 @@ test("plan skips migrations, generated files and the analyzers, keeps the path f
   assert.throws(() => plan("HEAD~1", ["tests/Orbit.Domain.Tests"], root), /Invalid src path/)
 })
 
+test("testFilter reads the types that a changed file declares, and an empty selection throws", (t) => {
+  const { root } = repository(t)
+  assert.equal(testFilter([{ path: "src/Orbit.Api/Shapes.cs" }], root), "(FullyQualifiedName~.PairTests.)&FullyQualifiedName!~.TokenizerMemoryProbeTests.")
+  assert.throws(() => testFilter([{ path: "src/Orbit.Domain/Entities/B.cs" }], root), /No test names a type of src\/Orbit.Domain\/Entities\/B.cs/)
+})
+
 test("main fails on a survivor of an added line, a Stryker error or a missing report, and passes on a survivor elsewhere", (t) => {
   const { root, base } = repository(t)
   const args = ["HEAD~1", "src/Orbit.Infrastructure/Services/A.cs"], logs = []
@@ -91,7 +103,8 @@ test("main fails on a survivor of an added line, a Stryker error or a missing re
     assert.deepEqual(command, ["dotnet", "stryker", "--config-file", resolve(import.meta.dirname, "../../tests/Orbit.Infrastructure.Tests/stryker-config.json"),
       `--since:${base}`, "--project", "Orbit.Infrastructure.csproj", "--test-project", "../../tests/Orbit.Application.Tests/Orbit.Application.Tests.csproj",
       "--test-project", "../../tests/Orbit.Infrastructure.Tests/Orbit.Infrastructure.Tests.csproj", "--reporter", "ClearText", "--reporter", "Json",
-      "--output", output, "--mutate", "**/Services/A.cs{5..13}"])
+      "--output", output, "--test-case-filter", "(FullyQualifiedName~.ATests.|FullyQualifiedName~.CallerTests.)&FullyQualifiedName!~.TokenizerMemoryProbeTests.",
+      "--mutate", "**/Services/A.cs{5..13}"])
     if (report) mkdirSync(join(output, "reports"), { recursive: true })
     if (report) writeFileSync(join(output, "reports", "mutation-report.json"), JSON.stringify(report))
     return status

@@ -55,6 +55,19 @@ export function plan(base, pathspecs = [], cwd = process.cwd()) {
   return runs
 }
 
+/** Filters the tests to the classes whose file names a type of the changed files, or a type of a src/ file that names one. */
+export function testFilter(files, cwd) {
+  const sources = new Map(git(cwd, "ls-files", "src", "tests").split("\n").filter((path) => path.endsWith(".cs") && !path.includes("/Migrations/"))
+    .map((path) => [path, readFileSync(join(cwd, path), "utf8").replace(COMMENT_OR_LITERAL, " ")]))
+  const types = (path) => [...sources.get(path).matchAll(/\b(?:class|struct|interface|enum|record(?:\s+(?:class|struct))?)\s+([A-Z]\w*)/g)].map(([, name]) => name)
+  const naming = (folder, names) => [...sources.keys()].filter((path) => path.startsWith(folder) && sources.get(path).match(/\b[A-Z]\w*/g)?.some((word) => names.has(word)))
+  const changed = new Set(files.flatMap(({ path }) => [basename(path, ".cs"), ...types(path)]))
+  const reached = new Set([...changed, ...naming("src/", changed).flatMap(types)])
+  const classes = [...new Set(naming("tests/", reached).flatMap(types))].filter((name) => name.endsWith("Tests")).sort()
+  if (!classes.length) throw new Error(`No test names a type of ${files.map(({ path }) => path).join(", ")}`)
+  return `(${classes.map((name) => `FullyQualifiedName~.${name}.`).join("|")})&FullyQualifiedName!~.TokenizerMemoryProbeTests.`
+}
+
 /** Builds the Stryker.NET command that runs from src/<project> against every test project that references it. Orbit.Memory.Tests holds load checks only. */
 function strykerCommand(project, since, files, output, cwd) {
   const tests = readdirSync(join(cwd, "tests")).sort().map((name) => [`tests/${name}/${name}.csproj`, name])
@@ -62,6 +75,7 @@ function strykerCommand(project, since, files, output, cwd) {
   if (!tests.length) throw new Error(`No test project references src/${project}`)
   return ["dotnet", "stryker", "--config-file", join(TOOLS_ROOT, "tests/Orbit.Infrastructure.Tests/stryker-config.json"), `--since:${since}`, "--project", `${project}.csproj`,
     ...tests.flatMap(([path]) => ["--test-project", `../../${path}`]), "--reporter", "ClearText", "--reporter", "Json", "--output", output,
+    "--test-case-filter", testFilter(files, cwd),
     ...files.flatMap(({ file, spans }) => ["--mutate", `**/${file}${spans.map(([a, b]) => `{${a}..${b}}`).join("")}`])]
 }
 
