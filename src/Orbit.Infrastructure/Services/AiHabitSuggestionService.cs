@@ -63,14 +63,14 @@ public sealed partial class AiHabitSuggestionService(
         string title, string language, CancellationToken ct = default)
     {
         var prompt = BuildPrompt(title, language);
-        return await RequestSuggestionAsync(prompt, language, maxOutputTokens: null, ct);
+        return await RequestSuggestionAsync(prompt, language, maxOutputTokens: null, stream: false, ct);
     }
 
     public async Task<Result<HabitSetupSuggestion>> SuggestScheduleAsync(
         string title, string language, CancellationToken ct = default)
     {
         var prompt = BuildSchedulePrompt(title, language);
-        var result = await RequestSuggestionAsync(prompt, language, ScheduleMaxOutputTokens, ct);
+        var result = await RequestSuggestionAsync(prompt, language, ScheduleMaxOutputTokens, stream: true, ct);
 
         return result.IsSuccess
             ? Result.Success(result.Value with { SubHabits = [], ChecklistItems = [], IsComplete = false })
@@ -81,7 +81,7 @@ public sealed partial class AiHabitSuggestionService(
         string title, string language, CancellationToken ct = default)
     {
         var prompt = BuildDetailsPrompt(title, language);
-        var result = await RequestSuggestionAsync(prompt, language, DetailsMaxOutputTokens, ct);
+        var result = await RequestSuggestionAsync(prompt, language, DetailsMaxOutputTokens, stream: false, ct);
 
         return result.IsSuccess
             ? Result.Success(new HabitSetupSuggestion(
@@ -91,7 +91,7 @@ public sealed partial class AiHabitSuggestionService(
     }
 
     private async Task<Result<HabitSetupSuggestion>> RequestSuggestionAsync(
-        string prompt, string language, int? maxOutputTokens, CancellationToken ct)
+        string prompt, string language, int? maxOutputTokens, bool stream, CancellationToken ct)
     {
         if (logger.IsEnabled(LogLevel.Debug))
             LogGeneratingSuggestion(logger, language);
@@ -104,7 +104,8 @@ public sealed partial class AiHabitSuggestionService(
                 maxOutputTokens: maxOutputTokens,
                 cancellationToken: ct,
                 purpose: "habit_suggest",
-                tier: AiModelTier.SubTask);
+                tier: AiModelTier.SubTask,
+                stream: stream);
 
             return MapSuggestion(dto);
         }

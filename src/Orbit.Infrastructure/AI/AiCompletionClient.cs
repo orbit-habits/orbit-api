@@ -271,9 +271,10 @@ public sealed partial class AiCompletionClient
         AiModelTier tier = AiModelTier.Primary,
         Guid? userId = null,
         CancellationToken cancellationToken = default,
-        bool requireComplete = false)
+        bool requireComplete = false,
+        bool stream = false)
     {
-        using var completionCancellation = CreateCompletionCancellation(cancellationToken);
+        using var completionCancellation = CreateCompletionCancellation(cancellationToken, stream);
         cancellationToken = completionCancellation.Token;
         var options = CreateOptions(tier, temperature, AiOutputTokenLimits.Resolve(purpose, maxOutputTokens), userId);
         options.InputItems.Add(ResponseItem.CreateSystemMessageItem(systemPrompt));
@@ -285,7 +286,7 @@ public sealed partial class AiCompletionClient
 
         LogCallingJsonCompletion(_logger);
 
-        var response = await ExecuteResponseAsync(options, purpose, cancellationToken, userId);
+        var response = await ExecuteResponseAsync(options, purpose, cancellationToken, userId, stream);
         if (response.Status != ResponseStatus.Completed && (requireComplete || response.Status != ResponseStatus.Incomplete))
             LogJsonCompletionFailed(_logger, "json_response", "not_completed", response.Status == ResponseStatus.Incomplete ? "incomplete" : "other");
         EnsureSuccessful(response);
@@ -375,7 +376,8 @@ public sealed partial class AiCompletionClient
         CreateResponseOptions options,
         string purpose,
         CancellationToken cancellationToken,
-        Guid? userId = null)
+        Guid? userId = null,
+        bool stream = false)
     {
         userId ??= AiCallContext.Current?.UserId;
         var stopwatch = Stopwatch.StartNew();
@@ -384,8 +386,7 @@ public sealed partial class AiCompletionClient
         var cancelled = false;
         try
         {
-            var completion = await GetResponsesClient(userId: userId).CreateResponseAsync(options, cancellationToken);
-            response = completion.Value;
+            response = await DispatchAsync(options, userId, stream, stopwatch, cancellationToken);
             return response;
         }
         catch (OperationCanceledException) when (CompletionCancellation.CurrentCallerCancelled)
@@ -419,6 +420,88 @@ public sealed partial class AiCompletionClient
             {
                 LogUsageRecordFailed(_logger, options.Model, purpose, ex);
             }
+        }
+    }
+
+    private async Task<ResponseResult> DispatchAsync(CreateResponseOptions options, Guid? userId, bool stream,
+        Stopwatch stopwatch, CancellationToken cancellationToken)
+        => stream
+            ? await ReadStreamedResponseAsync(options, userId, stopwatch, cancellationToken)
+            : (await GetResponsesClient(userId: userId).CreateResponseAsync(options, cancellationToken)).Value;
+
+    /// <summary>
+    /// Reads one streamed answer to its terminal event and marks its times on <see cref="ModelStreamTiming"/>.
+    /// A stall past the network timeout fails as a provider error, the same as on a buffered call.
+    /// WHY: https://developers.openai.com/api/docs/guides/latency-optimization
+    /// </summary>
+    private async Task<ResponseResult> ReadStreamedResponseAsync(
+        CreateResponseOptions options, Guid? userId, Stopwatch stopwatch, CancellationToken cancellationToken)
+    {
+        options.StreamingEnabled = true;
+        var timing = ModelStreamTiming.Current;
+        var text = new StringBuilder();
+        var completedItems = new SortedDictionary<int, ResponseItem>();
+        ResponseResult? response = null;
+        try
+        {
+            await foreach (var update in StreamingImageRequest.ReadUpdatesAsync(
+                GetResponsesClient(streaming: true, userId: userId), options, null, cancellationToken))
+            {
+                switch (update)
+                {
+                    case StreamingResponseOutputTextDeltaUpdate delta when !string.IsNullOrEmpty(delta.Delta):
+                        if (timing is null)
+                            break;
+                        timing.FirstTokenMs ??= stopwatch.ElapsedMilliseconds;
+                        text.Append(delta.Delta);
+                        if (timing.AnswerCompleteMs is null && delta.Delta.Contains('}') && IsCompleteJson(text.ToString()))
+                            timing.AnswerCompleteMs = stopwatch.ElapsedMilliseconds;
+                        break;
+                    case StreamingResponseOutputItemDoneUpdate done:
+                        completedItems[done.OutputIndex] = done.Item;
+                        break;
+                    case StreamingResponseCompletedUpdate completed:
+                        response = completed.Response;
+                        break;
+                    case StreamingResponseIncompleteUpdate incomplete:
+                        response = incomplete.Response;
+                        break;
+                    case StreamingResponseFailedUpdate failed:
+                        response = failed.Response;
+                        break;
+                    case StreamingResponseErrorUpdate:
+                        throw new InvalidOperationException("AI response stream reported an error.");
+                }
+            }
+        }
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new IOException("AI response stream timed out.", exception);
+        }
+
+        if (response is null)
+            throw new IOException("AI response stream ended before a terminal event.");
+        if (timing is not null)
+            timing.TotalMs = stopwatch.ElapsedMilliseconds;
+
+        for (var index = 0; index < response.OutputItems.Count; index++)
+            completedItems[index] = response.OutputItems[index];
+        response.OutputItems.Clear();
+        foreach (var item in completedItems.Values)
+            response.OutputItems.Add(item);
+        return response;
+    }
+
+    private static bool IsCompleteJson(string text)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(text);
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
         }
     }
 
