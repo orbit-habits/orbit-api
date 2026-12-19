@@ -65,14 +65,13 @@ function repository(t) {
     ...Object.fromEntries(["Application", "Infrastructure", "Memory"].map((name) => [`tests/Orbit.${name}.Tests/Orbit.${name}.Tests.csproj`, '<ProjectReference Include="..\\..\\src\\Orbit.Infrastructure\\Orbit.Infrastructure.csproj" />'])) })
   git("add", ".")
   git("commit", "-q", "-m", "base")
-  const base = git("rev-parse", "HEAD")
   write({ "src/Orbit.Infrastructure/Services/A.cs": "int a;\nint c;\n", "src/Orbit.Domain/Entities/B.cs": "\uFEFFint b;\nint d;\n",
     "src/Orbit.Infrastructure/Migrations/2026_M.cs": "int m;\n", "src/Orbit.Infrastructure/Persistence/Model.g.cs": "int g;\n",
     "src/Orbit.Infrastructure/Persistence/Model.Designer.cs": "int h;\n", "src/Orbit.Analyzers.CodeFixes/C.cs": "int u;\n",
     "src/Orbit.Infrastructure/Persistence/Model.generated.cs": "int k;\n" })
   git("add", ".")
   git("commit", "-q", "-m", "head")
-  return { root, base }
+  return { root }
 }
 
 test("plan skips migrations, generated files and the analyzers, keeps the path filter and refuses a bad input", (t) => {
@@ -94,14 +93,14 @@ test("testFilter reads the types that a changed file declares, and an empty sele
 })
 
 test("main fails on a survivor of an added line, a Stryker error or a missing report, and passes on a survivor elsewhere", (t) => {
-  const { root, base } = repository(t)
+  const { root } = repository(t)
   const args = ["HEAD~1", "src/Orbit.Infrastructure/Services/A.cs"], logs = []
   const reportOf = (line) => ({ files: { "Services/A.cs": { mutants: [{ status: "Survived", mutatorName: "Equality", replacement: "!=\n%", location: { start: { line }, end: { line } } }] } } })
   const stryker = (status, report) => (command, dir) => {
     const output = command[command.indexOf("--output") + 1]
     assert.equal(dir, join(root, "src", "Orbit.Infrastructure"))
     assert.deepEqual(command, ["dotnet", "stryker", "--config-file", resolve(import.meta.dirname, "../../tests/Orbit.Infrastructure.Tests/stryker-config.json"),
-      `--since:${base}`, "--project", "Orbit.Infrastructure.csproj", "--test-project", "../../tests/Orbit.Application.Tests/Orbit.Application.Tests.csproj",
+      "--project", "Orbit.Infrastructure.csproj", "--test-project", "../../tests/Orbit.Application.Tests/Orbit.Application.Tests.csproj",
       "--test-project", "../../tests/Orbit.Infrastructure.Tests/Orbit.Infrastructure.Tests.csproj", "--reporter", "ClearText", "--reporter", "Json",
       "--output", output, "--test-case-filter", "(FullyQualifiedName~.ATests.|FullyQualifiedName~.CallerTests.)&FullyQualifiedName!~.TokenizerMemoryProbeTests.",
       "--mutate", "**/Services/A.cs{5..13}"])

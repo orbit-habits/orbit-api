@@ -69,11 +69,11 @@ export function testFilter(files, cwd) {
 }
 
 /** Builds the Stryker.NET command that runs from src/<project> against every test project that references it. Orbit.Memory.Tests holds load checks only. */
-function strykerCommand(project, since, files, output, cwd) {
+function strykerCommand(project, files, output, cwd) {
   const tests = readdirSync(join(cwd, "tests")).sort().map((name) => [`tests/${name}/${name}.csproj`, name])
     .filter(([path, name]) => name !== "Orbit.Memory.Tests" && existsSync(join(cwd, path)) && readFileSync(join(cwd, path), "utf8").includes(`${project}.csproj"`))
   if (!tests.length) throw new Error(`No test project references src/${project}`)
-  return ["dotnet", "stryker", "--config-file", join(TOOLS_ROOT, "tests/Orbit.Infrastructure.Tests/stryker-config.json"), `--since:${since}`, "--project", `${project}.csproj`,
+  return ["dotnet", "stryker", "--config-file", join(TOOLS_ROOT, "tests/Orbit.Infrastructure.Tests/stryker-config.json"), "--project", `${project}.csproj`,
     ...tests.flatMap(([path]) => ["--test-project", `../../${path}`]), "--reporter", "ClearText", "--reporter", "Json", "--output", output,
     "--test-case-filter", testFilter(files, cwd),
     ...files.flatMap(({ file, spans }) => ["--mutate", `**/${file}${spans.map(([a, b]) => `{${a}..${b}}`).join("")}`])]
@@ -94,11 +94,11 @@ const runStryker = (command, dir) => spawnSync(command[0], command.slice(1), { c
 
 export function main(argv, cwd = process.cwd(), run = runStryker) {
   const dry = argv.includes("--plan"), [base, ...paths] = argv.filter((arg) => arg !== "--plan" && arg !== "")
-  const runs = plan(base, paths, cwd), since = git(cwd, "merge-base", "--end-of-options", base, "HEAD").trim()
+  const runs = plan(base, paths, cwd)
   if (!Object.keys(runs).length) console.log("No changed src/ line to mutate.")
   let failed = false
   for (const [project, files] of Object.entries(runs)) {
-    const output = join(cwd, "StrykerOutput", project), command = strykerCommand(project, since, files, output, cwd)
+    const output = join(cwd, "StrykerOutput", project), command = strykerCommand(project, files, output, cwd)
     console.log(`[src/${project}] ${command.join(" ")}`)
     if (dry) continue
     rmSync(output, { recursive: true, force: true })
