@@ -4,12 +4,14 @@ using FluentAssertions;
 using MediatR;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Logging;
 using NSubstitute;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Orbit.Application.Goals.Services;
+using Orbit.Domain.Entities;
+using Orbit.Infrastructure.Tests.Persistence;
 using Orbit.Api.Controllers;
-using Orbit.Application.Common;
-using Orbit.Application.Habits.Commands;
-using Orbit.Domain.Common;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.ValueObjects;
@@ -22,8 +24,8 @@ public class HabitTagUpdateContractTests
     [InlineData("")]
     [InlineData(",\"tagIds\":null")]
     [InlineData(",\"tagIds\":[]")]
-    [InlineData(",\"tagIds\":[\"11111111-1111-1111-1111-111111111111\"]")]
-    public async Task Update_DeserializesAndMapsOptionalTagsWithoutChangingNoContentContract(string tags)
+    [InlineData(",\"tagIds\":[\"$tag\"]")]
+    public async Task Update_DeserializesAndPersistsOptionalTagsWithoutChangingNoContentContract(string tags)
     {
         var json = $$"""
             {"title":"Read","description":"Details","frequencyUnit":"Day","frequencyQuantity":1,
@@ -31,44 +33,48 @@ public class HabitTagUpdateContractTests
              "reminderEnabled":true,"reminderTimes":[15],"scheduledReminders":[{"when":"day_before","time":"08:00:00"}],
              "slipAlertEnabled":false,"checklistItems":[{"text":"Same","isChecked":true},{"text":"Other","isChecked":false},{"text":"Same","isChecked":false}],
              "isGeneral":false,"endDate":"2026-04-30","clearEndDate":false,"isFlexible":false,
-             "goalIds":["22222222-2222-2222-2222-222222222222"],"emoji":"book","intervalWeeks":2,
+             "goalIds":["$goal"],"emoji":"book","intervalWeeks":2,
              "relativeReminders":[{"minutesBefore":30,"when":null,"time":null}],"startDate":"2026-04-06"{{tags}}}
             """;
-        var options = ReminderInputContractTests.MvcOptions();
-        var request = JsonSerializer.Deserialize<HabitsController.UpdateHabitRequest>(json, options)!;
-        var sender = Substitute.For<IMediator>();
-        UpdateHabitCommand? actual = null;
-        sender.Send(Arg.Any<UpdateHabitCommand>(), Arg.Any<CancellationToken>()).Returns(call =>
-        {
-            actual = call.Arg<UpdateHabitCommand>();
-            return Result.Success();
-        });
-        var userId = Guid.NewGuid();
-        var habitId = Guid.NewGuid();
-        var controller = Controller(sender, userId);
-        using var cancellation = new CancellationTokenSource();
+        using var account = await Account.CreateAsync();
+        var (oldTag, newTag) = (Tag.Create(account.UserId, "Old", "#111111").Value, Tag.Create(account.UserId, "New", "#222222").Value);
+        var goal = Goal.Create(new(account.UserId, "Pages", 10, "pages")).Value;
+        account.Habit.AddTag(oldTag);
+        account.Database.Context.AddRange(oldTag, newTag, goal);
+        await account.Database.Context.SaveChangesAsync();
+        json = json.Replace("$tag", newTag.Id.ToString(), StringComparison.Ordinal).Replace("$goal", goal.Id.ToString(), StringComparison.Ordinal);
+        var request = JsonSerializer.Deserialize<HabitsController.UpdateHabitRequest>(json, ReminderInputContractTests.MvcOptions())!;
 
-        var response = await controller.UpdateHabit(habitId, request, cancellation.Token);
+        var response = await account.Controller.UpdateHabit(account.Habit.Id, request, default);
 
         response.Should().BeOfType<NoContentResult>().Which.StatusCode.Should().Be(204);
-        var expected = new UpdateHabitCommand(userId, habitId, "Read", "Details", FrequencyUnit.Day, 1,
-            DueDate: new DateOnly(2026, 4, 6), IsGeneral: false, ClearEndDate: false,
-            Options: new(Days: [DayOfWeek.Monday], DueTime: new TimeOnly(9, 0), DueEndTime: new TimeOnly(10, 0),
-                ReminderEnabled: true, ReminderTimes: [15], SlipAlertEnabled: false,
-                ChecklistItems: [new("Same", true), new("Other", false), new("Same", false)],
-                ScheduledReminders: [new(ScheduledReminderWhen.DayBefore, new TimeOnly(8, 0))],
-                EndDate: new DateOnly(2026, 4, 30), IsFlexible: false, RelativeReminders: [new(30)]),
-            GoalIds: [Guid.Parse("22222222-2222-2222-2222-222222222222")], Emoji: "book", IntervalWeeks: 2,
-            StartDate: new DateOnly(2026, 4, 6), TagIds: request.TagIds);
-        await sender.Received(1).Send(Arg.Any<UpdateHabitCommand>(), cancellation.Token);
-        actual.Should().BeEquivalentTo(expected, config => config.WithStrictOrdering()
-            .ComparingByMembers<UpdateHabitCommand>().ComparingByMembers<UpdateHabitCommandOptions>());
-        if (tags.Contains("11111111", StringComparison.Ordinal))
-            actual!.TagIds.Should().Equal(Guid.Parse("11111111-1111-1111-1111-111111111111"));
-        else if (tags.Contains("[]", StringComparison.Ordinal))
-            actual!.TagIds.Should().BeEmpty();
-        else
-            actual!.TagIds.Should().BeNull();
+        await using var readback = account.Database.CreateContext();
+        var saved = await readback.Habits.Include(habit => habit.Tags).Include(habit => habit.Goals).SingleAsync();
+        saved.Should().BeEquivalentTo(new
+        {
+            Title = "Read",
+            Description = "Details",
+            Emoji = "book",
+            FrequencyUnit = (FrequencyUnit?)FrequencyUnit.Day,
+            FrequencyQuantity = (int?)1,
+            Days = new[] { DayOfWeek.Monday },
+            IsBadHabit = false,
+            DueTime = (TimeOnly?)new TimeOnly(9, 0),
+            DueEndTime = (TimeOnly?)new TimeOnly(10, 0),
+            ReminderEnabled = true,
+            ReminderTimes = new[] { 15 },
+            SlipAlertEnabled = false,
+            ChecklistItems = new ChecklistItem[] { new("Same", true), new("Other", false), new("Same", false) },
+            ScheduledReminders = Array.Empty<ScheduledReminderTime>(),
+            RelativeReminders = new RelativeReminderTime[] { new(30) },
+            StartDate = new DateOnly(2026, 4, 6),
+            EndDate = (DateOnly?)new DateOnly(2026, 4, 30),
+            Schedule = HabitSchedule.Recurring
+        });
+        saved.Goals.Select(linked => linked.Id).Should().Equal(goal.Id);
+        var expectedTags = tags.Contains("$tag", StringComparison.Ordinal) ? new[] { newTag.Id }
+            : tags.Contains("[]", StringComparison.Ordinal) ? [] : [oldTag.Id];
+        saved.Tags.Select(tag => tag.Id).Should().Equal(expectedTags);
     }
 
     [Fact]
@@ -82,9 +88,8 @@ public class HabitTagUpdateContractTests
     [Fact]
     public async Task Update_UnresolvedAssociation_RetainsNotFoundErrorContract()
     {
-        var sender = Substitute.For<IMediator>();
-        sender.Send(Arg.Any<UpdateHabitCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Failure(ErrorMessages.TagNotFound));
-        var result = await Controller(sender, Guid.NewGuid()).UpdateHabit(Guid.NewGuid(),
+        using var account = await Account.CreateAsync();
+        var result = await account.Controller.UpdateHabit(account.Habit.Id,
             new("Read", null, null, null, TagIds: [Guid.NewGuid()]), CancellationToken.None);
         result.Should().BeOfType<ObjectResult>().Which.StatusCode.Should().Be(StatusCodes.Status404NotFound);
     }
@@ -106,15 +111,43 @@ public class HabitTagUpdateContractTests
         tags.GetProperty("items").GetProperty("format").GetString().Should().Be("uuid");
     }
 
-    private static HabitsController Controller(IMediator sender, Guid userId) =>
-        new(sender, Substitute.For<ILogger<HabitsController>>(), Substitute.For<IUserDateService>())
+    private sealed class Account(SqliteOrbitDbContextFactory database, ServiceProvider services, Habit habit,
+        HabitsController controller) : IDisposable
+    {
+        public SqliteOrbitDbContextFactory Database => database;
+        public Habit Habit => habit;
+        public HabitsController Controller => controller;
+        public Guid UserId => habit.UserId;
+
+        public static async Task<Account> CreateAsync()
         {
-            ControllerContext = new ControllerContext
+            var database = new SqliteOrbitDbContextFactory();
+            var today = new DateOnly(2026, 4, 3);
+            var user = User.Create("Alex", "tag-contract@example.test").Value;
+            var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, user.Id, "Original", FrequencyUnit.Day, 1, today)).Value;
+            database.Context.AddRange(user, habit);
+            await database.Context.SaveChangesAsync();
+            var services = new ServiceCollection().AddChatTurnPipeline().AddSingleton(database.CreateContext())
+                .AddScoped<IGoalCompletionService, GoalCompletionService>().BuildServiceProvider();
+            var dates = services.GetRequiredService<IUserDateService>();
+            dates.GetUserTodayAsync(user.Id, Arg.Any<CancellationToken>()).Returns(today);
+            var controller = new HabitsController(services.GetRequiredService<IMediator>(), NullLogger<HabitsController>.Instance, dates)
             {
-                HttpContext = new DefaultHttpContext
+                ControllerContext = new ControllerContext
                 {
-                    User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, userId.ToString())], "Test"))
+                    HttpContext = new DefaultHttpContext
+                    {
+                        User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, user.Id.ToString())], "Test"))
+                    }
                 }
-            }
-        };
+            };
+            return new(database, services, habit, controller);
+        }
+
+        public void Dispose()
+        {
+            services.Dispose();
+            database.Dispose();
+        }
+    }
 }

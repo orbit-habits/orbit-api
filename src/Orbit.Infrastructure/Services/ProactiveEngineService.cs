@@ -378,7 +378,7 @@ db.ProactiveItems.Where(i => ids.Contains(i.UserId)
     {
         public string Title { get; } = title;
         public int Done, Scheduled, PreviousDone;
-        public double Rate => Scheduled == 0 ? 0 : (double)Done / Scheduled;
+        public double Rate => (double)Done / Scheduled;
     }
 
     private static ProactiveFacts? WeeklyFacts(List<Habit> allHabits, User user, DateOnly today, TimeZoneInfo timeZone)
@@ -572,7 +572,7 @@ db.ProactiveItems.Where(i => ids.Contains(i.UserId)
         var facts = await EvaluateUserAsync(batch, user, nowUtc, false, cancellationToken);
         var today = batch.LocalDates[user.Id];
         var current = batch.Items.Where(i => i.UserId == userId && i.LocalDate == today && !i.EndedAtUtc.HasValue)
-            .OrderBy(i => SlotRank(i.Trigger, facts)).ThenBy(i => i.Trigger).ThenBy(i => i.CreatedAtUtc).FirstOrDefault();
+            .OrderBy(i => SlotRank(i.Trigger, facts)).FirstOrDefault();
         if (current is not null)
         {
             current.Show(nowUtc);

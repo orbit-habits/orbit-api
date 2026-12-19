@@ -1,7 +1,12 @@
 using FluentAssertions;
+using NSubstitute;
+using Orbit.Application.Chat.Tools;
+using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Habits.Commands;
+using Orbit.Application.Tests.Chat.Tools;
 using Orbit.Domain.Common;
 using Orbit.Domain.Enums;
+using Orbit.Domain.Interfaces;
 
 namespace Orbit.Application.Tests.Commands.Habits;
 
@@ -34,6 +39,23 @@ public class LegacyHabitScheduleTests
             hasDays ? [DayOfWeek.Friday] : null);
         result.IsFailure.Should().BeTrue();
         result.ErrorCode.Should().Be(expected);
+    }
+
+    [Fact]
+    public void CreateToolDescriptions_StateTheWeekdayShape()
+    {
+        using var pipeline = new ChatToolPipeline();
+        var dates = Substitute.For<IUserDateService>();
+        IAiTool[] creates =
+        [
+            new BulkCreateHabitsTool(pipeline.Mediator),
+            new CreateHabitTool(dates, pipeline.Mediator),
+            new CreateSubHabitTool(pipeline.Mediator)
+        ];
+
+        foreach (var tool in creates)
+            tool.Description.Should().Contain("frequency_unit=Day, frequency_quantity=1, days", tool.Name)
+                .And.Contain("never Week", tool.Name);
     }
 
     [Fact]

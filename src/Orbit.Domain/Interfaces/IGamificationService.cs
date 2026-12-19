@@ -18,6 +18,9 @@ public interface IGamificationService
     Task<IReadOnlyList<FoundingReconciliationResult>> ReconcileFoundingAchievementPageAsync(
         IReadOnlyCollection<Guid> userIds, CancellationToken ct = default);
 
+    /// <summary>Grants the clean-day achievement of a habit to avoid, whose log is a slip and so can never grant it.</summary>
+    Task<IReadOnlyList<string>> ReconcileCleanDayAchievementAsync(Guid userId, CancellationToken ct = default);
+
     Task ProcessOnboardingChecklistAsync(Guid userId, OnboardingChecklistSignal signal, CancellationToken ct = default);
 
     /// <summary>

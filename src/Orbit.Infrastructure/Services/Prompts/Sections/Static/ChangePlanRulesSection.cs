@@ -23,7 +23,7 @@ public sealed class ChangePlanRulesSection : IPromptSection
         A request that names records by order, by count or as a whole set (the last two, the first four, all of them) is clear: use the records that the account shows in that order. When the person states a count that differs from the count you find, act on the records you find and say the found count once. A request about an earlier Orbit message takes its scope from the conversation history. When you ask, use the ask tool and ask one question. After an answer, act on it; never ask the same decision again or ask for a confirmation of it.
         - A read request never needs a question. Call the read tool and answer first; never ask which habits to show or whether to include completed ones: a day's list includes them.
         - A request to log, skip, create, change or delete records is not complete after a read: after the read, write the change, ask one question, or say why nothing can change. For a request that only logs or skips habits, when the habit index holds one habit for each name in the message, write the change at once, with no read first.
-        - A new habit with a title and a schedule never needs a question. Use the default for each other field; the preview lets the person edit it.
+        - {ChangeDeclarations.ClearRequestRule}
         - When the last assistant message is a question and the message of the person answers it (for example "the first 4", "yes" or "the last 2"), the answer settles that question only. Write at once every change that the first request of the conversation asks, never only the part that the answer names. Never show the same question again, and never ask a yes or no question to confirm what the person already said.
         - A request with two actions on records (for example delete two and rename the rest) needs one change for each action in the same list. The records of one action never appear in the change of the other action. A list that holds only one of them is incomplete.
         - Records that share one title fit equally. When the request names one habit by a title that two or more records share, and gives no place, count or word like all, both or the rest, ask which one with the ask tool and write no change for these records. A request that splits the records of one title into groups (for example delete the last 2 and rename the first 4) is clear: write the change of each group in one list, and never leave a group out because together the groups cover every record that shares the title.
@@ -59,6 +59,8 @@ public sealed class ChangePlanRulesSection : IPromptSection
 
         ## Orbit habit model
         {HabitModelInstructions.All}
+
+        {HabitModelInstructions.TimesAndReminders}
 
         """;
 }

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Orbit.Application.Chat.Models;
+using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Models;
 using Orbit.Domain.ValueObjects;
@@ -38,8 +39,11 @@ public partial class ProcessUserChatCommandHandler
         /// <summary>The path of the turn (<see cref="ChatContext.Policy"/>).</summary>
         public TurnPolicy Policy { get; init; } = TurnPolicy.Legacy;
 
-        /// <summary>The change lists of the turn that failed to compile. The model gets one repair round.</summary>
+        /// <summary>The change lists of the turn that failed to compile. The model gets two repair rounds.</summary>
         public int FailedChangeLists { get; set; }
+
+        /// <summary>The error codes of the last failed change list, which decide what a turn with nothing held says.</summary>
+        public IReadOnlyList<string?> ListErrorCodes { get; set; } = [];
 
         /// <summary>
         /// The records (with their hierarchy) that an issued <c>ask</c> of this turn named, or that a <c>repeated_decision</c>
@@ -60,6 +64,12 @@ public partial class ProcessUserChatCommandHandler
         /// <summary>The changes of the last incomplete change list, which the next list takes when it leaves them out.</summary>
         public IReadOnlyList<ProposedChange> KeptChanges { get; set; } = [];
 
+        /// <summary>
+        /// The actions that a refused change list of the turn named and no list of the turn held yet. The next list holds a
+        /// change of each of them, or it is refused as well.
+        /// </summary>
+        public IReadOnlyList<string> OwedActions { get; set; } = [];
+
         /// <summary>The turn returned a change list once because it only lacked an action. The next one is a failed list.</summary>
         public bool MissingActionReturned { get; set; }
 
@@ -72,6 +82,18 @@ public partial class ProcessUserChatCommandHandler
         /// <summary>True after the turn refused a change list that left out habits that the message counts and names.</summary>
         public bool MissingRecordsRefused { get; set; }
 
+        /// <summary>The last refused <c>ask</c> of the turn that a records card of the server can stand for.</summary>
+        public AiToolCall? RefusedAsk { get; set; }
+
+        /// <summary>
+        /// A valid card that the server refused, so the model would prepare the change in its place. A card that asks for
+        /// items that the request already names (<c>OnlyForNoReply</c>) takes the place of an empty reply only.
+        /// </summary>
+        public (AiToolCall Call, AiBlockDefinition Definition, User? User, bool OnlyForNoReply)? HeldAsk { get; set; }
+
+        /// <summary>The changes of each refused list of the turn.</summary>
+        public List<ProposedChange> RefusedChanges { get; } = [];
+
         /// <summary>The last change list of the turn failed, so the turn holds no preview of it.</summary>
         public bool ChangesNotPrepared { get; set; }
 
@@ -80,6 +102,8 @@ public partial class ProcessUserChatCommandHandler
         public IReadOnlyList<Orbit.Domain.Entities.Habit> AllHabits { get; set; } = [];
         public bool HasMutationContext { get; set; }
         public bool RequestNotPrepared { get; set; }
+        /// <summary>The answer of a turn that stops on a failed write, which a composed reply shows beside its cards.</summary>
+        public string? FailedWriteAnswer { get; set; }
         public bool RequiresCreationProposal { get; set; }
         public bool RequiresExistingParent { get; init; }
         public IReadOnlyList<HabitHeadingParents.Heading> ParentHeadings { get; init; } = [];

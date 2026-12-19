@@ -1,3 +1,4 @@
+using Orbit.Application.Chat;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Common;
@@ -35,7 +36,12 @@ public partial class ProcessUserChatCommandHandler
             WithdrawPartialPreview(request.UserId, executionResults, language, failed: exception is not OperationCanceledException);
             throw;
         }
+        if (await TryAskSameTitleAsync(request, context, executionResults, loop.FinalResponse.TextMessage, cancellationToken))
+            return loop with { FinalResponse = new AiResponse(), HadToolFailure = false, ProviderError = null, TokenBudgetExceeded = false };
         WithdrawPartialPreview(request.UserId, executionResults, language, failed: false);
+        EndOnFailedWrite(request, loop, executionResults, language);
+        if (executionResults.RequestNotPrepared)
+            executionResults.Recording?.MarkFailed(request, language, FailureCodesOf(executionResults));
         return executionResults.RequestNotPrepared
             ? loop with
             {
@@ -57,11 +63,31 @@ public partial class ProcessUserChatCommandHandler
 
     private bool LeavesPartOfTheOldRequest(ToolExecutionAccumulator results) =>
         results.Previews.HoldsChange
-        && (results.OperationResults.Any(operation => IsOwnershipWriteDenial(operation)
-                || operation.Status == AgentOperationStatus.Failed && operation.ErrorCode != ErrorCodes.HabitLimitReached
-                && (operation.Access == "write" || ai.ToolRegistry.GetTool(operation.OperationId) is { IsReadOnly: false }))
+        && (results.OperationResults.Any(IsUnsettledWrite)
             || results.PendingSelection is null && results.AskBlock is null
             && results.RefusedWrites.Any(refused => !CarriesRefusedWrite(refused.Call, results)));
+
+    /// <summary>A write that the ownership check turned down, or that failed on anything but the habit limit.</summary>
+    private bool IsUnsettledWrite(AgentOperationResult operation) =>
+        IsOwnershipWriteDenial(operation)
+        || operation.Status == AgentOperationStatus.Failed && operation.ErrorCode != ErrorCodes.HabitLimitReached
+        && (operation.Access == "write" || ai.ToolRegistry.GetTool(operation.OperationId) is { IsReadOnly: false });
+
+    /// <summary>
+    /// A tool loop that stops on such a write, with nothing saved and no question for the person, is not prepared, so its
+    /// answer is a person error or a server error. A block answer keeps its failure path, which rolls back its writes and
+    /// releases its claim.
+    /// </summary>
+    private void EndOnFailedWrite(ProcessUserChatCommand request, ToolLoopResult loop, ToolExecutionAccumulator results, string? language)
+    {
+        if (request.BlockAnswer is not null || !loop.HadToolFailure || results.RequestNotPrepared
+            || results.PendingSelection is not null || results.AskBlock is not null || HasResolutionQuestion(results)
+            || HasSucceededWrite(results) || !results.OperationResults.Any(IsUnsettledWrite))
+            return;
+        results.Previews.ReadEarlierPreviews(request.UserId, execution.PendingOperationStore);
+        results.SanitizeFailedActions(RequestNotPreparedMessage(results, language));
+        results.RequestNotPrepared = true;
+    }
 
     /// <summary>
     /// A write that a guard of the handler turned down before dispatch, so it has no operation result: repeated single
@@ -91,8 +117,13 @@ public partial class ProcessUserChatCommandHandler
     /// in the store after the withdrawal, whether the turn touched that preview or not.
     /// </summary>
     private static string RequestNotPreparedMessage(ToolExecutionAccumulator results, string? language) =>
-        ErrorCopy.Resolve(results.Previews.KeepsEarlierPreview ? "chat.answer.requestNotPreparedEarlierKept" : "chat.answer.requestNotPrepared",
+        TurnFailureAnswer.Answer(FailureCodesOf(results), results.Previews.KeepsEarlierPreview,
             LocaleHelper.IsPortuguese(language));
+
+    private static IReadOnlyCollection<string?> FailureCodesOf(ToolExecutionAccumulator results) =>
+        results.ListErrorCodes.Count > 0 ? results.ListErrorCodes
+            : [.. results.OperationResults.Where(operation => operation.Status == AgentOperationStatus.Failed
+                || IsOwnershipWriteDenial(operation)).Select(operation => operation.ErrorCode)];
 
     /// <summary>A revision that removes every item of a preview discards it, through the preview ledger of the turn.</summary>
     private Task DiscardPreviewAsync(AiToolCall call, PendingPreviewDiscard discard, ProcessUserChatCommand request,
@@ -116,8 +147,8 @@ public partial class ProcessUserChatCommandHandler
         private readonly List<DeferredClose> _closes = [];
 
         /// <summary>
-        /// The turn withdrew its change and an earlier preview still waits for the person's approval in the store, read
-        /// after the withdrawal put back what the turn revised.
+        /// The turn holds nothing new and an earlier preview still waits for the person's approval in the store, read
+        /// after a withdrawal put back what the turn revised.
         /// </summary>
         public bool KeepsEarlierPreview { get; private set; }
 
@@ -232,8 +263,12 @@ public partial class ProcessUserChatCommandHandler
                     WithdrawCreated(userId, store, pending.Id);
                 results.SupersedePendingOperation(pending.Id);
             }
-            KeepsEarlierPreview = earlierIds.Any(id => store.IsAwaitingConfirmation(userId, id));
+            ReadEarlierPreviews(userId, store);
         }
+
+        /// <summary>Sets <see cref="KeepsEarlierPreview"/> from the store.</summary>
+        public void ReadEarlierPreviews(Guid userId, IPendingAgentOperationStore store) =>
+            KeepsEarlierPreview = earlierIds.Any(id => store.IsAwaitingConfirmation(userId, id));
 
         /// <summary>The state of the turn before a change list runs, for <see cref="WithdrawList"/>.</summary>
         public ChangeListMark MarkList() => new(_closes.Count, [.. results.PreviewedCalls], results.PreviousWriteCalls.Count);

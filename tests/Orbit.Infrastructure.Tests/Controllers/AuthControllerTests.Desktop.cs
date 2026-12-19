@@ -16,6 +16,10 @@ namespace Orbit.Infrastructure.Tests.Controllers;
 
 public partial class AuthControllerTests
 {
+    private const string Redirect = "org.useorbit.desktop://auth/callback";
+    private static readonly string Code = new('a', 64);
+    private static readonly string Challenge = new('c', 43);
+
     [Fact]
     public void DesktopHandoff_RequiresAuthentication_ExchangeIsAnonymous_BothUseAuthLimiter()
     {
@@ -33,34 +37,34 @@ public partial class AuthControllerTests
     [Fact]
     public async Task DesktopHandoff_UsesAuthenticatedAccountAndReturnsOnlyCodeAndLifetime()
     {
-        var response = new DesktopHandoffResponse("opaque-code", 60);
-        _mediator.Send(Arg.Any<CreateDesktopHandoffCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success(response));
+        KnowTheAccount();
 
-        var result = await _controller.CreateDesktopHandoff(new("state", "challenge", "S256", "redirect"), default);
+        var result = await _controller.CreateDesktopHandoff(new("state", Challenge, "S256", Redirect), default);
 
-        ((OkObjectResult)result).Value.Should().Be(response);
-        await _mediator.Received(1).Send(new CreateDesktopHandoffCommand(UserId, "state", "challenge", "S256", "redirect"), Arg.Any<CancellationToken>());
+        var response = ((OkObjectResult)result).Value.Should().BeOfType<DesktopHandoffResponse>().Subject;
+        response.ExpiresIn.Should().Be(60);
+        response.Code.Should().HaveLength(64);
+        await _handoffs.Received(1).AddAsync(Arg.Is<DesktopHandoff>(handoff => handoff.UserId == UserId
+            && handoff.State == "state" && handoff.CodeHash != response.Code), Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task DesktopExchange_ReturnsExistingLoginPayload()
     {
-        var response = new LoginResponse(UserId, "access", "Name", "desktop@example.com", RefreshToken: "refresh");
-        _mediator.Send(Arg.Any<ExchangeDesktopHandoffCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success(response));
+        KnowTheAccount();
+        _handoffs.ConsumeAsync(Arg.Any<string>(), "state", Arg.Any<string>(), Redirect, Arg.Any<DateTime>(), Arg.Any<CancellationToken>())
+            .Returns(UserId);
 
-        var result = await _controller.ExchangeDesktopHandoff(new("code", "state", "verifier", "redirect"), default);
+        var result = await _controller.ExchangeDesktopHandoff(new(Code, "state", Challenge, Redirect), default);
 
-        ((OkObjectResult)result).Value.Should().Be(response);
-        await _mediator.Received(1).Send(new ExchangeDesktopHandoffCommand("code", "state", "verifier", "redirect"), Arg.Any<CancellationToken>());
+        var login = ((OkObjectResult)result).Value.Should().BeOfType<LoginResponse>().Subject;
+        (login.UserId, login.Token, login.RefreshToken).Should().Be((_account.Id, "token", "refresh"));
     }
 
     [Fact]
     public async Task DesktopExchange_RejectedBinding_ReturnsGenericUnauthorized()
     {
-        _mediator.Send(Arg.Any<ExchangeDesktopHandoffCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<LoginResponse>(DesktopHandoff.InvalidHandoff));
-
-        var result = (ObjectResult)await _controller.ExchangeDesktopHandoff(new("code", "state", "verifier", "redirect"), default);
+        var result = (ObjectResult)await _controller.ExchangeDesktopHandoff(new(Code, "state", Challenge, Redirect), default);
 
         result.StatusCode.Should().Be(StatusCodes.Status401Unauthorized);
         result.Value.Should().BeOfType<ErrorResponse>().Which.Error.Should().Be(DesktopHandoff.InvalidHandoff);

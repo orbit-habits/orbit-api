@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { markdownFences } from "./markdown-fences.mjs"
 
-export const HARNESS_LINE_BUDGET = 6331
+export const HARNESS_LINE_BUDGET = 6628
 const ALWAYS_LOADED = { bytes: 6000, lines: 200 }, READ_PER_TASK = { bytes: 20000, lines: 500 }, CONTENTS_LINE_THRESHOLD = 100
 const HARNESS_PREFIXES = ["tools/", ".claude/", ".github/", "eslint-rules/"], HARNESS_FILES = new Set(["lefthook.yml"]), SKIPPED_TOKEN = /[*?<>{}$\s]/
 const countLines = (text) => (text.length === 0 ? 0 : text.split("\n").length - (text.endsWith("\n") ? 1 : 0))

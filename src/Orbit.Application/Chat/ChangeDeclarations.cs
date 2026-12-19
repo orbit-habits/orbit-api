@@ -23,7 +23,22 @@ public static class ChangeDeclarations
         "bulk_delete_habits", "bulk_update_habits", "bulk_update_habit_emojis", "update_habit"
     };
 
-    private const string ActionsDescription = "Every action that the change calls of this response must hold for the request, the same list on each call. "
+    /// <summary>
+    /// The rule that both the <c>ask</c> declaration and the short prompt hold, because a model reads a tool description
+    /// to decide whether to call that tool:
+    /// https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools
+    /// </summary>
+    public const string ClearRequestRule = "A create or rename request that names what to create or rename is complete: write the change with no question. "
+        + "A new habit needs only its title: each other value is the stated one or the default, and the preview is a proposal that the person can edit or reject. "
+        + "An activity that no habit holds is a new habit: never ask which existing habit it means, and never change another habit for it. "
+        + "Only a title that two or more records share, two or more parents that fit a new habit, or a missing_field error can still need a question.";
+
+    /// <summary>
+    /// The declaration of each change kind states which calls make a valid response:
+    /// https://developers.openai.com/api/docs/guides/function-calling#best-practices-for-defining-functions
+    /// </summary>
+    private const string ActionsDescription = "Every action of the request, the same list on each call. "
+        + "Send in this response a change call for each listed action: delete and edit need a delete call and an edit call here, never one now and one later. "
         + "delete removes a whole record. edit changes a stored record, also a rename, a move, a link or an undo. log and skip record a day. other is any action that is none of these. "
         + "Leave out only an action that needs a result of this response first.";
 
@@ -34,7 +49,7 @@ public static class ChangeDeclarations
     private const string PlanTitleDescription = "A title of at most 40 characters for the plan of this request, in the person's language, when the request holds two or more changes. Null for one change.";
 
     private const string SharedInstruction = "The server prepares every change of one response as one unit and saves nothing before the person's approval. "
-        + "When a change has an error, the server prepares nothing and returns the error list: each error names the change id, the argument path, a code, a message and, where the server knows them, the allowed values or the candidate records. Correct every listed error and send the whole change list again once, also the changes that had no error. "
+        + "When a change has an error, the server prepares nothing and returns the error list: each error names the change id, the argument path, a code, a message and, where the server knows them, the allowed values or the candidate records. Correct every listed error and send the whole change list again in this turn, also the changes that had no error. "
         + "A change that names a record of an ask in the same response waits for the answer and returns waits_for_answer; send it again after the answer. "
         + "One response holds at most 3 previews: all changes that can share one preview count as one. "
         + "For many records of one kind, send one call of that kind with all records in items, habit_ids or a filter, never one call for each record. A skip uses bulk_skip_habits, never a log. "

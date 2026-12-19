@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Orbit.Application.Gamification;
 using Orbit.Application.Gamification.Models;
+using Orbit.Application.Habits.Services;
 
 namespace Orbit.Application.Tests.Gamification;
 
@@ -69,6 +70,25 @@ public class AchievementProgressCalculatorTests
 
         current.Should().Be(7);
         target.Should().Be(7);
+    }
+
+    [Theory]
+    [InlineData(30, null, null, 30)]
+    [InlineData(10, null, null, 10)]
+    [InlineData(60, 11, null, 10)]
+    [InlineData(60, 1, null, 0)]
+    [InlineData(60, 0, null, 0)]
+    [InlineData(10, 40, null, 10)]
+    [InlineData(60, null, 20, 41)]
+    [InlineData(-5, null, null, 0)]
+    public void CleanDays_CountsFinishedDaysWithNoSlip(
+        int startedDaysAgo, int? slippedDaysAgo, int? endedDaysAgo, int expected)
+    {
+        var today = new DateOnly(2026, 7, 17);
+        DateOnly? DaysAgo(int? days) => days is int value ? today.AddDays(-value) : null;
+
+        HabitCleanDays.Count(today.AddDays(-startedDaysAgo), DaysAgo(slippedDaysAgo), DaysAgo(endedDaysAgo), today)
+            .Should().Be(expected);
     }
 
     [Fact]

@@ -95,4 +95,64 @@ public sealed partial class ChatWriteHoldHandlerTests
         JsonSerializer.Serialize(_roundResults[0].Payload).Should().Contain("invalid_arguments").And.Contain("list_tags");
         commands.Names.Should().NotContain(name => name.EndsWith("Command"), "nothing writes before approval");
     }
+
+    private const string RangeRequestEnd = " para \"Rodada 01\" até \"Rodada 80\", cada um com o seu número.";
+
+    private Habit[] LoteHabits(ChatToolPipeline pipeline, int count)
+    {
+        var habits = Enumerable.Range(1, count).Select(number =>
+            Habit.Create(new HabitCreateParams(HabitSchedule.OneTime, _userId, $"Lote {number:00}", null, null, Today)).Value).ToArray();
+        pipeline.Habits.AddRange(habits.Reverse());
+        return habits;
+    }
+
+    private static AiToolCall Rename(string id, IEnumerable<Habit> habits) => Call("bulk_update_habits", id, new
+    {
+        request_actions = new[] { "edit" },
+        items = habits.Select(habit => new { habit_id = habit.Id, updates = new { title = habit.Title.Replace("Lote", "Rodada") } })
+    });
+
+    private static string Records(IEnumerable<Habit> habits) =>
+        JsonSerializer.Serialize(habits.Select(habit => new { id = habit.Id.ToString(), title = habit.Title }));
+
+    [Theory]
+    [InlineData("Renomeie meus 80 hábitos de \"Lote 01\" até \"Lote 80\"", 80, true)]
+    [InlineData("Renomeie meus 80 hábitos de \"Lote 1\" até \"Lote 80\"", 80, true)]
+    [InlineData("Renomeie 2 dos meus 80 hábitos de \"Lote 01\" até \"Lote 80\"", 80, false)]
+    [InlineData("Renomeie meus 80 hábitos de \"Lote 01\" até \"Lote 80\"", 79, false)]
+    public async Task Handle_AWriteOfTheVisiblePartOfANumberedRangeGetsTheMissingHabits(string start, int owned, bool refused)
+    {
+        var commands = new CommandLog();
+        using var pipeline = new ChatToolPipeline();
+        var run = BuildOneCallRun(commands, pipeline);
+        var habits = LoteHabits(pipeline, owned);
+
+        var result = await RunRoundsAsync(run, start + RangeRequestEnd, Rename("visible", habits.Take(33)),
+            refused ? [[Rename("all", habits)]] : []);
+
+        result.IsSuccess.Should().BeTrue(result.Error);
+        var pending = result.Value.PendingOperations.Should().ContainSingle().Subject;
+        pending.Items.Should().HaveCount(refused ? EightyRecords : 33);
+        var payloads = JsonSerializer.Serialize(_roundResults.Select(item => item.Payload));
+        payloads.Contains("records_missing", StringComparison.Ordinal).Should().Be(refused);
+        payloads.Contains($"\"records\":{Records(habits.Skip(33))}", StringComparison.Ordinal).Should().Be(refused);
+    }
+
+    [Fact]
+    public async Task Handle_TheRefusedQuestionHoldsTheNumberedRangeAndTheNextCallIsTheOneWrite()
+    {
+        var commands = new CommandLog();
+        using var pipeline = new ChatToolPipeline();
+        var run = BuildOneCallRun(commands, pipeline);
+        var habits = LoteHabits(pipeline, EightyRecords);
+
+        var result = await RunRoundsAsync(run, ProcessUserChatCommandHandlerTests.RenameRequest,
+            new("ask", "ask-1", JsonDocument.Parse(ProcessUserChatCommandHandlerTests.RenameCard).RootElement.Clone()),
+            [Rename("all", habits)]);
+
+        result.IsSuccess.Should().BeTrue(result.Error);
+        result.Value.PendingOperations.Should().ContainSingle().Which.Items.Should().HaveCount(EightyRecords);
+        var refusal = JsonSerializer.Serialize(_roundResults[0].Payload);
+        refusal.Should().Contain($"\"records\":{Records(habits)}").And.Contain("with no lookup");
+    }
 }

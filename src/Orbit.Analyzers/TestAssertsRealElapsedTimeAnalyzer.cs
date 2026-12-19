@@ -11,26 +11,24 @@ namespace Orbit.Analyzers;
 
 /// <summary>
 /// Reports a test that asserts an upper bound on real elapsed time: <c>BeLessThan</c>, <c>BeLessThanOrEqualTo</c> or
-/// <c>Assert.True(x &lt; y)</c> on a value that comes from <c>Stopwatch</c> or from the difference of two real clock reads.
-/// A deliberate performance measurement opts out with <c>[Trait("Category", "Performance")]</c> on its method or its class.
+/// <c>Assert.True(x &lt; y)</c> on a value that comes from <c>Stopwatch</c> or from the difference of two real clock reads,
+/// or <c>BeCloseTo</c> on such a value or against a real clock read, because its tolerance bounds the gap between two reads.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class TestAssertsRealElapsedTimeAnalyzer : DiagnosticAnalyzer
 {
     public const string DiagnosticId = "ORBIT0007";
-    public const string PerformanceTraitName = "Category";
-    public const string PerformanceTraitValue = "Performance";
 
     private const int LocalDepth = 3;
 
     private static readonly DiagnosticDescriptor Rule = new(
         DiagnosticId,
         "Test asserts an upper bound on real elapsed time",
-        "This test asserts an upper bound on real elapsed time, so it fails at random on a loaded runner (CODING_STANDARDS.md LIE-5). Drive the clock with a fake TimeProvider, or assert the behaviour that bounds the time. A deliberate performance measurement takes [Trait(\"Category\", \"Performance\")].",
+        "This test asserts an upper bound on real elapsed time, so it fails at random on a loaded runner (CODING_STANDARDS.md LIE-5). A BeCloseTo against a real clock read bounds the gap between two reads. Drive the clock with a fake TimeProvider, assert a fixed instant exactly, or bracket the value with BeOnOrAfter and BeOnOrBefore.",
         "Reliability",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        description: "A real timer fires late when the thread pool is busy, so a test that bounds real elapsed time from above fails at random.");
+        description: "A real timer fires late when the thread pool is busy, so a test that bounds real elapsed time from above fails at random. A BeCloseTo tolerance against a real clock read is the same bound on the gap between two reads.");
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => ImmutableArray.Create(Rule);
 
@@ -48,15 +46,20 @@ public sealed class TestAssertsRealElapsedTimeAnalyzer : DiagnosticAnalyzer
     private static void AnalyzeInvocation(SyntaxNodeAnalysisContext context)
     {
         var invocation = (InvocationExpressionSyntax)context.Node;
-        var bounded = BoundedValue(invocation, context.SemanticModel, context.CancellationToken);
-        if (bounded is null
-            || !IsRealElapsed(bounded, context.SemanticModel, context.CancellationToken)
-            || IsPerformanceMeasurement(context.ContainingSymbol))
+        if (BoundsRealTime(invocation, context.SemanticModel, context.CancellationToken))
+            context.ReportDiagnostic(Diagnostic.Create(Rule, invocation.GetLocation()));
+    }
+
+    private static bool BoundsRealTime(InvocationExpressionSyntax invocation, SemanticModel model, CancellationToken cancellationToken)
+    {
+        if (invocation.Expression is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "BeCloseTo" } closeTo)
         {
-            return;
+            return IsRealElapsed(closeTo.Expression, model, cancellationToken)
+                || Reaches(invocation, model, LocalDepth, cancellationToken, (_, symbol) => IsRealClockRead(symbol));
         }
 
-        context.ReportDiagnostic(Diagnostic.Create(Rule, invocation.GetLocation()));
+        var bounded = BoundedValue(invocation, model, cancellationToken);
+        return bounded is not null && IsRealElapsed(bounded, model, cancellationToken);
     }
 
     private static ExpressionSyntax? BoundedValue(InvocationExpressionSyntax invocation, SemanticModel model, CancellationToken cancellationToken)
@@ -115,20 +118,4 @@ public sealed class TestAssertsRealElapsedTimeAnalyzer : DiagnosticAnalyzer
             ("System.TimeProvider", "System") => true,
             _ => false,
         };
-
-    private static bool IsPerformanceMeasurement(ISymbol? symbol)
-    {
-        for (; symbol is not null; symbol = symbol.ContainingSymbol)
-        {
-            if (symbol.GetAttributes().Any(attribute => attribute.AttributeClass?.ToDisplayString() == "Xunit.TraitAttribute"
-                && attribute.ConstructorArguments.Length == 2
-                && attribute.ConstructorArguments[0].Value as string == PerformanceTraitName
-                && attribute.ConstructorArguments[1].Value as string == PerformanceTraitValue))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
 }

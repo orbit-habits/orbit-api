@@ -62,7 +62,9 @@ public record HabitScheduleItem(
     DateTime? NextReminderAtUtc = null,
     DateOnly? CompletedOn = null,
     bool? IsSkippedOnDate = null,
-    IReadOnlyList<int>? MonthDays = null);
+    IReadOnlyList<int>? MonthDays = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    int? CleanDays = null);
 
 public record HabitScheduleChildItem(
     Guid Id,
@@ -110,7 +112,9 @@ public record HabitScheduleChildItem(
     DateTime? NextReminderAtUtc = null,
     DateOnly? CompletedOn = null,
     bool? IsSkippedOnDate = null,
-    IReadOnlyList<int>? MonthDays = null);
+    IReadOnlyList<int>? MonthDays = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    int? CleanDays = null);
 
 public record GetHabitScheduleQuery(
     Guid UserId,
@@ -179,6 +183,8 @@ public class GetHabitScheduleQueryHandler(
             return result;
         var items = await RepeatReminderResponseEnricher.EnrichAsync(
             result.Value.Items, request.UserId, repeatReminderReader, cancellationToken);
+        items = await CleanDayResponseEnricher.EnrichAsync(
+            items, request.UserId, habitRepository, userDateService, cancellationToken);
         return Result.Success(result.Value with { Items = items });
     }
 

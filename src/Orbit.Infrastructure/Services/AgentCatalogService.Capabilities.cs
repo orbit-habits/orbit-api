@@ -6,6 +6,7 @@ namespace Orbit.Infrastructure.Services;
 
 public partial class AgentCatalogService
 {
+    private const string AdminDomain = "admin";
     private const string CatalogDomain = "catalog";
     private const string HabitsDomain = "habits";
     private const string GoalsDomain = "goals";
@@ -25,12 +26,17 @@ public partial class AgentCatalogService
             .. CatalogCapabilities(),
             .. ConfigCapabilities(),
             new AgentCapability(FeatureFlagActions.CapabilityId,
-                "Manage Feature Flags", "Administers feature flags and account targeting.", "admin",
+                "Manage Feature Flags", "Administers feature flags and account targeting.", AdminDomain,
                 FeatureFlagActions.Scope, AgentRiskClass.Low,
                 IsMutation: true, IsPhaseOneReadOnly: false, AgentConfirmationRequirement.None,
                 ChatToolNames: [FeatureFlagActions.ToolName],
                 McpToolNames: [FeatureFlagActions.ToolName],
                 ControllerActionKeys: ["AdminController.ListFeatureFlags", "AdminController.ManageFeatureFlags"]),
+            new AgentCapability(AgentCapabilityIds.FailedTurnsRead,
+                "Read Failed Turns", "Reads the recorded failed turns of the named accounts.", AdminDomain,
+                FeatureFlagActions.Scope, AgentRiskClass.Low,
+                IsMutation: false, IsPhaseOneReadOnly: true, AgentConfirmationRequirement.None,
+                ControllerActionKeys: ["AdminController.ListFailedTurns"]),
             .. HabitCoreCapabilities(),
             .. HabitBulkAndInsightCapabilities(),
             .. GoalCapabilities(),

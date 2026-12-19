@@ -31,37 +31,63 @@ internal static partial class HabitSetRequestScope
         || NamesMembersByOrder(message, title) || NamesSeveralMembers(message, title) || NamesPlural(message, title);
 
     /// <summary>
-    /// The message names every record of its action: a set word, or a count of records with the words their names start
-    /// with. A count of some records of a set, such as "2 of my habits", names none of them.
+    /// The message names every record of its action: a set word, a count of records with the words their names start
+    /// with, or a counted list. A count of some records of a set, such as "2 of my habits" or "some of these 3", names none of them.
     /// </summary>
     internal static bool NamesEveryItem(string message)
     {
         var text = ScopeText(message, string.Empty);
-        return EverySetWord().IsMatch(text) || (CountedPrefixSet().IsMatch(text) || CountedRange(text)) && !PartialCount().IsMatch(text);
+        return EverySetWord().IsMatch(text) || (CountedPrefixSet().IsMatch(text) || CountedRanges(text).Any() || ListsCountedNames(message)) && !PartialCount().IsMatch(text);
+    }
+
+    /// <summary>
+    /// The message counts its records and lists as many names after a colon, such as "create these 3 habits: Read, Run, Sleep".
+    /// </summary>
+    private static bool ListsCountedNames(string message)
+    {
+        for (var colon = message.IndexOf(':'); colon >= 0; colon = message.IndexOf(':', colon + 1))
+        {
+            var counts = CountWord().Matches(HabitNameMatcher.Normalize(message[..colon])).Select(match => match.Value).ToHashSet(StringComparer.Ordinal);
+            var names = message[(colon + 1)..].Split(ListSeparators, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            if (counts.Contains(names.Length.ToString(CultureInfo.InvariantCulture)))
+                return true;
+        }
+        return false;
     }
 
     /// <summary>
     /// The message counts its records and names them as a numbered range, such as "my 80 habits from Bulk 01 to Bulk 80":
     /// the count is the size of the range.
     /// </summary>
-    private static bool CountedRange(string text)
+    private static IEnumerable<(string Prefix, int From, int To)> CountedRanges(string text)
     {
-        var ranges = NumberedRange().Matches(text);
         var counts = CountWord().Matches(NumberedRange().Replace(text, Break)).Select(match => match.Value).ToHashSet(StringComparer.Ordinal);
-        return ranges.Any(range => int.TryParse(range.Groups["from"].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var from)
-            && int.TryParse(range.Groups["to"].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var to)
-            && to > from && counts.Contains((to - from + 1).ToString(CultureInfo.InvariantCulture)));
+        foreach (Match range in NumberedRange().Matches(text))
+        {
+            if (int.TryParse(range.Groups["from"].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var from)
+                && int.TryParse(range.Groups["to"].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var to)
+                && to > from && counts.Contains((to - from + 1).ToString(CultureInfo.InvariantCulture)))
+                yield return (range.Groups["prefix"].Value, from, to);
+        }
     }
 
     /// <summary>
-    /// The habits that the message counts and names by the start of their titles, such as "my 80 habits that start with
-    /// Bulk". The set is empty when the account holds another number of such habits, or when the message takes members by order.
+    /// The habits that the message counts and names, by the start of their titles ("my 80 habits that start with Bulk") or
+    /// by a numbered range, in the order of the range. The set is empty when the account holds another number of such habits,
+    /// or when the message takes members by order or takes only a part of a range.
     /// </summary>
     internal static IReadOnlyList<Habit> CountedSet(string message, IReadOnlyCollection<Habit> habits)
     {
+        if (NamesMembersByOrder(message, string.Empty))
+            return [];
+        var prefixed = PrefixedSet(message, habits);
+        return prefixed.Count > 0 ? prefixed : RangeSet(message, habits);
+    }
+
+    private static IReadOnlyList<Habit> PrefixedSet(string message, IReadOnlyCollection<Habit> habits)
+    {
         var counted = CountedPrefix().Match(HabitNameMatcher.Normalize(message));
-        if (!counted.Success || NamesMembersByOrder(message, string.Empty)
-            || !int.TryParse(counted.Groups["count"].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var count))
+        if (!counted.Success || !int.TryParse(counted.Groups["count"].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var count))
             return [];
         var words = counted.Groups["prefix"].Value.Split(' ');
         for (var length = 1; length <= words.Length; length++)
@@ -74,6 +100,24 @@ internal static partial class HabitSetRequestScope
                 return [];
         }
         return [];
+    }
+
+    private static Habit[] RangeSet(string message, IReadOnlyCollection<Habit> habits)
+    {
+        var text = ScopeText(message, string.Empty);
+        if (PartialCount().IsMatch(text))
+            return [];
+        var numbered = habits.Select(habit => (Habit: habit, Title: NumberedTitle().Match(HabitNameMatcher.Normalize(habit.Title))))
+            .Select(entry => (entry.Habit, Prefix: entry.Title.Groups["prefix"].Value,
+                Number: int.TryParse(entry.Title.Groups["number"].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var number) ? number : (int?)null))
+            .Where(entry => entry.Number is not null)
+            .OrderBy(entry => entry.Number)
+            .ToArray();
+        return CountedRanges(text)
+            .Select(range => (Size: range.To - range.From + 1, Set: numbered
+                .Where(entry => entry.Prefix == range.Prefix && entry.Number >= range.From && entry.Number <= range.To)
+                .Select(entry => entry.Habit).ToArray()))
+            .FirstOrDefault(range => range.Set.Length == range.Size).Set ?? [];
     }
 
     private static bool NamesPlural(string message, string title)
@@ -96,10 +140,13 @@ internal static partial class HabitSetRequestScope
             RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
     }
 
+    private static readonly string[] ListSeparators = [",", ";", "\n", " and ", " e "];
+
     private const string Break = " | ";
     private const string StartsWith = "(?:start(?:s|ing)? with|comecam com|comecando com)";
     private const string SetWord = @"(?:all|every|each|both|todos|todas|ambos|ambas|tudo)";
     private const string Quantity = @"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|um|uma|dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez)";
+    private const string SomeWord = @"(?:some|few|several|half|couple|alguns|algumas|varios|varias|metade|poucos|poucas)";
     private const string Order = @"(?:first|last|top|bottom|primeir[oa]s?|ultim[oa]s?)";
     private const string Joiner = @"(?:the|of|other|single|and|o|a|os|as|de|do|da|dos|das|no|na|nos|nas|e)";
     private const string TimeOrFillerNoun = @"(?:minutes?|hours?|days?|daily|weeks?|weekdays?|weekends?|months?|years?|mornings?|afternoons?|evenings?|nights?|times?|mondays?|tuesdays?|wednesdays?|thursdays?|fridays?|saturdays?|sundays?|things?|ways?"
@@ -131,7 +178,10 @@ internal static partial class HabitSetRequestScope
     [GeneratedRegex(@"\b(?:[2-9]|[1-9]\d+)\b", RegexOptions.CultureInvariant)]
     private static partial Regex CountWord();
 
-    [GeneratedRegex(@"\b" + Quantity + @"\s+(?:of|d[aeo]s?|dess[ae]s)\b", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?<prefix>.+) (?<number>\d+)$", RegexOptions.CultureInvariant)]
+    private static partial Regex NumberedTitle();
+
+    [GeneratedRegex(@"\b(?<!\bcada )" + Quantity + @"\s+(?:of|d[aeo]s?|des[st][ae]s)\b|\b" + SomeWord + @"\b", RegexOptions.CultureInvariant)]
     private static partial Regex PartialCount();
 
     [GeneratedRegex(@"\b(?<count>[2-9]|[1-9]\d+)\b.*?\b" + StartsWith + @"\s+(?<prefix>.+)$", RegexOptions.CultureInvariant)]

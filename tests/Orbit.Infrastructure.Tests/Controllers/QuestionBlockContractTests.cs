@@ -1,8 +1,7 @@
 using System.Text.Json;
 using FluentAssertions;
-using NSubstitute;
-using Orbit.Application.Chat.Commands;
-using Orbit.Domain.Common;
+using Orbit.Domain.Entities;
+using Orbit.Domain.Models;
 
 namespace Orbit.Infrastructure.Tests.Controllers;
 
@@ -36,20 +35,22 @@ public partial class ChatControllerTests
     [InlineData("pt-BR")]
     public async Task QuestionAnswer_MultipartJsonPreservesTypedValues(string locale)
     {
-        var id = Guid.NewGuid();
-        _mediator.Send(Arg.Any<ProcessUserChatCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new ChatResponse("Reply", [])));
+        var block = IssuedAiBlock.Create(UserId,
+            new("question", "", [], [], Questions: [new("ready", "yesNo", "Ready?")]));
+        Db.IssuedAiBlocks.Add(block);
+        Db.SaveChanges();
+        ModelReplies("Reply");
         var json = JsonSerializer.Serialize(new
         {
-            blockId = id,
+            blockId = block.Id,
             selectedIds = Array.Empty<string>(),
             answers = new[] { new { questionId = "ready", boolean = false } }
         });
         await _controller.ProcessChat("Answer", null, null, default,
             clientContext: JsonSerializer.Serialize(new { locale, supportsParts = true, partKinds = new[] { "question" } }), blockAnswer: json);
-        await _mediator.Received(1).Send(Arg.Is<ProcessUserChatCommand>(command => command.BlockAnswer != null
-            && command.BlockAnswer.BlockId == id && command.BlockAnswer.Answers != null
-            && command.BlockAnswer.Answers.Single().Boolean == false && command.BlockAnswer.Answers.Single().QuestionId == "ready"),
-            Arg.Any<CancellationToken>());
+        var stored = Db.IssuedAiBlocks.Where(value => value.Id == block.Id).Select(value => value.AnswerJson).Single();
+        var answer = JsonSerializer.Deserialize<AiBlockAnswer>(stored!, JsonSerializerOptions.Web)!.Answers!.Single();
+        answer.QuestionId.Should().Be("ready");
+        answer.Boolean.Should().BeFalse();
     }
 }

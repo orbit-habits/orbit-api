@@ -25,6 +25,52 @@ public partial class ProcessUserChatCommandHandlerTests
     internal const string RenameCard = """{"form":"choice","missing_input":"bulk_selection","question":"O índice mostra apenas 33 dos 80 hábitos. Quer renomear somente esses 33 ou buscar o restante antes?","options":[{"id":"visible","label":"Renomear os 33","description":"Só os visíveis"},{"id":"fetch","label":"Buscar os 80","description":"Carregar os demais"}]}""";
     internal const string RenameRequest = "Renomeie meus 80 hábitos de \"Lote 01\" até \"Lote 80\" para \"Rodada 01\" até \"Rodada 80\", cada um com o seu número.";
 
+    private const string CreateCard = """{"form":"choice","missing_input":"bulk_selection","question":"Quais hábitos de leitura devo criar?","options":[{"id":"all","label":"Todos os 80"},{"id":"first40","label":"Os primeiros 40"},{"id":"last40","label":"Os últimos 40"}]}""";
+
+    /// <summary>The request of the create-habits case of the 80-record proof, which the model answered with <see cref="CreateCard"/>.</summary>
+    internal static string CountedList(int names) =>
+        $"Crie estes 80 hábitos diários, um para cada nome: {string.Join(", ", Enumerable.Range(1, names).Select(number => $"Leitura {number:00}"))}.";
+
+    public static TheoryData<string> CountedLists => new()
+    {
+        CountedList(80),
+        "Create these 3 daily habits: Read, Run, and Sleep early.",
+        "Crie 3 metas, uma para cada um destes nomes: Ler, Correr, Dormir.",
+        "Crie 3 etiquetas, uma para cada uma destas áreas: Casa, Saúde, Trabalho.",
+        "Create 3 goals, one for each one of these names: Read, Run, Sleep.",
+        "Crie 3 hábitos para mim:\nLer\nCorrer\nDormir cedo"
+    };
+
+    [Theory]
+    [MemberData(nameof(CountedLists))]
+    public async Task ChangePlanAsk_ACountedListOfNamesGetsTheWriteInPlaceOfAQuestion(string message)
+    {
+        var (issued, toolResults) = await RunBulkAskAsync(message, CreateCard);
+
+        issued.Should().BeEmpty();
+        toolResults.Should().ContainSingle().Which.Should().ContainSingle().Which.Error.Should().Be("items_already_named");
+    }
+
+    public static TheoryData<string> PartialLists => new()
+    {
+        CountedList(40),
+        "Crie 2 destes 4 hábitos: Ler, Correr, Dormir cedo, Meditar.",
+        "Delete some of these 3 habits: Read, Run, Sleep.",
+        "Apague alguns destes 3 hábitos: Ler, Correr, Dormir.",
+        "Archive a few of my 4 habits: Read, Run, Sleep, Walk.",
+        "Tenho 3 hábitos: Ler, Correr, Dormir. Quero apagar alguns.",
+        "Crie alguns hábitos de leitura às 20:30."
+    };
+
+    [Theory]
+    [MemberData(nameof(PartialLists))]
+    public async Task ChangePlanAsk_AListThatDoesNotMatchItsCountKeepsItsQuestion(string message)
+    {
+        var (issued, _) = await RunBulkAskAsync(message, CreateCard);
+
+        issued.Should().ContainSingle();
+    }
+
     private const string LogCard = """{"form":"pickList","missing_input":"bulk_selection","title":"Which habits did you do?","action":"log_habits","items":[{"id":"walk","label":"Walk","arguments":"{\"habit_id\":\"{walk}\",\"date\":\"2026-05-01\"}"},{"id":"read","label":"Read","arguments":"{\"habit_id\":\"{read}\",\"date\":\"2026-05-01\"}"}]}""";
 
     [Theory]

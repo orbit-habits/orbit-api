@@ -78,8 +78,10 @@ public partial class ProcessUserChatCommandHandlerTests
         "review_goals", "get_habit_metrics", "get_retrospective", "get_daily_summary",
         "get_gamification_overview", "get_calendar_overview", "get_notifications", "get_profile"
     ];
-    private const string EnglishToolFailureMessage = "I couldn't complete that. Please try again.";
-    private const string PortugueseToolFailureMessage = "Não consegui concluir isso. Tente novamente.";
+    private const string EnglishToolFailureMessage = "We hit an error on our side. Please try again later.";
+    private const string PortugueseToolFailureMessage = "Tivemos um erro do nosso lado. Tente de novo mais tarde.";
+    private const string EnglishServerErrorMessage = "We hit an error on our side, so nothing is waiting for your approval. Please try again later.";
+    private const string PortugueseServerErrorMessage = "Tivemos um erro do nosso lado, então nada ficou esperando a sua aprovação. Tente de novo mais tarde.";
     private const string ProductionAdaptationArguments = """
         {"title":"Perspirex Strong - Semana 1 (Adaptação)","description":"Passe TODO DIA À NOITE, bem antes de ir dormir. As duas axilas devem estar 100% secas. Passe o roll-on 2 vezes pra cima e 2 vezes pra baixo na axila. Deixe secar uns segundos e vista a camisa. Acordou: Lave a axila com água e sabão no banho da manhã.","emoji":"🧴","frequency_unit":"Day","frequency_quantity":1,"due_date":"2026-09-08","end_date":"2026-09-14","due_time":"21:00"}
         """;
@@ -218,7 +220,8 @@ public partial class ProcessUserChatCommandHandlerTests
 
         return new ProcessUserChatCommandHandler(
             dataDeps, aiDeps, executionDeps, _logger, _appConfig, _moderation, _conversationRecorder, timeProvider: _turnClock, offerStore: _offers,
-            references: new ChatReferenceDependencies(_shortReferences, _notificationRepo, _apiKeyRepo, _skipRepo));
+            references: new ChatReferenceDependencies(_shortReferences, _notificationRepo, _apiKeyRepo, _skipRepo),
+            failedTurns: _failedTurns);
     }
 
     public ProcessUserChatCommandHandlerTests()
@@ -2813,7 +2816,7 @@ public partial class ProcessUserChatCommandHandlerTests
             ClientContext: new AgentClientContext(SupportsToolSteps: true, SupportsFollowUps: true),
             StreamSink: streamEvent => { events.Add(streamEvent); return Task.CompletedTask; }), CancellationToken.None);
 
-        result.Value.AiMessage.Should().Be(EnglishToolFailureMessage);
+        result.Value.AiMessage.Should().Be(EnglishServerErrorMessage);
         result.Value.FollowUps.Should().BeNull();
         events.Should().ContainSingle(item => item.Type == "step"
             && item.Domain == "chat" && item.Access == "write");
@@ -2839,7 +2842,7 @@ public partial class ProcessUserChatCommandHandlerTests
                 StreamSink: streamEvent => { events.Add(streamEvent); return Task.CompletedTask; }),
             CancellationToken.None);
 
-        result.Value.AiMessage.Should().Be(EnglishToolFailureMessage);
+        result.Value.AiMessage.Should().Be(EnglishServerErrorMessage);
         events.Where(item => item.Type == "step")
             .Select(item => (item.Domain, item.Access))
             .Should().Equal(("chat", "read"), ("chat", "write"));
@@ -3464,13 +3467,13 @@ public partial class ProcessUserChatCommandHandlerTests
         else
         {
             result.Value.Actions.Should().ContainSingle().Which.Status.Should().Be(ActionStatus.Failed);
-            result.Value.Actions[0].Error.Should().Be(EnglishToolFailureMessage);
+            result.Value.Actions[0].Error.Should().Be(EnglishServerErrorMessage);
         }
         result.Value.Operations.Should().ContainSingle().Which.Status.Should().Be(AgentOperationStatus.Failed);
         using var json = JsonDocument.Parse(ChatStreamEvent.Final(result.Value).ToJson());
         json.RootElement.GetProperty("response").GetProperty("operations")[0]
             .GetProperty("access").GetString().Should().Be(access);
-        result.Value.AiMessage.Should().Be(EnglishToolFailureMessage);
+        result.Value.AiMessage.Should().Be(isReadOnly ? EnglishToolFailureMessage : EnglishServerErrorMessage);
     }
 
     [Fact]
@@ -3490,7 +3493,7 @@ public partial class ProcessUserChatCommandHandlerTests
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        result.Value.AiMessage.Should().Be(PortugueseToolFailureMessage);
+        result.Value.AiMessage.Should().Be(PortugueseServerErrorMessage);
         result.Value.AiMessage.Should().NotContainAny(
             "frequency_unit",
             "frequency_quantity",
@@ -3498,7 +3501,7 @@ public partial class ProcessUserChatCommandHandlerTests
             "is_flexible",
             "frequência diária");
         result.Value.Actions.Should().ContainSingle();
-        result.Value.Actions[0].Error.Should().Be(PortugueseToolFailureMessage);
+        result.Value.Actions[0].Error.Should().Be(PortugueseServerErrorMessage);
         result.Value.Actions[0].Error.Should().NotContain("Days can only be set when frequency quantity is 1");
         _ = _conversationRecorder.Received(1).RecordAsync(Arg.Is<ConversationTurnCapture>(turn =>
             turn.UserId == UserId && turn.ToolCallsJson.Contains("create_habit")
@@ -3510,8 +3513,8 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Theory]
-    [InlineData("en", EnglishToolFailureMessage)]
-    [InlineData("pt-BR", PortugueseToolFailureMessage)]
+    [InlineData("en", EnglishServerErrorMessage)]
+    [InlineData("pt-BR", PortugueseServerErrorMessage)]
     public async Task Handle_RejectedCreateHabit_AttemptsMutationOnceAndReturnsLocalizedFailure(
         string language,
         string expectedMessage)
@@ -3614,13 +3617,13 @@ public partial class ProcessUserChatCommandHandlerTests
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        result.Value.AiMessage.Should().Be(EnglishToolFailureMessage);
+        result.Value.AiMessage.Should().Be(EnglishServerErrorMessage);
         result.Value.AiMessage.Should().NotContainAny(
             "frequency_unit",
             "frequency_quantity",
             "days",
             "is_flexible");
-        result.Value.Actions.Should().ContainSingle(action => action.Error == EnglishToolFailureMessage);
+        result.Value.Actions.Should().ContainSingle(action => action.Error == EnglishServerErrorMessage);
     }
 
     [Fact]
@@ -3676,11 +3679,11 @@ public partial class ProcessUserChatCommandHandlerTests
         result.IsSuccess.Should().BeTrue();
         adaptationAttempts.Should().Be(1);
         maintenanceAttempts.Should().Be(1);
-        result.Value.AiMessage.Should().Be(PortugueseToolFailureMessage);
+        result.Value.AiMessage.Should().Be(PortugueseServerErrorMessage);
         result.Value.Actions.Should().HaveCount(2);
         result.Value.Actions.Should().ContainSingle(action => action.Status == ActionStatus.Success);
         result.Value.Actions.Should().ContainSingle(action =>
-            action.Status == ActionStatus.Failed && action.Error == PortugueseToolFailureMessage);
+            action.Status == ActionStatus.Failed && action.Error == PortugueseServerErrorMessage);
         actionErrors.Should().NotContain(error =>
             error!.Contains("Days can only be set when frequency quantity is 1", StringComparison.Ordinal));
     }
@@ -4049,8 +4052,8 @@ public partial class ProcessUserChatCommandHandlerTests
         result.IsSuccess.Should().BeTrue();
         result.Value.Actions.Should().HaveCount(1);
         result.Value.Actions[0].Status.Should().Be(ActionStatus.Failed);
-        result.Value.Actions[0].Error.Should().Be(EnglishToolFailureMessage);
-        result.Value.AiMessage.Should().Be(EnglishToolFailureMessage);
+        result.Value.Actions[0].Error.Should().Be(EnglishServerErrorMessage);
+        result.Value.AiMessage.Should().Be(EnglishServerErrorMessage);
     }
 
     [Fact]

@@ -93,8 +93,8 @@ public partial class ProcessUserChatCommandHandlerTests
             Arg.Any<IReadOnlyList<AiToolCallResult>>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>());
         result.Value.Parts!.OfType<ChatBlockPart>().Should().BeEmpty();
         result.Value.AiMessage.Should().Be(language == "en"
-            ? "I couldn't complete that. Please try again."
-            : "Não consegui concluir isso. Tente novamente.");
+            ? "We hit an error on our side. Please try again later."
+            : "Tivemos um erro do nosso lado. Tente de novo mais tarde.");
     }
 
     [Theory]

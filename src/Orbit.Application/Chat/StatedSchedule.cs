@@ -10,22 +10,24 @@ namespace Orbit.Application.Chat;
 /// </summary>
 internal static partial class StatedSchedule
 {
-    private static readonly Dictionary<string, string[]> Weekdays = new(StringComparer.Ordinal)
+    /// <summary>
+    /// A property, so that no mutant is static. A static mutant runs each test and the mutation job passes its time limit:
+    /// https://stryker-mutator.io/docs/mutation-testing-elements/static-mutants/
+    /// </summary>
+    private static Dictionary<string, string> Weekdays => new(StringComparer.Ordinal)
     {
-        ["Monday"] = ["monday", "mondays", "mon", "segunda", "segundas", "weekday", "weekdays", "uteis"],
-        ["Tuesday"] = ["tuesday", "tuesdays", "tue", "tues", "terca", "tercas", "weekday", "weekdays", "uteis"],
-        ["Wednesday"] = ["wednesday", "wednesdays", "wed", "quarta", "quartas", "weekday", "weekdays", "uteis"],
-        ["Thursday"] = ["thursday", "thursdays", "thu", "thurs", "quinta", "quintas", "weekday", "weekdays", "uteis"],
-        ["Friday"] = ["friday", "fridays", "fri", "sexta", "sextas", "weekday", "weekdays", "uteis"],
-        ["Saturday"] = ["saturday", "saturdays", "sat", "sabado", "sabados", "weekend", "weekends"],
-        ["Sunday"] = ["sunday", "sundays", "sun", "domingo", "domingos", "weekend", "weekends"]
+        ["Monday"] = "monday mondays mon segunda segundas seg 2a 2as weekday weekdays uteis",
+        ["Tuesday"] = "tuesday tuesdays tue tues tu terca tercas ter 3a 3as weekday weekdays uteis",
+        ["Wednesday"] = "wednesday wednesdays wed quarta quartas qua 4a 4as weekday weekdays uteis",
+        ["Thursday"] = "thursday thursdays thu thurs th quinta quintas qui 5a 5as weekday weekdays uteis",
+        ["Friday"] = "friday fridays fri sexta sextas sex 6a 6as weekday weekdays uteis",
+        ["Saturday"] = "saturday saturdays sat sabado sabados sab weekend weekends",
+        ["Sunday"] = "sunday sundays sun domingo domingos dom weekend weekends"
     };
 
     internal static HashSet<string> Fields(string message, bool creates, Func<string, JsonNode?> value)
     {
-        var text = HabitNameMatcher.Normalize(message)
-            .Replace("fim de semana", "weekend", StringComparison.Ordinal)
-            .Replace("fins de semana", "weekend", StringComparison.Ordinal);
+        var text = Words(message);
         var unit = value("frequency_unit")?.ToString();
         var quantity = Number(value("frequency_quantity")) ?? 1;
         bool? flexible = bool.TryParse(value("is_flexible")?.ToString(), out var flag) ? flag : creates ? false : null;
@@ -34,12 +36,30 @@ internal static partial class StatedSchedule
             fields.UnionWith(["frequency_unit", "frequency_quantity", "is_flexible"]);
         if (flexible != true && States(Interval(), text, unit, quantity))
             fields.UnionWith(["frequency_unit", "frequency_quantity"]);
-        if (NamesEach(text, value("days")))
+        if (value("days") is JsonArray named && NamesEach(text, named.Select(day => $"{day}")))
             fields.UnionWith(["days", "frequency_unit", "frequency_quantity"]);
         if (Number(value("interval_weeks")) is { } weeks && States(Interval(), text, "Week", weeks))
             fields.Add("interval_weeks");
         return fields;
     }
+
+    /// <summary>
+    /// True when the message names each weekday that the write holds, each weekday that it adds or each weekday that it
+    /// removes. A habit with no weekday runs on each of the seven.
+    /// </summary>
+    internal static bool NamesWeekdayChange(string message, IEnumerable<DayOfWeek> current, IReadOnlyCollection<DayOfWeek> proposed)
+    {
+        var before = current.ToArray() is { Length: > 0 } held ? held : Enum.GetValues<DayOfWeek>();
+        var after = proposed.Count > 0 ? proposed : Enum.GetValues<DayOfWeek>();
+        var text = Words(message);
+        return new[] { proposed, after.Except(before), before.Except(after) }
+            .Any(days => NamesEach(text, days.Select(day => day.ToString())));
+    }
+
+    private static string Words(string message) => HabitNameMatcher.Normalize(message)
+        .Replace('\u00aa', 'a')
+        .Replace("fim de semana", "weekend", StringComparison.Ordinal)
+        .Replace("fins de semana", "weekend", StringComparison.Ordinal);
 
     private static int? Number(JsonNode? node) =>
         int.TryParse(node?.ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out var number) ? number : null;
@@ -48,11 +68,12 @@ internal static partial class StatedSchedule
         pattern.Matches(text).Any(match => Unit(match.Groups["unit"].Value) == unit
             && Count(match.Groups["count"].Value) == quantity);
 
-    private static bool NamesEach(string text, JsonNode? days)
+    private static bool NamesEach(string text, IEnumerable<string> days)
     {
         var words = text.Split(' ');
-        return days is JsonArray { Count: > 0 } named && named.All(day =>
-            Weekdays.TryGetValue(day?.ToString() ?? string.Empty, out var forms) && forms.Any(words.Contains));
+        var forms = Weekdays;
+        var named = days.ToArray();
+        return named.Length > 0 && named.All(day => forms.TryGetValue(day, out var listed) && listed.Split(' ').Any(words.Contains));
     }
 
     private static string Unit(string word) => word[0] switch

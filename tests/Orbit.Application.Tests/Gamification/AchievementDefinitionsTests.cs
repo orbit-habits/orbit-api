@@ -297,6 +297,7 @@ public class AchievementDefinitionsTests
     [InlineData(AchievementDefinitions.DreamMaker, ProgressMetric.GoalsCompleted, 10)]
     [InlineData(AchievementDefinitions.EarlyBird, ProgressMetric.EarlyLogs, 10)]
     [InlineData(AchievementDefinitions.NightOwl, ProgressMetric.NightLogs, 10)]
+    [InlineData(AchievementDefinitions.BadHabitBreaker, ProgressMetric.CleanDays, 30)]
     public void QuantifiableAchievements_HaveExpectedMetricAndTarget(string id, ProgressMetric metric, int target)
     {
         var definition = AchievementDefinitions.GetById(id);

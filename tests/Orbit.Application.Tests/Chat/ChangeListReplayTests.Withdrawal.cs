@@ -38,7 +38,7 @@ public partial class ProcessUserChatCommandHandlerTests
         (await run.Store.GetAwaitingAsync(UserId)).Select(pending => pending.PendingOperationId).Should().Equal([earlier!.Id],
             "the write found the earlier row, and a failed list never closes a preview that the person already had");
         run.Result.Value.PendingOperations.Should().BeNullOrEmpty("the failed list shows no card");
-        run.Result.Value.AiMessage.Should().Be(EarlierKeptFor(language));
+        ShouldAskWhichHabits(run);
     }
 
     /// <summary>
@@ -54,7 +54,8 @@ public partial class ProcessUserChatCommandHandlerTests
             children => ChangeList(null, false, DeleteChange("delete", children[4..])),
             children => [ChangeList(null, false, DeleteChange("delete", children[4..])),
                 ChangeList(null, true, RenameChange("rename", [children[0].Id, OneCharacterOff(children[1].Id), children[2].Id, children[3].Id])),
-                ChangeList(null, true, RenameChange("rename", children[..4].Select(child => (object)child.Id))), Text(language)]);
+                ChangeList(null, true, RenameChange("rename", children[..4].Select(child => (object)child.Id))), Text(language)],
+            message: DeleteOnlyMessage(language));
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
         run.ToolResults.Should().HaveCount(3, "the split is checked, the same list continues, the next list fails, and the repair ends the turn");
@@ -81,13 +82,13 @@ public partial class ProcessUserChatCommandHandlerTests
         var failing = (Habit[] children) => ChangeList(null, true, RenameChange("rename", [children[0].Id, OneCharacterOff(children[1].Id)]));
         var run = await RunChangeListAsync(language,
             children => ChangeList(null, false, DeleteChange("delete", children[4..])),
-            children => [failing(children), failing(children), Text(language)]);
+            children => [failing(children), failing(children), failing(children), Text(language)]);
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
-        run.ToolResults.Should().HaveCount(2, "the model gets one repair round and no call after it");
+        run.ToolResults.Should().HaveCount(3, "the model gets two repair rounds and no call after them");
         run.Result.Value.PendingOperations.Should().BeNullOrEmpty();
         (await run.Store.GetAwaitingAsync(UserId)).Should().BeEmpty();
-        run.Result.Value.AiMessage.Should().Be(NotPreparedFor(language));
+        ShouldAskWhichHabits(run);
     }
 
     /// <summary>

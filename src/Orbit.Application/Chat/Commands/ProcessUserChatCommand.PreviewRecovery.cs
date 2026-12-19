@@ -35,18 +35,18 @@ public partial class ProcessUserChatCommandHandler
             || !HasPreviewRecoveryBudget(context, totalBudgetTokens
                 + (replanned.Value.RequestBudgetTokenCount ?? replanned.Value.ReportedTokenCount))
             || replanned.Value.ToolCalls is not [{ Name: "create_habit" or "bulk_create_habits" or "create_sub_habit" } creation])
-            return new ToolRoundResult(MessageResponse(language), HadToolFailure: true);
+            return new ToolRoundResult(MessageResponse(request.UserId, results, language), HadToolFailure: true);
 
         creation = NormalizeExecutionArguments(creation);
         var tool = ai.ToolRegistry.GetTool(creation.Name);
         if (tool is not IArgumentCheckTool check
             || !ChatToolArgumentCheck.HasValidShape(tool, creation.Args)
             || (await check.CheckArgumentsAsync(creation.Args, request.UserId, ct)).IsFailure)
-            return new ToolRoundResult(MessageResponse(language), HadToolFailure: true);
+            return new ToolRoundResult(MessageResponse(request.UserId, results, language), HadToolFailure: true);
         var recoveredOutcomes = await ExecuteToolCallsAsync([creation], request, results, language, ct);
         RecordToolRound(replanned.Value, [creation], recoveredOutcomes, results, isCorrection: true);
         if (recoveredOutcomes[creation.Id].PendingOperation is null)
-            return new ToolRoundResult(MessageResponse(language), HadToolFailure: true);
+            return new ToolRoundResult(MessageResponse(request.UserId, results, language), HadToolFailure: true);
 
         results.OperationResults.Remove(failure);
         results.ToolResults.Remove(outcomes[revision.Id].ToolResult);

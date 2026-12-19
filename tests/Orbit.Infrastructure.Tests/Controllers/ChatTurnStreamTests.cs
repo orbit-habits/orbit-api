@@ -10,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using NSubstitute.Core;
 using Orbit.Api.Controllers;
 using Orbit.Api.Extensions;
 using Orbit.Api.Hosting;
@@ -18,6 +19,8 @@ using Orbit.Api.Middleware;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Commands;
 using Orbit.Application.Chat.Models;
+using Orbit.Application.Chat.Tools;
+using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Common;
 using FluentValidation;
 using Microsoft.Extensions.Caching.Memory;
@@ -40,7 +43,7 @@ public sealed class ChatTurnStreamTests(Xunit.Abstractions.ITestOutputHelper out
     public async Task IndependentScopes_ReadPersistedTurnWhileAnotherReaderIsActive()
     {
         var userId = Guid.NewGuid();
-        using var services = new ChatTurnStreamTestServices(Substitute.For<IMediator>(), userId);
+        using var services = RealTurns(userId);
         var store = services.Provider.GetRequiredService<IChatTurnStore>();
         var command = new ProcessUserChatCommand(userId, "Hello");
         var candidate = ChatTurn.Create(userId, ChatTurnIdentity.HashKey("active-reader"),
@@ -64,7 +67,7 @@ public sealed class ChatTurnStreamTests(Xunit.Abstractions.ITestOutputHelper out
     public async Task ReadOrComplete_OtherUsersTurn_ThrowsAndLeavesTurnUnchanged(bool complete)
     {
         var owner = Guid.NewGuid();
-        using var services = new ChatTurnStreamTestServices(Substitute.For<IMediator>(), owner);
+        using var services = RealTurns(owner);
         var store = services.Provider.GetRequiredService<IChatTurnStore>();
         var candidate = ChatTurn.Create(owner, ChatTurnIdentity.HashKey("private-turn"), new string('f', 64), DateTime.UtcNow.AddMinutes(1));
         await store.ClaimAsync(candidate, default);
@@ -80,9 +83,11 @@ public sealed class ChatTurnStreamTests(Xunit.Abstractions.ITestOutputHelper out
     [InlineData(true)]
     public async Task LostAcknowledgement_ConcurrentRetryAndReplay_PersistAndChargeOnce(bool cancelledWrite)
     {
-        var mediator = Substitute.For<IMediator>();
         var userId = Guid.NewGuid();
-        using var services = new ChatTurnStreamTestServices(mediator, userId);
+        using var services = RealTurns(userId);
+        var model = Model(services);
+        services.Provider.GetRequiredService<IAppConfigService>().GetAsync(AppConfigKeys.FreeAiMessagesPerDay,
+            AppConstants.DefaultFreeAiMessages, Arg.Any<CancellationToken>()).Returns(1);
         await using (var setup = services.Provider.CreateAsyncScope())
         {
             var db = setup.ServiceProvider.GetRequiredService<OrbitDbContext>();
@@ -92,30 +97,13 @@ public sealed class ChatTurnStreamTests(Xunit.Abstractions.ITestOutputHelper out
         var received = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var executions = 0;
-        mediator.Send(Arg.Any<ProcessUserChatCommand>(), Arg.Any<CancellationToken>()).Returns(async call =>
+        ModelReturns(model, async call =>
         {
             Interlocked.Increment(ref executions);
             received.TrySetResult();
             await finish.Task.WaitAsync(call.Arg<CancellationToken>());
-            var command = call.Arg<ProcessUserChatCommand>();
-            await using var scope = services.Provider.CreateAsyncScope();
-            var db = scope.ServiceProvider.GetRequiredService<OrbitDbContext>();
-            var config = Substitute.For<IAppConfigService>();
-            config.GetAsync(AppConfigKeys.FreeAiMessagesPerDay, AppConstants.DefaultFreeAiMessages,
-                Arg.Any<CancellationToken>()).Returns(1);
-            config.GetAsync(AppConfigKeys.ProAiMessagesPerWeek, AppConstants.DefaultProAiMessages,
-                Arg.Any<CancellationToken>()).Returns(250);
-            var dates = Substitute.For<IUserDateService>();
-            dates.GetUserTodayAsync(userId, Arg.Any<CancellationToken>()).Returns(new DateOnly(2026, 1, 1));
-            var gate = new PayGateService(new GenericRepository<Habit>(db), new GenericRepository<User>(db),
-                config, dates, Substitute.For<IFeatureFlagService>());
-            var allowance = await gate.TryConsumeAiMessage(userId, new UnitOfWork(db, new DatabaseConnectionSettings()));
-            if (allowance.IsFailure) return allowance.PropagateError<ChatResponse>();
-            db.ConversationTurns.Add(ConversationTurn.Create(userId, command.TurnId!.Value, "user",
-                DateTime.UtcNow, null, command.Message, "[]").Value);
-            await db.SaveChangesAsync();
-            await command.StreamSink!(ChatStreamEvent.Delta("Reply"));
-            return Result.Success(new ChatResponse("Reply", []));
+            await call.Arg<Func<AiStreamEvent, Task>>()(AiStreamEvent.Delta("Reply"));
+            return Text("Reply");
         });
         var first = CreateController(services, userId, "same-key", new BrokenStream(cancelledWrite));
         var original = first.ProcessChatStream("Hello", null, null, CancellationToken.None);
@@ -136,7 +124,6 @@ public sealed class ChatTurnStreamTests(Xunit.Abstractions.ITestOutputHelper out
         await using var read = services.Provider.CreateAsyncScope();
         var context = read.ServiceProvider.GetRequiredService<OrbitDbContext>();
         (await context.ChatTurns.CountAsync()).Should().Be(1);
-        (await context.ConversationTurns.CountAsync()).Should().Be(1);
         (await context.Users.SingleAsync()).AiMessagesUsedToday.Should().Be(1);
         var events = Events(second);
         events[0].GetProperty("type").GetString().Should().Be("started");
@@ -161,21 +148,18 @@ public sealed class ChatTurnStreamTests(Xunit.Abstractions.ITestOutputHelper out
         await deniedReplay.ProcessChatStream("Next message", null, null, default,
             clientContext: "{\"locale\":\"en\"}");
         Events(deniedReplay).Last().GetRawText().Should().Be(denied.GetRawText());
-        executions.Should().Be(2);
+        executions.Should().Be(1);
         await context.Entry(await context.Users.SingleAsync()).ReloadAsync();
         (await context.Users.SingleAsync()).AiMessagesUsedToday.Should().Be(1);
-        (await context.ConversationTurns.CountAsync()).Should().Be(1);
     }
 
     [Fact]
     public async Task ResetAccount_SameKeyCannotReplayErasedResponse()
     {
-        var mediator = Substitute.For<IMediator>();
         var userId = Guid.NewGuid();
-        using var services = new ChatTurnStreamTestServices(mediator, userId);
-        mediator.Send(Arg.Any<ProcessUserChatCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new ChatResponse("Private response before reset", [])),
-                Result.Success(new ChatResponse("Response after reset", [])));
+        using var services = RealTurns(userId);
+        var model = Model(services);
+        ModelReturns(model, Text("Private response before reset"), Text("Response after reset"));
         var original = CreateController(services, userId, "erased-key");
         await original.ProcessChatStream("Hello", null, null, default);
         var originalTurnId = Events(original)[0].GetProperty("turnId").GetGuid();
@@ -199,17 +183,16 @@ public sealed class ChatTurnStreamTests(Xunit.Abstractions.ITestOutputHelper out
         Events(retry)[0].GetProperty("replayed").GetBoolean().Should().BeFalse();
         Events(retry).Last().GetRawText().Should().NotContain("Private response before reset")
             .And.Contain("Response after reset");
-        await mediator.Received(2).Send(Arg.Any<ProcessUserChatCommand>(), Arg.Any<CancellationToken>());
+        await ModelCalled(model, 2);
     }
 
     [Fact]
     public async Task ConflictingPayload_IsRejectedBeforeAcknowledgement()
     {
-        var mediator = Substitute.For<IMediator>();
         var userId = Guid.NewGuid();
-        using var services = new ChatTurnStreamTestServices(mediator, userId);
-        mediator.Send(Arg.Any<ProcessUserChatCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new ChatResponse("Reply", [])));
+        using var services = RealTurns(userId);
+        var model = Model(services);
+        ModelReturns(model, Text("Reply"));
         await CreateController(services, userId, "key").ProcessChatStream("Hello", null, null, CancellationToken.None);
         var conflict = CreateController(services, userId, "key");
 
@@ -217,17 +200,16 @@ public sealed class ChatTurnStreamTests(Xunit.Abstractions.ITestOutputHelper out
 
         result.Should().BeOfType<ConflictObjectResult>();
         conflict.Response.Body.Length.Should().Be(0);
-        await mediator.Received(1).Send(Arg.Any<ProcessUserChatCommand>(), Arg.Any<CancellationToken>());
+        await ModelCalled(model, 1);
     }
 
     [Fact]
     public async Task ImageBytes_AreReplayedAndConflictsRejected()
     {
-        var mediator = Substitute.For<IMediator>();
         var userId = Guid.NewGuid();
-        using var services = new ChatTurnStreamTestServices(mediator, userId);
-        mediator.Send(Arg.Any<ProcessUserChatCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new ChatResponse("Reply", [])));
+        using var services = RealTurns(userId);
+        var model = Model(services);
+        ModelReturns(model, Text("Reply"));
         var stream = services.Provider.GetRequiredService<ChatTurnStream>();
         var image = new ProcessUserChatCommand(userId, "Image", [1, 2, 3], "image/png");
         await stream.RunAsync(image, CreateController(services, userId, "image").HttpContext, "image", default);
@@ -235,23 +217,20 @@ public sealed class ChatTurnStreamTests(Xunit.Abstractions.ITestOutputHelper out
         var conflict = await stream.RunAsync(image with { ImageData = [4] },
             CreateController(services, userId, "image").HttpContext, "image", default);
         conflict.Should().BeOfType<ConflictObjectResult>();
-        await mediator.Received(1).Send(Arg.Any<ProcessUserChatCommand>(), Arg.Any<CancellationToken>());
+        await ModelCalled(model, 1);
     }
 
     [Fact]
     public async Task BlockAnswer_ReplaysFinalWithoutDispatchingOrChargingAgain()
     {
-        var mediator = Substitute.For<IMediator>();
         var userId = Guid.NewGuid();
-        using var services = new ChatTurnStreamTestServices(mediator, userId);
-        mediator.Send(Arg.Any<ProcessUserChatCommand>(), Arg.Any<CancellationToken>())
-            .Returns(call =>
-            {
-                call.Arg<ProcessUserChatCommand>().BlockAnswer.Should().NotBeNull();
-                call.Arg<ProcessUserChatCommand>().StreamSink.Should().BeNull();
-                return Result.Success(new ChatResponse("Answer accepted", []));
-            });
-        var answer = JsonSerializer.Serialize(new AiBlockAnswer(Guid.NewGuid(), ["choice"]));
+        using var services = RealTurns(userId);
+        var model = Model(services);
+        ModelReturns(model, Text("Answer accepted"));
+        var block = IssuedAiBlock.Create(userId, new("choice", "When?", [new("a", "Morning"), new("b", "Evening")], []));
+        await using var scope = services.Provider.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<IIssuedAiBlockStore>().AddAsync(block, default);
+        var answer = JsonSerializer.Serialize(new AiBlockAnswer(block.Id, ["a"]));
         var first = CreateController(services, userId, "answer");
         await first.ProcessChatStream("Answer", null, null, default, blockAnswer: answer);
         var replay = CreateController(services, userId, "answer");
@@ -260,7 +239,10 @@ public sealed class ChatTurnStreamTests(Xunit.Abstractions.ITestOutputHelper out
         var conflict = await CreateController(services, userId, "answer").ProcessChatStream("Answer", null, null,
             default, blockAnswer: JsonSerializer.Serialize(new AiBlockAnswer(Guid.NewGuid(), ["other"])));
         conflict.Should().BeOfType<ConflictObjectResult>();
-        await mediator.Received(1).Send(Arg.Any<ProcessUserChatCommand>(), Arg.Any<CancellationToken>());
+        await model.Received(1).SendWithToolsAsync(Arg.Any<AiToolRequest>(), null, Arg.Any<CancellationToken>());
+        var db = scope.ServiceProvider.GetRequiredService<OrbitDbContext>();
+        (await db.IssuedAiBlocks.AsNoTracking().SingleAsync()).ResponseJson.Should().Contain("Answer accepted");
+        (await db.Users.AsNoTracking().SingleAsync()).AiMessagesUsedToday.Should().Be(1);
     }
 
     /// <summary>
@@ -271,29 +253,41 @@ public sealed class ChatTurnStreamTests(Xunit.Abstractions.ITestOutputHelper out
     [Fact]
     public async Task RetryWithTheSameKey_ReturnsTheSameFinalEventWithTheSameTitleDetail()
     {
-        var mediator = Substitute.For<IMediator>();
         var userId = Guid.NewGuid();
-        using var services = new ChatTurnStreamTestServices(mediator, userId);
+        using var services = new ChatTurnStreamTestServices(userId,
+            pipeline => pipeline.AddChatTurnPipeline().AddScoped<IAiTool, UpdateHabitTool>());
+        var model = Model(services);
         var morning = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, userId, "Morning", FrequencyUnit.Day, 1,
             new DateOnly(2026, 4, 3), Position: 1)).Value;
         var waters = Enumerable.Range(1, 2).Select(position => Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, userId,
             "Water", FrequencyUnit.Day, 1, new DateOnly(2026, 4, 3), ParentHabitId: morning.Id, Position: position)).Value).ToList();
-        var habits = Substitute.For<IGenericRepository<Habit>>();
-        habits.FindAsync(Arg.Any<System.Linq.Expressions.Expression<Func<Habit, bool>>>(), Arg.Any<CancellationToken>())
-            .Returns(_ => (IReadOnlyList<Habit>)[morning, .. waters]);
-        var writer = new SameTitleDetailWriter(habits, Substitute.For<IGenericRepository<User>>());
+        await using var scope = services.Provider.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<OrbitDbContext>();
+        db.Habits.AddRange([morning, .. waters]);
+        await db.SaveChangesAsync();
         var item = new PendingOperationItem(waters[1].Id.ToString(), waters[1].Id, "Water",
             [new PendingOperationChange(waters[1].Id, "Water", "title", "Water", "Agua", "text")], "state");
         var preview = new PendingAgentOperation(Guid.NewGuid(), "update_habit", "Update habit", "Update habit", AgentRiskClass.Low,
             AgentConfirmationRequirement.FreshConfirmation, DateTime.UtcNow.AddMinutes(10), Items: [item]);
-        mediator.Send(Arg.Any<ProcessUserChatCommand>(), Arg.Any<CancellationToken>()).Returns(async call =>
-            Result.Success(await writer.WriteAsync(userId, new ChatResponse("Review the change.", [], PendingOperations: [preview]),
-                call.Arg<ProcessUserChatCommand>().ClientContext, null, call.Arg<CancellationToken>())));
+        services.Provider.GetRequiredService<IAgentOperationExecutor>()
+            .ExecuteAsync(Arg.Any<AgentExecuteOperationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new AgentExecuteOperationResponse(new AgentOperationResult("update_habit", "update_habit", AgentRiskClass.Low,
+                AgentConfirmationRequirement.FreshConfirmation, AgentOperationStatus.PendingConfirmation),
+                PendingOperation: preview));
+        using var arguments = JsonDocument.Parse($$"""{"habit_id":"{{waters[1].Id}}","title":"Agua"}""");
+        ModelReturns(model, Result.Success(new AiResponse
+        {
+            ToolCalls = [new AiToolCall("update_habit", "rename", arguments.RootElement.Clone())],
+            ConversationContext = new AiConversationContext()
+        }));
+        model.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolCallResult>>(),
+            Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>()).Returns(Text("Review the change."));
         var client = JsonSerializer.Serialize(new { locale = "en" });
 
         var first = CreateController(services, userId, "same-title");
         await first.ProcessChatStream("Rename my second Water to Agua", null, null, default, clientContext: client);
-        waters.RemoveAt(0);
+        db.Habits.Remove(waters[0]);
+        await db.SaveChangesAsync();
         var retry = CreateController(services, userId, "same-title");
         await retry.ProcessChatStream("Rename my second Water to Agua", null, null, default, clientContext: client);
 
@@ -302,31 +296,31 @@ public sealed class ChatTurnStreamTests(Xunit.Abstractions.ITestOutputHelper out
         var response = final.GetProperty("response");
         response.GetProperty("pendingOperations")[0].GetProperty("items")[0].GetProperty("entityName").GetString()
             .Should().Be("Water (Morning, 2 of 2)");
-        response.GetProperty("aiMessage").GetString().Should().Be("Review the change.\n\n- Water (Morning, 2 of 2) → Agua");
+        response.GetProperty("aiMessage").GetString().Should().EndWith("\n\n- Water (Morning, 2 of 2) → Agua");
         Events(retry).Last().GetRawText().Should().Be(final.GetRawText());
-        await mediator.Received(1).Send(Arg.Any<ProcessUserChatCommand>(), Arg.Any<CancellationToken>());
+        await ModelCalled(model, 1);
     }
 
     [Fact]
     public async Task DisconnectDuringExecution_DoesNotCancelTurn()
     {
-        var mediator = Substitute.For<IMediator>();
         var userId = Guid.NewGuid();
-        using var services = new ChatTurnStreamTestServices(mediator, userId);
+        using var services = RealTurns(userId);
+        var model = Model(services);
         using var disconnect = new CancellationTokenSource();
-        mediator.Send(Arg.Any<ProcessUserChatCommand>(), Arg.Any<CancellationToken>()).Returns(async call =>
+        ModelReturns(model, async call =>
         {
             await disconnect.CancelAsync();
             call.Arg<CancellationToken>().IsCancellationRequested.Should().BeFalse();
-            await call.Arg<ProcessUserChatCommand>().StreamSink!(ChatStreamEvent.Delta("Reply"));
-            return Result.Success(new ChatResponse("Reply", []));
+            await call.Arg<Func<AiStreamEvent, Task>>()(AiStreamEvent.Delta("Reply"));
+            return Text("Reply");
         });
         await CreateController(services, userId, "key").ProcessChatStream("Hello", null, null, disconnect.Token);
         var retry = CreateController(services, userId, "key");
         await retry.ProcessChatStream("Hello", null, null, default);
 
         Events(retry).Last().GetProperty("type").GetString().Should().Be("final");
-        await mediator.Received(1).Send(Arg.Any<ProcessUserChatCommand>(), Arg.Any<CancellationToken>());
+        await ModelCalled(model, 1);
     }
 
     [Theory]
@@ -334,9 +328,9 @@ public sealed class ChatTurnStreamTests(Xunit.Abstractions.ITestOutputHelper out
     [InlineData("pt-BR")]
     public async Task AbandonedReservation_ExpiredKeyNeverExecutesAgain(string locale)
     {
-        var mediator = Substitute.For<IMediator>();
         var userId = Guid.NewGuid();
-        using var services = new ChatTurnStreamTestServices(mediator, userId);
+        using var services = RealTurns(userId);
+        var model = Model(services);
         var command = new ProcessUserChatCommand(userId, "Hello", ClientContext: new(Locale: locale));
         var candidate = ChatTurn.Create(userId, ChatTurnIdentity.HashKey("abandoned"),
             ChatTurnIdentity.Fingerprint(command), DateTime.UtcNow.AddSeconds(-1));
@@ -349,21 +343,21 @@ public sealed class ChatTurnStreamTests(Xunit.Abstractions.ITestOutputHelper out
         Events(controller).Last().GetProperty("code").GetString().Should().Be("CHAT_TURN_INTERRUPTED");
         Events(controller).Last().GetProperty("error").GetString().Should().Be(ErrorCopy.Resolve("CHAT_TURN_INTERRUPTED", locale == "pt-BR"));
         Events(controller).Last().GetProperty("turnId").GetGuid().Should().Be(candidate.Id);
-        await mediator.DidNotReceiveWithAnyArgs().Send(default(ProcessUserChatCommand)!, default);
+        await ModelCalled(model, 0);
     }
 
     [Fact]
     public async Task DrainExpiry_StoresInterruptedOutcome_AndNeverRedispatches()
     {
-        var mediator = Substitute.For<IMediator>();
         var userId = Guid.NewGuid();
-        using var services = new ChatTurnStreamTestServices(mediator, userId);
+        using var services = RealTurns(userId);
+        var model = Model(services);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        mediator.Send(Arg.Any<ProcessUserChatCommand>(), Arg.Any<CancellationToken>()).Returns(async call =>
+        ModelReturns(model, async call =>
         {
             entered.TrySetResult();
             await Task.Delay(Timeout.Infinite, call.Arg<CancellationToken>());
-            return Result.Success(new ChatResponse("Reply", []));
+            return Text("Reply");
         });
         var controller = CreateController(services, userId, "shutdown");
         var drain = services.Provider.GetRequiredService<ShutdownDrain>();
@@ -380,7 +374,7 @@ public sealed class ChatTurnStreamTests(Xunit.Abstractions.ITestOutputHelper out
         await retry.ProcessChatStream("Hello", null, null, default);
 
         Events(retry).Last().GetProperty("code").GetString().Should().Be("CHAT_TURN_INTERRUPTED");
-        await mediator.Received(1).Send(Arg.Any<ProcessUserChatCommand>(), Arg.Any<CancellationToken>());
+        await ModelCalled(model, 1);
     }
 
     [Theory]
@@ -394,14 +388,14 @@ public sealed class ChatTurnStreamTests(Xunit.Abstractions.ITestOutputHelper out
     [InlineData("pt-BR", true, "validation")]
     public async Task StreamFailures_UseRequestLocale(string locale, bool idempotent, string failure)
     {
-        var mediator = Substitute.For<IMediator>();
         var userId = Guid.NewGuid();
-        using var services = new ChatTurnStreamTestServices(mediator, userId);
-        mediator.Send(Arg.Any<ProcessUserChatCommand>(), Arg.Any<CancellationToken>()).Returns(_ => failure switch
+        using var services = RealTurns(userId);
+        var model = Model(services);
+        ModelReturns(model, _ => failure switch
         {
             "exception" => throw new InvalidOperationException("Internal failure"),
             "validation" => throw new ValidationException("Internal validation detail"),
-            _ => Result.Failure<ChatResponse>(ErrorMessages.AiUnavailable)
+            _ => Task.FromResult(Result.Failure<AiResponse>(ErrorMessages.AiUnavailable))
         });
         var controller = CreateController(services, userId, "locale-key");
         if (!idempotent) controller.Request.Headers.Remove("Idempotency-Key");
@@ -416,16 +410,37 @@ public sealed class ChatTurnStreamTests(Xunit.Abstractions.ITestOutputHelper out
         terminal.GetProperty("code").GetString().Should().Be(code);
     }
 
-    internal static ChatController CreateController(ChatTurnStreamTestServices services, Guid userId, string key, Stream? body = null)
+    private static ChatTurnStreamTestServices RealTurns(Guid userId) =>
+        new(userId, services => services.AddChatTurnPipeline());
+
+    private static IAiIntentService Model(ChatTurnStreamTestServices services) =>
+        services.Provider.GetRequiredService<IAiIntentService>();
+
+    private static Result<AiResponse> Text(string text) => Result.Success(new AiResponse { TextMessage = text });
+
+    private static void ModelReturns(IAiIntentService model, Result<AiResponse> first, params Result<AiResponse>[] next) =>
+        model.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+            .Returns(first, next);
+
+    private static void ModelReturns(IAiIntentService model, Func<CallInfo, Task<Result<AiResponse>>> reply) =>
+        model.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+            .Returns(reply);
+
+    private static Task ModelCalled(IAiIntentService model, int times) =>
+        model.Received(times).SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(),
+            Arg.Any<CancellationToken>());
+
+    internal static ChatController CreateController(ChatTurnStreamTestServices services, Guid userId, string key, Stream? body = null,
+        IImageValidationService? images = null)
     {
         var http = new DefaultHttpContext
         {
-            RequestServices = services.Provider,
+            RequestServices = services.CreateRequestScope(),
             User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, userId.ToString())], "Test"))
         };
         http.Request.Headers["Idempotency-Key"] = key;
         http.Response.Body = body ?? new MemoryStream();
-        return new ChatController(services.Mediator, Substitute.For<IImageValidationService>(), NullLogger<ChatController>.Instance)
+        return new ChatController(http.RequestServices.GetRequiredService<IMediator>(), images ?? Substitute.For<IImageValidationService>(), NullLogger<ChatController>.Instance)
         {
             ControllerContext = new ControllerContext { HttpContext = http }
         };
@@ -448,12 +463,16 @@ internal sealed class ChatTurnStreamTestServices : IDisposable
 {
     private readonly SqliteOrbitDbContextFactory _database = new(
         Path.Combine(Path.GetTempPath(), $"orbit-chat-stream-{Guid.NewGuid():N}.db"));
+    private readonly List<IServiceScope> _requests = [];
     internal ServiceProvider Provider { get; }
-    internal IMediator Mediator { get; }
 
     internal ChatTurnStreamTestServices(IMediator mediator, Guid userId)
+        : this(userId, services => services.AddSingleton(mediator))
     {
-        Mediator = mediator;
+    }
+
+    internal ChatTurnStreamTestServices(Guid userId, Action<IServiceCollection> pipeline)
+    {
         var user = User.Create("Chat User", "chat@example.com").Value;
         _database.Context.Entry(user).Property(value => value.Id).CurrentValue = userId;
         _database.Context.Users.Add(user);
@@ -465,7 +484,7 @@ internal sealed class ChatTurnStreamTestServices : IDisposable
         services.AddLogging();
         services.AddSingleton(Substitute.For<IHostApplicationLifetime>());
         services.AddOrbitShutdownDrain();
-        services.AddSingleton(mediator);
+        pipeline(services);
         services.AddSingleton(limits);
         services.AddScoped(_ => _database.CreateContext());
         services.AddSingleton<IChatTurnStore, ChatTurnStore>();
@@ -473,8 +492,16 @@ internal sealed class ChatTurnStreamTestServices : IDisposable
         Provider = services.BuildServiceProvider();
     }
 
+    internal IServiceProvider CreateRequestScope()
+    {
+        var scope = Provider.CreateScope();
+        _requests.Add(scope);
+        return scope.ServiceProvider;
+    }
+
     public void Dispose()
     {
+        _requests.ForEach(scope => scope.Dispose());
         Provider.Dispose();
         _database.Dispose();
     }

@@ -12,6 +12,7 @@ internal static class AccountRemovalRows
         var session = UserSession.Create(userId, $"session-{userId}", null).Value;
         db.UserSessions.Add(session);
         db.UserSessionRefreshTokens.Add(UserSessionRefreshToken.Create(session.Id, $"refresh-{userId}").Value);
+        db.FailedAiTurns.Add(FailedAiTurn.Create(userId, "message", "en", [], null, null, "[]", DateTime.UtcNow));
         db.AiBudgetCalls.Add(AiBudgetCall.Reserve(userId, new DateOnly(2026, 1, 1), 1));
         db.AppFeatureFlagAccounts.Add(AppFeatureFlagAccount.Create("notion_integration", userId));
         db.ConversationOffers.Add(ConversationOffer.Create(userId, Guid.NewGuid(), "owned-offer").Value);
@@ -34,6 +35,7 @@ internal static class AccountRemovalRows
             (await db.AiBudgetCalls.CountAsync(row => row.UserId == userId)).Should().Be(dataCount);
             (await db.AppFeatureFlagAccounts.CountAsync(row => row.UserId == userId)).Should().Be(dataCount);
         }
+        (await db.FailedAiTurns.CountAsync(row => row.UserId == userId)).Should().Be(dataCount);
         (await db.ConversationOffers.CountAsync(row => row.UserId == userId)).Should().Be(dataCount);
         (await db.DesktopHandoffs.CountAsync(row => row.UserId == userId)).Should().Be(dataCount);
         (await db.IssuedAiBlocks.CountAsync(row => row.UserId == userId)).Should().Be(dataCount);

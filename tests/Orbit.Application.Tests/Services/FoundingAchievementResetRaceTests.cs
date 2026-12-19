@@ -7,6 +7,7 @@ using NSubstitute;
 using Orbit.Application.Common;
 using Orbit.Application.Gamification;
 using Orbit.Application.Gamification.Services;
+using Orbit.Application.Habits.Services;
 using Orbit.Application.Profile.Commands;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
@@ -16,8 +17,11 @@ namespace Orbit.Application.Tests.Services;
 
 public class FoundingAchievementResetRaceTests
 {
-    [Fact]
-    public async Task ResetRequestedAfterEvidence_WaitsThenRemovesReconciledState()
+    [Theory]
+    [InlineData(false, 2, AchievementDefinitions.Liftoff)]
+    [InlineData(true, 1, AchievementDefinitions.BadHabitBreaker)]
+    public async Task ResetRequestedAfterEvidence_WaitsThenRemovesReconciledState(
+        bool cleanDayPath, int evidenceRead, string grantedAchievement)
     {
         var userId = Guid.NewGuid();
         var user = User.Create("Race User", $"race-{userId:N}@example.com").Value;
@@ -29,10 +33,18 @@ public class FoundingAchievementResetRaceTests
         var userRepository = Substitute.For<IGenericRepository<User>>();
         var achievementRepository = Substitute.For<IGenericRepository<UserAchievement>>();
         var accountResetRepository = Substitute.For<IAccountResetRepository>();
-        var featureFlagService = new BlockingFeatureFlagService(evidenceSelected, allowGrant);
+        var featureFlagService = new BlockingFeatureFlagService(evidenceSelected, allowGrant, evidenceRead);
         var foundingReader = Substitute.For<IFoundingAchievementReader>();
         var xpAwardLogRepository = Substitute.For<IGenericRepository<XpAwardLog>>();
         var userDateService = Substitute.For<IUserDateService>();
+        var habitRepository = Substitute.For<IGenericRepository<Habit>>();
+        var today = new DateOnly(2026, 8, 23);
+        if (cleanDayPath)
+            habitRepository.ProjectAsync(
+                    Arg.Any<Expression<Func<Habit, bool>>>(),
+                    Arg.Any<Func<IQueryable<Habit>, IQueryable<CleanRunSource>>>(),
+                    Arg.Any<CancellationToken>())
+                .Returns([new CleanRunSource(Guid.NewGuid(), today.AddDays(-31), null, null)]);
 
         userRepository.FindOneTrackedAsync(
                 Arg.Any<Expression<Func<User, bool>>>(),
@@ -58,12 +70,12 @@ public class FoundingAchievementResetRaceTests
                 return Task.CompletedTask;
             });
         userDateService.GetUserTodayAsync(userId, Arg.Any<CancellationToken>())
-            .Returns(new DateOnly(2026, 8, 23));
+            .Returns(today);
 
         var gamificationService = new GamificationService(
             new GamificationRepositories(
                 userRepository,
-                Substitute.For<IGenericRepository<Habit>>(),
+                habitRepository,
                 Substitute.For<IGenericRepository<HabitLog>>(),
                 Substitute.For<IGenericRepository<Goal>>(),
                 achievementRepository,
@@ -85,18 +97,20 @@ public class FoundingAchievementResetRaceTests
             userDateService,
             new MemoryCache(new MemoryCacheOptions()), NSubstitute.Substitute.For<Orbit.Application.Connections.INotionConnectionService>(), NSubstitute.Substitute.For<Orbit.Domain.Interfaces.IGoogleTokenService>());
 
-        var reconciliationTask = gamificationService.ReconcileFoundingAchievementsAsync(userId);
+        var reconciliationTask = cleanDayPath
+            ? gamificationService.ReconcileCleanDayAchievementAsync(userId)
+            : gamificationService.ReconcileFoundingAchievementsAsync(userId);
         await evidenceSelected.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         var resetTask = resetHandler.Handle(new ResetAccountCommand(userId), CancellationToken.None);
-        await unitOfWork.SecondLockRequested.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await Task.WhenAny(unitOfWork.SecondLockRequested.Task, resetTask).WaitAsync(TimeSpan.FromSeconds(5));
         resetTask.IsCompleted.Should().BeFalse();
 
         allowGrant.TrySetResult(true);
         var granted = await reconciliationTask;
         var resetResult = await resetTask;
 
-        granted.Should().ContainSingle().Which.Should().Be(AchievementDefinitions.Liftoff);
+        granted.Should().ContainSingle().Which.Should().Be(grantedAchievement);
         resetResult.IsSuccess.Should().BeTrue();
         achievements.Should().BeEmpty();
         user.TotalXp.Should().Be(0);
@@ -104,7 +118,8 @@ public class FoundingAchievementResetRaceTests
 
     private sealed class BlockingFeatureFlagService(
         TaskCompletionSource<bool> evidenceSelected,
-        TaskCompletionSource<bool> allowGrant) : IFeatureFlagService
+        TaskCompletionSource<bool> allowGrant,
+        int blockedRead) : IFeatureFlagService
     {
         private int _readCount;
 
@@ -127,7 +142,7 @@ public class FoundingAchievementResetRaceTests
             CancellationToken cancellationToken = default,
             bool forceRefresh = false)
         {
-            if (Interlocked.Increment(ref _readCount) == 2)
+            if (Interlocked.Increment(ref _readCount) == blockedRead)
             {
                 evidenceSelected.TrySetResult(true);
                 await allowGrant.Task.WaitAsync(cancellationToken);

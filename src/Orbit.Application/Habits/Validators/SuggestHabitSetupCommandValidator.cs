@@ -18,5 +18,8 @@ public class SuggestHabitSetupCommandValidator : AbstractValidator<SuggestHabitS
             .MaximumLength(AppConstants.MaxLanguageLength)
             .Must(lang => AppConstants.SupportedLanguages.Contains(lang))
             .WithCopy(ValidationErrorCodes.LanguageSupported);
+
+        RuleFor(x => x.Stage)
+            .Must(stage => stage is null or HabitSetupStages.Schedule or HabitSetupStages.Details);
     }
 }

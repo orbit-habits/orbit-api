@@ -27,6 +27,14 @@ public sealed class TestAssertsRealElapsedTimeAnalyzerTests
             public Assertion<T> BeLessThanOrEqualTo(T limit) => this;
             public Assertion<T> BeGreaterThan(T limit) => this;
             public Assertion<T> BeGreaterThanOrEqualTo(T limit) => this;
+            public Assertion<T> BeCloseTo(T expected, System.TimeSpan tolerance) => this;
+            public Assertion<T> BeCloseTo(T expected, double precision) => this;
+        }
+        public sealed class TokenStore
+        {
+            public System.DateTime ExpiresAtUtc { get; private set; }
+            public System.DateTime CreatedAtUtc { get; private set; }
+            public TokenStore Save(System.DateTime expiresAt) => this;
         }
         """;
 
@@ -54,6 +62,61 @@ public sealed class TestAssertsRealElapsedTimeAnalyzerTests
                 {|ORBIT0007:TimeProvider.System.GetElapsedTime(provider).Should().BeLessThan(TimeSpan.FromSeconds(5))|};
                 {|ORBIT0007:Assert.True(timer.Elapsed < TimeSpan.FromSeconds(8))|};
                 {|ORBIT0007:Assert.True(TimeSpan.FromSeconds(8) > timer.Elapsed)|};
+            }
+        }
+        """, TestAssembly);
+
+    [Fact]
+    public Task Flags_A_Close_To_Assertion_Against_A_Real_Clock_Read_Or_A_Real_Elapsed_Value() => VerifyAnalyzerAsync("""
+        using System;
+        using System.Diagnostics;
+
+        public sealed class CloseToTests
+        {
+            public void Bounds()
+            {
+                var expiresAt = DateTime.UtcNow.AddDays(30);
+                var saved = new TokenStore().Save(expiresAt);
+                {|ORBIT0007:saved.ExpiresAtUtc.Should().BeCloseTo(expiresAt, TimeSpan.FromSeconds(1))|};
+                var stored = new TokenStore();
+                {|ORBIT0007:stored.CreatedAtUtc.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromSeconds(5))|};
+                {|ORBIT0007:stored.ExpiresAtUtc.Should().BeCloseTo(DateTime.UtcNow.AddDays(7), TimeSpan.FromSeconds(5))|};
+                var now = DateTime.Now;
+                var due = now.AddDays(1);
+                var expected = due;
+                {|ORBIT0007:stored.ExpiresAtUtc.Should().BeCloseTo(expected, TimeSpan.FromSeconds(5))|};
+                {|ORBIT0007:DateTimeOffset.UnixEpoch.Should().BeCloseTo(DateTimeOffset.UtcNow, TimeSpan.FromSeconds(5))|};
+                var providerNow = TimeProvider.System.GetUtcNow();
+                {|ORBIT0007:DateTimeOffset.UnixEpoch.Should().BeCloseTo(providerNow, TimeSpan.FromSeconds(5))|};
+                {|ORBIT0007:DateTime.UtcNow.Should().BeCloseTo(stored.CreatedAtUtc, TimeSpan.FromSeconds(5))|};
+                var end = stored.ExpiresAtUtc;
+                {|ORBIT0007:(end - DateTime.UtcNow).Should().BeCloseTo(TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(3))|};
+                var timer = Stopwatch.StartNew();
+                {|ORBIT0007:timer.Elapsed.Should().BeCloseTo(TimeSpan.FromSeconds(2), TimeSpan.FromMilliseconds(500))|};
+            }
+        }
+        """, TestAssembly);
+
+    [Fact]
+    public Task Ignores_A_Close_To_Assertion_Against_A_Fixed_Instant_A_Fake_Clock_Or_No_Clock() => VerifyAnalyzerAsync("""
+        using System;
+
+        public sealed class FakeClock
+        {
+            public DateTimeOffset UtcNow { get; private set; } = DateTimeOffset.UnixEpoch;
+        }
+
+        public sealed class CloseToTests
+        {
+            public void Bounds()
+            {
+                var saved = new TokenStore();
+                saved.ExpiresAtUtc.Should().BeCloseTo(new DateTime(2099, 1, 1, 0, 0, 0, DateTimeKind.Utc), TimeSpan.FromSeconds(1));
+                var clock = new FakeClock();
+                DateTimeOffset.UnixEpoch.Should().BeCloseTo(clock.UtcNow, TimeSpan.FromSeconds(1));
+                0.5.Should().BeCloseTo(0.49, 0.1);
+                saved.ExpiresAtUtc.Should().BeCloseTo(saved.CreatedAtUtc, TimeSpan.FromSeconds(1));
+                saved.ExpiresAtUtc.Should().BeGreaterThan(DateTime.UtcNow);
             }
         }
         """, TestAssembly);
@@ -92,33 +155,26 @@ public sealed class TestAssertsRealElapsedTimeAnalyzerTests
         """, TestAssembly);
 
     [Fact]
-    public Task Ignores_A_Method_Or_A_Class_Marked_As_A_Performance_Measurement() => VerifyAnalyzerAsync("""
+    public Task Flags_A_Bound_On_A_Method_Or_A_Class_Marked_As_A_Performance_Measurement() => VerifyAnalyzerAsync("""
         using System;
         using System.Diagnostics;
         using Xunit;
 
-        [AttributeUsage(AttributeTargets.Method)]
-        public sealed class CustomTraitAttribute(string name, string value) : Attribute { }
-
         public sealed class ClockTests
         {
             [Trait("Category", "Performance")]
-            public void Measured() => Stopwatch.StartNew().Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(8));
+            public void Measured() => {|ORBIT0007:Stopwatch.StartNew().Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(8))|};
 
-            [Trait("Category", "Slow")]
-            public void OtherTrait() => {|ORBIT0007:Stopwatch.StartNew().Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(8))|};
-
-            [Trait("Suite", "Performance")]
-            public void OtherTraitName() => {|ORBIT0007:Stopwatch.StartNew().Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(8))|};
-
-            [CustomTrait("Category", "Performance")]
-            public void NonXunitTrait() => {|ORBIT0007:Stopwatch.StartNew().Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(8))|};
+            [Trait("Category", "Performance")]
+            public void MeasuredCloseTo() => {|ORBIT0007:DateTime.MinValue.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromSeconds(5))|};
         }
 
         [Trait("Category", "Performance")]
         public sealed class RankingPerformanceTests
         {
-            public void Measured() => Stopwatch.StartNew().Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(8));
+            public void Measured() => {|ORBIT0007:Stopwatch.StartNew().Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(8))|};
+
+            public void MeasuredCloseTo() => {|ORBIT0007:DateTime.MinValue.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromSeconds(5))|};
         }
         """, TestAssembly);
 
@@ -130,6 +186,8 @@ public sealed class TestAssertsRealElapsedTimeAnalyzerTests
         public sealed class StartupCheck
         {
             public void Elapsed() => Stopwatch.StartNew().Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(8));
+
+            public void CloseTo() => DateTime.MinValue.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromSeconds(5));
         }
         """, "Orbit.Api");
 

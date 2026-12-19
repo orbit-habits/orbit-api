@@ -51,6 +51,10 @@ public partial class ProcessUserChatCommandHandlerTests
     private static (string, string, object) RenameChange(string id, IEnumerable<object> habitIds, string title = RenameTitle) =>
         (id, "bulk_update_habits", new { filter = new { habit_ids = habitIds.Select(item => item.ToString()) }, updates = new { title } });
 
+    private static string DeleteOnlyMessage(string language) => language == "en"
+        ? "delete 2 of the Water - 710ml habits and keep the other 4"
+        : "exclui 2 dos habitos Water - 710ml e mantem os outros 4";
+
     private static (string, string, object) ExternalChange(string id, string note) => (id, ExternalTool, new { note });
 
     private const string ExternalTool = "manage_subscription";
@@ -81,7 +85,8 @@ public partial class ProcessUserChatCommandHandlerTests
     /// </summary>
     private async Task<ChangeListRun> RunChangeListAsync(string language,
         Func<Habit[], AiResponse> first, Func<Habit[], AiResponse[]> continuations, Action<PendingAgentOperationStore, Habit[]>? arrange = null,
-        string[]? partKinds = null, bool trace = false, params IAiTool[] tools)
+        string[]? partKinds = null, bool trace = false, List<ChatHistoryMessage>? history = null, string? message = null,
+        Func<Habit[], AiBlockAnswer>? blockAnswer = null, params IAiTool[] tools)
     {
         var database = new OrbitDbContext(new DbContextOptionsBuilder<OrbitDbContext>()
             .UseInMemoryDatabase("ChangeList_" + Guid.NewGuid()).Options);
@@ -114,7 +119,9 @@ public partial class ProcessUserChatCommandHandlerTests
                 Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(replies[0], replies[1..]);
         var events = new List<ChatStreamEvent>();
-        var result = await handler.Handle(new ProcessUserChatCommand(UserId, language == "en" ? OwnerSplitMessageEn : OwnerSplitMessagePt,
+        var result = await handler.Handle(new ProcessUserChatCommand(UserId, message ?? (language == "en" ? OwnerSplitMessageEn : OwnerSplitMessagePt),
+            History: history,
+            BlockAnswer: blockAnswer?.Invoke(children),
             EvalTraceRequested: trace,
             ClientContext: new(SupportsParts: true, SupportsPendingOperationChanges: true, PartKinds: partKinds ?? ["choice", "question"], Locale: language),
             StreamSink: item =>
@@ -212,7 +219,7 @@ public partial class ProcessUserChatCommandHandlerTests
             .Should().NotBeEmpty().And.Subject.SelectMany(list => list).Distinct().ToArray();
         errors.Should().ContainSingle().Which.Should().Match<ChangeError>(error => error.Change == "rename-c"
             && error.Code == UnknownTargetCode);
-        run.Result.Value.AiMessage.Should().Be(NotPreparedFor(language));
+        ShouldAskWhichHabits(run);
     }
 
     /// <summary>
@@ -251,7 +258,7 @@ public partial class ProcessUserChatCommandHandlerTests
         run.ToolResults.Should().ContainSingle().Subject.Where(result => !result.Success).SelectMany(ErrorsOf).Distinct()
             .Should().ContainSingle().Which.Should().Match<ChangeError>(error => error.Change == "unknown"
                 && error.Code == UnknownTargetCode);
-        run.Result.Value.AiMessage.Should().Be(NotPreparedFor(language));
+        ShouldAskWhichHabits(run);
     }
 
     [Fact]
@@ -260,7 +267,7 @@ public partial class ProcessUserChatCommandHandlerTests
         AiResponse DeleteLast(Habit[] children) => ChangeList(null, true, ("delete", "bulk_delete_habits",
             new { request_actions = new[] { "delete" }, same_title_places = new[] { 2 }, habit_ids = new[] { children[5].Id } }));
 
-        var run = await RunChangeListAsync("en", DeleteLast, children => [DeleteLast(children), Text("en")],
+        var run = await RunChangeListAsync("en", DeleteLast, children => [DeleteLast(children), Text("en")], message: DeleteOnlyMessage("en"),
             arrange: (_, children) =>
             {
                 foreach (var child in children[4..])
@@ -377,13 +384,13 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         var failing = (Habit[] children) => ChangeList(null, true, DeleteChange("delete", children[4..]),
             RenameChange("rename", [children[0].Id, OneCharacterOff(children[1].Id)]));
-        var run = await RunChangeListAsync(language, failing, children => [failing(children), Text(language)]);
+        var run = await RunChangeListAsync(language, failing, children => [failing(children), failing(children), Text(language)]);
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
-        run.ToolResults.Should().ContainSingle("the model gets one repair round and no third call");
+        run.ToolResults.Should().HaveCount(2, "the model gets two repair rounds and no fourth call");
         run.Result.Value.PendingOperations.Should().BeNullOrEmpty();
         (await run.Store.GetAwaitingAsync(UserId)).Should().BeEmpty();
-        run.Result.Value.AiMessage.Should().Be(NotPreparedFor(language));
+        ShouldAskWhichHabits(run);
     }
 
     [Fact]

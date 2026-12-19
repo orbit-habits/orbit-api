@@ -394,7 +394,8 @@ public partial class ProcessUserChatCommandHandlerTests
             (children, stranger) => [children[0], children[1], strangerRecord ? stranger : Guid.NewGuid()]);
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
-        run.Issued.Should().BeEmpty();
+        CardRecords(run.Issued.Should().ContainSingle().Subject).Should()
+            .BeEquivalentTo(run.Children.Select(child => child.Id.ToString()), "the server card holds only the person's records");
         var failed = run.ToolResults.Should().ContainSingle().Which.Should().ContainSingle().Subject;
         failed.Error.Should().Be("unknown_record");
         JsonSerializer.Serialize(failed.Payload).Should().Be("""{"error":"unknown_record","count":1,"forms":["guid"]}""");

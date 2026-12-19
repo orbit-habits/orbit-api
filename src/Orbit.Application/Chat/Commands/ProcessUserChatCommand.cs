@@ -170,7 +170,7 @@ public partial class ProcessUserChatCommandHandler(
     IContentModerationService moderation,
     IConversationTurnRecorder? conversationRecorder = null, ReadBlockFactory? readBlocks = null,
     TimeProvider? timeProvider = null, IConversationOfferStore? offerStore = null,
-    ChatReferenceDependencies? references = null) : IRequestHandler<ProcessUserChatCommand, Result<ChatResponse>>
+    ChatReferenceDependencies? references = null, IFailedTurnRecorder? failedTurns = null) : IRequestHandler<ProcessUserChatCommand, Result<ChatResponse>>
 {
     private static class PartKinds
     {
@@ -236,6 +236,8 @@ public partial class ProcessUserChatCommandHandler(
         }
         finally
         {
+            if (recording.Failure is { } failure && failedTurns is not null)
+                await failedTurns.RecordAsync(failure);
             if (!await RecordConversationAsync(request, recording, response, CancellationToken.None))
             {
                 evalTrace = null;
@@ -585,7 +587,7 @@ public partial class ProcessUserChatCommandHandler(
             if (MustFailToolTurn(request, toolLoopResult))
                 return await CompleteFailedToolTurnAsync(request, context, executionResults, toolLoopResult, cancellationToken);
             if (toolLoopResult.HadToolFailure)
-                executionResults.SanitizeFailedActions(ToolFailureMessage(userLanguage));
+                EndFailedTurn(request.UserId, executionResults, userLanguage);
             if (aiStreamFilter is not null)
                 await aiStreamFilter.FlushAsync();
             if (executionResults.PendingOperations.Count == 0 && request.StreamSink is { } streamSink

@@ -2,6 +2,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Orbit.Application.Common;
+using Orbit.Application.Gamification.Commands;
 using Orbit.Application.Habits.Services;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
@@ -23,7 +24,8 @@ public record GetDailySummaryQuery(
     Guid UserId,
     DateOnly DateFrom,
     DateOnly DateTo,
-    string Language, bool GenerateNarrative = true) : IRequest<Result<DailySummaryResponse>>;
+    string Language, bool GenerateNarrative = true,
+    bool ReconcileAchievements = true) : IRequest<Result<DailySummaryResponse>>;
 
 public record HabitSummarySlipDate(Guid HabitId, DateOnly Date);
 
@@ -50,6 +52,9 @@ public class GetDailySummaryQueryHandler(
         var user = await userRepository.GetByIdAsync(request.UserId, cancellationToken);
         if (user is null)
             return Result.Failure<DailySummaryResponse>(ErrorMessages.UserNotFound);
+
+        if (request.ReconcileAchievements)
+            await mediator.Send(new GrantCleanDayAchievementCommand(request.UserId), cancellationToken);
 
         if (request.GenerateNarrative && !user.AiSummaryEnabled)
             return Result.Failure<DailySummaryResponse>(ErrorMessages.AiSummaryDisabled);

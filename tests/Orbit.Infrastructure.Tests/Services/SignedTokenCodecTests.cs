@@ -31,11 +31,13 @@ public class SignedTokenCodecTests
         payloadBytes.Should().BeEmpty();
     }
 
-    [Fact]
-    public void TryDecode_TamperedSignature_Fails()
+    [Theory]
+    [InlineData("payload")]
+    [InlineData("payload-53")]
+    public void TryDecode_TamperedSignature_Fails(string payload)
     {
-        var token = SignedTokenCodec.Encode(Encoding.UTF8.GetBytes("payload"), SigningKey);
-        var tampered = token[..^2] + (token.EndsWith('a') ? "bb" : "aa");
+        var token = SignedTokenCodec.Encode(Encoding.UTF8.GetBytes(payload), SigningKey);
+        var tampered = SignedTokenTamper.FlipSignatureBit(token);
 
         SignedTokenCodec.TryDecode(tampered, SigningKey, out _).Should().BeFalse();
     }

@@ -198,7 +198,7 @@ public partial class ProcessUserChatCommandHandlerTests
             result.Value.Operations.Should().HaveCount(2).And.OnlyContain(operation => operation.Status == AgentOperationStatus.Failed);
             result.Value.Actions.Should().HaveCount(2).And.OnlyContain(action => action.Status == ActionStatus.Failed);
             result.Value.PendingOperations.Should().BeNullOrEmpty();
-            result.Value.AiMessage.Should().Be(EnglishToolFailureMessage);
+            result.Value.AiMessage.Should().Be(EnglishServerErrorMessage);
         }
     }
 
@@ -239,7 +239,7 @@ public partial class ProcessUserChatCommandHandlerTests
             result.Value.Actions.Should().ContainSingle(action => action.Status == ActionStatus.Failed);
             result.Value.Operations.Should().ContainSingle(operation => operation.Status == AgentOperationStatus.Succeeded);
             result.Value.Operations.Should().ContainSingle(operation => operation.Status == AgentOperationStatus.Failed);
-            result.Value.AiMessage.Should().Be(EnglishToolFailureMessage);
+            result.Value.AiMessage.Should().Be(EnglishServerErrorMessage);
         }
     }
 
@@ -262,9 +262,9 @@ public partial class ProcessUserChatCommandHandlerTests
 
         gateway.Requests.Should().HaveCount(2);
         result.Value.Actions.Should().ContainSingle(action => action.Status == ActionStatus.Failed);
-        result.Value.Actions[0].Error.Should().Be(language == "en" ? EnglishToolFailureMessage : PortugueseToolFailureMessage);
+        result.Value.Actions[0].Error.Should().Be(language == "en" ? EnglishServerErrorMessage : PortugueseServerErrorMessage);
         result.Value.Actions[0].MessageKey.Should().Be("chat.toolResult.toolFailure");
-        result.Value.AiMessage.Should().Be(language == "en" ? EnglishToolFailureMessage : PortugueseToolFailureMessage);
+        result.Value.AiMessage.Should().Be(language == "en" ? EnglishServerErrorMessage : PortugueseServerErrorMessage);
         await _aiIntentService.Received(1).ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
             Arg.Any<IReadOnlyList<AiToolCallResult>>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>());
         await _habitRepo.DidNotReceive().AddAsync(Arg.Any<Habit>(), Arg.Any<CancellationToken>());
@@ -285,9 +285,9 @@ public partial class ProcessUserChatCommandHandlerTests
         var result = await handler.Handle(new ProcessUserChatCommand(UserId, "Create the adaptation habit."), default);
 
         gateway.Requests.Should().ContainSingle();
-        result.Value.AiMessage.Should().Be(EnglishToolFailureMessage);
+        result.Value.AiMessage.Should().Be(EnglishServerErrorMessage);
         result.Value.Actions.Should().ContainSingle(action => action.Status == ActionStatus.Failed);
-        result.Value.Actions[0].Error.Should().Be(EnglishToolFailureMessage);
+        result.Value.Actions[0].Error.Should().Be(EnglishServerErrorMessage);
         result.Value.Actions[0].MessageKey.Should().Be("chat.toolResult.toolFailure");
     }
 
@@ -318,7 +318,7 @@ public partial class ProcessUserChatCommandHandlerTests
         gateway.Requests.Should().ContainSingle();
         gateway.Responses[0].Should().NotBeOfType<RejectedBeforeDispatchResponse>("the batch failed after its dispatch");
         gateway.Responses[0].Operation.Status.Should().Be(AgentOperationStatus.Failed);
-        result.Value.AiMessage.Should().Be(EnglishToolFailureMessage);
+        result.Value.AiMessage.Should().Be(EnglishServerErrorMessage);
         await _aiIntentService.DidNotReceive().ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
             Arg.Any<IReadOnlyList<AiToolCallResult>>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>());
     }
@@ -347,7 +347,7 @@ public partial class ProcessUserChatCommandHandlerTests
         writes.Should().Be(1);
         gateway.Requests.Should().ContainSingle();
         gateway.Responses[0].Should().BeOfType<AgentExecuteOperationResponse>();
-        result.Value.AiMessage.Should().Be(EnglishToolFailureMessage);
+        result.Value.AiMessage.Should().Be(EnglishServerErrorMessage);
     }
 
     [Theory]
@@ -376,7 +376,7 @@ public partial class ProcessUserChatCommandHandlerTests
             EvalTraceRequested: true), default);
 
         gateway.Requests.Should().ContainSingle();
-        result.Value.AiMessage.Should().Be(EnglishToolFailureMessage);
+        result.Value.AiMessage.Should().Be(EnglishServerErrorMessage);
         await _aiIntentService.Received(ceilingReachedByCandidate ? 1 : 0).ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
             Arg.Any<IReadOnlyList<AiToolCallResult>>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>());
     }
@@ -403,7 +403,7 @@ public partial class ProcessUserChatCommandHandlerTests
 
         gateway.Requests.Should().HaveCount(ChatTurnLimits.MaxToolIterations);
         gateway.Responses.Last().Should().BeOfType<RejectedBeforeDispatchResponse>();
-        result.Value.AiMessage.Should().Be(EnglishToolFailureMessage);
+        result.Value.AiMessage.Should().Be(EnglishServerErrorMessage);
         await _aiIntentService.Received(ChatTurnLimits.MaxToolIterations - 1).ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
             Arg.Any<IReadOnlyList<AiToolCallResult>>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>());
     }
@@ -474,7 +474,7 @@ public partial class ProcessUserChatCommandHandlerTests
 
         gateway.Requests.Should().ContainSingle();
         result.Value.Actions.Should().ContainSingle(action => action.Status == ActionStatus.Failed);
-        result.Value.AiMessage.Should().Be(EnglishToolFailureMessage);
+        result.Value.AiMessage.Should().Be(EnglishServerErrorMessage);
     }
 
     [Fact]
@@ -515,9 +515,9 @@ public partial class ProcessUserChatCommandHandlerTests
         }
         else
         {
-            result.Value.AiMessage.Should().Be(EnglishToolFailureMessage);
+            result.Value.AiMessage.Should().Be(EnglishServerErrorMessage);
             result.Value.Actions.Should().ContainSingle(action => action.Status == ActionStatus.Failed);
-            result.Value.Actions[0].Error.Should().Be(EnglishToolFailureMessage);
+            result.Value.Actions[0].Error.Should().Be(EnglishServerErrorMessage);
             result.Value.Actions[0].MessageKey.Should().Be("chat.toolResult.toolFailure");
         }
         await _aiIntentService.Received(1).ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
@@ -541,7 +541,7 @@ public partial class ProcessUserChatCommandHandlerTests
         result.Value.Operations.Should().ContainSingle(operation => operation.Status == AgentOperationStatus.Failed);
         result.Value.Actions.Should().ContainSingle(action => action.Status == ActionStatus.Failed);
         result.Value.PendingOperations.Should().BeNullOrEmpty();
-        result.Value.AiMessage.Should().Be(EnglishToolFailureMessage);
+        result.Value.AiMessage.Should().Be(EnglishServerErrorMessage);
     }
 
     private void QueueCorrection(JsonElement candidate) => QueueCorrections([new("create_habit", "candidate", candidate)]);

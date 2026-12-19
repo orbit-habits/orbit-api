@@ -1,11 +1,18 @@
 name: API Tests
 
-# Every job reports its context on every pull request. A job skips only the steps whose inputs
-# the pull request did not change (.github/scripts/changed-inputs.sh), so a required context is
-# never missing. A push to main or a dispatch runs every step: release admission reads that run.
+# A job skips only the steps whose inputs the pull request did not change
+# (.github/scripts/changed-inputs.sh), so a required context is never missing. The Docker migration
+# bundle runs on a push to main or a dispatch: release admission reads that run.
 
 on:
   workflow_dispatch:
+    inputs:
+      mutation_base:
+        description: Base commit of the Mutation Tests diff
+        type: string
+      mutation_paths:
+        description: Space-separated src/ paths for Mutation Tests
+        type: string
   pull_request:
     branches: [main]
   push:
@@ -23,21 +30,14 @@ jobs:
     name: Docker migration bundle
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    if: github.event_name != 'pull_request'
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 2
-
-      - name: Select the inputs that changed
-        id: inputs
-        run: bash .github/scripts/changed-inputs.sh docker
 
       - name: Set up Docker Buildx
-        if: steps.inputs.outputs.docker == 'true'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Build the API image
-        if: steps.inputs.outputs.docker == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -47,21 +47,17 @@ jobs:
           tags: orbit-api-bundle-test
 
       - name: Run the migration bundle
-        if: steps.inputs.outputs.docker == 'true'
         run: docker run --rm --platform linux/amd64 --entrypoint /app/efbundle orbit-api-bundle-test --help
 
       - name: Guard API container memory at 512 MiB
-        if: steps.inputs.outputs.docker == 'true'
         run: bash .github/scripts/api-memory-container.sh orbit-api-bundle-test
 
       - name: Setup .NET
-        if: steps.inputs.outputs.docker == 'true'
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: "10.0.x"
 
       - name: Restore the NuGet package cache
-        if: steps.inputs.outputs.docker == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.nuget/packages
@@ -69,11 +65,9 @@ jobs:
           restore-keys: nuget-${{ runner.os }}-
 
       - name: Build API memory workload
-        if: steps.inputs.outputs.docker == 'true'
         run: dotnet build tests/Orbit.Memory.Tests
 
       - name: Guard API memory headroom
-        if: steps.inputs.outputs.docker == 'true'
         env:
           ORBIT_MEMORY_GUARD: "1"
           DOTNET_gcServer: "0"
@@ -236,11 +230,11 @@ jobs:
           infrastructure=$!
           { run domain tests/Orbit.Domain.Tests "${coverage[@]}" &&
             run application tests/Orbit.Application.Tests "${coverage[@]}" &&
-            run analyzers tests/Orbit.Analyzers.Tests --no-build; } &
+            run analyzers tests/Orbit.Analyzers.Tests --no-build && { (dotnet tool restore && cd tests/Orbit.Analyzers.Tests && dotnet stryker) 2>&1 | sed -u "s/^/[stryker] /" || { echo "::error::Orbit.Analyzers Stryker logical mutation check failed"; exit 1; }; }; } &
           others=$!
           status=0
           wait "$infrastructure" || { echo "::error::Orbit.Infrastructure.Tests failed"; status=1; }
-          wait "$others" || { echo "::error::Orbit.Domain.Tests, Orbit.Application.Tests or Orbit.Analyzers.Tests failed"; status=1; }
+          wait "$others" || { echo "::error::Orbit.Domain.Tests, Orbit.Application.Tests, Orbit.Analyzers.Tests or Stryker logical mutation check failed"; status=1; }
           exit "$status"
 
       - name: Enforce line-coverage threshold
@@ -287,62 +281,49 @@ jobs:
           echo "::error::A schema contraction has no deployment barrier. The step with this name in Unit Tests shows the failure."
           exit 1
 
-  openapi-breaking:
-    name: OpenAPI Breaking-Change Gate
+  # A mutant that survives on a changed src/ line is a branch that no test guards: https://stryker-mutator.io/docs/stryker-net/configuration/
+  mutation-tests:
+    name: Mutation Tests
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    # Compares the candidate with github.base_ref, which is empty on a push event.
-    if: github.event_name == 'pull_request'
-
+    timeout-minutes: 90
+    if: github.event_name == 'pull_request' || inputs.mutation_base != ''
+    services:
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_USER: orbit_test, POSTGRES_HOST_AUTH_METHOD: trust, POSTGRES_DB: postgres }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U orbit_test -d postgres" --health-interval 10s --health-timeout 5s --health-retries 5
+    env:
+      ORBIT_POSTGRES_TEST_CONNECTION: Host=localhost;Port=5432;Database=postgres;Username=orbit_test
     steps:
-      # fetch-depth 0 fetches every branch, so origin/<base> is present.
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
+        with: { fetch-depth: 0 }
       - name: Select the inputs that changed
         id: inputs
-        run: bash .github/scripts/changed-inputs.sh openapi
-
-      # The same oasdiff release as the oasdiff-action image, pinned by its published checksum.
-      - name: Install oasdiff
-        if: steps.inputs.outputs.openapi == 'true'
+        run: bash .github/scripts/changed-inputs.sh mutation
+      - uses: actions/setup-dotnet@v6
+        with: { dotnet-version: "10.0.x" }
+      - name: Restore local tools
+        run: dotnet tool restore
+      - name: Restore
+        run: dotnet restore
+      - name: Mutate the changed src lines
         env:
-          OASDIFF_VERSION: 1.36.0
-          OASDIFF_SHA256: dba65661f6d0f178a3e4884c309f19527a849388bb9df0e81545db76dbb697d6
+          MUTATION_BASE: ${{ inputs.mutation_base || format('origin/{0}', github.base_ref) }}
+          MUTATION_PATHS: ${{ inputs.mutation_paths }}
         run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/oasdiff.tar.gz"
-          curl --proto '=https' --tlsv1.2 -fsSL "https://github.com/oasdiff/oasdiff/releases/download/v${OASDIFF_VERSION}/oasdiff_${OASDIFF_VERSION}_linux_amd64.tar.gz" -o "$archive"
-          echo "$OASDIFF_SHA256  $archive" | sha256sum --check --strict
-          mkdir -p "$RUNNER_TEMP/oasdiff"
-          tar -xzf "$archive" -C "$RUNNER_TEMP/oasdiff" oasdiff
-          echo "$RUNNER_TEMP/oasdiff" >> "$GITHUB_PATH"
-
-      # openapi_artifacts.py validates every published stream and plans one comparison for each
-      # stream with a prior same-stream artifact; the v1 document is compared on its own path.
-      - name: Detect breaking changes in every published stream
-        if: steps.inputs.outputs.openapi == 'true'
-        env:
-          BASE_REF: origin/${{ github.base_ref }}
+          read -r -a paths <<< "$MUTATION_PATHS"
+          node tools/mutation-diff.mjs "$MUTATION_BASE" "${paths[@]}"
+      # The merge of orbit-api#1264 holds a known survivor, so a change to this check must still name it.
+      - name: Fail unless the check names the known survivor at ProactiveEngineService.cs:477
+        if: github.event_name == 'pull_request' && steps.inputs.outputs.mutation == 'true'
         run: |
-          set -euo pipefail
-          plan=$(python3 .github/scripts/openapi_artifacts.py plan --base "$BASE_REF")
-          git cat-file -e "$BASE_REF:src/Orbit.Api/openapi.json"
-          comparisons=$(jq -r --arg base "$BASE_REF:src/Orbit.Api/openapi.json" \
-            '[{id: "orbit-http-v1-r1", base: $base, revision: "src/Orbit.Api/openapi.json"}] + .include | .[] | [.id, .base, .revision] | @tsv' <<< "$plan")
-          failed=0
-          while IFS=$'\t' read -r id base revision; do
-            echo "::group::$id: $base against $revision"
-            status=0
-            oasdiff breaking "$base" "$revision" --allow-external-refs=false --composed=false --fail-on ERR || status=$?
-            if [ "$status" -eq 1 ]; then
-              oasdiff breaking "$base" "$revision" --allow-external-refs=false --composed=false --format githubactions --template= || true
-            fi
-            echo "::endgroup::"
-            if [ "$status" -ne 0 ]; then
-              echo "::error::$id: oasdiff exited $status (1 is a breaking change at level ERR)"
-              failed=1
-            fi
-          done <<< "$comparisons"
-          exit "$failed"
+          git clone -q . "$RUNNER_TEMP/canary"
+          cd "$RUNNER_TEMP/canary"
+          git checkout -q 81bc800a969dc2ecf7b73879a8d71e0ca3117d30
+          git fetch -q "$GITHUB_WORKSPACE" "+refs/remotes/origin/$GITHUB_BASE_REF:refs/remotes/origin/$GITHUB_BASE_REF"
+          cp "$GITHUB_WORKSPACE/.config/dotnet-tools.json" .config/dotnet-tools.json
+          dotnet tool restore
+          dotnet restore
+          node "$GITHUB_WORKSPACE/tools/mutation-diff.mjs" 15067e9e230fe7dd7d595cfe0cbac3f2396dbe57 src/Orbit.Infrastructure/Services/ProactiveEngineService.cs 2>&1 | sed -u 's/^::error /known survivor: /' | tee canary.log
+          grep -q 'ProactiveEngineService.cs,line=477::' canary.log

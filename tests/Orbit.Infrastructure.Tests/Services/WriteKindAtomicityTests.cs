@@ -145,7 +145,7 @@ public class WriteKindAtomicityTests
     };
 
     [Theory]
-    [MemberData(nameof(HabitKindShapes))]
+    [MemberData(nameof(HabitKindShapes), DisableDiscoveryEnumeration = true)]
     public async Task HabitKinds_JoinAChangeSetForEveryArgumentShape(string kind, string arguments)
     {
         using var registered = RegisteredTools.Create();

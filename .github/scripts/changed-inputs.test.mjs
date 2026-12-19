@@ -1,13 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const script = fileURLToPath(new URL('./changed-inputs.sh', import.meta.url))
-const groups = ['tests', 'docker', 'openapi', 'csharp', 'actions']
+const groups = ['tests', 'openapi', 'deps', 'infra']
 
 function write(root, path, text = 'content\n') {
   mkdirSync(dirname(join(root, path)), { recursive: true })
@@ -54,23 +54,18 @@ function changedOnly(t, path) {
   return run(pullRequest(t, root => write(root, path)), 'pull_request').flags
 }
 
-test('a docs change selects no input group', t => {
-  assert.deepEqual(changedOnly(t, 'docs/notes.md'), Object.fromEntries(groups.map(group => [group, 'false'])))
+test('a docs change selects only the infrastructure tests, which read every Markdown file', t => {
+  assert.deepEqual(changedOnly(t, 'docs/notes.md'), Object.fromEntries(groups.map(group => [group, String(group === 'infra')])))
 })
 
 test('a change on main after the branch point is not a change of the pull request', t => {
   const { flags } = run(pullRequest(t, root => write(root, 'docs/notes.md'), 'src/Orbit.Domain/Entities/Moved.cs'), 'pull_request')
   assert.equal(flags.tests, 'false')
-  assert.equal(flags.csharp, 'false')
 })
 
-test('an API source change selects the tests, the image and the C# analysis', t => {
+test('an API source change selects only the tests', t => {
   const flags = changedOnly(t, 'src/Orbit.Api/Controllers/NewController.cs')
-  assert.equal(flags.tests, 'true')
-  assert.equal(flags.docker, 'true')
-  assert.equal(flags.csharp, 'true')
-  assert.equal(flags.openapi, 'false')
-  assert.equal(flags.actions, 'false')
+  assert.deepEqual(flags, { tests: 'true', openapi: 'false', deps: 'false', infra: 'false' })
 })
 
 test('a published OpenAPI document selects the breaking-change gate', t => {
@@ -91,19 +86,19 @@ test('a path that carries the retired product name is an input of the legacy nam
 })
 
 for (const path of ['Directory.Build.props', 'Directory.Build.targets']) {
-  test(`${path} is an input of every C# build`, t => {
+  test(`${path} is an input of the C# tests and the dependency review`, t => {
     const flags = changedOnly(t, path)
     assert.equal(flags.tests, 'true')
-    assert.equal(flags.docker, 'true')
-    assert.equal(flags.csharp, 'true')
+    assert.equal(flags.deps, 'true')
   })
 }
 
-test('a memory guard script selects the image job but not the C# analysis', t => {
-  const flags = changedOnly(t, '.github/scripts/api-memory-container.sh')
-  assert.equal(flags.docker, 'true')
-  assert.equal(flags.csharp, 'false')
-})
+for (const [group, paths] of [
+  ['deps', ['src/Orbit.Api/Orbit.Api.csproj', 'tests/Orbit.Analyzers.Tests/Directory.Packages.props', 'infra/package-lock.json', '.config/dotnet-tools.json', '.github/workflows/test.yml', '.github/dependabot.yml']],
+  ['infra', ['infra/configuration.tf', '.github/scripts/render-release.sh', '.github/scripts/staging-reseed-data.py', '.github/scripts/test-postgres-access.sh', '.github/workflows/release.yml', 'src/Orbit.Api/OpenApi/README.md', '.github/workflows/production-plan.yml', '.github/workflows/test.yml', '.github/scripts/new-probe.sh', 'tools/__tests__/new.test.mjs']],
+]) {
+  for (const path of paths) test(`${path} is an input of the ${group} group`, t => assert.equal(changedOnly(t, path)[group], 'true'))
+}
 
 test('a rename out of src counts the old path', t => {
   const flags = run(pullRequest(t, root => {
@@ -111,13 +106,11 @@ test('a rename out of src counts the old path', t => {
     renameSync(join(root, 'src/Orbit.Api/Controllers/HabitsController.cs'), join(root, 'docs/HabitsController.cs'))
   }), 'pull_request').flags
   assert.equal(flags.tests, 'true')
-  assert.equal(flags.csharp, 'true')
 })
 
-test('a workflow change selects the actions analysis', t => {
+test('a Guards workflow change selects every gate of Guards', t => {
   const flags = changedOnly(t, '.github/workflows/guards.yml')
-  assert.equal(flags.actions, 'true')
-  assert.equal(flags.tests, 'false')
+  assert.deepEqual(flags, { tests: 'false', openapi: 'true', deps: 'true', infra: 'true' })
 })
 
 test('the filter script is an input of every group', t => {
@@ -131,6 +124,46 @@ for (const event of ['push', 'workflow_dispatch', 'schedule']) {
     assert.deepEqual(result.flags, Object.fromEntries(groups.map(group => [group, 'true'])))
   })
 }
+
+const workflows = new URL('../workflows/', import.meta.url)
+const read = file => readFileSync(new URL(file, workflows), 'utf8')
+const pushOnly = /^ {4}if: github\.event_name != 'pull_request'$/m
+const pullRequestJobs = () => readdirSync(workflows)
+  .filter(file => /^on:.*\bpull_request(_target)?\b|^ {2}(- )?pull_request(_target)?\b/m.test(read(file)))
+  .flatMap(file => read(file).split(/^jobs:\n/m)[1].split(/^(?= {2}[\w-]+:)/m).filter(text => /^ {2}[\w-]/.test(text)).filter(text => !pushOnly.test(text)).map(text => ({ id: `${file}:${text.slice(2, text.indexOf(':'))}`, text })))
+
+// Each job holds one of the shared slots of the account: https://docs.github.com/en/actions/reference/limits
+test('a pull request starts only the listed jobs, so a new gate becomes a step of Guards', () => {
+  assert.deepEqual(pullRequestJobs().map(job => job.id).sort(), ['guards.yml:guards', 'test.yml:migration-guard', 'test.yml:mutation-tests', 'test.yml:unit-tests'])
+})
+
+// GitHub keeps a required check Pending when no job reports it: https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks
+test('each required GitHub Actions check of main is a job that a pull request reports', () => {
+  const { checks } = JSON.parse(readFileSync(new URL('../required-checks.json', import.meta.url), 'utf8'))
+  const reported = pullRequestJobs().map(({ text }) => text.match(/^ {4}name: (.+)$/m)[1])
+  assert.deepEqual(checks.filter(check => check.app_id === 15368 && !reported.includes(check.context)), [])
+})
+
+for (const [name, group] of [['OpenAPI Breaking-Change Gate', 'openapi'], ['Dependency Review', 'deps'], ['Validate Render infrastructure', 'infra']]) {
+  test(`Guards runs ${name} on a pull request that changes the ${group} group`, () => {
+    const guards = read('guards.yml')
+    assert.match(guards, new RegExp(`run: bash \\.github/scripts/changed-inputs\\.sh .*\\b${group}\\b`))
+    const step = guards.split(/^ {6}- /m).find(text => text.startsWith(`name: ${name}\n`))
+    assert.ok(step?.includes(`if: \${{ !cancelled() && github.event_name == 'pull_request' && steps.inputs.outputs.${group} == 'true' }}\n`))
+  })
+}
+
+// Release admission reads the push run of API Tests, so a gate that leaves pull requests must still run on main.
+test('the Docker migration bundle and CodeQL run on a push to main, not on a pull request', () => {
+  const bundle = read('test.yml').split(/^ {2}docker-bundle:\n/m)[1].split(/^ {2}[\w-]+:$/m)[0]
+  assert.match(bundle, pushOnly)
+  assert.doesNotMatch(bundle, /changed-inputs\.sh|^ {8}if:/m)
+  assert.match(read('test.yml'), /^ {2}push:\n {4}branches: \[main\]$/m)
+  const codeql = read('codeql.yml')
+  assert.match(codeql, /^on:\n {2}push:\n {4}branches: \[main\]\n {2}schedule:\n {4}- cron: "0 5 \* \* 1"\n\n/m)
+  assert.match(codeql, /^ {8}language: \["csharp", "actions"\]$/m)
+  assert.doesNotMatch(codeql, /changed-inputs\.sh|^ {8}if: (?!matrix\.language == 'csharp'$)/m)
+})
 
 test('an unknown group fails instead of skipping work', () => {
   const result = run(null, 'push', ['tests', 'everything'])

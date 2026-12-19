@@ -58,7 +58,7 @@ public sealed class ParentResolutionOfferTargetsTests
         { AccountChangeSet.OperationName, "{}" }, { AccountChangeSet.OperationName, $"{{'operations':[{Member("update_habit", $"{{'habit_id':'{FirstId}'}}")}]}}" }
     };
 
-    [Theory, MemberData(nameof(ValidTargetCases))]
+    [Theory, MemberData(nameof(ValidTargetCases), DisableDiscoveryEnumeration = true)]
     public void Read_ResolvesLogAndSkipShapesInItemOrder(
         string operationId, string json, (Guid HabitId, DateOnly Date, bool IsSkip)[] expected)
     {
@@ -68,7 +68,7 @@ public sealed class ParentResolutionOfferTargetsTests
         ParentResolutionOfferTargets.NeedsTags(execution).Should().Be(json.Contains("'tag':", StringComparison.Ordinal));
     }
 
-    [Theory, MemberData(nameof(InvalidTargetCases))]
+    [Theory, MemberData(nameof(InvalidTargetCases), DisableDiscoveryEnumeration = true)]
     public void Read_ReturnsEmptyOnUnsupportedOrMalformedInput(string operationId, string json) =>
         ParentResolutionOfferTargets.Read(Op(operationId, json), [FirstHabit], Today).Should().BeEmpty();
 

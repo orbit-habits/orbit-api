@@ -186,8 +186,8 @@ public partial class GamificationService(
                 user, habit, logs, new AchievementAccumulator(earned, newAchievements), context, today, metrics.CurrentStreak, ct);
 
         if (habit.IsBadHabit
-            && !earned.Contains(AchievementDefinitions.BadHabitBreaker)
-            && metrics.CurrentStreak >= 30)
+            && HabitCleanDays.Count(habit.StartDate, logs.Where(l => l.Value > 0 && l.Date <= today).Max(l => (DateOnly?)l.Date),
+                habit.EndDate, today) >= AchievementChecks.TargetFor(AchievementDefinitions.BadHabitBreaker))
         {
             AchievementChecks.TryGrant(AchievementDefinitions.BadHabitBreaker, user, earned, newAchievements);
         }
@@ -439,7 +439,8 @@ public partial class GamificationService(
             return [];
 
         var earned = await LoadEarnedAchievementIds(userId, ct);
-        if (FoundingAchievementIds.All(earned.Contains))
+        var cleanRun = !earned.Contains(AchievementDefinitions.BadHabitBreaker) && await HasEarnedCleanRunAsync(userId, ct);
+        if (FoundingAchievementIds.All(earned.Contains) && !cleanRun)
             return [];
 
         var evidence = prefetchedEvidence ?? await repos.FoundingAchievementReader.ReadEvidenceAsync(userId, ct);
@@ -456,6 +457,7 @@ public partial class GamificationService(
             evidence.HasCompletedOnboardingChecklist,
             earned,
             eligible);
+        AddIfEligible(AchievementDefinitions.BadHabitBreaker, cleanRun, earned, eligible);
 
         if (eligible.Count == 0 || !await IsGamificationUnlockedForUserAsync(userId, ct))
             return [];
@@ -483,6 +485,38 @@ public partial class GamificationService(
             candidate => candidate.Id == userId,
             cancellationToken: ct);
         return user is not null && await IsGamificationUnlockedAsync(user, ct);
+    }
+
+    public async Task<IReadOnlyList<string>> ReconcileCleanDayAchievementAsync(Guid userId, CancellationToken ct = default)
+    {
+        return await ConcurrencyRetry.RunAsync(unitOfWork, async ct =>
+        {
+            var pushes = new List<PendingPush>();
+            var granted = await unitOfWork.ExecuteInTransactionAsync(async transactionCt =>
+            {
+                await unitOfWork.AcquireAdvisoryLockAsync(ClosedMonthRecapLock.ForUser(userId), transactionCt);
+                var earned = await LoadEarnedAchievementIds(userId, transactionCt);
+                if (earned.Contains(AchievementDefinitions.BadHabitBreaker)
+                    || !await HasEarnedCleanRunAsync(userId, transactionCt)
+                    || !await IsGamificationUnlockedForUserAsync(userId, transactionCt))
+                    return (IReadOnlyList<string>)[];
+
+                var result = await ComputeGrantAchievementsAsync(
+                    userId, [AchievementDefinitions.BadHabitBreaker], pushes, transactionCt);
+                if (result.Count > 0)
+                    await unitOfWork.SaveChangesAsync(transactionCt);
+                return result;
+            }, ct);
+            EnqueuePushes(pushes);
+            return granted;
+        }, ct, IsRetryableGamificationConflict);
+    }
+
+    private async Task<bool> HasEarnedCleanRunAsync(Guid userId, CancellationToken ct)
+    {
+        var today = await userDateService.GetUserTodayAsync(userId, ct);
+        var cleanDays = await HabitCleanDays.LoadAsync(repos.HabitRepository, userId, today, ct);
+        return cleanDays.Values.Any(days => days >= AchievementChecks.TargetFor(AchievementDefinitions.BadHabitBreaker));
     }
 
     public async Task<IReadOnlyList<string>> TryGrantAchievementsAsync(

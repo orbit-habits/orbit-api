@@ -279,6 +279,8 @@ public sealed partial class PendingOperationChangePreviewer(
     private async Task<PendingOperationChangePreview?> PreviewOtherAsync(Guid userId, string operationId,
         JsonElement arguments, CancellationToken ct)
     {
+        if (TagNameFilter.Applies(operationId, arguments))
+            return await PreviewTagFilterAsync(userId, operationId, arguments, ct);
         if (operationId is "update_tag" or "delete_tag" && BulkTagArguments.NamesATag(arguments))
             return null;
         if (destructivePreviewer is not null && destructivePreviewer.Handles(operationId))
@@ -320,6 +322,16 @@ public sealed partial class PendingOperationChangePreviewer(
             return null;
         var built = AgentArgumentPreview.Build(operationId, arguments, target, EditableSchema(operationId));
         return await BindDependenciesAsync(userId, operationId, arguments, built, ct);
+    }
+
+    private async Task<PendingOperationChangePreview?> PreviewTagFilterAsync(Guid userId, string operationId,
+        JsonElement arguments, CancellationToken ct)
+    {
+        var expanded = await TagNameFilter.ExpandAsync(operationId, arguments, tagRepository, userId, ct);
+        if (expanded.IsFailure)
+            return null;
+        var preview = await PreviewOtherAsync(userId, operationId, expanded.Value, ct);
+        return preview is null ? null : preview with { ExecutionArguments = expanded.Value };
     }
 
     private async Task<PendingOperationChangePreview?> PreviewGoalItemsAsync(Guid userId, string operationId,

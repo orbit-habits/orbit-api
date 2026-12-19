@@ -100,7 +100,7 @@ public class NotificationVoiceTests
     }
 
     [Theory]
-    [MemberData(nameof(EveryPromptSentToAModel))]
+    [MemberData(nameof(EveryPromptSentToAModel), DisableDiscoveryEnumeration = true)]
     public void NoPromptDemonstratesACharacterItBans(string label, string prompt)
     {
         prompt.Should().NotContain("!", $"the {label} prompt must not model an exclamation mark");
@@ -110,7 +110,7 @@ public class NotificationVoiceTests
     }
 
     [Theory]
-    [MemberData(nameof(EveryGenerationPrompt))]
+    [MemberData(nameof(EveryGenerationPrompt), DisableDiscoveryEnumeration = true)]
     public void EveryGenerationCarriesTheSharedVoiceContract(string label, string prompt)
     {
         var rules = IsSlipAlert(label) ? NotificationVoice.SlipAlertRules : NotificationVoice.Rules;
@@ -118,7 +118,7 @@ public class NotificationVoiceTests
     }
 
     [Theory]
-    [MemberData(nameof(EveryGenerationPrompt))]
+    [MemberData(nameof(EveryGenerationPrompt), DisableDiscoveryEnumeration = true)]
     public void EveryGenerationSpecifiesTheLanguageItMustWriteIn(string label, string prompt)
     {
         var languageName = label.EndsWith("pt-BR", StringComparison.Ordinal) ? "Brazilian Portuguese" : "English";
@@ -140,7 +140,7 @@ public class NotificationVoiceTests
     /// redden when a generator stops carrying the contract, which is the failure that ships slop.
     /// </summary>
     [Theory]
-    [MemberData(nameof(EveryGenerationPrompt))]
+    [MemberData(nameof(EveryGenerationPrompt), DisableDiscoveryEnumeration = true)]
     public void EveryPromptTellsTheModelWhichCharactersAreBanned(string label, string prompt)
     {
         foreach (var ban in new[]
@@ -156,7 +156,7 @@ public class NotificationVoiceTests
 
     /// <inheritdoc cref="EveryPromptTellsTheModelWhichCharactersAreBanned"/>
     [Theory]
-    [MemberData(nameof(EveryGenerationPrompt))]
+    [MemberData(nameof(EveryGenerationPrompt), DisableDiscoveryEnumeration = true)]
     public void EveryPromptBansTheSellingRegister(string label, string prompt)
     {
         foreach (var ban in new[]
@@ -189,7 +189,7 @@ public class NotificationVoiceTests
 
     /// <inheritdoc cref="EveryPromptTellsTheModelWhichCharactersAreBanned"/>
     [Theory]
-    [MemberData(nameof(EveryPromptAndHypeWord))]
+    [MemberData(nameof(EveryPromptAndHypeWord), DisableDiscoveryEnumeration = true)]
     public void EveryPromptNamesEveryBannedHypeWord(string label, string prompt, string hypeWord)
     {
         prompt.Should().Contain(

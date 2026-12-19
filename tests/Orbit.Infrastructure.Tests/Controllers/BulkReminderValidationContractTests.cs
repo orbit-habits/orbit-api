@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
 using MediatR;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -12,7 +13,6 @@ using NSubstitute;
 using Orbit.Api.Controllers;
 using Orbit.Application.Habits.Commands;
 using Orbit.Application.Habits.Queries;
-using Orbit.Application.Habits.Validators;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
@@ -255,6 +255,7 @@ public class BulkReminderValidationContractTests
         public SqliteOrbitDbContextFactory Database { get; } = new();
         private readonly MemoryCache _cache = new(new MemoryCacheOptions());
         private readonly HabitsController _controller;
+        private readonly ServiceProvider _services;
 
         public Fixture()
         {
@@ -275,14 +276,10 @@ public class BulkReminderValidationContractTests
                     new GenericRepository<GoogleCalendarSyncSuggestion>(db), new GenericRepository<Tag>(db), new GenericRepository<Goal>(db)),
                 payGate, dates, unitOfWork, _cache,
                 config, services.Goals, services.Gamification, NullLogger<BulkCreateHabitsCommandHandler>.Instance);
-            var mediator = Substitute.For<IMediator>();
-            mediator.Send(Arg.Any<BulkCreateHabitsCommand>(), Arg.Any<CancellationToken>()).Returns(call =>
-            {
-                var command = call.Arg<BulkCreateHabitsCommand>();
-                new BulkCreateHabitsCommandValidator().Validate(command).IsValid.Should().BeTrue();
-                return handler.Handle(command, call.Arg<CancellationToken>());
-            });
-            _controller = new HabitsController(mediator, NullLogger<HabitsController>.Instance, dates)
+            _services = RealMediator.Create(ports => ports
+                .AddSingleton<IUnitOfWork>(unitOfWork)
+                .AddSingleton<IRequestHandler<BulkCreateHabitsCommand, Result<BulkCreateResult>>>(handler));
+            _controller = new HabitsController(RealMediator.Of(_services), NullLogger<HabitsController>.Instance, dates)
             {
                 ControllerContext = new ControllerContext
                 {
@@ -304,6 +301,7 @@ public class BulkReminderValidationContractTests
 
         public void Dispose()
         {
+            _services.Dispose();
             _cache.Dispose();
             Database.Dispose();
         }
