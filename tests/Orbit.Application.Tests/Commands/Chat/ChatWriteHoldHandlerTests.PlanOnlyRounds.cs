@@ -9,7 +9,7 @@ namespace Orbit.Application.Tests.Commands.Chat;
 
 public sealed partial class ChatWriteHoldHandlerTests
 {
-    private const string EnglishToolFailure = "I couldn't complete that. Please try again.";
+    private const string EnglishToolFailure = "We hit an error on our side. Please try again later.";
 
     [Theory]
     [InlineData("en", "Create Read a book daily and Stretch daily")]
@@ -27,7 +27,7 @@ public sealed partial class ChatWriteHoldHandlerTests
             ClientContext: new(Locale: language), EvalTraceRequested: true), default);
 
         result.IsSuccess.Should().BeTrue();
-        result.Value.AiMessage.Should().NotBe(EnglishToolFailure).And.NotBe("Não consegui concluir isso. Tente novamente.");
+        result.Value.AiMessage.Should().NotBe(EnglishToolFailure).And.NotBe("Tivemos um erro do nosso lado. Tente de novo mais tarde.");
         result.Value.PendingOperations.Should().ContainSingle().Which.Items.Should().HaveCount(2);
         await _aiIntentService.Received().ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
             Arg.Is<IReadOnlyList<AiToolCallResult>>(results => results.Count == 1 && results[0].Name == "present_plan" && !results[0].Success),

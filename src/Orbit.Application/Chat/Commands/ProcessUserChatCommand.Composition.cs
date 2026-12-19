@@ -367,8 +367,22 @@ public partial class ProcessUserChatCommandHandler
         else if (truncated)
             status = AppendTruncationNotice(null, language);
         else if ((failed || missingProjection) && !hasOutcome)
-            status = ToolFailureMessage(language);
+            status = !missingProjection && OnlyProGatesFailed(results)
+                ? ErrorCopy.Resolve(ErrorCodes.PayGate, LocaleHelper.IsPortuguese(language))
+                : ToolFailureMessage(language);
         return status;
+    }
+
+    /// <summary>A Pro gate is the person's to settle, so a turn that only Pro gates stopped is no fault of ours.</summary>
+    private static bool OnlyProGatesFailed(ToolExecutionAccumulator results)
+    {
+        var failed = results.OperationResults.Where(operation => operation.Status
+            is AgentOperationStatus.Failed or AgentOperationStatus.Denied or AgentOperationStatus.UnsupportedByPolicy)
+            .ToArray();
+        return failed.Length > 0 && failed.All(operation => operation.Status == AgentOperationStatus.Denied
+            && (operation.ErrorCode == ErrorCodes.PayGate
+                || operation.PolicyReason?.StartsWith("plan_required:", StringComparison.Ordinal) == true
+                || operation.PolicyReason?.StartsWith("feature_plan_required:", StringComparison.Ordinal) == true));
     }
 
     private void CaptureComposition(ProcessUserChatCommand request, ChatContext context, ToolExecutionAccumulator results,
