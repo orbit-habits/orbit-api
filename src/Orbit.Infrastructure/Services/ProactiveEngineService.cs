@@ -378,7 +378,7 @@ db.ProactiveItems.Where(i => ids.Contains(i.UserId)
     {
         public string Title { get; } = title;
         public int Done, Scheduled, PreviousDone;
-        public double Rate => Scheduled == 0 ? 0 : (double)Done / Scheduled;
+        public double Rate => (double)Done / Scheduled;
     }
 
     private static ProactiveFacts? WeeklyFacts(List<Habit> allHabits, User user, DateOnly today, TimeZoneInfo timeZone)

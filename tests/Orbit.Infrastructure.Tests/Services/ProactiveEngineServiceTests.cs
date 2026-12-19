@@ -251,6 +251,140 @@ public sealed class ProactiveEngineServiceTests
             .IsSuccess.Should().BeTrue();
 
     [Fact]
+    public async Task WeeklyReview_CountsNoSkippedDayAsDone()
+    {
+        using var h = new Harness(8);
+        h.User.SetWeekStartDay(1);
+        var gym = Flexible(h, "Gym", FrequencyUnit.Week, 3);
+        gym.Log(Today.AddDays(-1), advanceDueDate: false).IsSuccess.Should().BeTrue();
+        var stretch = Flexible(h, "Stretch", FrequencyUnit.Day, 1);
+        foreach (var habit in new[] { gym, stretch })
+            foreach (var day in new[] { 2, 3 }) habit.SkipFlexible(Today.AddDays(-day)).IsSuccess.Should().BeTrue();
+        await h.Run();
+
+        var item = await h.Db.ProactiveItems.SingleAsync(i => i.Trigger == ProactiveTrigger.WeeklyReview);
+        var facts = JsonSerializer.Deserialize<ProactiveFacts>(item.FactsJson)!;
+        facts.TotalCompletions.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task WeeklyReview_NamesTheLargestSlipAndTheLargestGain()
+    {
+        using var h = new Harness(8);
+        h.User.SetWeekStartDay(1);
+        LogWeeks(h, "Steady", 7, 7);
+        LogWeeks(h, "Big drop", 2, 6);
+        LogWeeks(h, "Small drop", 5, 6);
+        LogWeeks(h, "Big gain", 6, 1);
+        LogWeeks(h, "Small gain", 5, 4);
+        await h.Run();
+
+        var item = await h.Db.ProactiveItems.SingleAsync(i => i.Trigger == ProactiveTrigger.WeeklyReview);
+        JsonSerializer.Deserialize<ProactiveFacts>(item.FactsJson)!.HabitTitles.Should().Equal("Steady", "Big drop", "Big gain");
+    }
+
+    [Fact]
+    public async Task WeeklyReview_BreaksEachHighlightTieByTitle()
+    {
+        using var h = new Harness(8);
+        h.User.SetWeekStartDay(1);
+        foreach (var (title, done, previous) in new[] { ("Bob", 7, 7), ("Ann", 7, 7), ("Dan", 3, 5), ("Cat", 3, 5), ("Fay", 5, 2), ("Eve", 5, 2) })
+            LogWeeks(h, title, done, previous);
+        await h.Run();
+
+        var item = await h.Db.ProactiveItems.SingleAsync(i => i.Trigger == ProactiveTrigger.WeeklyReview);
+        JsonSerializer.Deserialize<ProactiveFacts>(item.FactsJson)!.HabitTitles.Should().Equal("Ann", "Cat", "Eve");
+    }
+
+    [Fact]
+    public async Task WeeklyReview_NamesTheHighestRateAboveTheHighestCount()
+    {
+        using var h = new Harness(8);
+        h.User.SetWeekStartDay(1);
+        LogWeeks(h, "Read", 5, 5);
+        var stretch = Flexible(h, "Stretch", FrequencyUnit.Week, 1);
+        foreach (var day in new[] { 1, 8 }) stretch.Log(Today.AddDays(-day), advanceDueDate: false).IsSuccess.Should().BeTrue();
+        await h.Run();
+
+        var item = await h.Db.ProactiveItems.SingleAsync(i => i.Trigger == ProactiveTrigger.WeeklyReview);
+        JsonSerializer.Deserialize<ProactiveFacts>(item.FactsJson)!.HabitTitles.Should().Equal("Stretch");
+    }
+
+    [Theory]
+    [InlineData(0, 0, new string[0])]
+    [InlineData(3, 3, new[] { "Zed" })]
+    public async Task WeeklyReview_NamesNoHighlightWithoutADoneDayOrAChange(int annDone, int annPrevious, string[] expected)
+    {
+        using var h = new Harness(8);
+        h.User.SetWeekStartDay(1);
+        LogWeeks(h, "Ann", annDone, annPrevious);
+        if (expected.Length > 0) LogWeeks(h, "Zed", 7, 7);
+        await h.Run();
+
+        var item = await h.Db.ProactiveItems.SingleAsync(i => i.Trigger == ProactiveTrigger.WeeklyReview);
+        JsonSerializer.Deserialize<ProactiveFacts>(item.FactsJson)!.HabitTitles.Should().Equal(expected);
+    }
+
+    [Fact]
+    public async Task WeeklyReview_NamesNoHabitWithoutAScheduledDayOrAPrintableTitle()
+    {
+        using var h = new Harness(8);
+        h.User.SetWeekStartDay(1);
+        LogWeeks(h, "Read", 7, 7);
+        LogWeeks(h, "Bell\u0007habit", 7, 0);
+        var ended = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, h.User.Id, "Ended", FrequencyUnit.Day, 1,
+            Today.AddDays(-30), EndDate: Today.AddDays(-8), CreatedAtUtc: new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc))).Value;
+        h.Db.Habits.Add(ended);
+        foreach (var day in Enumerable.Range(8, 7)) ended.Log(Today.AddDays(-day), advanceDueDate: false).IsSuccess.Should().BeTrue();
+        await h.Run();
+
+        var item = await h.Db.ProactiveItems.SingleAsync(i => i.Trigger == ProactiveTrigger.WeeklyReview);
+        JsonSerializer.Deserialize<ProactiveFacts>(item.FactsJson)!.HabitTitles.Should().Equal("Read");
+    }
+
+    [Fact]
+    public async Task WeeklyReview_BreaksATieOfEqualTitlesByTheLowerHabitId()
+    {
+        using var h = new Harness(8);
+        h.User.SetWeekStartDay(1);
+        var walks = new[] { LogWeeks(h, "Walk", 7, 0), LogWeeks(h, "Walk", 7, 0) }.OrderBy(x => x.Id).ToList();
+        foreach (var (walk, previous) in new[] { (walks[0], 7), (walks[1], 5) })
+            foreach (var day in Enumerable.Range(8, previous))
+                walk.Log(Today.AddDays(-day), advanceDueDate: false).IsSuccess.Should().BeTrue();
+        await h.Run();
+
+        var item = await h.Db.ProactiveItems.SingleAsync(i => i.Trigger == ProactiveTrigger.WeeklyReview);
+        JsonSerializer.Deserialize<ProactiveFacts>(item.FactsJson)!.WeekHabits
+            .Should().Equal(new HabitWeek(7, 7, 7), new HabitWeek(7, 7, 5));
+    }
+
+    [Fact]
+    public async Task WeeklyReview_StopsAParentLoopAfterOneStepForEachHabit()
+    {
+        using var h = new Harness(8);
+        h.User.SetWeekStartDay(1);
+        var first = LogWeeks(h, "First in loop", 0, 0);
+        var second = LogWeeks(h, "Second in loop", 0, 0);
+        var child = LogWeeks(h, "Child", 7, 7);
+        await h.Db.SaveChangesAsync();
+        child.SetParentHabitId(first.Id);
+        first.SetParentHabitId(second.Id);
+        second.SetParentHabitId(first.Id);
+        await h.Run();
+
+        var item = await h.Db.ProactiveItems.SingleAsync(i => i.Trigger == ProactiveTrigger.WeeklyReview);
+        JsonSerializer.Deserialize<ProactiveFacts>(item.FactsJson)!.HabitTitles.Should().Equal("First in loop");
+    }
+
+    private static Habit LogWeeks(Harness h, string title, int done, int previous)
+    {
+        var habit = Flexible(h, title, FrequencyUnit.Day, 1);
+        foreach (var day in Enumerable.Range(1, done).Concat(Enumerable.Range(8, previous)))
+            habit.Log(Today.AddDays(-day), advanceDueDate: false).IsSuccess.Should().BeTrue();
+        return habit;
+    }
+
+    [Fact]
     public async Task WeeklyReview_GivesAMonthlyOrYearlyTargetNoWeeklyExpectation()
     {
         using var h = new Harness(8);
