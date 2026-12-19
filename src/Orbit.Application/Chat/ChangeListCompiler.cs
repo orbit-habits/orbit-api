@@ -263,12 +263,12 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
 
     private static ChangeError[] GroupErrors(IReadOnlyList<AiToolCall> changes, IReadOnlyList<ChangeResult> results,
         IReadOnlyList<HeldPreview> earlier, IReadOnlyList<Habit[]> groups, HashSet<Guid>? checkedSplits,
-        IReadOnlyList<string> personMessages, int? named)
+        IReadOnlyList<string> personMessages, int? named, IReadOnlyCollection<string> habitTitles)
     {
         ChangeError[] split = checkedSplits is null ? []
             : [.. SplitErrors(changes, results, earlier, groups, checkedSplits, personMessages)];
         return split.Length > 0 ? split
-            : [.. ExcessDeleteErrors(Listed(changes, results), earlier, NamedDeleteCount.Limited(personMessages, groups), named)];
+            : [.. ExcessDeleteErrors(Listed(changes, results), earlier, NamedDeleteCount.Limited(personMessages, groups, habitTitles), named)];
     }
 
     /// <summary>
@@ -539,6 +539,8 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     /// more habits of one title is refused (<see cref="ExcessDeleteErrors"/>).
     /// <paramref name="storedTitles"/> holds the titles of the habits of the person. With it, a rename that the messages name is
     /// owed (<see cref="WithNamedRename"/>). A caller that asks a question in this response leaves it out.
+    /// <paramref name="habitTitles"/> holds the titles of every habit of the person, so a counting message that names a
+    /// title with one habit left still decides which groups the count limits (<see cref="NamedDeleteCount.Limited"/>).
     /// </summary>
     public async Task<ChangeListOutcome> CompileAsync(Guid userId, IReadOnlyList<ProposedChange> changes, IReadOnlySet<Guid> askRecords,
         Func<IReadOnlyList<AiToolCall>, CancellationToken, Task<IReadOnlyList<ChangeResult>>> dispatch,
@@ -547,7 +549,8 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
         Func<IReadOnlyList<HeldPreview>>? earlier = null, IReadOnlyList<Habit[]>? indexed = null,
         HashSet<Guid>? checkedSplits = null, IReadOnlyList<ProposedChange>? kept = null,
         IReadOnlyCollection<string>? owed = null, IReadOnlyList<string>? personMessages = null,
-        IReadOnlyCollection<string>? storedTitles = null, string? typedMessage = null, int? namedDeletes = null)
+        IReadOnlyCollection<string>? storedTitles = null, string? typedMessage = null, int? namedDeletes = null,
+        IReadOnlyCollection<string>? habitTitles = null)
     {
         changes = AnsweredListEnd.Apply(WithPlacedRecords(changes, indexed), indexed, typedMessage);
         var joined = KeptChanges.LeftOutOf(changes, kept ?? []);
@@ -566,7 +569,7 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
         errors = [.. errors, .. MissingActionErrors(changes, missing, errors.Length == 0 && KeptChanges.AllPrepared(changes, results))];
         HeldPreview[] before = [.. (earlier?.Invoke() ?? []).Where(preview => results.All(result => result.Preview?.Id != preview.Preview.Id))];
         if (errors.Length == 0 && check.Waiting.Count == 0)
-            errors = GroupErrors(check.Runnable, results, before, indexed ?? [], checkedSplits, personMessages ?? [], namedDeletes);
+            errors = GroupErrors(check.Runnable, results, before, indexed ?? [], checkedSplits, personMessages ?? [], namedDeletes, habitTitles ?? []);
         var outcome = new ChangeListOutcome(results, errors, check.Waiting)
         {
             Joined = joined,

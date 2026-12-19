@@ -30,13 +30,19 @@ internal static partial class NamedDeleteCount
     }
 
     /// <summary>
-    /// The groups that the count limits: those whose title the counting message names or, when it names none, those that
-    /// the newest older message with a title names. A count for one title sets no limit on another.
+    /// The groups that the count limits: those whose title the counting message names or, when it names no title of
+    /// <paramref name="titles"/> or of the groups, those that the newest older message with such a title names. A count
+    /// for one title sets no limit on another, even when that title has one habit left.
     /// </summary>
-    public static Habit[][] Limited(IReadOnlyList<string> messages, IReadOnlyList<Habit[]> groups) => messages.Reverse()
-        .SkipWhile(message => !ClauseBreak().Split(message).Any(clause => DeleteWord().IsMatch(HabitNameMatcher.Normalize(clause))))
-        .Select(message => groups.Where(group => HabitNameMatcher.MentionsTitle(message, group[0].Title)).ToArray())
-        .FirstOrDefault(named => named.Length > 0) ?? [];
+    public static Habit[][] Limited(IReadOnlyList<string> messages, IReadOnlyList<Habit[]> groups, IReadOnlyCollection<string> titles)
+    {
+        string[] known = [.. titles.Concat(groups.Select(group => group[0].Title)).Distinct(StringComparer.Ordinal)];
+        return messages.Reverse()
+            .SkipWhile(message => !ClauseBreak().Split(message).Any(clause => DeleteWord().IsMatch(HabitNameMatcher.Normalize(clause))))
+            .Where(message => known.Any(title => HabitNameMatcher.MentionsTitle(message, title)))
+            .Select(message => groups.Where(group => HabitNameMatcher.MentionsTitle(message, group[0].Title)).ToArray())
+            .FirstOrDefault() ?? [];
+    }
 
     private static int Value(string word) =>
         int.TryParse(word, out var digits) ? digits : Array.FindIndex(Numbers, names => names.Split('|').Contains(word)) + 1;

@@ -76,7 +76,8 @@ public partial class ProcessUserChatCommandHandler
             owed: OwedBeside(ask, results),
             personMessages: PersonMessages(request),
             storedTitles: askDecision is { WillIssue: true } ? null : [.. results.AllHabits.Select(habit => habit.Title)],
-            typedMessage: TypedThisTurn(request).LastOrDefault(), namedDeletes: NamedDeletes(request));
+            typedMessage: TypedThisTurn(request).LastOrDefault(), namedDeletes: NamedDeletes(request),
+            habitTitles: [.. results.AllHabits.Select(habit => habit.Title)]);
         changes = [.. changes, .. compiled.Joined];
         if (ask is null)
         {
