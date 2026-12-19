@@ -666,7 +666,7 @@ public partial class ProcessUserChatCommandHandler
         var merge = WriteArrayForms.Merge([.. writeCalls.Where(call => !outcomes.ContainsKey(call.Id))
             .Select(call => resolvedWrites[call.Id]).OfType<AiToolCall>()], name => ai.ToolRegistry.GetTool(name) is not null);
         foreach (var first in merge.Joined.Keys)
-            foreach (var id in merge.Absorbed.Where(id => WriteArrayForms.Merge([resolvedWrites[first]!, resolvedWrites[id]!]).Absorbed.Count > 0))
+            foreach (var id in merge.Absorbed.Where(id => JoinsInRound(merge, resolvedWrites[first]!, resolvedWrites[id]!)))
                 results.JoinedInto[id] = first;
         foreach (var (id, joined) in merge.Joined)
             resolvedWrites[id] = joined;
@@ -684,6 +684,11 @@ public partial class ProcessUserChatCommandHandler
             refusals[id] = new WriteRefusal(WriteArrayForms.CannotJoin, target, WriteArrayForms.Of(target)!.Field);
         return refusals;
     }
+
+    /// <summary>True when <paramref name="call"/> joined <paramref name="first"/> in <paramref name="round"/>. The merge joins the dated groups of a kind all or none, so a pair that joins only by date joined in the round only when the round joined its dates.</summary>
+    private static bool JoinsInRound(WriteMerge round, AiToolCall first, AiToolCall call) =>
+        WriteArrayForms.Merge([first, call]).Joined.TryGetValue(first.Id, out var pair)
+        && (!pair.Args.TryGetProperty(BulkItemsArgument.StoredName, out _) || round.Joined[first.Id].Args.TryGetProperty(BulkItemsArgument.StoredName, out _));
 
     /// <summary>
     /// Takes out of each <c>bulk_log_habits</c> call the habits that are already logged on their date, as <c>BulkLogHabitsCommand</c>
@@ -867,8 +872,7 @@ public partial class ProcessUserChatCommandHandler
     private static string AccessOf(IAiTool tool) => tool.IsReadOnly ? "read" : "write";
 
     /// <summary>Withdraws a preview that <see cref="HabitDaySlots"/> refuses, before it closes or joins another preview.</summary>
-    private async Task<ToolCallOutcome?> RefuseHeldHabitDayAsync(AiToolCall call, AgentExecuteOperationResponse response,
-        Guid userId, ToolExecutionAccumulator results, CancellationToken ct)
+    private async Task<ToolCallOutcome?> RefuseHeldHabitDayAsync(AiToolCall call, AgentExecuteOperationResponse response, Guid userId, ToolExecutionAccumulator results, CancellationToken ct)
     {
         var store = execution.PendingOperationStore;
         if (!HabitDaySlots.Tools.Contains(call.Name) || response.PendingOperation is not { } prepared
@@ -890,9 +894,8 @@ public partial class ProcessUserChatCommandHandler
             return null;
         }
         store.Withdraw(userId, prepared.Id, AgentOperationFingerprint.Compute(stored.OperationId, stored.Arguments.GetRawText()));
-        var message = "One preview holds one log, undo or skip of a habit on a date, and this call adds a second one of "
-            + $"{string.Join(", ", colliding.Select(entry => $"\"{entry.Title}\" on {entry.Date:O}"))}. Nothing of this call is held. "
-            + "Keep one of the two: send the call again without that habit, or ask the person which one they want.";
+        var message = $"One preview holds one log, undo or skip of a habit on a date, and this call adds a second one of {string.Join(", ", colliding.Select(entry => $"\"{entry.Title}\" on {entry.Date:O}"))}. "
+            + "Nothing of this call is held. Keep one of the two: send the call again without that habit, or ask the person which one they want.";
         var records = colliding.Select(entry => new { habit_id = entry.HabitId, title = entry.Title, date = entry.Date }).ToArray();
         return results.HabitDayRefusals[call.Id] = results.Policy.FailedOutcome(call, ChangeListCompiler.RecordInTwoChanges, message, null,
             new Dictionary<string, object?> { ["records"] = records }) with

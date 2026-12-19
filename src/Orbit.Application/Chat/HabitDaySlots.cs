@@ -34,8 +34,7 @@ public static class HabitDaySlots
     public static IEnumerable<string> Tools => Writes.Keys;
 
     /// <summary>The habits come from the preview items, so a name or filter counts. No date argument means today.</summary>
-    public static IReadOnlyList<HabitDaySlot> Read(string operationId, JsonElement arguments,
-        IReadOnlyList<PendingOperationItem>? items, DateOnly today)
+    public static IReadOnlyList<HabitDaySlot> Read(string operationId, JsonElement arguments, IReadOnlyList<PendingOperationItem>? items, DateOnly today)
     {
         if (operationId == AccountChangeSet.OperationName)
             return [.. (AccountChangeSet.Read(arguments) ?? []).SelectMany((member, index) => Read(member.OperationId,
@@ -54,8 +53,7 @@ public static class HabitDaySlots
             .Select(day => day.Key.HabitId).Distinct()];
 
     /// <summary>The entries of <paramref name="added"/> that the preview cannot hold beside <paramref name="held"/>.</summary>
-    public static IReadOnlyList<HabitDaySlot> Refused(IReadOnlyList<HabitDaySlot> held, IReadOnlyList<HabitDaySlot> added,
-        IReadOnlyDictionary<Guid, Habit> habits, int weekStartDay)
+    public static IReadOnlyList<HabitDaySlot> Refused(IReadOnlyList<HabitDaySlot> held, IReadOnlyList<HabitDaySlot> added, IReadOnlyDictionary<Guid, Habit> habits, int weekStartDay)
     {
         var accepted = held.ToList();
         var refused = new List<HabitDaySlot>();
@@ -64,8 +62,7 @@ public static class HabitDaySlots
         return refused;
     }
 
-    private static bool CanHold(List<HabitDaySlot> accepted, HabitDaySlot entry,
-        IReadOnlyDictionary<Guid, Habit> habits, int weekStartDay)
+    private static bool CanHold(List<HabitDaySlot> accepted, HabitDaySlot entry, IReadOnlyDictionary<Guid, Habit> habits, int weekStartDay)
     {
         var joined = accepted.Where(other => other.HabitId == entry.HabitId).Append(entry).ToArray();
         var shared = joined.GroupBy(other => other.Date).Where(day => day.Count() > 1).ToArray();
@@ -97,8 +94,7 @@ public static class HabitDaySlots
 internal static class HabitDaySlotCheck
 {
     public static async Task<IReadOnlyList<HabitDaySlot>> RefusedAsync(IGenericRepository<Habit> habitRepository,
-        IUserDateService userDateService, Guid userId, IReadOnlyList<HabitDaySlot> held, IReadOnlyList<HabitDaySlot> added,
-        CancellationToken ct)
+        IUserDateService userDateService, Guid userId, IReadOnlyList<HabitDaySlot> held, IReadOnlyList<HabitDaySlot> added, CancellationToken ct)
     {
         var meetings = HabitDaySlots.Meetings(held.Concat(added));
         var counted = meetings.Count == 0 ? [] : await habitRepository.FindAsync(

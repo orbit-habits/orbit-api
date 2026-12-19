@@ -10,10 +10,9 @@ public sealed class HabitDaySlotsCoverageTests
 {
     private static readonly string[] ActOnNoDay =
     [
-        "assign_tags", "bulk_delete_habits", "bulk_reschedule_habits", "bulk_update_habit_emojis", "bulk_update_habits",
-        "create_goal", "create_habit", "create_sub_habit", "delete_habit", "duplicate_habit", "link_goals_to_habit",
-        "link_habits_to_goal", "move_habit", "move_habit_parent", "restore_habits", "undo_skip_habit", "update_checklist",
-        "update_habit"
+        "assign_tags", "bulk_delete_habits", "bulk_reschedule_habits", "bulk_update_habit_emojis", "bulk_update_habits", "create_goal",
+        "create_habit", "create_sub_habit", "delete_habit", "duplicate_habit", "link_goals_to_habit", "link_habits_to_goal", "move_habit",
+        "move_habit_parent", "restore_habits", "undo_skip_habit", "update_checklist", "update_habit"
     ];
 
     [Fact]

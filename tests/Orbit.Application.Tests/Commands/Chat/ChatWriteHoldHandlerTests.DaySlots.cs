@@ -62,9 +62,7 @@ public sealed partial class ChatWriteHoldHandlerTests
         if (first == "undo")
             skipId = (await pipeline.Mediator.Send(new SkipHabitCommand(_userId, habit.Id))).Value.SkipId;
         AiToolCall[][] next = [[DayCall(second, "second", habit)], [DayCall(first, "again", habit, skipId)]];
-
-        var result = await RunRoundsAsync(run, "Change today", DayCall(first, "first", habit, skipId),
-            changePlan ? next : next[..1]);
+        var result = await RunRoundsAsync(run, "Change today", DayCall(first, "first", habit, skipId), changePlan ? next : next[..1]);
 
         result.IsSuccess.Should().BeTrue(result.Error);
         var card = result.Value.PendingOperations?.SingleOrDefault();
@@ -84,8 +82,7 @@ public sealed partial class ChatWriteHoldHandlerTests
             return;
         }
         var confirmation = _pendingOperationStore.Confirm(_userId, card.Id)!;
-        var approved = await run.Executor.ExecuteAsync(new AgentExecuteOperationRequest(_userId, stored.OperationId,
-            stored.Arguments, stored.Surface, AgentAuthMethod.Jwt, ConfirmationToken: confirmation.ConfirmationToken));
+        var approved = await run.Executor.ExecuteAsync(new AgentExecuteOperationRequest(_userId, stored.OperationId, stored.Arguments, stored.Surface, AgentAuthMethod.Jwt, ConfirmationToken: confirmation.ConfirmationToken));
         approved.Operation.Status.Should().Be(AgentOperationStatus.Succeeded, approved.Operation.PolicyReason);
         var logs = habit.Logs.Where(log => !log.IsDeleted && log.Date == Today).ToArray();
         logs.Count(log => log.Value == 0).Should().Be(1, "the skip is written");
@@ -102,10 +99,8 @@ public sealed partial class ChatWriteHoldHandlerTests
         using var pipeline = new ChatToolPipeline();
         var run = BuildOneCallRun(new CommandLog(), pipeline);
         var habit = DayHabit(pipeline, schedule);
-
         var result = await RunTurnAsync(run, "Change today", [DayCall("skip", "first", habit), DayCall("log", "second", habit), DayCall("log", "twin", habit)],
             changePlan ? [[DayCall("log", "again", habit)]] : []);
-
         result.Value.PendingOperations.Should().ContainSingle().Which.Items.Should().HaveCount(expected);
         _roundResults.Any(item => item.Id == "twin" && !item.Success).Should().Be(expected == 1, "a joined log shares the refusal");
     }
@@ -120,7 +115,6 @@ public sealed partial class ChatWriteHoldHandlerTests
         var run = BuildOneCallRun(new CommandLog(), pipeline);
         var (alpha, beta, gamma) = (DayHabit(pipeline, "daily"), DayHabit(pipeline, "daily", "Beta"), DayHabit(pipeline, "daily", "Gamma"));
         var byName = new { filter = new { search = "Alpha" } };
-
         var result = await RunRoundsAsync(run, "Change today", DayCall("log", "first", alpha),
             [Call("bulk_log_habits", "same-kind", byName)],
             [Call("bulk_skip_habits", "by-name", byName)],
@@ -133,6 +127,18 @@ public sealed partial class ChatWriteHoldHandlerTests
         refused.Should().HaveCount(3, "only a call that joined a refused call gets the refusal").And.OnlyContain(item => item.Contains("Alpha") && item.Contains("2026-04-03"));
         if (changePlan)
             refused.Should().OnlyContain(item => item.Contains("record_in_two_changes"));
+    }
+
+    [Fact]
+    public async Task Handle_ACallGetsTheRefusalOfItsOwnGroupWhenTwoDatedGroupsGoOverTheCap()
+    {
+        _changePlan = false;
+        using var pipeline = new ChatToolPipeline();
+        var ids = Enumerable.Range(0, 107).Select(index => DayHabit(pipeline, "daily", $"H{index:000}", Today.AddDays(-1)).Id).ToArray();
+        AiToolCall Skip(string id, Range range, int day) => Call("bulk_skip_habits", id, new { habit_ids = ids[range], date = $"2026-04-0{day}" });
+        await RunRoundsAsync(BuildOneCallRun(new CommandLog(), pipeline), "Change today", Call("bulk_log_habits", "first", new { habit_ids = ids[..1] }),
+            [Skip("a", ..60, 3), Skip("b", 60..61, 3), Skip("c", 61..106, 2), Skip("d", 106.., 2)]);
+        _roundResults.Where(item => !item.Success).Select(item => item.Id).Should().BeEquivalentTo("a", "b");
     }
 
     [Fact]
