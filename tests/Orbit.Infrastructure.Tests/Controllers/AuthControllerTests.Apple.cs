@@ -5,6 +5,7 @@ using NSubstitute;
 using Orbit.Api.Controllers;
 using Orbit.Application.Auth.Commands;
 using Orbit.Application.Auth.Queries;
+using Orbit.Application.Auth.Services;
 using Orbit.Application.Common;
 using Orbit.Domain.Common;
 
@@ -15,23 +16,26 @@ public partial class AuthControllerTests
     [Fact]
     public async Task AppleNative_VerifiedLogin_ReturnsSessionWithoutCaching()
     {
-        var login = new LoginResponse(UserId, "access", "Apple", "apple@example.com");
-        _mediator.Send(Arg.Any<AppleNativeSignInCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success(login));
-        ((OkObjectResult)await _controller.AppleNative(new("identity", "code", "nonce"), default)).Value.Should().Be(login);
+        _apple.AuthenticateNativeAsync("identity", "code", Nonce, Arg.Any<CancellationToken>())
+            .Returns(new AppleIdentity("subject", "apple@example.com", true, "apple-refresh", "native-client"));
+        ((OkObjectResult)await _controller.AppleNative(new("identity", "code", Nonce), default)).Value
+            .Should().BeOfType<LoginResponse>().Which.Email.Should().Be("apple@example.com");
         _controller.Response.Headers.CacheControl.ToString().Should().Be("no-store");
     }
 
     [Theory]
-    [InlineData(null)]
-    [InlineData("https://appleid.apple.com/auth/authorize?state=opaque")]
-    public async Task AppleStart_ConfiguredOrDisabled_ReturnsAvailability(string? authorizationUrl)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AppleStart_ConfiguredOrDisabled_ReturnsAvailability(bool configured)
     {
-        _mediator.Send(Arg.Any<StartAppleSignInCommand>(), Arg.Any<CancellationToken>()).Returns(authorizationUrl);
-        var result = await _controller.AppleStart(new("state"), default);
-        if (authorizationUrl is null)
+        _apple.IsConfigured.Returns(configured);
+        _states.Put(Arg.Any<string>(), "apple-authorization", Arg.Any<string>(), Arg.Any<DateTime>(), Arg.Any<int?>()).Returns(true);
+        var result = await _controller.AppleStart(new("state-of-sixteen-chars"), default);
+        if (!configured)
             ((StatusCodeResult)result).StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
         else
-            ((AuthController.AppleStartResponse)((OkObjectResult)result).Value!).AuthorizationUrl.Should().Be(authorizationUrl);
+            ((AuthController.AppleStartResponse)((OkObjectResult)result).Value!).AuthorizationUrl.Should()
+                .StartWith("https://appleid.apple.com/auth/authorize?").And.Contain("client_id=web-client");
     }
 
     [Theory]
@@ -41,13 +45,12 @@ public partial class AuthControllerTests
     {
         var result = await _controller.AppleCallback(new() { State = "state", Code = appleError ? "code" : null, Error = appleError ? "access_denied" : null }, default);
         result.Should().BeOfType<UnauthorizedResult>();
-        await _mediator.DidNotReceive().Send(Arg.Any<CompleteAppleCallbackCommand>(), Arg.Any<CancellationToken>());
+        _states.ReceivedCalls().Should().BeEmpty();
     }
 
     [Fact]
     public async Task AppleCallback_InvalidServerState_DoesNotRedirect()
     {
-        _mediator.Send(Arg.Any<CompleteAppleCallbackCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Failure<string>(ErrorMessages.InvalidSession));
         ((ObjectResult)await _controller.AppleCallback(new() { State = "unknown", Code = "code" }, default)).StatusCode.Should().Be(StatusCodes.Status401Unauthorized);
         _controller.Response.Headers.Location.Should().BeEmpty();
     }
@@ -56,7 +59,8 @@ public partial class AuthControllerTests
     public async Task AppleHandoff_Valid_ReturnsSession()
     {
         var login = new LoginResponse(UserId, "access", "Apple", "apple@example.com");
-        _mediator.Send(Arg.Any<TakeAppleHandoffCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success(login));
+        _states.Take("handoff", "apple-handoff", Arg.Any<DateTime>())
+            .Returns(System.Text.Json.JsonSerializer.Serialize(new AppleHandoff("state", login)));
         ((OkObjectResult)await _controller.AppleHandoff(new("handoff", "state"), default)).Value.Should().Be(login);
     }
 }

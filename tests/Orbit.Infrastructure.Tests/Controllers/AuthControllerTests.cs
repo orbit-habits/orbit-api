@@ -1,8 +1,10 @@
-using Orbit.Infrastructure.Services;
-using Microsoft.Extensions.Logging.Abstractions;
 using Hangfire;
-using Microsoft.Extensions.Caching.Memory;
 using System.Reflection;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Orbit.Application.Auth.Services;
+using Orbit.Tests.Shared;
 using System.Security.Claims;
 using FluentAssertions;
 using MediatR;
@@ -16,7 +18,6 @@ using Orbit.Api.RateLimiting;
 using Orbit.Application.Auth.Commands;
 using Orbit.Application.Auth.Models;
 using Orbit.Application.Auth.Queries;
-using Orbit.Application.Behaviors;
 using Orbit.Application.Common;
 using Orbit.Domain.Common;
 using Orbit.Domain.Interfaces;
@@ -25,9 +26,25 @@ using Orbit.Domain.Models;
 
 namespace Orbit.Infrastructure.Tests.Controllers;
 
-public partial class AuthControllerTests
+public partial class AuthControllerTests : IDisposable
 {
-    private readonly IMediator _mediator = Substitute.For<IMediator>();
+    private const string Email = "test@example.com";
+    private const string Nonce = "nonce-of-sixteen-chars";
+    private static readonly string RefreshToken = new('A', 128);
+    private readonly IAuthUserStore _userStore = Substitute.For<IAuthUserStore>();
+    private readonly IUnitOfWork _work = Substitute.For<IUnitOfWork>();
+    private readonly IAuthSessionService _sessions = Substitute.For<IAuthSessionService>();
+    private readonly IBackgroundJobClient _jobs = Substitute.For<IBackgroundJobClient>();
+    private readonly ISignupJobDispatcher _signupJobs = Substitute.For<ISignupJobDispatcher>();
+    private readonly IGenericRepository<User> _users = Substitute.For<IGenericRepository<User>>();
+    private readonly IAppleIdentityService _apple = Substitute.For<IAppleIdentityService>();
+    private readonly IOAuthStateStore _states = Substitute.For<IOAuthStateStore>();
+    private readonly IDesktopHandoffStore _handoffs = Substitute.For<IDesktopHandoffStore>();
+    private readonly IGoogleAuthorizationCodeService _google = Substitute.For<IGoogleAuthorizationCodeService>();
+    private readonly ChallengeTestDatabase _challenges = new();
+    private readonly User _account = User.Create("Name", Email).Value;
+    private readonly ServiceProvider _services;
+    private readonly IMediator _mediator;
     private readonly IAgentAuditService _auditService = Substitute.For<IAgentAuditService>();
     private readonly ILogger<AuthController> _logger = Substitute.For<ILogger<AuthController>>();
     private readonly AuthController _controller;
@@ -35,6 +52,27 @@ public partial class AuthControllerTests
 
     public AuthControllerTests()
     {
+        RunTransactions<LoginResponse>();
+        RunTransactions<DateTime>();
+        _apple.IsConfigured.Returns(true);
+        _states.Take(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<DateTime>()).Returns((string?)null);
+        _sessions.RevokeAllSessionsAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
+        _userStore.UpsertAsync(Arg.Any<User>(), Arg.Any<CancellationToken>()).Returns(call => call.Arg<User>());
+        _sessions.CreateSessionAsync(Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Success(new SessionTokens("token", "refresh")));
+        _services = RealMediator.Create(ports => ports
+            .AddSingleton(_userStore).AddSingleton(_work).AddSingleton(_sessions).AddSingleton(_jobs)
+            .AddSingleton(_signupJobs).AddSingleton(_users).AddSingleton(_apple).AddSingleton(_states)
+            .AddSingleton(_handoffs).AddSingleton(_google)
+            .AddSingleton(_challenges.Store()).AddSingleton(ChallengeTestDatabase.Environment())
+            .AddSingleton(Substitute.For<IGenericRepository<ApiKey>>())
+            .AddSingleton(Substitute.For<IGenericRepository<OwedSubscriptionCancellation>>())
+            .AddSingleton(Options.Create(new AppleSignInSettings { WebClientId = "web-client", WebOrigin = "https://app.example.com" }))
+            .AddSingleton(Options.Create(new DesktopAuthOptions()))
+            .AddSingleton(TimeProvider.System)
+            .AddSingleton<AccountReactivation>().AddSingleton<AppleSignInFlow>().AddSingleton<AppleAuthorizationFlow>()
+            .AddSingleton<GoogleSignInFlow>().AddSingleton<EmailChallengeService>());
+        _mediator = RealMediator.Of(_services);
         _controller = new AuthController(_mediator, _auditService, _logger);
         var claims = new[] { new Claim(ClaimTypes.NameIdentifier, UserId.ToString()) };
         var identity = new ClaimsIdentity(claims, "Test");
@@ -44,6 +82,16 @@ public partial class AuthControllerTests
             HttpContext = new DefaultHttpContext { User = principal }
         };
     }
+
+    public void Dispose() => _services.Dispose();
+
+    private void RunTransactions<T>() =>
+        _work.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<Result<T>>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<Func<CancellationToken, Task<Result<T>>>>()(call.Arg<CancellationToken>()));
+
+    private void KnowTheAccount() => _users.GetByIdAsync(UserId, Arg.Any<CancellationToken>()).Returns(_account);
+
+    private void SeedCode(string key = "verify:" + Email) => _challenges.Seed(key, "123456");
 
     [Theory]
     [InlineData(nameof(AuthController.AppleNative))]
@@ -60,26 +108,33 @@ public partial class AuthControllerTests
     [Fact]
     public async Task AppleNative_InvalidIdentity_ReturnsUnauthorized()
     {
-        _mediator.Send(Arg.Any<AppleNativeSignInCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Failure<LoginResponse>(ErrorMessages.InvalidSession));
-        var result = await _controller.AppleNative(new("forged", "code", "nonce"), default);
+        _apple.AuthenticateNativeAsync("forged", "code", Nonce, Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<AppleIdentity>(new AppleVerificationException()));
+        var result = await _controller.AppleNative(new("forged", "code", Nonce), default);
         ((ObjectResult)result).StatusCode.Should().Be(StatusCodes.Status401Unauthorized);
     }
 
     [Fact]
     public async Task AppleCallback_RedirectsWithSeeOtherAndNoCookieDependency()
     {
-        const string destination = "https://app.example.com/auth-callback#provider=apple&handoff=opaque&state=client-state";
-        _mediator.Send(Arg.Any<CompleteAppleCallbackCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success(destination));
+        _states.Take("state", "apple-authorization", Arg.Any<DateTime>()).Returns(System.Text.Json.JsonSerializer.Serialize(
+            new AppleAuthorizationRequest("client-state", Nonce, "en", null, "https://api.example.com/apple")));
+        _states.Put(Arg.Any<string>(), "apple-handoff", Arg.Any<string>(), Arg.Any<DateTime>(), Arg.Any<int?>()).Returns(true);
+        _apple.AuthenticateWebAsync("code", Nonce, "https://api.example.com/apple", Arg.Any<CancellationToken>())
+            .Returns(new AppleIdentity("subject", Email, true, "apple-refresh", "web-client"));
         var result = await _controller.AppleCallback(new() { State = "state", Code = "code" }, default);
         ((StatusCodeResult)result).StatusCode.Should().Be(StatusCodes.Status303SeeOther);
-        _controller.Response.Headers.Location.ToString().Should().Be(destination);
+        _controller.Response.Headers.Location.ToString().Should()
+            .StartWith("https://app.example.com/auth-callback#provider=apple&handoff=").And.EndWith("&state=client-state");
         _controller.Response.Headers.SetCookie.Should().BeEmpty();
     }
 
     [Fact]
     public async Task AppleHandoff_Replay_ReturnsUnauthorized()
     {
-        _mediator.Send(Arg.Any<TakeAppleHandoffCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Failure<LoginResponse>(ErrorMessages.InvalidSession));
+        var handoff = System.Text.Json.JsonSerializer.Serialize(new AppleHandoff("state", new(UserId, "access", "Apple", Email)));
+        _states.Take("used-handoff", "apple-handoff", Arg.Any<DateTime>()).Returns(handoff, (string?)null);
+        (await _controller.AppleHandoff(new("used-handoff", "state"), default)).Should().BeOfType<OkObjectResult>();
         var result = await _controller.AppleHandoff(new("used-handoff", "state"), default);
         ((ObjectResult)result).StatusCode.Should().Be(StatusCodes.Status401Unauthorized);
     }
@@ -91,29 +146,16 @@ public partial class AuthControllerTests
     [InlineData("throttled")]
     public async Task VerifyCode_AnonymousFailure_IsIdenticalRegardlessOfRegistration(string mode)
     {
-        var store = Substitute.For<IAuthUserStore>();
-        var work = Substitute.For<IUnitOfWork>();
-        work.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<Result<Orbit.Application.Auth.Queries.LoginResponse>>>>(), Arg.Any<CancellationToken>())
-            .Returns(call => call.Arg<Func<CancellationToken, Task<Result<Orbit.Application.Auth.Queries.LoginResponse>>>>()(call.Arg<CancellationToken>()));
-        var sessions = Substitute.For<IAuthSessionService>();
-        var jobs = Substitute.For<IBackgroundJobClient>();
         var responses = new List<(int? Status, string Body, string Headers)>();
         foreach (var exists in new[] { true, false })
         {
-            store.UpsertAsync(Arg.Any<Orbit.Domain.Entities.User>(), Arg.Any<CancellationToken>())
-                .Returns(call => exists ? Orbit.Domain.Entities.User.Create("Existing", "person@example.com").Value
-                    : call.Arg<Orbit.Domain.Entities.User>());
-            using var cache = new MemoryCache(new MemoryCacheOptions());
+            _userStore.UpsertAsync(Arg.Any<User>(), Arg.Any<CancellationToken>())
+                .Returns(call => exists ? _account : call.Arg<User>());
+            _challenges.Clear();
             if (mode != "absent")
-                ChallengeTestDatabase.For(cache).Seed("verify:person@example.com", "123456");
-            if (mode == "expired")
-                ChallengeTestDatabase.For(cache).Seed("verify:person@example.com", "123456", expired: true);
+                _challenges.Seed("verify:person@example.com", "123456", expired: mode == "expired");
             if (mode == "throttled")
-                ChallengeTestDatabase.For(cache).SetAttempts("verify:person@example.com", 3);
-            var handler = new VerifyCodeCommandHandler(
-            ChallengeTestDatabase.For(cache).Store(), store, work, sessions, new SignupJobDispatcher(jobs, new HttpContextAccessor(), NullLogger<SignupJobDispatcher>.Instance), jobs, new AccountReactivation(Substitute.For<IGenericRepository<OwedSubscriptionCancellation>>()));
-            _mediator.Send(Arg.Any<VerifyCodeCommand>(), Arg.Any<CancellationToken>())
-                .Returns(call => handler.Handle(call.Arg<VerifyCodeCommand>(), call.Arg<CancellationToken>()));
+                _challenges.SetAttempts("verify:person@example.com", 3);
 
             var result = (await _controller.VerifyCode(new AuthController.VerifyCodeRequest(
                 "person@example.com", "999999"), CancellationToken.None)).Should().BeOfType<ObjectResult>().Subject;
@@ -124,29 +166,26 @@ public partial class AuthControllerTests
         responses[0].Should().Be(responses[1]);
         responses[0].Status.Should().Be(401);
         responses[0].Body.Should().Contain("\"error\"").And.Contain("\"errorCode\"");
-        store.ReceivedCalls().Should().BeEmpty();
-        work.ReceivedCalls().Should().BeEmpty();
-        sessions.ReceivedCalls().Should().BeEmpty();
-        jobs.ReceivedCalls().Should().BeEmpty();
+        _userStore.ReceivedCalls().Should().BeEmpty();
+        _work.ReceivedCalls().Should().BeEmpty();
+        _sessions.ReceivedCalls().Should().BeEmpty();
+        _jobs.ReceivedCalls().Should().BeEmpty();
     }
 
     [Fact]
     public async Task SendCode_Success_ReturnsOk()
     {
-        _mediator.Send(Arg.Any<SendCodeCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
-
-        var request = new AuthController.SendCodeRequest("test@example.com");
+        var request = new AuthController.SendCodeRequest(Email);
         var result = await _controller.SendCode(request, CancellationToken.None);
 
         result.Should().BeOfType<OkObjectResult>();
+        _challenges.HasCode("verify:" + Email).Should().BeTrue();
     }
 
     [Fact]
     public async Task SendCode_Failure_ReturnsBadRequest()
     {
-        _mediator.Send(Arg.Any<SendCodeCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure("Failed to send"));
+        _userStore.RefusesNewAccountAsync(Email, Arg.Any<CancellationToken>()).Returns(true);
 
         var request = new AuthController.SendCodeRequest("test@example.com");
         var result = await _controller.SendCode(request, CancellationToken.None);
@@ -157,20 +196,19 @@ public partial class AuthControllerTests
     [Fact]
     public async Task VerifyCode_Success_ReturnsOk()
     {
-        _mediator.Send(Arg.Any<VerifyCodeCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new LoginResponse(UserId, "token", "Name", "test@example.com", false, "refresh")));
+        SeedCode();
 
         var request = new AuthController.VerifyCodeRequest("test@example.com", "123456");
         var result = await _controller.VerifyCode(request, CancellationToken.None);
 
-        result.Should().BeOfType<OkObjectResult>();
+        result.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeOfType<LoginResponse>()
+            .Which.Email.Should().Be(Email);
     }
 
     [Fact]
     public async Task VerifyCode_Failure_ReturnsUnauthorizedWithErrorCode()
     {
-        _mediator.Send(Arg.Any<VerifyCodeCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<LoginResponse>(ErrorMessages.InvalidVerificationCode));
+        SeedCode();
 
         var request = new AuthController.VerifyCodeRequest("test@example.com", "000000");
         var result = await _controller.VerifyCode(request, CancellationToken.None);
@@ -185,28 +223,43 @@ public partial class AuthControllerTests
     }
 
     [Fact]
-    public async Task GoogleCodeAuth_ReturnsLoginResponseAndDispatchesCodeCommand()
+    public async Task GoogleCodeAuth_RetriesTheSignInWithoutExchangingTheCodeAgain()
     {
-        var login = new LoginResponse(UserId, "token", "Name", "test@example.com", false, "refresh");
-        _mediator.Send(Arg.Any<GoogleCodeAuthCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(login));
+        _google.ExchangeAsync("code", "verifier", "https://app.test/callback", Arg.Any<CancellationToken>())
+            .Returns(Result.Success(new GoogleCodeIdentity(Email, "Name", null, null)));
+        _work.SaveChangesAsync(Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<int>(new DbUpdateConcurrencyException()), Task.FromResult(1));
 
         var result = await _controller.GoogleCodeAuth(
             new AuthController.GoogleCodeAuthRequest("code", "verifier", "https://app.test/callback", ReferralCode: "friend"),
             CancellationToken.None);
 
-        result.Should().BeOfType<OkObjectResult>().Which.Value.Should().Be(login);
-        await _mediator.Received(1).Send(Arg.Is<GoogleCodeAuthCommand>(command =>
-            !(command is IConcurrencyRetryable) && command.CodeVerifier == "verifier"
-            && command.RedirectUri == "https://app.test/callback" && command.ReferralCode == "friend"),
-            Arg.Any<CancellationToken>());
+        result.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeOfType<LoginResponse>()
+            .Which.Token.Should().Be("token");
+        await _google.Received(1).ExchangeAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await _work.Received(2).SaveChangesAsync(Arg.Any<CancellationToken>());
+        _signupJobs.Received(1).Dispatch(Arg.Any<Guid>(), true, "en", "friend");
+    }
+
+    [Fact]
+    public async Task GoogleCodeAuth_PersistentConflict_ExchangesTheCodeOnce()
+    {
+        _google.ExchangeAsync("code", "verifier", "https://app.test/callback", Arg.Any<CancellationToken>())
+            .Returns(Result.Success(new GoogleCodeIdentity(Email, "Name", null, null)));
+        _work.SaveChangesAsync(Arg.Any<CancellationToken>()).Returns(Task.FromException<int>(new DbUpdateConcurrencyException()));
+
+        var act = () => _controller.GoogleCodeAuth(
+            new AuthController.GoogleCodeAuthRequest("code", "verifier", "https://app.test/callback"), CancellationToken.None);
+
+        await act.Should().ThrowAsync<DbUpdateConcurrencyException>();
+        await _google.Received(1).ExchangeAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task GoogleCodeAuth_FailureReturnsSpecificErrorCode()
     {
-        _mediator.Send(Arg.Any<GoogleCodeAuthCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<LoginResponse>(ErrorMessages.GoogleRedirectUriNotAllowed));
+        _google.ExchangeAsync("code", "verifier", "https://evil.test", Arg.Any<CancellationToken>())
+            .Returns(Result.Failure<GoogleCodeIdentity>(ErrorMessages.GoogleRedirectUriNotAllowed));
 
         var result = await _controller.GoogleCodeAuth(
             new AuthController.GoogleCodeAuthRequest("code", "verifier", "https://evil.test"), CancellationToken.None);
@@ -235,68 +288,68 @@ public partial class AuthControllerTests
     [Fact]
     public async Task RequestDeletion_Success_ReturnsOk()
     {
-        _mediator.Send(Arg.Any<RequestAccountDeletionCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
+        KnowTheAccount();
 
         var result = await _controller.RequestDeletion(CancellationToken.None);
 
         result.Should().BeOfType<OkObjectResult>();
+        _challenges.HasCode("delete:" + Email).Should().BeTrue();
     }
 
     [Fact]
-    public async Task RequestDeletion_Failure_ReturnsBadRequest()
+    public async Task RequestDeletion_UnknownAccount_ReturnsNotFound()
     {
-        _mediator.Send(Arg.Any<RequestAccountDeletionCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure("Error"));
-
         var result = await _controller.RequestDeletion(CancellationToken.None);
 
-        result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(400);
+        result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(404);
     }
 
     [Fact]
     public async Task ConfirmDeletion_Success_ReturnsOk()
     {
-        _mediator.Send(Arg.Any<ConfirmAccountDeletionCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(DateTime.UtcNow.AddDays(30)));
+        KnowTheAccount();
+        SeedCode("delete:" + Email);
 
         var request = new AuthController.ConfirmDeletionRequest("123456");
         var result = await _controller.ConfirmDeletion(request, CancellationToken.None);
 
         result.Should().BeOfType<OkObjectResult>();
+        _account.IsDeactivated.Should().BeTrue();
     }
 
     [Fact]
     public async Task ConfirmDeletion_Failure_ReturnsBadRequest()
     {
-        _mediator.Send(Arg.Any<ConfirmAccountDeletionCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<DateTime>("Invalid code"));
+        KnowTheAccount();
+        SeedCode("delete:" + Email);
 
         var request = new AuthController.ConfirmDeletionRequest("000000");
         var result = await _controller.ConfirmDeletion(request, CancellationToken.None);
 
         result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(400);
+        _account.IsDeactivated.Should().BeFalse();
     }
 
     [Fact]
     public async Task Refresh_Success_ReturnsOk()
     {
-        _mediator.Send(Arg.Any<RefreshSessionCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new RefreshSessionResponse("token", "refresh")));
+        _sessions.RefreshSessionAsync(RefreshToken, Arg.Any<CancellationToken>())
+            .Returns(Result.Success(new SessionTokens("token", "rotated")));
 
-        var request = new AuthController.RefreshSessionRequest("refresh");
+        var request = new AuthController.RefreshSessionRequest(RefreshToken);
         var result = await _controller.Refresh(request, CancellationToken.None);
 
-        result.Should().BeOfType<OkObjectResult>();
+        result.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeOfType<RefreshSessionResponse>()
+            .Which.RefreshToken.Should().Be("rotated");
     }
 
     [Fact]
     public async Task Refresh_Failure_ReturnsUnauthorized()
     {
-        _mediator.Send(Arg.Any<RefreshSessionCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<RefreshSessionResponse>("Invalid refresh token"));
+        _sessions.RefreshSessionAsync(RefreshToken, Arg.Any<CancellationToken>())
+            .Returns(Result.Failure<SessionTokens>("Invalid refresh token"));
 
-        var request = new AuthController.RefreshSessionRequest("bad");
+        var request = new AuthController.RefreshSessionRequest(RefreshToken);
         var result = await _controller.Refresh(request, CancellationToken.None);
 
         result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(401);
@@ -305,10 +358,9 @@ public partial class AuthControllerTests
     [Fact]
     public async Task Logout_Success_ReturnsOk()
     {
-        _mediator.Send(Arg.Any<LogoutSessionCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
+        _sessions.RevokeSessionAsync(RefreshToken, Arg.Any<CancellationToken>()).Returns(Result.Success());
 
-        var request = new AuthController.LogoutSessionRequest("refresh");
+        var request = new AuthController.LogoutSessionRequest(RefreshToken);
         var result = await _controller.Logout(request, CancellationToken.None);
 
         result.Should().BeOfType<OkObjectResult>();
@@ -317,10 +369,9 @@ public partial class AuthControllerTests
     [Fact]
     public async Task Logout_Failure_ReturnsUnauthorized()
     {
-        _mediator.Send(Arg.Any<LogoutSessionCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure("Invalid refresh token"));
+        _sessions.RevokeSessionAsync(RefreshToken, Arg.Any<CancellationToken>()).Returns(Result.Failure("Invalid refresh token"));
 
-        var request = new AuthController.LogoutSessionRequest("bad");
+        var request = new AuthController.LogoutSessionRequest(RefreshToken);
         var result = await _controller.Logout(request, CancellationToken.None);
 
         result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(401);
@@ -359,9 +410,6 @@ public partial class AuthControllerTests
     [Fact]
     public async Task SendCodeOperation_Success_ReturnsOkAndRecordsAudit()
     {
-        _mediator.Send(Arg.Any<SendCodeCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
-
         var request = new AuthController.SendCodeOperationRequest("test@example.com");
         var result = await _controller.SendCodeOperation(request, CancellationToken.None);
 
@@ -372,8 +420,7 @@ public partial class AuthControllerTests
     [Fact]
     public async Task SendCodeOperation_Failure_ReturnsBadRequestAndRecordsAudit()
     {
-        _mediator.Send(Arg.Any<SendCodeCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure("Failed to send"));
+        _userStore.RefusesNewAccountAsync(Email, Arg.Any<CancellationToken>()).Returns(true);
 
         var request = new AuthController.SendCodeOperationRequest("test@example.com");
         var result = await _controller.SendCodeOperation(request, CancellationToken.None);
@@ -385,8 +432,7 @@ public partial class AuthControllerTests
     [Fact]
     public async Task VerifyCodeOperation_Success_ReturnsOk()
     {
-        _mediator.Send(Arg.Any<VerifyCodeCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new LoginResponse(Guid.NewGuid(), "token", "Name", "e@x.com", false, "refresh")));
+        SeedCode();
 
         var request = new AuthController.VerifyCodeOperationRequest("test@example.com", "123456");
         var result = await _controller.VerifyCodeOperation(request, CancellationToken.None);
@@ -398,8 +444,7 @@ public partial class AuthControllerTests
     [Fact]
     public async Task VerifyCodeOperation_Failure_ReturnsUnauthorized()
     {
-        _mediator.Send(Arg.Any<VerifyCodeCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<LoginResponse>("Invalid code"));
+        SeedCode();
 
         var request = new AuthController.VerifyCodeOperationRequest("test@example.com", "000000");
         var result = await _controller.VerifyCodeOperation(request, CancellationToken.None);
@@ -410,22 +455,23 @@ public partial class AuthControllerTests
     [Fact]
     public async Task RefreshOperation_Success_ReturnsOk()
     {
-        _mediator.Send(Arg.Any<RefreshSessionCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new RefreshSessionResponse("token", "refresh")));
+        _sessions.RefreshSessionAsync(RefreshToken, Arg.Any<CancellationToken>())
+            .Returns(Result.Success(new SessionTokens("token", "rotated")));
 
-        var request = new AuthController.RefreshSessionOperationRequest("refresh");
+        var request = new AuthController.RefreshSessionOperationRequest(RefreshToken);
         var result = await _controller.RefreshOperation(request, CancellationToken.None);
 
-        result.Should().BeOfType<OkObjectResult>();
+        var value = result.Should().BeOfType<OkObjectResult>().Which.Value;
+        System.Text.Json.JsonSerializer.Serialize(value).Should().Contain("\"refresh_token\":\"rotated\"");
     }
 
     [Fact]
     public async Task RefreshOperation_Failure_ReturnsUnauthorized()
     {
-        _mediator.Send(Arg.Any<RefreshSessionCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<RefreshSessionResponse>("Invalid refresh token"));
+        _sessions.RefreshSessionAsync(RefreshToken, Arg.Any<CancellationToken>())
+            .Returns(Result.Failure<SessionTokens>("Invalid refresh token"));
 
-        var request = new AuthController.RefreshSessionOperationRequest("bad");
+        var request = new AuthController.RefreshSessionOperationRequest(RefreshToken);
         var result = await _controller.RefreshOperation(request, CancellationToken.None);
 
         result.Should().BeOfType<UnauthorizedObjectResult>();
@@ -434,10 +480,9 @@ public partial class AuthControllerTests
     [Fact]
     public async Task LogoutOperation_Success_ReturnsOk()
     {
-        _mediator.Send(Arg.Any<LogoutSessionCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
+        _sessions.RevokeSessionAsync(RefreshToken, Arg.Any<CancellationToken>()).Returns(Result.Success());
 
-        var request = new AuthController.LogoutSessionOperationRequest("refresh");
+        var request = new AuthController.LogoutSessionOperationRequest(RefreshToken);
         var result = await _controller.LogoutOperation(request, CancellationToken.None);
 
         result.Should().BeOfType<OkObjectResult>();
@@ -446,10 +491,9 @@ public partial class AuthControllerTests
     [Fact]
     public async Task LogoutOperation_Failure_ReturnsUnauthorized()
     {
-        _mediator.Send(Arg.Any<LogoutSessionCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure("Invalid refresh token"));
+        _sessions.RevokeSessionAsync(RefreshToken, Arg.Any<CancellationToken>()).Returns(Result.Failure("Invalid refresh token"));
 
-        var request = new AuthController.LogoutSessionOperationRequest("bad");
+        var request = new AuthController.LogoutSessionOperationRequest(RefreshToken);
         var result = await _controller.LogoutOperation(request, CancellationToken.None);
 
         result.Should().BeOfType<UnauthorizedObjectResult>();
@@ -458,8 +502,6 @@ public partial class AuthControllerTests
     [Fact]
     public async Task SendCode_Success_LogDoesNotLeakEmail()
     {
-        _mediator.Send(Arg.Any<SendCodeCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
         var (controller, logger) = BuildWithCapturingLogger();
 
         await controller.SendCode(new AuthController.SendCodeRequest("pii-user@example.com"), CancellationToken.None);
@@ -471,13 +513,12 @@ public partial class AuthControllerTests
     [Fact]
     public async Task VerifyCode_Success_LogsUserIdInsteadOfEmail()
     {
-        var userId = Guid.NewGuid();
-        _mediator.Send(Arg.Any<VerifyCodeCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new LoginResponse(userId, "token", "Name", "pii-user@example.com", false, "refresh")));
+        SeedCode("verify:pii-user@example.com");
         var (controller, logger) = BuildWithCapturingLogger();
 
-        await controller.VerifyCode(
+        var result = await controller.VerifyCode(
             new AuthController.VerifyCodeRequest("pii-user@example.com", "123456"), CancellationToken.None);
+        var userId = result.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeOfType<LoginResponse>().Which.UserId;
 
         var loginLog = logger.Entries.Should().ContainSingle(entry => entry.Contains("logged in via code")).Subject;
         loginLog.Should().NotContain("pii-user@example.com");
