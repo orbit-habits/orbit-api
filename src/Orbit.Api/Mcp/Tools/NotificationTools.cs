@@ -88,17 +88,18 @@ public class NotificationTools(IMediator mediator, McpExecutorBridge executorBri
         }
     }
 
-    [McpServerTool(Name = "subscribe_push"), Description("Register a Web Push subscription so the user receives push notifications.")]
+    [McpServerTool(Name = "subscribe_push"), Description("Register a Web Push subscription so the user receives push notifications." + McpConfirmation.RequiredFlow)]
     public async Task<CallToolResult> SubscribePush(
         ClaimsPrincipal user,
         [Description("Push service endpoint URL")] string endpoint,
         [Description("Client public key (p256dh)")] string p256dh,
         [Description("Client auth secret")] string auth,
+        [Description("Confirmation token returned by confirm_agent_operation_v2")] string? confirmationToken = null,
         CancellationToken cancellationToken = default)
     {
         try
         {
-            var result = await executorBridge.ExecuteAsync(user, UpdateNotificationsTool, new { action = "subscribe_push", endpoint, p256dh, auth }, confirmationToken: null, cancellationToken);
+            var result = await executorBridge.ExecuteAsync(user, UpdateNotificationsTool, new { action = "subscribe_push", endpoint, p256dh, auth }, confirmationToken, cancellationToken);
             return result.Succeeded ? McpToolHelpers.Text("Push subscription registered.") : McpToolHelpers.Error(result.Message);
         }
         catch (ArgumentException ex)

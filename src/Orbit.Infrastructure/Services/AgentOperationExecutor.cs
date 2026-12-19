@@ -101,6 +101,8 @@ public partial class AgentOperationExecutor(
             declaredCapability.Id,
             cancellationToken);
         escalatedRequirement = await ChangeSetConfirmationAsync(request, arguments, escalatedRequirement, cancellationToken);
+        escalatedRequirement ??= declaredCapability.HoldsAction(arguments)
+            ? AgentConfirmationRequirement.FreshConfirmation : null;
         var tool = toolRegistry.GetTool(operation.Id);
         if (AgentChatWriteHold.Applies(
                 request.Surface,

@@ -60,7 +60,7 @@ public sealed class ChecklistPlatformToolTests : IDisposable
         var manageSubscriptionTool = new ManageSubscriptionTool(mediator);
         var apiKeysTool = new GetApiKeysTool(mediator);
         var manageApiKeysTool = new ManageApiKeysTool(mediator);
-        var supportTool = new SendSupportRequestTool(mediator);
+        var supportTool = new SendSupportRequestTool(mediator, Substitute.For<IDistributedRateLimitService>());
         var accountTool = new ManageAccountTool(mediator);
 
         checklistTemplatesTool.Name.Should().Be("get_checklist_templates");
@@ -778,10 +778,18 @@ public sealed class ChecklistPlatformToolTests : IDisposable
         result.Error.Should().Be("Unsupported action 'unknown'.");
     }
 
+    private static IDistributedRateLimitService AllowingRateLimits()
+    {
+        var limits = Substitute.For<IDistributedRateLimitService>();
+        limits.TryAcquireAsync(default!, default!, default)
+            .ReturnsForAnyArgs(new Orbit.Domain.Models.DistributedRateLimitDecision(true, 3, 1, DateTime.UnixEpoch));
+        return limits;
+    }
+
     [Fact]
     public async Task SendSupportRequestTool_RequiresSubjectAndMessage()
     {
-        var tool = new SendSupportRequestTool(app.Mediator);
+        var tool = new SendSupportRequestTool(app.Mediator, AllowingRateLimits());
 
         var result = await tool.ExecuteAsync(Parse("""{"subject":"Help"}"""), UserId, CancellationToken.None);
 
@@ -793,7 +801,7 @@ public sealed class ChecklistPlatformToolTests : IDisposable
     [Fact]
     public async Task SendSupportRequestTool_ReturnsFailure()
     {
-        var tool = new SendSupportRequestTool(app.Mediator);
+        var tool = new SendSupportRequestTool(app.Mediator, AllowingRateLimits());
 
         var result = await tool.ExecuteAsync(
             Parse("""{"subject":"Help","message":"Need support"}"""),
@@ -808,7 +816,7 @@ public sealed class ChecklistPlatformToolTests : IDisposable
     [Fact]
     public async Task SendSupportRequestTool_ReturnsSuccess()
     {
-        var tool = new SendSupportRequestTool(app.Mediator);
+        var tool = new SendSupportRequestTool(app.Mediator, AllowingRateLimits());
 
         var result = await tool.ExecuteAsync(
             Parse("""{"subject":"Help","message":"Need support"}"""),

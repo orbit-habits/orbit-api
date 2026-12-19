@@ -18,6 +18,10 @@ public partial class PendingAgentOperationStoreTests : IDisposable
     {
         ["delete_habit"] = "deleteHabit",
         ["bulk_delete_habits"] = "deleteHabits",
+        ["bulk_update_habits"] = "updateHabits",
+        ["bulk_reschedule_habits"] = "rescheduleHabits",
+        ["bulk_update_habit_emojis"] = "updateHabitEmojis",
+        ["delete_checklist_template"] = "deleteChecklistTemplate",
         ["delete_goal"] = "deleteGoal",
         ["delete_tag"] = "deleteTag",
         ["delete_notifications"] = "deleteNotifications",
@@ -80,8 +84,6 @@ public partial class PendingAgentOperationStoreTests : IDisposable
     }
 
     [Theory]
-    [InlineData("bulk_update_habits", "updateHabits")]
-    [InlineData("bulk_reschedule_habits", "rescheduleHabits")]
     [InlineData("bulk_log_habits", "logHabits")]
     [InlineData("bulk_skip_habits", "skipHabits")]
     [InlineData("bulk_create_habits", "createHabits")]

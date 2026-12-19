@@ -1,14 +1,19 @@
 using System.Text.Json;
 using MediatR;
+using Orbit.Application.Common;
 using Orbit.Application.Support.Commands;
+using Orbit.Domain.Interfaces;
 
 namespace Orbit.Application.Chat.Tools.Implementations;
 
 [ExternalEffectTool]
-public class SendSupportRequestTool(IMediator mediator) : IAiTool, IArgumentCheckTool
+public class SendSupportRequestTool(IMediator mediator, IDistributedRateLimitService rateLimits)
+    : IAiTool, IArgumentCheckTool, IProviderCallTool
 {
     public string Name => "send_support_request";
     public string Description => "Send a support request on behalf of the user.";
+
+    public bool CallsProvider(JsonElement arguments) => true;
 
     public object GetParameterSchema() => new
     {
@@ -41,6 +46,10 @@ public class SendSupportRequestTool(IMediator mediator) : IAiTool, IArgumentChec
         var command = new SendSupportCommand(userId, "", "", subject, message);
         if (checkOnly)
             return await ChatToolArgumentCheck.CheckCommandAsync(mediator, command, ct);
+
+        var limit = await rateLimits.TryAcquireAsync("support", $"user:{userId}", ct);
+        if (!limit.Allowed)
+            return ToolResult.FromFailure(Orbit.Domain.Common.Result.Failure(ErrorMessages.TooManyRequests), userId.ToString());
 
         var result = await mediator.Send(command, ct);
         return result.IsSuccess

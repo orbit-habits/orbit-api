@@ -31,7 +31,8 @@ public partial class AgentCatalogService
                 IsMutation: true, IsPhaseOneReadOnly: false, AgentConfirmationRequirement.None,
                 ChatToolNames: [FeatureFlagActions.ToolName],
                 McpToolNames: [FeatureFlagActions.ToolName],
-                ControllerActionKeys: ["AdminController.ListFeatureFlags", "AdminController.ManageFeatureFlags"]),
+                ControllerActionKeys: ["AdminController.ListFeatureFlags", "AdminController.ManageFeatureFlags"],
+                FreshConfirmationActions: [FeatureFlagActions.EnableForEveryone, FeatureFlagActions.DisableForEveryone]),
             new AgentCapability(AgentCapabilityIds.FailedTurnsRead,
                 "Read Failed Turns", "Reads the recorded failed turns of the named accounts.", AdminDomain,
                 FeatureFlagActions.Scope, AgentRiskClass.Low,
@@ -230,12 +231,11 @@ public partial class AgentCatalogService
                 IsMutation: true,
                 IsPhaseOneReadOnly: false,
                 AgentConfirmationRequirement.None,
-                ChatToolNames: ["create_habit", "update_habit", "bulk_update_habit_emojis", "create_sub_habit", "duplicate_habit", "move_habit", "move_habit_parent", "log_habit", "unlog_habit", "skip_habit", "undo_skip_habit", "update_checklist", "reorder_habits", "link_goals_to_habit", "restore_habits"],
+                ChatToolNames: ["create_habit", "update_habit", "create_sub_habit", "duplicate_habit", "move_habit", "move_habit_parent", "log_habit", "unlog_habit", "skip_habit", "undo_skip_habit", "update_checklist", "reorder_habits", "link_goals_to_habit", "restore_habits"],
                 McpToolNames:
                 [
                     "create_habit",
                     "update_habit",
-                    "bulk_update_habit_emojis",
                     "log_habit",
                     "unlog_habit",
                     "skip_habit", "undo_skip_habit",
@@ -292,16 +292,30 @@ public partial class AgentCatalogService
             new AgentCapability(
                 AgentCapabilityIds.HabitsBulkWrite,
                 "Bulk Habit Updates",
-                "Runs reversible bulk create, log, skip, update, and reschedule habit operations.",
+                "Runs reversible bulk create, log, and skip habit operations.",
                 HabitsDomain,
                 AgentScopes.WriteHabits,
                 AgentRiskClass.Low,
                 IsMutation: true,
                 IsPhaseOneReadOnly: false,
                 AgentConfirmationRequirement.None,
-                ChatToolNames: ["bulk_update_habits", "bulk_reschedule_habits", "bulk_log_habits", "bulk_skip_habits", "bulk_create_habits"],
-                McpToolNames: ["bulk_update_habits", "bulk_reschedule_habits", "bulk_create_habits", "bulk_log_habits", "bulk_skip_habits"],
-                ControllerActionKeys: ["HabitsController.BulkCreate", "HabitsController.BulkUpdate", "HabitsController.BulkLog", "HabitsController.BulkSkip", "HabitsController.BulkUnlog", "HabitsController.BulkUndoSkip", "HabitsController.BulkMoveHabitParent"]),
+                ChatToolNames: ["bulk_log_habits", "bulk_skip_habits", "bulk_create_habits"],
+                McpToolNames: ["bulk_create_habits", "bulk_log_habits", "bulk_skip_habits"],
+                ControllerActionKeys: ["HabitsController.BulkCreate", "HabitsController.BulkLog", "HabitsController.BulkSkip", "HabitsController.BulkUnlog", "HabitsController.BulkUndoSkip", "HabitsController.BulkMoveHabitParent"]),
+
+            new AgentCapability(
+                AgentCapabilityIds.HabitsBulkOverwrite,
+                "Bulk Habit Overwrite",
+                "Overwrites fields, dates, or emojis of many habits at once. No undo exists.",
+                HabitsDomain,
+                AgentScopes.WriteHabits,
+                AgentRiskClass.Low,
+                IsMutation: true,
+                IsPhaseOneReadOnly: false,
+                AgentConfirmationRequirement.FreshConfirmation,
+                ChatToolNames: ["bulk_update_habits", "bulk_reschedule_habits", "bulk_update_habit_emojis"],
+                McpToolNames: ["bulk_update_habits", "bulk_reschedule_habits", "bulk_update_habit_emojis"],
+                ControllerActionKeys: ["HabitsController.BulkUpdate"]),
 
             new AgentCapability(
                 AgentCapabilityIds.HabitsBulkDelete,
@@ -645,7 +659,8 @@ public partial class AgentCatalogService
                     "NotificationController.Subscribe",
                     "NotificationController.Unsubscribe",
                     "NotificationController.TestPush"
-                ]),
+                ],
+                FreshConfirmationActions: ["subscribe_push"]),
 
             new AgentCapability(
                 AgentCapabilityIds.NotificationsDelete,
@@ -805,7 +820,7 @@ public partial class AgentCatalogService
             new AgentCapability(
                 AgentCapabilityIds.ChecklistTemplatesWrite,
                 "Write Checklist Templates",
-                "Creates, updates, and deletes checklist templates.",
+                "Creates and updates checklist templates.",
                 "checklists",
                 AgentScopes.WriteChecklistTemplates,
                 AgentRiskClass.Low,
@@ -813,17 +828,30 @@ public partial class AgentCatalogService
                 IsPhaseOneReadOnly: false,
                 AgentConfirmationRequirement.None,
                 FeatureFlagKeys: ["checklist_templates"],
-                ChatToolNames: ["create_checklist_template", "update_checklist_template", "delete_checklist_template"],
-                McpToolNames: ["create_checklist_template", "update_checklist_template", "delete_checklist_template"],
+                ChatToolNames: ["create_checklist_template", "update_checklist_template"],
+                McpToolNames: ["create_checklist_template", "update_checklist_template"],
                 ControllerActionKeys:
                 [
                     "ChecklistTemplatesController.CreateTemplate",
                     "ChecklistTemplatesController.UpdateTemplate",
-                    "ChecklistTemplatesController.DeleteTemplate",
                     "ChecklistTemplatesController.BulkCreateTemplates",
-                    "ChecklistTemplatesController.BulkUpdateTemplates",
-                    "ChecklistTemplatesController.BulkDeleteTemplates"
-                ])
+                    "ChecklistTemplatesController.BulkUpdateTemplates"
+                ]),
+
+            new AgentCapability(
+                AgentCapabilityIds.ChecklistTemplatesDelete,
+                "Delete Checklist Templates",
+                "Deletes checklist templates.",
+                "checklists",
+                AgentScopes.WriteChecklistTemplates,
+                AgentRiskClass.Destructive,
+                IsMutation: true,
+                IsPhaseOneReadOnly: false,
+                AgentConfirmationRequirement.FreshConfirmation,
+                FeatureFlagKeys: ["checklist_templates"],
+                ChatToolNames: ["delete_checklist_template"],
+                McpToolNames: ["delete_checklist_template"],
+                ControllerActionKeys: ["ChecklistTemplatesController.DeleteTemplate", "ChecklistTemplatesController.BulkDeleteTemplates"])
         ];
     }
 

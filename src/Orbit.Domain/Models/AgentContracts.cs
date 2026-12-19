@@ -67,7 +67,18 @@ public record AgentCapability(
     IReadOnlyList<string>? FeatureFlagKeys = null,
     IReadOnlyList<string>? ChatToolNames = null,
     IReadOnlyList<string>? McpToolNames = null,
-    IReadOnlyList<string>? ControllerActionKeys = null);
+    IReadOnlyList<string>? ControllerActionKeys = null,
+    [property: JsonIgnore] IReadOnlyList<string>? FreshConfirmationActions = null)
+{
+    /// <summary>
+    /// True when the <c>action</c> argument is one of <see cref="FreshConfirmationActions"/>, so this call needs a fresh
+    /// confirmation while the other actions of the capability do not.
+    /// </summary>
+    public bool HoldsAction(JsonElement arguments) =>
+        FreshConfirmationActions is { } actions && arguments.ValueKind == JsonValueKind.Object
+        && arguments.TryGetProperty("action", out var action) && action.ValueKind == JsonValueKind.String
+        && actions.Contains(action.GetString(), StringComparer.Ordinal);
+}
 
 public record AgentOperation(
     string Id,
@@ -393,6 +404,7 @@ public static class AgentCapabilityIds
     public const string HabitsWrite = "habits.write";
     public const string HabitsDelete = "habits.delete";
     public const string HabitsBulkWrite = "habits.bulk.write";
+    public const string HabitsBulkOverwrite = "habits.bulk.overwrite";
     public const string HabitsBulkDelete = "habits.bulk.delete";
     public const string HabitsInsightsRead = "habits.insights.read";
     public const string HabitMetricsRead = "habits.metrics.read";
@@ -425,6 +437,7 @@ public static class AgentCapabilityIds
     public const string GamificationRepairGap = "gamification.repair_gap";
     public const string ChecklistTemplatesRead = "checklist-templates.read";
     public const string ChecklistTemplatesWrite = "checklist-templates.write";
+    public const string ChecklistTemplatesDelete = "checklist-templates.delete";
     public const string ReferralsRead = "referrals.read";
     public const string ReferralsWrite = "referrals.write";
     public const string SubscriptionsRead = "subscriptions.read";

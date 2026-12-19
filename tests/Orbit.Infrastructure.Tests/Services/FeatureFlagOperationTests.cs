@@ -109,10 +109,17 @@ public class FeatureFlagOperationTests
 
         ((await tool.ManageFeatureFlags(principal, FeatureFlagActions.Create, "admin_test", description: "Admin test")).AsText())
             .Should().Contain("admin_test");
-        (await tool.ManageFeatureFlags(principal, FeatureFlagActions.EnableForEveryone, "admin_test")).AsText();
-        (await ListAsync(tool, principal)).Single(flag => flag.Key == "admin_test").EnabledForEveryone.Should().BeTrue();
-        (await tool.ManageFeatureFlags(principal, FeatureFlagActions.DisableForEveryone, "admin_test")).AsText();
-        (await ListAsync(tool, principal)).Single(flag => flag.Key == "admin_test").EnabledForEveryone.Should().BeFalse();
+        foreach (var (action, enabled) in new[] { (FeatureFlagActions.EnableForEveryone, true), (FeatureFlagActions.DisableForEveryone, false) })
+        {
+            (await tool.ManageFeatureFlags(principal, action, "admin_test")).AsText()
+                .Should().Contain(oauthFamily ? "confirm_agent_operation_v2" : McpExecutorBridge.InteractiveConfirmationGuidance);
+            (await ListAsync(tool, principal)).Single(flag => flag.Key == "admin_test").EnabledForEveryone.Should().Be(!enabled);
+            var held = await context.PendingAgentOperations.SingleAsync(operation => operation.ConsumedAtUtc == null);
+            var token = pending.Confirm(admin.Id, held.Id)!.ConfirmationToken;
+            (await tool.ManageFeatureFlags(principal, action, "admin_test", confirmationToken: token)).AsText()
+                .Should().Contain("admin_test");
+            (await ListAsync(tool, principal)).Single(flag => flag.Key == "admin_test").EnabledForEveryone.Should().Be(enabled);
+        }
         var operation = (await gateway.ExecuteAgentOperation(principal, FeatureFlagActions.ToolName,
             JsonSerializer.SerializeToElement(new { action = FeatureFlagActions.EnableForAccounts, key = "admin_test", emails = new[] { account.Email } }))).AsOperation();
         operation.Operation.Status.Should().Be(AgentOperationStatus.Succeeded);

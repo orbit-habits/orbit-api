@@ -109,6 +109,10 @@ internal sealed class HeldWriteTestContext : IDisposable
             RegisterRepository<GoogleCalendarSyncSuggestion>(services);
             RegisterRepository<SentReminder>(services);
             RegisterRepository<HabitSkipUndo>(services);
+            var rateLimits = Substitute.For<IDistributedRateLimitService>();
+            rateLimits.TryAcquireAsync(default!, default!, default).ReturnsForAnyArgs(
+                new Orbit.Domain.Models.DistributedRateLimitDecision(true, 3, 1, DateTime.UnixEpoch));
+            services.AddSingleton(rateLimits);
             services.AddSingleton(Substitute.For<IHabitEmojiInferenceService>())
                 .AddSingleton<IGoalCompletionService, GoalCompletionService>()
                 .AddTransient<CreateHabitRepositories>()

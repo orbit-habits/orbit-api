@@ -75,6 +75,7 @@ public static class PendingOperationActionKeys
             },
             "get_referral_code" => "viewReferralCode",
             "send_support_request" => "sendSupportRequest",
+            "manage_feature_flags" => "manageFeatureFlags",
             "manage_subscription" => action switch
             {
                 "create_checkout" => "createCheckout",
