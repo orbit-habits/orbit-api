@@ -8,6 +8,7 @@ using Orbit.Application.Chat;
 using Orbit.Application.Chat.Commands;
 using Orbit.Application.Habits.Queries;
 using Orbit.Domain.Common;
+using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
 
 namespace Orbit.Infrastructure.Tests.Controllers;
@@ -18,17 +19,13 @@ public partial class ChatControllerTests
     public async Task RankingQuery_UsesAuthenticatedOwner_AndPublishesTheBlockPayload()
     {
         var from = new DateOnly(2024, 2, 29);
-        var response = new HabitRankingResponse("query-id", "signed-query", "revision",
-            new HabitRankingResolvedQuery(from, from.AddMonths(6), "America/Sao_Paulo", "completion_log_records",
-                "Count of valid positive completion log records.", new HabitRankingScope(), [], 20),
-            [new HabitRankingRow(1, Guid.NewGuid(), "Read", null, null, 2)], 1, 0, true, null);
-        _mediator.Send(Arg.Any<GetHabitRankingQuery>(), Arg.Any<CancellationToken>()).Returns(Result.Success(response));
+        GivenRanking("first");
 
-        var result = await _controller.QueryHabitRanking(new HabitRankingRequest(from, from.AddMonths(6)), default);
+        var result = await Real.QueryHabitRanking(new HabitRankingRequest(from, from.AddMonths(6)), default);
 
-        result.Should().BeOfType<OkObjectResult>().Which.Value.Should().Be(response);
-        await _mediator.Received(1).Send(Arg.Is<GetHabitRankingQuery>(q => q.UserId == UserId
-            && q.DateFrom == from && q.DateToExclusive == from.AddMonths(6)), Arg.Any<CancellationToken>());
+        var response = result.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeOfType<HabitRankingResponse>().Subject;
+        await Port<IHabitRankingReader>().Received(1).ReadAsync(Arg.Is<HabitRankingDefinition>(q => q.UserId == UserId
+            && q.DateFrom == from && q.DateToExclusive == from.AddMonths(6)), 0, Arg.Any<CancellationToken>());
         ChatResponsePart part = new ChatBlockPart("habitRanking", HabitRankingCardBuilder.Build(response)!);
         var wire = JsonSerializer.SerializeToElement(part, new JsonSerializerOptions(JsonSerializerDefaults.Web));
         wire.GetProperty("type").GetString().Should().Be("block");
@@ -50,13 +47,20 @@ public partial class ChatControllerTests
     [InlineData(true)]
     public async Task RankingPage_UsesClaimAndBoundTokens_AndMapsStaleRevisionToConflict(bool refresh)
     {
-        _mediator.Send(Arg.Any<GetHabitRankingQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<HabitRankingResponse>("Ranking changed.", "HABIT_RANKING_STALE"));
-        var result = await _controller.GetHabitRankingPage("signed-query", refresh ? null : "signed-cursor", refresh);
-        result.Should().BeOfType<ObjectResult>().Which.StatusCode.Should().Be(409);
-        await _mediator.Received(1).Send(Arg.Is<GetHabitRankingQuery>(q => q.UserId == UserId
-            && q.QueryToken == "signed-query" && q.Refresh == refresh
-            && q.Cursor == (refresh ? null : "signed-cursor") && q.DateFrom == null), Arg.Any<CancellationToken>());
+        GivenRanking("first", total: 2);
+        var first = (HabitRankingResponse)((OkObjectResult)await Real.QueryHabitRanking(
+            new HabitRankingRequest(new(2024, 1, 1), new(2024, 2, 1), PageSize: 1), default)).Value!;
+        GivenRanking("changed", total: 2);
+
+        var result = await Real.GetHabitRankingPage(first.QueryToken, refresh ? null : first.NextCursor, refresh);
+
+        if (refresh)
+            result.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeOfType<HabitRankingResponse>()
+                .Which.Revision.Should().NotBe(first.Revision);
+        else
+            result.Should().BeOfType<ObjectResult>().Which.StatusCode.Should().Be(409);
+        await Port<IHabitRankingReader>().Received(2).ReadAsync(Arg.Is<HabitRankingDefinition>(q => q.UserId == UserId),
+            Arg.Any<int>(), Arg.Any<CancellationToken>());
     }
 
     [Theory]
@@ -70,22 +74,36 @@ public partial class ChatControllerTests
         if (chat) claims.Add(new Claim("scope", AgentScopes.ChatInteract));
         if (read) claims.Add(new Claim("scope", AgentScopes.ReadHabits));
         _controller.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity(claims, "Test"));
-        _mediator.Send(Arg.Any<GetHabitRankingQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<HabitRankingResponse>("Invalid token.", "HABIT_RANKING_INVALID"));
+        GivenRanking("first");
+        Real.HttpContext.User = _controller.HttpContext.User;
 
-        var query = await _controller.QueryHabitRanking(new HabitRankingRequest(), default);
-        var page = await _controller.GetHabitRankingPage("signed-query", refresh: true);
+        var query = await Real.QueryHabitRanking(new HabitRankingRequest(new(2024, 1, 1), new(2024, 2, 1)), default);
+        var page = await Real.GetHabitRankingPage("unsigned", refresh: true);
 
         if (allowed)
         {
-            query.Should().BeOfType<ObjectResult>();
-            page.Should().BeOfType<ObjectResult>();
+            query.Should().BeOfType<OkObjectResult>();
+            page.Should().BeOfType<ObjectResult>().Which.StatusCode.Should().Be(400);
         }
         else
         {
             query.Should().BeOfType<ForbidResult>();
             page.Should().BeOfType<ForbidResult>();
-            _mediator.ReceivedCalls().Should().BeEmpty();
+            Port<IHabitRankingReader>().ReceivedCalls().Should().BeEmpty();
         }
+    }
+
+    private void GivenRanking(string fingerprint, int total = 1)
+    {
+        Port<IUserDateService>().GetUserTimeZoneAsync(UserId, Arg.Any<CancellationToken>()).Returns(TimeZoneInfo.Utc);
+        Port<IHabitRankingReader>().ReadAsync(Arg.Any<HabitRankingDefinition>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(new HabitRankingPage([new(Guid.NewGuid(), "Read", null, null, 2)],
+                1, total, fingerprint));
+        Port<IHabitRankingTokenService>().Sign(Arg.Any<string>()).Returns(call => call.Arg<string>());
+        Port<IHabitRankingTokenService>().TryRead(Arg.Any<string>(), out Arg.Any<string>()).Returns(call =>
+        {
+            call[1] = call.ArgAt<string>(0);
+            return true;
+        });
     }
 }
