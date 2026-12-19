@@ -27,7 +27,6 @@ public class ReadHabitPhraseCommandHandlerTests
     private readonly IFeatureFlagService _flags = Substitute.For<IFeatureFlagService>();
     private readonly IProductAnalytics _analytics = Substitute.For<IProductAnalytics>();
     private readonly IMemoryCache _cache = new MemoryCache(new MemoryCacheOptions());
-    private readonly IPayGateService _payGate = Substitute.For<IPayGateService>();
     private readonly IHabitSuggestionService _paidSuggestions = Substitute.For<IHabitSuggestionService>();
     private readonly User _user = User.Create("Test User", "test@example.com").Value;
     private readonly ReadHabitPhraseCommandHandler _handler;
@@ -41,6 +40,9 @@ public class ReadHabitPhraseCommandHandlerTests
         _dates.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(Today);
         _config.GetAsync(AppConfigKeys.PhraseReadsPerDay, AppConstants.DefaultPhraseReadsPerDay, Arg.Any<CancellationToken>())
             .Returns(AppConstants.DefaultPhraseReadsPerDay);
+        _config.GetAsync(AppConfigKeys.FreeAiMessagesPerDay, AppConstants.DefaultFreeAiMessages, Arg.Any<CancellationToken>())
+            .Returns(AppConstants.DefaultFreeAiMessages);
+        _user.StartTrial(DateTime.UtcNow.AddDays(-1));
         _flags.GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>(), Arg.Any<bool>())
             .Returns(Array.Empty<string>());
         _suggestions.SuggestScheduleAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
@@ -164,7 +166,7 @@ public class ReadHabitPhraseCommandHandlerTests
 
         full.SubHabits.Should().Equal("Water");
         full.ChecklistItems.Should().Equal("Pill");
-        await ExpectPaidMessages(1);
+        ExpectPaidMessages(1);
     }
 
     [Fact]
@@ -175,12 +177,12 @@ public class ReadHabitPhraseCommandHandlerTests
         var schedule = await SuggestSetup(Command().Phrase, HabitSetupStages.Schedule);
 
         schedule.IsComplete.Should().BeFalse();
-        await ExpectPaidMessages(0);
+        ExpectPaidMessages(0);
 
         var details = await SuggestSetup(Command().Phrase, HabitSetupStages.Details);
 
         details.SubHabits.Should().Equal("Water");
-        await ExpectPaidMessages(1);
+        ExpectPaidMessages(1);
     }
 
     [Fact]
@@ -192,7 +194,7 @@ public class ReadHabitPhraseCommandHandlerTests
         await SuggestSetup(Command().Phrase, HabitSetupStages.Details);
 
         ProviderCalls().Should().Be(0);
-        await ExpectPaidMessages(1);
+        ExpectPaidMessages(1);
     }
 
     [Fact]
@@ -208,19 +210,19 @@ public class ReadHabitPhraseCommandHandlerTests
         await _handler.Handle(Command(), CancellationToken.None);
         await SuggestSetup(Command().Phrase, HabitSetupStages.Details);
 
-        await ExpectPaidMessages(1);
+        ExpectPaidMessages(1);
     }
 
     private async Task<HabitSetupSuggestion> SuggestSetup(string title, string? stage)
     {
-        _payGate.TryConsumeAiMessage(UserId, _unitOfWork, Arg.Any<CancellationToken>()).Returns(Result.Success());
         _paidSuggestions.SuggestSetupAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(FullSuggestion()));
         _paidSuggestions.SuggestScheduleAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(Suggestion()));
         _paidSuggestions.SuggestDetailsAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(FullSuggestion()));
-        var handler = new SuggestHabitSetupCommandHandler(_payGate, _paidSuggestions, _unitOfWork, _cache,
+        var payGate = new PayGateService(Substitute.For<IGenericRepository<Habit>>(), _users, _config, _dates, _flags);
+        var handler = new SuggestHabitSetupCommandHandler(payGate, _paidSuggestions, _unitOfWork, _cache,
             NullLogger<SuggestHabitSetupCommandHandler>.Instance);
 
         var result = await handler.Handle(
@@ -229,8 +231,7 @@ public class ReadHabitPhraseCommandHandlerTests
         return result.Value;
     }
 
-    private Task ExpectPaidMessages(int count) =>
-        _payGate.Received(count).TryConsumeAiMessage(UserId, _unitOfWork, Arg.Any<CancellationToken>());
+    private void ExpectPaidMessages(int count) => _user.AiMessagesUsedToday.Should().Be(count);
 
     [Fact]
     public async Task Handle_KillSwitchOn_MakesNoProviderCall()
