@@ -82,10 +82,10 @@ public partial class ProcessUserChatCommandHandlerTests
         var failing = (Habit[] children) => ChangeList(null, true, RenameChange("rename", [children[0].Id, OneCharacterOff(children[1].Id)]));
         var run = await RunChangeListAsync(language,
             children => ChangeList(null, false, DeleteChange("delete", children[4..])),
-            children => [failing(children), failing(children), Text(language)]);
+            children => [failing(children), failing(children), failing(children), Text(language)]);
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
-        run.ToolResults.Should().HaveCount(2, "the model gets one repair round and no call after it");
+        run.ToolResults.Should().HaveCount(3, "the model gets two repair rounds and no call after them");
         run.Result.Value.PendingOperations.Should().BeNullOrEmpty();
         (await run.Store.GetAwaitingAsync(UserId)).Should().BeEmpty();
         ShouldAskWhichHabits(run);

@@ -3,6 +3,7 @@ namespace Orbit.Application.Chat;
 public static class ChatTurnLimits
 {
     public const int MaxToolIterations = 5;
+    public const int MaxChangeListRepairs = 2;
     public const int MaxReadCallsPerRound = 4;
     public const int MaxPendingPreviews = 3;
 

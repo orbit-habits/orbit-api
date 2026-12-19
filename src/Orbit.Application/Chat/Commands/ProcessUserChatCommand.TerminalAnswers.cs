@@ -69,7 +69,7 @@ public partial class ProcessUserChatCommandHandler
         : CheckedSplitFeedback;
 
     private const string FailedListFeedback =
-        "The change list returned errors and was not held, and the reply holds no change. Correct each error and send the whole change list now, with the change of every action that the person asked for and with the complete ID of each record. A text reply saves nothing.";
+        "The change list returned errors and was not held, and the reply holds no change. Correct each error and send the whole change list now, with the change of every action that the person asked for and with the complete ID of each record. When only the person can settle a value, ask one question with ask. The person does not see these errors, and a text reply saves nothing.";
 
     private const string CheckedSplitFeedback =
         "The list that check_split returned was not held, and the reply holds no change. Send the whole change list now, with the change of every action that the person asked for. A text reply saves nothing.";
