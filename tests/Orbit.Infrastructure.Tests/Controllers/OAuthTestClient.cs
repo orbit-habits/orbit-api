@@ -8,6 +8,12 @@ using Orbit.Application.Auth.Commands;
 using NSubstitute;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
+using Hangfire;
+using Microsoft.Extensions.DependencyInjection;
+using Orbit.Application.Auth.Services;
+using Orbit.Domain.Common;
+using Orbit.Infrastructure.Persistence;
+using Orbit.Tests.Shared;
 
 namespace Orbit.Infrastructure.Tests.Controllers;
 
@@ -29,6 +35,26 @@ internal static class OAuthTestClient
         var handler = new RegisterOAuthClientCommandHandler(clients, work);
         mediator.Send(Arg.Any<RegisterOAuthClientCommand>(), Arg.Any<CancellationToken>())
             .Returns(call => handler.Handle(call.Arg<RegisterOAuthClientCommand>(), call.Arg<CancellationToken>()));
+    }
+
+    /// <summary>
+    /// The real MediatR pipeline of the OAuth controller: the real registration and sign-in handlers, with the OAuth
+    /// clients in the context of the caller and substitutes for the identity ports.
+    /// </summary>
+    internal static ServiceProvider Pipeline(OrbitDbContext context, IUnitOfWork work,
+        ChallengeTestDatabase challenges, IGoogleAuthorizationCodeService google)
+    {
+        var users = Substitute.For<IAuthUserStore>();
+        users.UpsertAsync(Arg.Any<User>(), Arg.Any<CancellationToken>()).Returns(call => call.Arg<User>());
+        var sessions = Substitute.For<IAuthSessionService>();
+        sessions.CreateSessionAsync(Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Success(new SessionTokens("login-token", "refresh")));
+        return RealMediator.Create(ports => ports
+            .AddSingleton(work).AddSingleton<IGenericRepository<OAuthClient>>(new GenericRepository<OAuthClient>(context))
+            .AddSingleton(challenges.Store()).AddSingleton(google).AddSingleton(users).AddSingleton(sessions)
+            .AddSingleton(Substitute.For<ISignupJobDispatcher>()).AddSingleton(Substitute.For<IBackgroundJobClient>())
+            .AddSingleton(Substitute.For<IGenericRepository<OwedSubscriptionCancellation>>())
+            .AddSingleton<AccountReactivation>().AddSingleton<GoogleSignInFlow>());
     }
 
     internal static void ErrorPage(IActionResult result)

@@ -358,6 +358,51 @@ public class RequireBotProtectionFilterTests
         });
     }
 
+    [Theory]
+    [InlineData("Staging", "person@example.com:123456", null, "smoke-secret", true)]
+    [InlineData("Development", "first@example.com:111111,PERSON@example.com:123456:pro", null, "smoke-secret", true)]
+    [InlineData("Production", "person@example.com:123456", null, "smoke-secret", false)]
+    [InlineData("Production", null, "person@example.com", "smoke-secret", true)]
+    [InlineData(null, "person@example.com:123456", null, "smoke-secret", false)]
+    [InlineData("Staging", "outside@example.com:123456", "smoke@example.com", "smoke-secret", false)]
+    [InlineData("Staging", "person@example.com:123456", null, "wrong-secret", false)]
+    [InlineData("Staging", "person@example.com:123456", null, null, false)]
+    public async Task SmokeBypass_TestAccount_PassesOnlyOffProduction(
+        string? environment, string? testAccounts, string? smokeEmail, string? header, bool passes)
+    {
+        var previousEnvironment = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT");
+        var previousAccounts = Environment.GetEnvironmentVariable("TEST_ACCOUNTS");
+        try
+        {
+            Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", environment);
+            Environment.SetEnvironmentVariable("TEST_ACCOUNTS", testAccounts);
+            await WithSmokeEmail(smokeEmail, async () =>
+            {
+                foreach (var action in new[] { nameof(AuthController.SendCode), nameof(AuthController.VerifyCode) })
+                {
+                    var context = CreateContext(RequestFor(action, null));
+                    if (header is not null)
+                        context.HttpContext.Request.Headers["X-Orbit-Smoke-Bypass"] = header;
+                    var ran = false;
+
+                    await SmokeFilter("smoke-secret").OnActionExecutionAsync(context, () =>
+                    {
+                        ran = true;
+                        return Task.FromResult(Executed(context));
+                    });
+
+                    ran.Should().Be(passes);
+                    (context.Result as ObjectResult)?.StatusCode.Should().Be(passes ? null : StatusCodes.Status400BadRequest);
+                }
+            });
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", previousEnvironment);
+            Environment.SetEnvironmentVariable("TEST_ACCOUNTS", previousAccounts);
+        }
+    }
+
     private RequireBotProtectionFilter SmokeFilter(string secret)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
