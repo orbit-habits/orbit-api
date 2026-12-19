@@ -126,7 +126,7 @@ public partial class ProcessUserChatCommandHandlerTests
         else
         {
             result.Value.Parts.Should().ContainSingle().Which.Should().BeOfType<ChatTextPart>();
-            result.Value.AiMessage.Should().Be(mode == "invalid" ? "I couldn't complete that. Please try again."
+            result.Value.AiMessage.Should().Be(mode == "invalid" ? "We hit an error on our side. Please try again later."
                 : HabitRankingCardBuilder.Readable(ranking, null));
         }
         _productAnalytics.Received().CaptureUserEvent(UserId, "astra_answer_composed", "Free",
@@ -152,7 +152,7 @@ public partial class ProcessUserChatCommandHandlerTests
 
         result.IsSuccess.Should().BeTrue();
         result.Value.Parts.Should().ContainSingle().Which.Should().BeOfType<ChatTextPart>();
-        result.Value.AiMessage.Should().Be("I couldn't complete that. Please try again.");
+        result.Value.AiMessage.Should().Be("We hit an error on our side. Please try again later.");
         _productAnalytics.Received().CaptureUserEvent(UserId, "astra_answer_composed", "Free",
             Arg.Is<IReadOnlyDictionary<string, object>>(properties => properties["build_failure"].Equals(missingProjection)));
     }
@@ -330,8 +330,8 @@ public partial class ProcessUserChatCommandHandlerTests
 
         result.IsSuccess.Should().BeTrue();
         result.Value.Parts.Should().ContainSingle().Which.Should().BeOfType<ChatTextPart>().Which.Text
-            .Should().Be("I couldn't complete that. Please try again.");
-        result.Value.AiMessage.Should().Be("I couldn't complete that. Please try again.");
+            .Should().Be("We hit an error on our side. Please try again later.");
+        result.Value.AiMessage.Should().Be("We hit an error on our side. Please try again later.");
         _productAnalytics.Received().CaptureUserEvent(UserId, "astra_answer_composed", "Free",
             Arg.Is<IReadOnlyDictionary<string, object>>(properties => properties["build_failure"].Equals(true)
                 && properties["fallback_reason"].Equals("build_failure")));

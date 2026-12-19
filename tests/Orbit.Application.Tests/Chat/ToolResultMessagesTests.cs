@@ -290,11 +290,11 @@ public class ToolResultMessagesTests
         accumulator.ActionResults.Add(new ActionResult("CreateHabit", ActionStatus.Failed,
             Error: "Policy denied: missing_scope").WithToolResultMessage(Call("create_habit")));
 
-        accumulator.SanitizeFailedActions("I couldn't complete that. Please try again.");
+        accumulator.SanitizeFailedActions("We hit an error on our side. Please try again later.");
 
         accumulator.ActionResults[0].Should().Be(success);
         var failure = accumulator.ActionResults[1];
-        failure.Error.Should().Be("I couldn't complete that. Please try again.");
+        failure.Error.Should().Be("We hit an error on our side. Please try again later.");
         failure.MessageKey.Should().Be("chat.toolResult.toolFailure");
         failure.Params.Should().Be(new ToolResultMessageParams());
     }

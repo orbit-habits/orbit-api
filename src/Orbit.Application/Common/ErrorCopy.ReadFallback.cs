@@ -6,7 +6,7 @@ public static partial class ErrorCopy
     [
         ("chat.answer.empty", "I couldn't prepare an answer. Please try again.", "Não consegui preparar uma resposta. Tente novamente."),
         ("chat.answer.pendingPreview", "Review the proposed changes before approving.", "Revise as alterações propostas antes de aprovar."),
-        ("chat.answer.toolFailure", "I couldn't complete that. Please try again.", "Não consegui concluir isso. Tente novamente."),
+        ("chat.answer.toolFailure", "We hit an error on our side. Please try again later.", "Tivemos um erro do nosso lado. Tente de novo mais tarde."),
         ("chat.answer.serverError", "We hit an error on our side, so nothing is waiting for your approval. Please try again later.", "Tivemos um erro do nosso lado, então nada ficou esperando a sua aprovação. Tente de novo mais tarde."),
         ("chat.answer.serverErrorEarlierKept", "We hit an error on our side. Your earlier changes are still waiting for your approval. Please try again later.", "Tivemos um erro do nosso lado. As alterações anteriores continuam esperando a sua aprovação. Tente de novo mais tarde."),
         ("chat.answer.changeNeeded", "{0} Nothing is waiting for your approval yet.", "{0} Por enquanto, nada está esperando a sua aprovação."),

@@ -78,8 +78,8 @@ public partial class ProcessUserChatCommandHandlerTests
         "review_goals", "get_habit_metrics", "get_retrospective", "get_daily_summary",
         "get_gamification_overview", "get_calendar_overview", "get_notifications", "get_profile"
     ];
-    private const string EnglishToolFailureMessage = "I couldn't complete that. Please try again.";
-    private const string PortugueseToolFailureMessage = "Não consegui concluir isso. Tente novamente.";
+    private const string EnglishToolFailureMessage = "We hit an error on our side. Please try again later.";
+    private const string PortugueseToolFailureMessage = "Tivemos um erro do nosso lado. Tente de novo mais tarde.";
     private const string EnglishServerErrorMessage = "We hit an error on our side, so nothing is waiting for your approval. Please try again later.";
     private const string PortugueseServerErrorMessage = "Tivemos um erro do nosso lado, então nada ficou esperando a sua aprovação. Tente de novo mais tarde.";
     private const string ProductionAdaptationArguments = """
