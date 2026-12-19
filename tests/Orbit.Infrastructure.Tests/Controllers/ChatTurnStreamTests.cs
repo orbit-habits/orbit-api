@@ -430,7 +430,8 @@ public sealed class ChatTurnStreamTests(Xunit.Abstractions.ITestOutputHelper out
         model.Received(times).SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(),
             Arg.Any<CancellationToken>());
 
-    internal static ChatController CreateController(ChatTurnStreamTestServices services, Guid userId, string key, Stream? body = null)
+    internal static ChatController CreateController(ChatTurnStreamTestServices services, Guid userId, string key, Stream? body = null,
+        IImageValidationService? images = null)
     {
         var http = new DefaultHttpContext
         {
@@ -439,7 +440,7 @@ public sealed class ChatTurnStreamTests(Xunit.Abstractions.ITestOutputHelper out
         };
         http.Request.Headers["Idempotency-Key"] = key;
         http.Response.Body = body ?? new MemoryStream();
-        return new ChatController(http.RequestServices.GetRequiredService<IMediator>(), Substitute.For<IImageValidationService>(), NullLogger<ChatController>.Instance)
+        return new ChatController(http.RequestServices.GetRequiredService<IMediator>(), images ?? Substitute.For<IImageValidationService>(), NullLogger<ChatController>.Instance)
         {
             ControllerContext = new ControllerContext { HttpContext = http }
         };
