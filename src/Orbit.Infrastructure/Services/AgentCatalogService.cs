@@ -43,7 +43,7 @@ public partial class AgentCatalogService : IAgentCatalogService
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
-    public IReadOnlyList<AgentCapability> GetCapabilities() => _capabilities.Where(capability => capability.Id != FeatureFlagActions.CapabilityId).ToList();
+    public IReadOnlyList<AgentCapability> GetCapabilities() => _capabilities.Where(capability => capability.Domain != AdminDomain).ToList();
 
     public IReadOnlyList<AgentOperation> GetOperations() => _operations.Value.Where(operation => operation.Id != FeatureFlagActions.ToolName).ToList();
 

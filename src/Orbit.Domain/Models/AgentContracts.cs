@@ -437,6 +437,7 @@ public static class AgentCapabilityIds
     public const string AuthManage = "auth.manage";
     public const string MediaUpload = "media.upload";
     public const string MarketingManage = "marketing.manage";
+    public const string FailedTurnsRead = "failed-turns.read";
 }
 
 public static class AgentScopes
