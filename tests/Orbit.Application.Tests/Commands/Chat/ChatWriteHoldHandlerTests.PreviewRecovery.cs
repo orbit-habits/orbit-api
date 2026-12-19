@@ -39,7 +39,7 @@ public sealed partial class ChatWriteHoldHandlerTests
             ClientContext: new(Locale: "pt-BR", SupportsParts: true, SupportsPendingOperationChanges: true)), default);
 
         result.IsSuccess.Should().BeTrue(result.Error);
-        result.Value.AiMessage.Should().Be("Não consegui concluir isso. Tente novamente.");
+        result.Value.AiMessage.Should().Be("Tivemos um erro do nosso lado. Tente de novo mais tarde.");
         result.Value.PendingOperations.Should().BeEmpty();
         _pendingOperationStore.GetAwaiting(_userId).Should().ContainSingle().Which.PendingOperationId.Should().Be(old.Id);
         _pendingOperationStore.GetExecution(_userId, old.Id)!.Arguments.GetRawText().Should().Be(original);

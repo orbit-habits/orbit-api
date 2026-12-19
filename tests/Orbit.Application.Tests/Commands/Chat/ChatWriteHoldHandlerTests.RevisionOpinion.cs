@@ -204,7 +204,7 @@ public sealed partial class ChatWriteHoldHandlerTests
         result.IsSuccess.Should().BeTrue(result.Error);
         transport.Requests.Should().Be(3);
         result.Value.Operations.Should().ContainSingle().Which.PolicyReason.Should().Be("invalid_revision");
-        var expected = language == "en" ? "I couldn't complete that. Please try again." : "Não consegui concluir isso. Tente novamente.";
+        var expected = language == "en" ? "We hit an error on our side. Please try again later." : "Tivemos um erro do nosso lado. Tente de novo mais tarde.";
         result.Value.AiMessage.Should().Be(expected);
         result.Value.Parts.Should().ContainSingle().Which.Should().BeOfType<ChatTextPart>().Which.Text.Should().Be(expected);
         events.Where(item => item.Type == "delta").Should().OnlyContain(item => item.Text == expected);

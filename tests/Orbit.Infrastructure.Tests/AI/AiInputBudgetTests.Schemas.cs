@@ -34,7 +34,7 @@ public partial class AiInputBudgetTests
         first.IsSuccess.Should().BeTrue();
         var call = first.Value.ToolCalls.Should().ContainSingle().Subject;
         var validation = await tool.CheckArgumentsAsync(call.Args, Guid.NewGuid(), default);
-        validation.Error.Should().Be("Invalid tool arguments.");
+        validation.Error.Should().StartWith("Invalid tool arguments.");
 
         var continued = await service.ContinueWithToolResultsAsync(first.Value.ConversationContext!,
             [new(call.Name, call.Id, validation.IsSuccess, null, null, validation.Error)]);
@@ -46,7 +46,7 @@ public partial class AiInputBudgetTests
             .Single(item => item.GetProperty("type").GetString() == "function_call_output");
         using var feedback = JsonDocument.Parse(result.GetProperty("output").GetString()!);
         feedback.RootElement.GetProperty("success").GetBoolean().Should().BeFalse();
-        feedback.RootElement.GetProperty("error").GetString().Should().Be("Invalid tool arguments.");
+        feedback.RootElement.GetProperty("error").GetString().Should().Be(validation.Error);
         mediator.ReceivedCalls().Should().BeEmpty();
     }
 

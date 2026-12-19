@@ -64,7 +64,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var result = await handler.Handle(new ProcessUserChatCommand(UserId, "Create the adaptation habit."), default);
 
         result.IsSuccess.Should().BeTrue();
-        result.Value.AiMessage.Should().Be(EnglishToolFailureMessage);
+        result.Value.AiMessage.Should().Be(EnglishServerErrorMessage);
         result.Value.Actions.Should().NotContain(item => item.Status == ActionStatus.Success);
         gateway.Requests.Should().ContainSingle();
         await _habitRepo.DidNotReceive().AddAsync(Arg.Any<Habit>(), Arg.Any<CancellationToken>());

@@ -39,8 +39,11 @@ public partial class ProcessUserChatCommandHandler
         /// <summary>The path of the turn (<see cref="ChatContext.Policy"/>).</summary>
         public TurnPolicy Policy { get; init; } = TurnPolicy.Legacy;
 
-        /// <summary>The change lists of the turn that failed to compile. The model gets one repair round.</summary>
+        /// <summary>The change lists of the turn that failed to compile. The model gets two repair rounds.</summary>
         public int FailedChangeLists { get; set; }
+
+        /// <summary>The error codes of the last failed change list, which decide what a turn with nothing held says.</summary>
+        public IReadOnlyList<string?> ListErrorCodes { get; set; } = [];
 
         /// <summary>
         /// A round of this turn issued an <c>ask</c> card or had an <c>ask</c> refused as <c>repeated_decision</c>. A question
@@ -101,6 +104,8 @@ public partial class ProcessUserChatCommandHandler
         public IReadOnlyList<Orbit.Domain.Entities.Habit> AllHabits { get; set; } = [];
         public bool HasMutationContext { get; set; }
         public bool RequestNotPrepared { get; set; }
+        /// <summary>The answer of a turn that stops on a failed write, which a composed reply shows beside its cards.</summary>
+        public string? FailedWriteAnswer { get; set; }
         public bool RequiresCreationProposal { get; set; }
         public bool RequiresExistingParent { get; init; }
         public IReadOnlyList<HabitHeadingParents.Heading> ParentHeadings { get; init; } = [];

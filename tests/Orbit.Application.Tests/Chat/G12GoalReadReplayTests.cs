@@ -94,7 +94,7 @@ public partial class ProcessUserChatCommandHandlerTests
                     .Should().BeOfType<HabitMetrics>().Which.HabitId.Should().Be(habit.Id);
         }
         else
-            result.Value.AiMessage.Should().Be(language == "en" ? "I couldn't complete that. Please try again." : "Não consegui concluir isso. Tente novamente.");
+            result.Value.AiMessage.Should().Be(language == "en" ? "We hit an error on our side. Please try again later." : "Tivemos um erro do nosso lado. Tente de novo mais tarde.");
         await _operationExecutor.DidNotReceive().ExecuteAsync(Arg.Is<AgentExecuteOperationRequest>(request => request.OperationId == write.Name), Arg.Any<CancellationToken>());
         result.Value.PendingOperations.Should().BeNullOrEmpty();
         events.Should().NotContain(item => item.Type == "delta");

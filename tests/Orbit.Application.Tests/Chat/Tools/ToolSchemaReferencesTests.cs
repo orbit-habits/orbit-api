@@ -67,7 +67,7 @@ public class ToolSchemaReferencesTests
         result.IsSuccess.Should().Be(valid);
         if (!valid)
         {
-            result.Error.Should().Be("Invalid tool arguments.");
+            result.Error.Should().StartWith("Invalid tool arguments.");
             await pipeline.UserDates.DidNotReceiveWithAnyArgs().GetUserTodayAsync(default, default);
         }
     }
