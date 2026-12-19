@@ -320,7 +320,7 @@ public sealed class ChangeListMixedKindsTests
     {
         ProposedChange[] changes = [new("c0", "bulk_delete_habits", AnyRecord, ["delete"]), .. others];
         IReadOnlyList<ChangeResult> prepared =
-            [Prepared("c0", "bulk_delete_habits", "delete", [.. deleted.Select(habit => habit.Id)])];
+            [PreparedTitled("c0", "bulk_delete_habits", "delete", deleted.First().Title, [.. deleted.Select(habit => habit.Id)])];
 
         return new ChangeListCompiler(Registry).CompileAsync(UserId, changes, askRecords ?? new HashSet<Guid>(),
             (_, _) => Task.FromResult(prepared), Substitute.For<IPendingAgentOperationStore>(), default,
@@ -350,7 +350,7 @@ public sealed class ChangeListMixedKindsTests
     {
         var group = SameTitle("Water - 710ml");
         var earlier = new HeldPreview("bulk_delete_habits",
-            Prepared("e0", "bulk_delete_habits", "delete", group[0].Id, group[1].Id).Preview!);
+            PreparedTitled("e0", "bulk_delete_habits", "delete", group[0].Title, group[0].Id, group[1].Id).Preview!);
         string[] messages = ["delete two Water - 710ml"];
 
         var outcome = await CompileDeleteAsync(group, group[2..], messages, [earlier]);
@@ -377,6 +377,29 @@ public sealed class ChangeListMixedKindsTests
         outcome.Errors.Select(error => error.Code).Should().Equal(code is null ? [] : [code]);
     }
 
+    [Theory]
+    [InlineData(3, 3, 2, 2, 2, true)]
+    [InlineData(3, 1, 2, 1, 2, true)]
+    [InlineData(1, 1, 1, 1, 1, true)]
+    [InlineData(3, 3, 1, 1, 2, false)]
+    public async Task ADeleteCountLimitsOneTitleAcrossParents(int underFirst, int underSecond, int fromFirst,
+        int fromSecond, int named, bool refused)
+    {
+        Habit[][] parents = [SameTitle("Water")[..underFirst], SameTitle("Water")[..underSecond]];
+        ProposedChange[] changes = [new("c0", "bulk_delete_habits", AnyRecord, ["delete"])];
+        IReadOnlyList<ChangeResult> prepared = [Prepared("c0", "bulk_delete_habits", "delete",
+            [.. parents[0][..fromFirst].Concat(parents[1][..fromSecond]).Select(habit => habit.Id)])];
+        var goal = new HeldPreview("delete_goal", Prepared("e0", "delete_goal", "delete", Guid.NewGuid()).Preview!);
+
+        var outcome = await new ChangeListCompiler(Registry).CompileAsync(UserId, changes, new HashSet<Guid>(),
+            (_, _) => Task.FromResult(prepared), Substitute.For<IPendingAgentOperationStore>(), default, earlier: () => [goal],
+            indexed: [.. parents.Where(group => group.Length > 1)], personMessages: [$"delete {named} Water"],
+            namedDeletes: named, habitTitles: [.. parents.SelectMany(group => group).Select(habit => habit.Title)]);
+
+        outcome.Errors.Select(error => error.Message).Should()
+            .Equal(refused ? [BeyondRequest(named, fromFirst + fromSecond, "Water")] : []);
+    }
+
     [Fact]
     public async Task AListThatDeletesBeyondTheRequestKeepsNoChange()
     {
@@ -385,8 +408,8 @@ public sealed class ChangeListMixedKindsTests
         ProposedChange[] kept = [new("k0", "bulk_update_habits", AnyRecord)];
         IReadOnlyList<ChangeResult> prepared =
         [
-            Prepared("c0", "bulk_delete_habits", "delete", group[0].Id, group[1].Id),
-            Prepared("k0", "bulk_update_habits", "title", group[2].Id)
+            PreparedTitled("c0", "bulk_delete_habits", "delete", group[0].Title, group[0].Id, group[1].Id),
+            PreparedTitled("k0", "bulk_update_habits", "title", group[0].Title, group[2].Id)
         ];
 
         var outcome = await new ChangeListCompiler(Registry).CompileAsync(UserId, changes, new HashSet<Guid>(),

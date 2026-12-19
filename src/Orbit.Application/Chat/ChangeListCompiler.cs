@@ -278,23 +278,24 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     }
 
     /// <summary>
-    /// One error for each same-title group of which the list, with the earlier previews of the turn, deletes more records
-    /// than the person named (<see cref="NamedDeleteCount"/>). The split check returns a group only once, so this limit
+    /// One error for each limited title of which the list, with the earlier previews of the turn, deletes more habits
+    /// than the person named (<see cref="NamedDeleteCount"/>), under one parent or several. The split check returns a group only once, so this limit
     /// holds for each later list. The error names the field and the count to correct:
     /// https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls
     /// </summary>
     private static IEnumerable<ChangeError> ExcessDeleteErrors(HeldRecord[] listed, IReadOnlyList<HeldPreview> earlier,
-        IReadOnlyList<Habit[]> groups, int named)
+        IReadOnlyList<string> titles, int named)
     {
-        var deleted = earlier.SelectMany(preview => Records(EarlierSource, preview.Kind, preview.Preview)).Concat(listed)
-            .Where(record => record.Deletes).Select(record => record.Item.EntityId!.Value).ToHashSet();
-        foreach (var group in groups)
+        var deletes = earlier.SelectMany(preview => Records(EarlierSource, preview.Kind, preview.Preview)).Concat(listed)
+            .Where(record => record.Deletes && ChangeKinds.KindOf(record.Kind) == "bulk_delete_habits").ToArray();
+        foreach (var title in titles)
         {
-            var source = listed.FirstOrDefault(record => record.Deletes && group.Any(habit => habit.Id == record.Item.EntityId));
-            var count = group.Count(habit => deleted.Contains(habit.Id));
+            var titled = deletes.Where(record => record.Item.EntityName == title).ToArray();
+            var source = titled.FirstOrDefault(record => record.Source != EarlierSource);
+            var count = titled.Select(record => record.Item.EntityId).Distinct().Count();
             if (source is not null && count > named)
                 yield return new(source.Source, "habit_ids", DeletesBeyondRequest,
-                    $"No preview is held. The number of records that the person named to delete is {named}, and this request deletes {count} of the habits titled \"{group[0].Title}\". "
+                    $"No preview is held. The number of records that the person named to delete is {named}, and this request deletes {count} of the habits titled \"{title}\". "
                     + "Send the whole list again, and delete only the records that the person named.");
         }
     }
@@ -544,7 +545,7 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     /// <paramref name="namedDeletes"/> holds the number of records that the person named to delete. A list that deletes
     /// more habits of one title is refused (<see cref="ExcessDeleteErrors"/>).
     /// <paramref name="habitTitles"/> holds the titles of every habit of the person, so a counting message that names a
-    /// title with one habit left still decides which groups the count limits (<see cref="NamedDeleteCount.Limited"/>).
+    /// title with one habit left still decides which titles the count limits (<see cref="NamedDeleteCount.Limited"/>).
     /// <paramref name="storedTitles"/> holds the titles of the habits of the person. With it, a rename that the messages name is
     /// owed (<see cref="WithNamedRename"/>). A caller that asks a question in this response leaves it out.
     /// </summary>
