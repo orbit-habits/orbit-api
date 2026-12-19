@@ -63,8 +63,9 @@ public static partial class ProactiveProposal
     /// <summary>
     /// The server, not the model, decides that a stated schedule is requested. A habit write keeps the schedule fields
     /// whose values the message states, and each message that asks for a repetition, such as daily, keeps the frequency.
+    /// A create also keeps a time inside a part of the day that the message names, such as morning.
     /// </summary>
-    internal static AiToolCall KeepRequestedSchedule(AiToolCall call, string message)
+    internal static AiToolCall KeepRequestedSchedule(AiToolCall call, string message, int createdHabits = 1)
     {
         if (call.Name is not ("create_habit" or "create_sub_habit" or "bulk_create_habits" or "update_habit" or "bulk_update_habits")
             || call.Args.ValueKind != JsonValueKind.Object)
@@ -73,22 +74,57 @@ public static partial class ProactiveProposal
             || Validators.HabitProposalValidator.RequestsRepetition(HabitNameMatcher.Normalize(message));
         var root = JsonNode.Parse(call.Args.GetRawText())!.AsObject();
         var creates = call.Name is not ("update_habit" or "bulk_update_habits");
-        return KeepScheduleNode(root, message, creates, repeated)
-            ? call with { Args = JsonSerializer.SerializeToElement(root) } : call;
+        var parts = creates ? StatedTimeOfDay.Named(message) : [];
+        var changed = createdHabits == 1 && FillStatedTime(root, call.Name, message, parts);
+        changed |= KeepScheduleNode(root, message, creates, repeated, parts);
+        return changed ? call with { Args = JsonSerializer.SerializeToElement(root) } : call;
     }
 
-    private static bool KeepScheduleNode(JsonNode? node, string message, bool creates, bool repeated)
+    /// <summary>The number of habits that the create calls of one model round hold.</summary>
+    internal static int CreatedHabits(IEnumerable<AiToolCall> calls) => calls.Sum(call => call.Name switch
+    {
+        "create_habit" or "create_sub_habit" => 1,
+        "bulk_create_habits" when call.Args.ValueKind == JsonValueKind.Object && call.Args.TryGetProperty("habits", out var habits)
+            && habits.ValueKind == JsonValueKind.Array => habits.GetArrayLength(),
+        _ => 0
+    });
+
+    private static readonly string[] TimedFields =
+        ["due_time", "due_end_time", "scheduled_reminders", "sub_habits", "habit_id"];
+
+    /// <summary>
+    /// A create of one new habit whose message names one part of the day and no number takes the usual time of that
+    /// part when the model sent no time.
+    /// </summary>
+    private static bool FillStatedTime(JsonObject root, string operation, string message,
+        IReadOnlyList<StatedTimeOfDay.Part> parts)
+    {
+        if (parts is not [var part] || message.Any(char.IsDigit)) return false;
+        var habit = operation != "bulk_create_habits" ? root
+            : root["habits"] is JsonArray { Count: 1 } habits ? habits[0] as JsonObject : null;
+        if (habit is null || TimedFields.Any(field => HasValue(habit[field]))
+            || habit["is_general"]?.GetValueKind() == JsonValueKind.True) return false;
+        habit["due_time"] = string.Create(CultureInfo.InvariantCulture, $"{part.Usual:HH:mm}");
+        return true;
+    }
+
+    private static bool KeepScheduleNode(JsonNode? node, string message, bool creates, bool repeated,
+        IReadOnlyList<StatedTimeOfDay.Part> parts)
     {
         var changed = false;
         if (node is JsonArray array)
-            foreach (var item in array) changed |= KeepScheduleNode(item, message, creates, repeated);
+            foreach (var item in array) changed |= KeepScheduleNode(item, message, creates, repeated, parts);
         if (node is not JsonObject source) return changed;
         foreach (var property in source.ToArray())
-            if (property.Key != Argument) changed |= KeepScheduleNode(property.Value, message, creates, repeated);
+            if (property.Key != Argument) changed |= KeepScheduleNode(property.Value, message, creates, repeated, parts);
         var proposed = source[Argument];
         if (proposed is not (JsonArray or JsonObject)) return changed;
         var stated = StatedSchedule.Fields(message, creates, field => source[field] ?? (proposed as JsonObject)?[field]);
         if (repeated) stated.UnionWith(ScheduleFields);
+        var dueTime = source["due_time"] ?? (proposed as JsonObject)?["due_time"];
+        if (TimeOnly.TryParseExact(dueTime?.ToString(), ["HH:mm", "HH:mm:ss"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var time)
+            && parts.Any(part => part.Holds(time)))
+            stated.Add("due_time");
         if (proposed is JsonArray names)
             foreach (var name in names.Where(name => stated.Contains(name?.ToString() ?? string.Empty)).ToArray())
                 changed |= names.Remove(name);
