@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.Extensions.Options;
 using Orbit.Api.Extensions;
+using Orbit.Application.Auth.Services;
 using Orbit.Application.Common;
 using Orbit.Domain.Interfaces;
 
@@ -74,13 +75,18 @@ public sealed partial class RequireBotProtectionFilter(
     {
         var secret = options.Value.SmokeBypassSecret;
         var header = context.HttpContext.Request.Headers["X-Orbit-Smoke-Bypass"];
-        var smokeEmail = Environment.GetEnvironmentVariable("SMOKE_TEST_EMAIL");
         var email = GetStringProperty(context.ActionArguments.Values, "Email");
         return !string.IsNullOrWhiteSpace(secret) && header.Count == 1
-            && !string.IsNullOrWhiteSpace(smokeEmail)
-            && string.Equals(email?.Trim(), smokeEmail.Trim(), StringComparison.OrdinalIgnoreCase)
+            && email is not null && (IsSmokeAccount(email) || TestAccounts.CodeFor(email) is not null)
             && CryptographicOperations.FixedTimeEquals(
                 Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes(header[0] ?? ""));
+    }
+
+    private static bool IsSmokeAccount(string email)
+    {
+        var smokeEmail = Environment.GetEnvironmentVariable("SMOKE_TEST_EMAIL");
+        return !string.IsNullOrWhiteSpace(smokeEmail)
+            && string.Equals(email.Trim(), smokeEmail.Trim(), StringComparison.OrdinalIgnoreCase);
     }
 
     private void Reject(ActionExecutingContext context)
