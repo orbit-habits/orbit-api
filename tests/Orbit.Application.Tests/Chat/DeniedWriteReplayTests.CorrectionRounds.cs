@@ -62,7 +62,7 @@ public partial class ProcessUserChatCommandHandlerTests
     /// <summary>
     /// One round reads Water 1 and renames it, each by an id of no record of the person, and nothing prepared. A read
     /// correction ends the turn after its reads and accepts no write, so it can never send the rename. The round fails
-    /// at once with the tool failure answer, as a round with a read denial beside any other failure does.
+    /// at once with the server error answer, as a round with a read denial beside any other failure does.
     /// </summary>
     [Theory]
     [InlineData("en")]
@@ -74,7 +74,7 @@ public partial class ProcessUserChatCommandHandlerTests
             children => [Calls(ReadWater(1)), Calls(RenameFirst(children)), Text(language)], _ => DenyReadsById());
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
-        run.Result.Value.AiMessage.Should().Be(ToolFailureFor(language));
+        run.Result.Value.AiMessage.Should().Be(NotPreparedFor(language));
         run.ToolResults.Should().BeEmpty("the round offers no correction, so the model gets no further round");
         run.Held.Should().BeEmpty();
         run.Result.Value.PendingOperations.Should().BeNullOrEmpty();

@@ -745,6 +745,38 @@ public partial class ProcessUserChatCommandHandlerTests
         held.Should().ContainSingle();
     }
 
+    [Fact]
+    public async Task Handle_FailedWriteBesideAnUnknownHabitName_KeepsTheResolutionQuestion()
+    {
+        var habits = SetupResolutionAccount();
+        var tags = new AssignTagsTool(_habitRepo, _tagRepo, _unitOfWork);
+        var failing = Substitute.For<IAiTool>();
+        failing.Name.Returns("delete_habit");
+        failing.Description.Returns("Deletes a habit");
+        failing.IsReadOnly.Returns(false);
+        failing.GetParameterSchema().Returns(new { type = "object" });
+        var handler = CreateHandler(tags, failing);
+        HoldReplayWrites(tags);
+        _operationExecutor.ExecuteAsync(Arg.Is<AgentExecuteOperationRequest>(request => request.OperationId == "delete_habit"), Arg.Any<CancellationToken>())
+            .Returns(new AgentExecuteOperationResponse(new AgentOperationResult("delete_habit", "delete_habit", AgentRiskClass.Low,
+                AgentConfirmationRequirement.FreshConfirmation, AgentOperationStatus.Failed, PolicyReason: "Raw refusal.", ErrorCode: null, Access: "write")));
+        _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Success(new AiResponse
+            {
+                ToolCalls =
+                [
+                    new("assign_tags", "tags", ParseArguments("""{"habit_ids":["Meditação"],"tag_names":["Saúde"]}""")),
+                    new("delete_habit", "delete", ParseArguments($$"""{"habit_id":"{{habits[2].Id}}"}"""))
+                ],
+                ConversationContext = TestConversationContext
+            }));
+        ReplyToReplay("Choose.");
+
+        var result = await handler.Handle(new(UserId, "Atribua Saúde a Meditação e exclua Academia."), default);
+
+        result.Value.AiMessage.Should().Be("Não encontrei este hábito: Meditação. Qual hábito você quer usar?");
+    }
+
     private Habit[] SetupResolutionAccount()
     {
         var user = User.Create("Test", "test@example.com").Value;
