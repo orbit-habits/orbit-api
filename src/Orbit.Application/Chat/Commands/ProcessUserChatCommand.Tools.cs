@@ -189,8 +189,9 @@ public partial class ProcessUserChatCommandHandler
     {
         LogToolCallingIteration(logger, iteration, aiResponse.ToolCalls!.Count);
 
+        var createdHabits = ProactiveProposal.CreatedHabits(aiResponse.ToolCalls!);
         var orderedCalls = OrderCallsForAsk(aiResponse.ToolCalls!.Select(call => ProactiveProposal.CompleteCreateReminder(
-            ProactiveProposal.KeepRequestedSchedule(call, request.Message), request.ClientContext)).ToArray(), context.UserHabits);
+            ProactiveProposal.KeepRequestedSchedule(call, request.Message, createdHabits), request.ClientContext)).ToArray(), context.UserHabits);
         await StartPlanCallsAsync(orderedCalls, request, executionResults);
         var outcomesByCallId = correction switch
         {

@@ -2,6 +2,7 @@ using System.Text.Json;
 using FluentAssertions;
 using NSubstitute;
 using Orbit.Application.Chat;
+using Orbit.Application.Chat.Commands;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Domain.Models;
 
@@ -130,6 +131,49 @@ public partial class ProcessUserChatCommandHandlerTests
 
         several.GetProperty("habits").EnumerateArray().Should().OnlyContain(habit => habit.EnumerateObject().All(property => property.Name != "due_time"));
         update.GetProperty("suggested_fields").GetArrayLength().Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ChangeList_TwoOneHabitCreatesOfOneRoundTakeNoUsualTime()
+    {
+        var create = new BulkCreateHabitsTool(_mediator);
+        var single = new CreateHabitTool(_userDateService, _mediator);
+        static object Change(string title) => new
+        {
+            request_actions = new[] { "create" },
+            habits = new[] { new { title, frequency_unit = "Day", frequency_quantity = 1 } }
+        };
+
+        var run = await RunChangeListAsync("en",
+            _ => ChangeList(null, true, ("stretch", create.Name, Change("Stretch")), ("journal", create.Name, Change("Journal"))),
+            _ => [Text("en")], arrange: (store, _) => HoldWritesIn(store, create, single),
+            message: "stretch every morning and journal", tools: [create, single]);
+
+        var items = run.Result.Value.PendingOperations.Should().ContainSingle().Subject.Items;
+        items.Should().HaveCount(2).And.OnlyContain(item => item.Fields.All(field => field.Field != "due_time"));
+    }
+
+    [Fact]
+    public async Task TwoCreateHabitCallsOfOneRoundTakeNoUsualTime()
+    {
+        SetupResolutionAccount();
+        var create = new BulkCreateHabitsTool(_mediator);
+        var single = new CreateHabitTool(_userDateService, _mediator);
+        var handler = CreateHandler(create, single);
+        var held = HoldReplayWrites(create, single);
+        SetupAiResponse(new AiResponse
+        {
+            ToolCalls = [.. new[] { "Stretch", "Journal" }.Select(title => new AiToolCall(single.Name, title,
+                JsonSerializer.SerializeToElement(new { title, frequency_unit = "Day", frequency_quantity = 1 })))],
+            ConversationContext = TestConversationContext
+        });
+        ReplyToReplay("Review the changes.");
+
+        var result = await handler.Handle(new ProcessUserChatCommand(UserId, "stretch every morning and journal"), default);
+
+        result.IsSuccess.Should().BeTrue(result.Error);
+        held.Should().ContainSingle().Which.Arguments.GetProperty("habits").EnumerateArray().Should().HaveCount(2)
+            .And.OnlyContain(habit => habit.EnumerateObject().All(property => property.Name != "due_time"));
     }
 
     private static JsonElement TimedCreate(string arguments, string message) => Keep("create_habit", arguments, message);

@@ -58,8 +58,9 @@ public partial class ProcessUserChatCommandHandler
         var compiled = await new ChangeListCompiler(ai.ToolRegistry).CompileAsync(request.UserId, changes, askRecords,
             async (runnable, token) =>
             {
+                var createdHabits = ProactiveProposal.CreatedHabits(runnable);
                 writes = [.. runnable.Select(ChangeKinds.Dispatch).Select(call => ProactiveProposal.CompleteCreateReminder(
-                    ProactiveProposal.KeepRequestedSchedule(call, request.Message), request.ClientContext))];
+                    ProactiveProposal.KeepRequestedSchedule(call, request.Message, createdHabits), request.ClientContext))];
                 ordered = [.. others.Concat(writes).Select(NormalizeExecutionArguments)];
                 foreach (var (id, outcome) in await ExecuteToolCallsAsync(ordered, request, results, language, token))
                     outcomes[id] = outcome;

@@ -65,7 +65,7 @@ public static partial class ProactiveProposal
     /// whose values the message states, and each message that asks for a repetition, such as daily, keeps the frequency.
     /// A create also keeps a time inside a part of the day that the message names, such as morning.
     /// </summary>
-    internal static AiToolCall KeepRequestedSchedule(AiToolCall call, string message)
+    internal static AiToolCall KeepRequestedSchedule(AiToolCall call, string message, int createdHabits = 1)
     {
         if (call.Name is not ("create_habit" or "create_sub_habit" or "bulk_create_habits" or "update_habit" or "bulk_update_habits")
             || call.Args.ValueKind != JsonValueKind.Object)
@@ -75,10 +75,19 @@ public static partial class ProactiveProposal
         var root = JsonNode.Parse(call.Args.GetRawText())!.AsObject();
         var creates = call.Name is not ("update_habit" or "bulk_update_habits");
         var parts = creates ? StatedTimeOfDay.Named(message) : [];
-        var changed = FillStatedTime(root, call.Name, message, parts);
+        var changed = createdHabits == 1 && FillStatedTime(root, call.Name, message, parts);
         changed |= KeepScheduleNode(root, message, creates, repeated, parts);
         return changed ? call with { Args = JsonSerializer.SerializeToElement(root) } : call;
     }
+
+    /// <summary>The number of habits that the create calls of one model round hold.</summary>
+    internal static int CreatedHabits(IEnumerable<AiToolCall> calls) => calls.Sum(call => call.Name switch
+    {
+        "create_habit" or "create_sub_habit" => 1,
+        "bulk_create_habits" when call.Args.ValueKind == JsonValueKind.Object && call.Args.TryGetProperty("habits", out var habits)
+            && habits.ValueKind == JsonValueKind.Array => habits.GetArrayLength(),
+        _ => 0
+    });
 
     private static readonly string[] TimedFields =
         ["due_time", "due_end_time", "scheduled_reminders", "sub_habits", "habit_id"];
