@@ -21,43 +21,52 @@ public partial class ProcessUserChatCommandHandler
     };
 
     /// <summary>
-    /// A turn whose lists were all refused, or that holds nothing but an <c>ask</c> with invalid arguments, asks which
-    /// habits of the same-title set the person means, in place of the not-prepared or empty answer. The server writes the
-    /// card with no model call. It asks once: a card answer, or an earlier question about the set, keeps the answer of the
-    /// turn, and so does a client that cannot show the card. Rasa asks the person before it gives up:
-    /// https://legacy-docs-oss.rasa.com/docs/rasa/fallback-handoff/
+    /// A turn whose lists were all refused, or that holds nothing but refused <c>ask</c> calls, asks in place of the
+    /// not-prepared or empty answer. The server writes a card about the same-title habits with no model call, or shows the
+    /// valid card that it refused so the model would prepare the change. A card answer and an answered decision are never
+    /// asked again, and a client that cannot show the card keeps the answer of the turn. Rasa asks the person before it
+    /// gives up: https://legacy-docs-oss.rasa.com/docs/rasa/fallback-handoff/
     /// </summary>
     private async Task<bool> TryAskSameTitleAsync(ProcessUserChatCommand request, ChatContext context,
-        ToolExecutionAccumulator results, CancellationToken ct)
+        ToolExecutionAccumulator results, string? reply, CancellationToken ct)
     {
         if (!results.Policy.ChangePlan || !(results.ChangesNotPrepared || HoldsOnlyARefusedAsk(results)) || results.AskBlock is not null
-            || request.BlockAnswer is not null || !AskEnabled(request, context)
-            || SameTitleQuestion(request, results, context.Language) is not { } ask)
+            || request.BlockAnswer is not null || !AskEnabled(request, context))
             return false;
-        var decision = await DecideChangePlanAskAsync(ask, request, results, ct);
-        if (!decision.WillIssue)
+        var held = results.HeldAsk is var (call, definition, user, onlyForNoReply)
+            && (!onlyForNoReply || string.IsNullOrWhiteSpace(reply))
+            ? new ChangePlanAskDecision(call, definition, user, null)
+            : null;
+        var decision = SameTitleQuestion(request, results, context.Language) is { } ask
+            ? await DecideChangePlanAskAsync(ask, request, results, ct)
+            : null;
+        if (decision is not { WillIssue: true })
+            decision = results.AskRefusedAsAnswered ? null : held;
+        if (decision is null)
             return false;
         results.Previews.Withdraw(request.UserId, execution.PendingOperationStore);
         results.ActionResults.RemoveAll(action => action.Status == ActionStatus.Failed);
         var outcome = await IssueChangePlanAskAsync(decision, request, results, ct);
-        results.EvalTrace?.Record(ask, outcome.ToolResult, AgentOperationStatus.Succeeded, omitData: false);
+        results.EvalTrace?.Record(decision.Call, outcome.ToolResult, AgentOperationStatus.Succeeded, omitData: false);
         if (results.Recording is { Enabled: true } recording)
         {
             recording.ToolResults.Add(outcome.ToolResult);
-            recording.ToolCalls.Add(new ConversationToolCall(ask.Id, ask.Name, ask.Args.Clone(), true, null));
+            recording.ToolCalls.Add(new ConversationToolCall(decision.Call.Id, decision.Call.Name, decision.Call.Args.Clone(), true, null));
         }
         return true;
     }
 
     private static bool HoldsOnlyARefusedAsk(ToolExecutionAccumulator results) =>
-        results.RefusedAsk is not null && !results.AskRefusedAsAnswered && !results.Previews.HoldsChange
-        && results.PendingOperations.Count == 0 && results.ActionResults.Count == 0 && results.PendingSelection is null;
+        (results.RefusedAsk is not null || results.HeldAsk is not null) && !results.AskRefusedAsAnswered
+        && !results.Previews.HoldsChange && results.PendingOperations.Count == 0 && results.ActionResults.Count == 0
+        && results.PendingSelection is null && results.RefusedChanges.Count == 0;
 
     /// <summary>
-    /// The <c>ask</c> about the one same-title set that a message of the person names and that the refused lists change,
-    /// or <c>null</c> when no set or more than one set fits. When the refused lists name no record, only the message of
-    /// this turn can name the set. With no refused list, the refused <c>ask</c> stands for it, except one that sets up a
-    /// new habit, and its own question stays when it asks which records and fits the card.
+    /// The <c>ask</c> about the same-title sets that a message of the person names and that the refused lists change, or,
+    /// when the messages name no such set, the sets of the records that the refused calls name. It is <c>null</c> when no
+    /// set fits or the sets hold more records than a card does. When the refused lists name no record, only the message of
+    /// this turn can name a set. With no refused list, the refused <c>ask</c> stands for it, except one that sets up a new
+    /// habit, and its own question stays when it asks which records and fits the card.
     /// </summary>
     private static AiToolCall? SameTitleQuestion(ProcessUserChatCommand request, ToolExecutionAccumulator results,
         string? language)
@@ -71,26 +80,33 @@ public partial class ProcessUserChatCommandHandler
         var messages = named.Count == 0 ? [request.Message] : PersonMessages(request);
         var sets = results.AllHabits.Where(habit => habit.UserId == request.UserId)
             .GroupBy(habit => HabitNameMatcher.TitleKey(habit.Title))
-            .Where(set => set.Count() > 1
-                && messages.Any(message => HabitNameMatcher.MentionsTitle(message, set.First().Title))
-                && (named.Count == 0 || set.Any(habit => named.Contains(habit.Id))))
+            .Where(set => set.Count() > 1)
+            .OrderBy(set => set.Key, StringComparer.Ordinal)
             .ToArray();
-        if (sets is not [var only] || AlreadyAsked(request.History, only.ToArray()))
+        var chosen = sets.Where(set => messages.Any(message => HabitNameMatcher.MentionsTitle(message, set.First().Title))
+            && (named.Count == 0 || set.Any(habit => named.Contains(habit.Id)))).ToArray();
+        if (chosen.Length == 0)
+        {
+            if (asked is not null && AboutRecords(asked.Args) is { } about)
+                named.UnionWith(about.Select(id => Guid.TryParse(id, out var parsed) ? parsed : Guid.Empty));
+            chosen = sets.Where(set => set.Any(habit => named.Contains(habit.Id))).ToArray();
+        }
+        var records = chosen.SelectMany(set => set).ToArray();
+        if (records.Length is 0 or > MaxQuestionRecords || chosen.Any(set => AlreadyAsked(request.History, set.ToArray())))
             return null;
-        var title = only.First().Title;
+        var titles = string.Join("”, “", chosen.Select(set => CardLabel.Shorten(set.First().Title, MaxAskedTitle / chosen.Length)));
         var key = refused.Length == 0 ? "chat.answer.askSameTitleMean"
             : refused.Any(change => ChangeKinds.KindOf(change.Kind) == "bulk_delete_habits") ? "chat.answer.askSameTitleDelete"
             : refused.All(change => ChangeKinds.KindOf(change.Kind) is "bulk_log_habits" or "bulk_skip_habits") ? "chat.answer.askSameTitleMean"
             : "chat.answer.askSameTitleChange";
         var question = (asked is null ? null : RecordsQuestionOf(asked.Args))
-            ?? string.Format(CultureInfo.InvariantCulture, ErrorCopy.Resolve(key, LocaleHelper.IsPortuguese(language)),
-                CardLabel.Shorten(title, MaxAskedTitle));
+            ?? string.Format(CultureInfo.InvariantCulture, ErrorCopy.Resolve(key, LocaleHelper.IsPortuguese(language)), titles);
         return new AiToolCall("ask", "server-same-title-" + (asked?.Id ?? refused[0].Id), JsonSerializer.SerializeToElement(new Dictionary<string, object>
         {
             ["form"] = AiBlockKinds.Choice,
             ["missing_input"] = "record_selection",
             ["question"] = question,
-            [AskTool.AboutArgument] = only.Select(habit => habit.Id.ToString()),
+            [AskTool.AboutArgument] = records.Select(habit => habit.Id.ToString()),
             [AskTool.SeveralArgument] = true,
             ["allowFreeText"] = false
         }));

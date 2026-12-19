@@ -115,7 +115,7 @@ public partial class ProcessUserChatCommandHandlerTests
         else
         {
             result.Value.Operations.Should().ContainSingle().Which.Status.Should().Be(AgentOperationStatus.Failed);
-            result.Value.AiMessage.Should().Be("I couldn't complete that. Please try again.");
+            result.Value.AiMessage.Should().Be("We hit an error on our side. Please try again later.");
         }
     }
 
