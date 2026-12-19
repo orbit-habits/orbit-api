@@ -235,6 +235,65 @@ public class HabitProposalValidatorTests
         localized.GetProperty("updates").GetProperty("title").GetString().Should().Be("Exam 27/10/2026");
     }
 
+    [Theory]
+    [InlineData("read each day")]
+    [InlineData("call mom each week")]
+    [InlineData("pay rent each month")]
+    [InlineData("see the dentist each year")]
+    [InlineData("take vitamins every morning")]
+    [InlineData("add my vitamins.. each morning")]
+    [InlineData("walk the dog every afternoon")]
+    [InlineData("walk the dog each afternoon")]
+    [InlineData("read every evening")]
+    [InlineData("read each evening")]
+    [InlineData("stretch every night")]
+    [InlineData("stretch each night")]
+    [InlineData("cria habito vitamina .. toda manhã")]
+    [InlineData("vitamina cada manha")]
+    [InlineData("passear com o cachorro toda tarde")]
+    [InlineData("passear com o cachorro cada tarde")]
+    [InlineData("ler toda noite")]
+    [InlineData("ler cada noite")]
+    [InlineData("tomar vitamina todas as manhãs")]
+    [InlineData("passear todas as tardes")]
+    [InlineData("ler todas as noites")]
+    public void RequestsRepetition_ReadsEachPeriodAndEachPartOfTheDay(string message) =>
+        HabitProposalValidator.RequestsRepetition(message).Should().BeTrue();
+
+    [Theory]
+    [InlineData("say good morning to mom")]
+    [InlineData("work on the report until tonight")]
+    [InlineData("study all morning")]
+    [InlineData("call mom this evening")]
+    [InlineData("call each nightclub on the list")]
+    [InlineData("estudar toda a tarde")]
+    [InlineData("dar boa noite pra mãe")]
+    [InlineData("terminar o relatório até de noite")]
+    public void RequestsRepetition_IgnoresAPartOfTheDayWithoutARepetition(string message) =>
+        HabitProposalValidator.RequestsRepetition(message).Should().BeFalse();
+
+    [Fact]
+    public void RecordedAfternoonCreate_KeepsItsDailyFrequencyAsRequested()
+    {
+        var recorded = JsonSerializer.SerializeToElement(new
+        {
+            title = "Take the dog out",
+            emoji = "🐕",
+            frequency_unit = "Day",
+            frequency_quantity = 1,
+            due_time = "17:00",
+            reminder_enabled = true,
+            reminder_times = new[] { 15 },
+            suggested_fields = new[] { "due_time", "emoji", "frequency_quantity", "frequency_unit", "reminder_enabled", "reminder_times" }
+        });
+
+        var call = ProactiveProposal.KeepRequestedSchedule(new("create_habit", "human-create-afternoon-en-3", recorded),
+            "add: take the dog out each day, late in the afternoon");
+
+        call.Args.GetProperty("suggested_fields").EnumerateArray().Select(field => field.GetString())
+            .Should().Contain("emoji").And.NotContain(["frequency_unit", "frequency_quantity"]);
+    }
+
     [Fact]
     public void ToolSchemas_KeepScheduleContractWithoutRepeatingPromptGuidance()
     {
