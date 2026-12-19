@@ -24,20 +24,21 @@ public partial class ProcessUserChatCommandHandler
     /// A turn whose lists were all refused, or that holds nothing but refused <c>ask</c> calls, asks in place of the
     /// not-prepared or empty answer. The server writes a card about the same-title habits with no model call, or shows the
     /// valid card that it refused so the model would prepare the change. A card answer and an answered decision are never
-    /// asked again, and a client that cannot show the card keeps the answer of the turn. Rasa asks the person before it
+    /// asked again unless <paramref name="mustAsk"/>: the turn spent its rounds or refused an excess delete. And a client that cannot show the card keeps the answer of the turn. Rasa asks the person before it
     /// gives up: https://legacy-docs-oss.rasa.com/docs/rasa/fallback-handoff/
     /// </summary>
     private async Task<bool> TryAskSameTitleAsync(ProcessUserChatCommand request, ChatContext context,
-        ToolExecutionAccumulator results, string? reply, CancellationToken ct)
+        ToolExecutionAccumulator results, string? reply, bool mustAsk, CancellationToken ct)
     {
         if (!results.Policy.ChangePlan || !(results.ChangesNotPrepared || HoldsOnlyARefusedAsk(results)) || results.AskBlock is not null
-            || request.BlockAnswer is not null || !AskEnabled(request, context))
+            || request.BlockAnswer is not null && !mustAsk || !AskEnabled(request, context))
             return false;
         var held = results.HeldAsk is var (call, definition, user, onlyForNoReply)
             && (!onlyForNoReply || string.IsNullOrWhiteSpace(reply))
             ? new ChangePlanAskDecision(call, definition, user, null)
             : null;
-        var decision = SameTitleQuestion(request, results, context.Language) is { } ask
+        results.SettledAskRefused |= mustAsk;
+        var decision = SameTitleQuestion(request, results, context.Language, mustAsk) is { } ask
             ? await DecideChangePlanAskAsync(ask, request, results, ct)
             : null;
         if (decision is not { WillIssue: true })
@@ -69,7 +70,7 @@ public partial class ProcessUserChatCommandHandler
     /// habit, and its own question stays when it asks which records and fits the card.
     /// </summary>
     private static AiToolCall? SameTitleQuestion(ProcessUserChatCommand request, ToolExecutionAccumulator results,
-        string? language)
+        string? language, bool askAgain)
     {
         var refused = results.RefusedChanges.Where(change => HabitPickingKinds.Contains(ChangeKinds.KindOf(change.Kind))).ToArray();
         var asked = results.RefusedChanges.Count == 0 && results.RefusedAsk is { Args.ValueKind: JsonValueKind.Object } call
@@ -92,7 +93,7 @@ public partial class ProcessUserChatCommandHandler
             chosen = sets.Where(set => set.Any(habit => named.Contains(habit.Id))).ToArray();
         }
         var records = chosen.SelectMany(set => set).ToArray();
-        if (records.Length is 0 or > MaxQuestionRecords || chosen.Any(set => AlreadyAsked(request.History, set.ToArray())))
+        if (records.Length is 0 or > MaxQuestionRecords || !askAgain && chosen.Any(set => AlreadyAsked(request.History, set.ToArray())))
             return null;
         var titles = string.Join("”, “", chosen.Select(set => CardLabel.Shorten(set.First().Title, MaxAskedTitle / chosen.Length)));
         var key = refused.Length == 0 ? "chat.answer.askSameTitleMean"

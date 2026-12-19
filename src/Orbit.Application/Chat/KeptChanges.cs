@@ -29,7 +29,7 @@ internal static class KeptChanges
         IReadOnlyList<ChangeError> errors, IReadOnlyList<ProposedChange> kept)
     {
         if (list.Count == 0) return kept;
-        if (errors.Count == 0 || errors.Any(error => error.Code == ChangeListCompiler.RecordInTwoChanges)) return [];
+        if (errors.Count == 0 || errors.Any(error => error.Code is ChangeListCompiler.RecordInTwoChanges or ChangeListCompiler.DeletesBeyondRequest)) return [];
         if (!errors.All(IsIncomplete)) return kept;
         return AllPrepared(list, results) ? list : [];
     }

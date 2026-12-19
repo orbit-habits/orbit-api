@@ -32,7 +32,7 @@ public partial class ProcessUserChatCommandHandler
     /// <summary>
     /// One round of the <c>ai_change_plan</c> path. A list with an error holds nothing and returns every error in one
     /// typed list, and an earlier preview stays. The model gets two repair rounds; a third failed list ends the turn
-    /// with no preview. The changes of an incomplete list join the next list that leaves them out. A refusal that a repair cannot fix ends it with the explanation of that refusal.
+    /// with no preview, as does a failed list after the last round. The changes of an incomplete list join the next list that leaves them out. A refusal that a repair cannot fix ends it with the explanation of that refusal.
     /// </summary>
     private async Task<ToolRoundResult> ProcessChangeListRoundAsync(AiResponse response, ProcessUserChatCommand request,
         ChatContext context, ToolExecutionAccumulator results, int iteration, string? language,
@@ -76,7 +76,7 @@ public partial class ProcessUserChatCommandHandler
             owed: OwedBeside(ask, results),
             personMessages: PersonMessages(request),
             storedTitles: askDecision is { WillIssue: true } ? null : [.. results.AllHabits.Select(habit => habit.Title)],
-            typedMessage: TypedThisTurn(request).LastOrDefault());
+            typedMessage: TypedThisTurn(request).LastOrDefault(), namedDeletes: NamedDeletes(request));
         changes = [.. changes, .. compiled.Joined];
         if (ask is null)
         {
@@ -87,6 +87,7 @@ public partial class ProcessUserChatCommandHandler
         if (errors.Count > 0)
         {
             results.ListErrorCodes = [.. errors.Select(error => error.Code)];
+            results.RefusedExcessDelete |= results.ListErrorCodes.Contains(ChangeListCompiler.DeletesBeyondRequest);
             HoldNothing(writes, outcomes, errors, results);
             results.ProposedHabitNames.IntersectWith(titles);
             results.PendingDuplicateNames.IntersectWith(duplicates);
@@ -109,14 +110,14 @@ public partial class ProcessUserChatCommandHandler
         RecordReadOfferIntents(response, request, results);
         results.CapturePreviewDiscussionText(response.TextMessage);
 
-        if (errors.Count > 0 && results.ChangesNotPrepared && results.FailedChangeLists > ChatTurnLimits.MaxChangeListRepairs)
+        if (EndsRefused(errors, results, iteration))
             return new ToolRoundResult(new AiResponse());
         if (BulkNoChangesMessage(results, language) is { } noChanges)
             return new ToolRoundResult(new AiResponse { TextMessage = noChanges });
         if (await EndsWithAskAsync(response, ordered, outcomes, request, context, results, ct))
             return new ToolRoundResult(response with { ToolCalls = null, ReportedTokenCount = 0, RequestBudgetTokenCount = 0 });
         var toolResults = ChangeListToolResults(calls, changes, outcomes, errors);
-        if (errors.Count == 0 && (CanCompleteChangeList(WithoutEdits(response, emptyEdits), changeCalls.Length - emptyEdits.Length, changes, compiled)
+        if (errors.Count == 0 && (iteration > ChatTurnLimits.MaxToolIterations || CanCompleteChangeList(WithoutEdits(response, emptyEdits), changeCalls.Length - emptyEdits.Length, changes, compiled)
             || changeCalls.Length == 0 && CanCompleteToolRound(response, request, context, results, iteration, ordered, outcomes, toolResults)))
         {
             ct.ThrowIfCancellationRequested();
@@ -133,6 +134,27 @@ public partial class ProcessUserChatCommandHandler
         return new ToolRoundResult(response, ProviderError: new AppError(
             continued.ErrorCode ?? ErrorMessages.AiUnavailable.Code, continued.Error));
     }
+
+    private static int? NamedDeletes(ProcessUserChatCommand request) =>
+        request.BlockAnswer is null ? NamedDeleteCount.Of(PersonMessages(request)) : null;
+
+    private static bool EndsRefused(IReadOnlyList<ChangeError> errors, ToolExecutionAccumulator results, int iteration) =>
+        errors.Count > 0 && (iteration > ChatTurnLimits.MaxToolIterations
+            || results.ChangesNotPrepared && results.FailedChangeLists > ChatTurnLimits.MaxChangeListRepairs);
+
+    /// <summary>
+    /// Runs the whole change list, or the question, that the response after the last round holds, with no further model
+    /// call, as the last step of a tool loop runs its calls: https://ai-sdk.dev/docs/agents/loop-control
+    /// </summary>
+    private async Task<AiResponse> RunLastChangeListAsync(AiResponse response, ProcessUserChatCommand request,
+        ChatContext context, ToolExecutionAccumulator results, int iteration, string? language, CancellationToken ct) =>
+        iteration >= ChatTurnLimits.MaxToolIterations && results.Policy.ChangePlan && results.ChangesNotPrepared
+        && !response.IsTruncated && response.ToolCalls is { Count: > 0 } calls
+        && calls.All(call => call.Name == "ask" || IsChangeListCall(call))
+        && (calls.Any(call => call.Name == "ask") || TerminalWriteDirective.IsComplete(response))
+            ? (await ProcessChangeListRoundAsync(HoldToOfferedHabit(response, request, results), request, context, results,
+                iteration + 1, language, null, ct)).Response
+            : response;
 
     /// <summary>
     /// Empty edits join the errors of the list when they are all that the response changes and the turn holds no question and no
