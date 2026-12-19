@@ -70,7 +70,9 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     /// <summary>Each write of <paramref name="tools"/> that the executor holds prepares its row in <paramref name="store"/>.</summary>
-    private void HoldWritesIn(PendingAgentOperationStore store, params IAiTool[] tools)
+    private void HoldWritesIn(PendingAgentOperationStore store, params IAiTool[] tools) => HoldWritesIn(store, null, tools);
+
+    private void HoldWritesIn(PendingAgentOperationStore store, AgentClientContext? client, params IAiTool[] tools)
     {
         var previewer = new PendingOperationChangePreviewer(_habitRepo, _goalRepo, _tagRepo, _userDateService, new AiToolRegistry(tools));
         var names = tools.Select(tool => tool.Name).ToHashSet(StringComparer.Ordinal);
@@ -79,7 +81,7 @@ public partial class ProcessUserChatCommandHandlerTests
             .Returns(async call =>
             {
                 var request = call.Arg<AgentExecuteOperationRequest>();
-                var preview = (await previewer.PreviewAsync(UserId, request.OperationId, request.Arguments)).Value!;
+                var preview = (await previewer.PreviewAsync(UserId, request.OperationId, request.Arguments, clientContext: client)).Value!;
                 var pending = StoreHeldWrite(store, request.OperationId, request.Arguments.GetRawText(), preview.PreviewFingerprint!);
                 return new AgentExecuteOperationResponse(new AgentOperationResult(request.OperationId, request.OperationId,
                         AgentRiskClass.Low, AgentConfirmationRequirement.FreshConfirmation, AgentOperationStatus.PendingConfirmation),

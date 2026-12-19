@@ -1,0 +1,140 @@
+using System.Text.Json;
+using FluentAssertions;
+using NSubstitute;
+using Orbit.Application.Chat;
+using Orbit.Application.Chat.Tools.Implementations;
+using Orbit.Domain.Models;
+
+namespace Orbit.Application.Tests.Commands.Chat;
+
+/// <summary>
+/// Creates that lost the part of the day that the person said, in the must-pass run on api 84b98546c
+/// (thomasluizon/orbit-tickets#2887). Each test replays the arguments of a failed attempt of that run.
+/// </summary>
+public partial class ProcessUserChatCommandHandlerTests
+{
+    [Theory]
+    [InlineData("en", "add my vitamins.. each morning", "08:00", "08:00",
+        new[] { "emoji", "due_time", "reminder_enabled", "reminder_times" })]
+    [InlineData("en", "add: take the dog out each day, late in the afternoon", "17:00", "17:00",
+        new[] { "frequency_unit", "frequency_quantity", "due_time", "reminder_enabled", "reminder_times", "emoji" })]
+    [InlineData("en", "morning vitamins, every day", null, "08:00", new[] { "emoji" })]
+    public async Task ChangeList_ACreateThatNamesAPartOfTheDayPreviewsThatTimeAsRequested(string language,
+        string message, string? sentTime, string expectedTime, string[] suggested)
+    {
+        var create = new BulkCreateHabitsTool(_mediator);
+        var single = new CreateHabitTool(_userDateService, _mediator);
+        var arguments = new
+        {
+            request_actions = new[] { "create" },
+            habits = new[]
+            {
+                new
+                {
+                    suggested_fields = suggested,
+                    title = "Take vitamins",
+                    emoji = "💊",
+                    frequency_unit = "Day",
+                    frequency_quantity = 1,
+                    due_time = sentTime,
+                    reminder_enabled = sentTime is not null,
+                    reminder_times = sentTime is null ? Array.Empty<int>() : [15]
+                }
+            }
+        };
+
+        var offers = new AgentClientContext(SupportsParts: true, SupportsPendingOperationChanges: true,
+            SupportsProactiveOffers: true, ConversationId: Guid.NewGuid());
+        _userDateService.GetUserTimeZoneAsync(UserId, Arg.Any<CancellationToken>()).Returns(TimeZoneInfo.Utc);
+
+        var run = await RunChangeListAsync(language, _ => ChangeList(null, true, ("create", create.Name, arguments)),
+            _ => [Text(language)], arrange: (store, _) => HoldWritesIn(store, offers, create, single), message: message, tools: [create, single]);
+
+        var fields = run.Result.Value.PendingOperations.Should().ContainSingle().Subject
+            .Items.Should().ContainSingle().Subject.Fields;
+        var time = fields.Should().ContainSingle(field => field.Field == "due_time").Subject;
+        time.NewValue.Should().Be(expectedTime);
+        time.Provenance.Should().Be("requested");
+        fields.Where(field => field.Field is "frequency_unit" or "frequency_quantity")
+            .Should().HaveCount(2).And.OnlyContain(field => field.Provenance == "requested");
+        fields.Single(field => field.Field == "emoji").Provenance.Should().Be("suggested");
+    }
+
+    [Theory]
+    [InlineData("08:00", "take vitamins every morning")]
+    [InlineData("08:00", "vitamins daily in the morning")]
+    [InlineData("08:00", "add my vitamins.. each morning")]
+    [InlineData("08:00", "i need to take vitamins first thing in the morning every day")]
+    [InlineData("08:00", "morning vitamins, every day")]
+    [InlineData("08:00", "tomar vitamina todo dia de manhã")]
+    [InlineData("08:00", "vitaminas de manha, diario")]
+    [InlineData("08:00", "cria habito vitamina .. toda manhã")]
+    [InlineData("08:00", "todo dia cedo preciso tomar minhas vitaminas, anota")]
+    [InlineData("08:00", "bota vitamina de manhãzinha todos os dias")]
+    [InlineData("08:00", "adiciona vitamina pela manhã, diariamente")]
+    [InlineData("17:00", "walk the dog every day late afternoon")]
+    [InlineData("17:00", "daily dog walk.. end of the afternoon")]
+    [InlineData("17:00", "add: take the dog out each day, late in the afternoon")]
+    [InlineData("17:00", "every day around the end of the afternoon i walk my dog, track it")]
+    [InlineData("17:00", "dog walk, late afternoons, daily")]
+    [InlineData("17:00", "passear com o cachorro todo dia no final da tarde")]
+    [InlineData("17:00", "cachorro .. todo dia .. fim de tarde")]
+    [InlineData("17:00", "cria passeio do cachorro diario, no finzinho da tarde")]
+    [InlineData("17:00", "todo dia no fim da tarde levo o cachorro pra andar, coloca ai")]
+    [InlineData("17:00", "adiciona levar o cachorro, todos os dias, final da tarde")]
+    [InlineData("17:00", "passear cachorro diariamente fim da tarde pf")]
+    public void EveryMeasuredPhrasingKeepsItsTimeAndDailyFrequency(string time, string message)
+    {
+        var sent = TimedCreate($$"""
+            {"due_time":"{{time}}","frequency_unit":"Day","frequency_quantity":1,
+            "suggested_fields":["due_time","frequency_unit","frequency_quantity"]}
+            """, message);
+        var dropped = TimedCreate("""{"frequency_unit":"Day","suggested_fields":["due_time"]}""", message);
+
+        sent.GetProperty("suggested_fields").GetArrayLength().Should().Be(0);
+        dropped.GetProperty("suggested_fields").GetArrayLength().Should().Be(0);
+        dropped.GetProperty("due_time").GetString().Should().Be(time);
+    }
+
+    [Theory]
+    [InlineData("walk the dog every day")]
+    [InlineData("walk the dog in the morning")]
+    [InlineData("build my morning routine")]
+    [InlineData("say good night to mom")]
+    [InlineData("vou dormir mais tarde")]
+    [InlineData("passear com o cachorro amanhã")]
+    public void ATimeThatTheMessageDoesNotNameStaysSuggested(string message)
+    {
+        var sent = TimedCreate("""{"due_time":"17:00","suggested_fields":["due_time"]}""", message);
+
+        sent.GetProperty("suggested_fields").GetArrayLength().Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData("take 2 pills every morning", "{}")]
+    [InlineData("stretch in the morning and read at night", "{}")]
+    [InlineData("finish the report until tomorrow morning", "{}")]
+    [InlineData("dormir todo dia cedo", "{}")]
+    [InlineData("call mom in the morning", "{\"due_end_time\":\"10:00\"}")]
+    [InlineData("call mom in the morning", "{\"is_general\":true}")]
+    public void ACreateTakesNoUsualTimeWhenThePartOfTheDayDoesNotGiveOne(string message, string arguments)
+    {
+        TimedCreate(arguments, message).TryGetProperty("due_time", out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public void OnlyACreateOfOneHabitTakesTheUsualTime()
+    {
+        var several = Keep("bulk_create_habits", """{"habits":[{"title":"Stretch"},{"title":"Journal"}]}""", "every morning");
+        var update = Keep("update_habit", """{"due_time":"08:00","suggested_fields":["due_time"]}""", "move it to the morning");
+
+        several.GetProperty("habits").EnumerateArray().Should().OnlyContain(habit => habit.EnumerateObject().All(property => property.Name != "due_time"));
+        update.GetProperty("suggested_fields").GetArrayLength().Should().Be(1);
+    }
+
+    private static JsonElement TimedCreate(string arguments, string message) => Keep("create_habit", arguments, message);
+
+    private static JsonElement Keep(string operation, string arguments, string message) =>
+        ProactiveProposal.KeepRequestedSchedule(new AiToolCall(operation, "call",
+            JsonDocument.Parse(arguments).RootElement.Clone()), message).Args;
+}
