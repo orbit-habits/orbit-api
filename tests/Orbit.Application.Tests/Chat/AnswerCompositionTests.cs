@@ -44,9 +44,11 @@ public partial class ProcessUserChatCommandHandlerTests
         logs.FindAsync(Arg.Any<Expression<Func<HabitLog, bool>>>(), Arg.Any<CancellationToken>()).Returns([]);
         var services = new ServiceCollection().AddSingleton(turns).AddSingleton(logs).AddSingleton(habits)
             .AddSingleton(_unitOfWork).BuildServiceProvider();
-        var configuration = Substitute.For<IConfiguration>();
-        configuration[FailedTurnRecorder.AccountIdsKey].Returns(namedAccount.ToString());
-        configuration["RENDER_GIT_COMMIT"].Returns("abc123");
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            [FailedTurnRecorder.AccountIdsKey] = namedAccount.ToString(),
+            ["RENDER_GIT_COMMIT"] = "abc123"
+        }).Build();
         _failedTurns = new FailedTurnRecorder(services.GetRequiredService<IServiceScopeFactory>(), configuration,
             TimeProvider.System, NullLogger<FailedTurnRecorder>.Instance);
         return written;
