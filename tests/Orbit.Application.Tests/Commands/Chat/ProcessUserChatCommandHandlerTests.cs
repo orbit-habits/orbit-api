@@ -3678,11 +3678,11 @@ public partial class ProcessUserChatCommandHandlerTests
         result.IsSuccess.Should().BeTrue();
         adaptationAttempts.Should().Be(1);
         maintenanceAttempts.Should().Be(1);
-        result.Value.AiMessage.Should().Be(PortugueseToolFailureMessage);
+        result.Value.AiMessage.Should().Be(PortugueseServerErrorMessage);
         result.Value.Actions.Should().HaveCount(2);
         result.Value.Actions.Should().ContainSingle(action => action.Status == ActionStatus.Success);
         result.Value.Actions.Should().ContainSingle(action =>
-            action.Status == ActionStatus.Failed && action.Error == PortugueseToolFailureMessage);
+            action.Status == ActionStatus.Failed && action.Error == PortugueseServerErrorMessage);
         actionErrors.Should().NotContain(error =>
             error!.Contains("Days can only be set when frequency quantity is 1", StringComparison.Ordinal));
     }

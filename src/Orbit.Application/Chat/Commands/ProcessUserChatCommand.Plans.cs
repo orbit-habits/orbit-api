@@ -19,7 +19,8 @@ public partial class ProcessUserChatCommandHandler
         response = response with { ToolCalls = response.ToolCalls!.Where(call => call.Name != PlanToolDeclaration.Name).ToArray() };
         return response.HasToolCalls
             ? await ProcessActionCallsAsync(response, request, context, results, iteration, totalBudgetTokens, correction, language, streamSink, ct, plans)
-            : await ContinueAfterPlanOnlyRoundAsync(response, plans, iteration, language, streamSink, ct);
+            : await ContinueAfterPlanOnlyRoundAsync(response, plans, request.UserId, results, iteration, language,
+                streamSink, ct);
     }
 
     /// <summary>
@@ -27,12 +28,13 @@ public partial class ProcessUserChatCommandHandler
     /// to the model so that the next round can call the action tools, inside the turn's iteration limit.
     /// </summary>
     private async Task<ToolRoundResult> ContinueAfterPlanOnlyRoundAsync(AiResponse response, IReadOnlyList<AiToolCallResult> plans,
-        int iteration, string? language, Func<AiStreamEvent, Task>? streamSink, CancellationToken ct)
+        Guid userId, ToolExecutionAccumulator results, int iteration, string? language,
+        Func<AiStreamEvent, Task>? streamSink, CancellationToken ct)
     {
         var conversation = response.ConversationContext;
         LogPlanOnlyRound(logger, iteration, PlanToolDeclaration.Name, conversation is not null);
         if (conversation is null)
-            return new ToolRoundResult(MessageResponse(language));
+            return new ToolRoundResult(MessageResponse(userId, results, language));
         ct.ThrowIfCancellationRequested();
         var continued = await Model.ContinueWithToolResultsAsync(conversation, plans, streamSink, ct);
         if (continued.IsSuccess)
