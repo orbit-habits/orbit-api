@@ -104,7 +104,7 @@ for (const path of ['Directory.Build.props', 'Directory.Build.targets']) {
 
 for (const [group, paths] of [
   ['deps', ['src/Orbit.Api/Orbit.Api.csproj', 'tests/Orbit.Analyzers.Tests/Directory.Packages.props', 'infra/package-lock.json', '.config/dotnet-tools.json', '.github/workflows/test.yml', '.github/dependabot.yml']],
-  ['infra', ['infra/configuration.tf', '.github/scripts/render-release.sh', '.github/scripts/staging-reseed-data.py', '.github/scripts/test-postgres-access.sh', '.github/workflows/release.yml', 'src/Orbit.Api/OpenApi/README.md']],
+  ['infra', ['infra/configuration.tf', '.github/scripts/render-release.sh', '.github/scripts/staging-reseed-data.py', '.github/scripts/test-postgres-access.sh', '.github/workflows/release.yml', 'src/Orbit.Api/OpenApi/README.md', '.github/workflows/production-plan.yml', '.github/workflows/test.yml', '.github/scripts/new-probe.sh', 'tools/__tests__/new.test.mjs']],
 ]) {
   for (const path of paths) test(`${path} is an input of the ${group} group`, t => assert.equal(changedOnly(t, path)[group], 'true'))
 }
