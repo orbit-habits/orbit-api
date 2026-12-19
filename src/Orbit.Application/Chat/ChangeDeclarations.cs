@@ -33,7 +33,12 @@ public static class ChangeDeclarations
         + "An activity that no habit holds is a new habit: never ask which existing habit it means, and never change another habit for it. "
         + "Only a title that two or more records share, two or more parents that fit a new habit, or a missing_field error can still need a question.";
 
-    private const string ActionsDescription = "Every action that the change calls of this response must hold for the request, the same list on each call. "
+    /// <summary>
+    /// The declaration of each change kind states which calls make a valid response:
+    /// https://developers.openai.com/api/docs/guides/function-calling#best-practices-for-defining-functions
+    /// </summary>
+    private const string ActionsDescription = "Every action of the request, the same list on each call. "
+        + "Send in this response a change call for each listed action: delete and edit need a delete call and an edit call here, never one now and one later. "
         + "delete removes a whole record. edit changes a stored record, also a rename, a move, a link or an undo. log and skip record a day. other is any action that is none of these. "
         + "Leave out only an action that needs a result of this response first.";
 
