@@ -18,6 +18,27 @@ public partial class ProcessUserChatCommandHandler
         && IsTargetDenialReason(reason);
 
     /// <summary>
+    /// A card answer turn has no read correction, so a read that names no record of the person goes back to the model
+    /// as a failed result and the model continues with its tools. The read changed nothing: the reply reports no denial
+    /// for it, and no later correction counts it.
+    /// https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls
+    /// </summary>
+    private static ToolCallOutcome[] OutcomesThatCanFailTheRound(ProcessUserChatCommand request,
+        IEnumerable<ToolCallOutcome> outcomes, ToolExecutionAccumulator results)
+    {
+        var round = outcomes.ToArray();
+        if (request.BlockAnswer is null)
+            return round;
+        foreach (var outcome in round.Where(IsOwnershipReadDenial))
+        {
+            results.OperationResults.Remove(outcome.OperationResult!);
+            if (outcome.PolicyDenial is { } denial) results.PolicyDenials.Remove(denial);
+            results.CorrectionOccurrences.RemoveAll(occurrence => occurrence.Outcome == outcome);
+        }
+        return [.. round.Where(outcome => !IsOwnershipReadDenial(outcome))];
+    }
+
+    /// <summary>
     /// A write that the ownership check turned down names a target id that is not one of the person's records. A write
     /// whose reference names no record of the person (<c>unknown_reference</c>) is the same denial, given by the
     /// normalizer before the ownership check. Beside a change of the turn, the model gets one correction with the right
