@@ -103,10 +103,11 @@ public sealed partial class ChatWriteHoldHandlerTests
         var run = BuildOneCallRun(new CommandLog(), pipeline);
         var habit = DayHabit(pipeline, schedule);
 
-        var result = await RunTurnAsync(run, "Change today", [DayCall("log", "first", habit), DayCall("skip", "second", habit)],
+        var result = await RunTurnAsync(run, "Change today", [DayCall("skip", "first", habit), DayCall("log", "second", habit), DayCall("log", "twin", habit)],
             changePlan ? [[DayCall("log", "again", habit)]] : []);
 
         result.Value.PendingOperations.Should().ContainSingle().Which.Items.Should().HaveCount(expected);
+        _roundResults.Any(item => item.Id == "twin" && !item.Success).Should().Be(expected == 1, "a joined log shares the refusal");
     }
 
     [Theory]
@@ -117,20 +118,19 @@ public sealed partial class ChatWriteHoldHandlerTests
         _changePlan = changePlan;
         using var pipeline = new ChatToolPipeline();
         var run = BuildOneCallRun(new CommandLog(), pipeline);
-        var alpha = DayHabit(pipeline, "daily");
-        var beta = DayHabit(pipeline, "daily", "Beta");
+        var (alpha, beta, gamma) = (DayHabit(pipeline, "daily"), DayHabit(pipeline, "daily", "Beta"), DayHabit(pipeline, "daily", "Gamma"));
         var byName = new { filter = new { search = "Alpha" } };
 
         var result = await RunRoundsAsync(run, "Change today", DayCall("log", "first", alpha),
             [Call("bulk_log_habits", "same-kind", byName)],
             [Call("bulk_skip_habits", "by-name", byName)],
             [DayCall("skip", "single-alpha", alpha), DayCall("skip", "single-beta", beta)],
-            [DayCall("skip", "rest", beta)]);
+            [DayCall("skip", "rest", beta), DayCall("skip", "rest-gamma", gamma)]);
 
         var card = result.Value.PendingOperations.Should().ContainSingle().Subject;
-        card.Items!.Select(item => item.EntityId).Should().BeEquivalentTo(new Guid?[] { alpha.Id, beta.Id });
+        card.Items!.Select(item => item.EntityId).Should().BeEquivalentTo(new Guid?[] { alpha.Id, beta.Id, gamma.Id });
         var refused = _roundResults.Where(item => !item.Success).Select(item => JsonSerializer.Serialize(item)).ToArray();
-        refused.Should().HaveCount(3, "each joined single call gets the refusal").And.OnlyContain(item => item.Contains("Alpha") && item.Contains("2026-04-03"));
+        refused.Should().HaveCount(3, "only a call that joined a refused call gets the refusal").And.OnlyContain(item => item.Contains("Alpha") && item.Contains("2026-04-03"));
         if (changePlan)
             refused.Should().OnlyContain(item => item.Contains("record_in_two_changes"));
     }

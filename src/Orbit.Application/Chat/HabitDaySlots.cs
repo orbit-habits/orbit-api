@@ -12,8 +12,8 @@ public enum HabitDayWrite { Log, Unlog, Skip }
 
 public sealed record HabitDaySlot(Guid HabitId, string Title, DateOnly Date, HabitDayWrite Write);
 
-/// <summary>A refused write: the text for the model, each entry of its preview and the entries that collide.</summary>
-public sealed record HabitDayRefusal(string Message, IReadOnlyList<HabitDaySlot> Entries, IReadOnlyList<HabitDaySlot> Colliding);
+/// <summary>A refused write: the text for the model and each entry of its preview.</summary>
+public sealed record HabitDayRefusal(string Message, IReadOnlyList<HabitDaySlot> Entries);
 
 /// <summary>
 /// One preview holds at most one log, unlog or skip entry for one habit and date. A count habit also holds a skip beside

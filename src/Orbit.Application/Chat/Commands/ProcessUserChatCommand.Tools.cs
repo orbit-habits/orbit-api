@@ -665,6 +665,9 @@ public partial class ProcessUserChatCommandHandler
     {
         var merge = WriteArrayForms.Merge([.. writeCalls.Where(call => !outcomes.ContainsKey(call.Id))
             .Select(call => resolvedWrites[call.Id]).OfType<AiToolCall>()], name => ai.ToolRegistry.GetTool(name) is not null);
+        foreach (var first in merge.Joined.Keys)
+            foreach (var id in merge.Absorbed.Where(id => WriteArrayForms.Merge([resolvedWrites[first]!, resolvedWrites[id]!]).Absorbed.Count > 0))
+                results.JoinedInto[id] = first;
         foreach (var (id, joined) in merge.Joined)
             resolvedWrites[id] = joined;
         foreach (var id in merge.Absorbed)
@@ -891,11 +894,9 @@ public partial class ProcessUserChatCommandHandler
             + $"{string.Join(", ", colliding.Select(entry => $"\"{entry.Title}\" on {entry.Date:O}"))}. Nothing of this call is held. "
             + "Keep one of the two: send the call again without that habit, or ask the person which one they want.";
         var records = colliding.Select(entry => new { habit_id = entry.HabitId, title = entry.Title, date = entry.Date }).ToArray();
-        var outcome = results.Policy.FailedOutcome(call, ChangeListCompiler.RecordInTwoChanges, message, null,
+        return results.HabitDayRefusals[call.Id] = results.Policy.FailedOutcome(call, ChangeListCompiler.RecordInTwoChanges, message, null,
             new Dictionary<string, object?> { ["records"] = records }) with
-        { DayRefusal = new(message, added, colliding) };
-        results.HabitDayRefusals[call.Name] = outcome;
-        return outcome;
+        { DayRefusal = new(message, added) };
     }
 
     private static void RegisterPreviewDiscussion(AiToolCall call, AgentExecuteOperationResponse response, ToolExecutionAccumulator results)

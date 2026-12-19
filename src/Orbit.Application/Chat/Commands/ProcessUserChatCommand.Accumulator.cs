@@ -121,6 +121,7 @@ public partial class ProcessUserChatCommandHandler
         public HashSet<string> PreviewedCalls { get; } = new(StringComparer.Ordinal);
         public HashSet<string> MergedCallIds { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, ToolCallOutcome> HabitDayRefusals { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, string> JoinedInto { get; } = new(StringComparer.Ordinal);
         public HashSet<(Guid HabitId, DateOnly Date)> PreparedHabitDays { get; } = [];
         public List<AiToolCall> PreviousWriteCalls { get; } = [];
 

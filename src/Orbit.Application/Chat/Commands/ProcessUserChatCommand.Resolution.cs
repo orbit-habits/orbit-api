@@ -348,6 +348,7 @@ public partial class ProcessUserChatCommandHandler
         {
             if (resolvedCalls[call.Id] is not null)
                 results.MergedCallIds.Add(call.Id);
+            results.JoinedInto[call.Id] = first.Id;
             resolvedCalls[call.Id] = null;
         }
     }
@@ -368,7 +369,7 @@ public partial class ProcessUserChatCommandHandler
     private static ToolCallOutcome ResolvedWithoutWrite(AiToolCall call, ToolExecutionAccumulator results, string? language)
     {
         var merged = results.MergedCallIds.Contains(call.Id);
-        if (merged && results.HabitDayRefusals.TryGetValue(WriteArrayForms.KindOf(call.Name), out var refusal))
+        if (merged && results.HabitDayRefusals.TryGetValue(results.JoinedInto.GetValueOrDefault(call.Id, call.Id), out var refusal))
             return refusal with { ToolResult = refusal.ToolResult with { Id = call.Id, Name = call.Name } };
         var alreadyLogged = results.AlreadyLoggedCallIds.Contains(call.Id);
         var error = results.InvalidCalls.GetValueOrDefault(call.Id);
