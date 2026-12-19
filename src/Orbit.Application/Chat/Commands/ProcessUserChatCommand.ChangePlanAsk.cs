@@ -40,9 +40,12 @@ public partial class ProcessUserChatCommandHandler
         using var phase = ChatTurnTimer.Measure(ChatPhase.ToolCall);
         var asked = NormalizeExecutionArguments(ask with { Args = AskTool.ExecutionArguments(ask.Args) });
         if (_referenceTurn?.FailureOf(asked.Id) is { } referenceFailure)
+        {
+            results.RefusedAsk = asked;
             return new(asked, null, null, new ToolCallOutcome(new AiToolCallResult(asked.Name, asked.Id, false, null, null,
                 referenceFailure.Error() + AskRecoveryInstruction(request, results)), null, null, null, null,
                 FailureKey: NormalizedToolCall.ErrorCode));
+        }
         return await DecideChangePlanAskAsync(asked, request, results, ct);
     }
 
@@ -67,7 +70,7 @@ public partial class ProcessUserChatCommandHandler
             : await ParseChangePlanAskAsync(call, request.UserId, client, ct);
         if (card.Error is { } error)
         {
-            results.RefusedAsk = error.FailureKey == "ask_invalid_arguments" ? call : results.RefusedAsk;
+            results.RefusedAsk = call;
             return new(call, null, user, error);
         }
         if (ChangePlanRepeatedDecisionError(card.Definition!, results) is { } repeated)
@@ -81,14 +84,20 @@ public partial class ProcessUserChatCommandHandler
             var answered = settled.Code == "repeated_decision";
             results.AskCalled |= answered;
             results.AskRefusedAsAnswered |= answered;
+            var namesEveryItem = settled.Code == "items_already_named";
+            if (!namesEveryItem)
+                results.RefusedAsk = call;
+            if (kinds.Contains(card.Definition!.Form, StringComparer.Ordinal))
+                results.HeldAsk = (call with { Id = "server-held-" + call.Id }, card.Definition, user, namesEveryItem);
             var details = new Dictionary<string, object?> { ["detail"] = settled.Detail };
             if (settled.Records.Count > 0)
                 details["records"] = settled.Records;
             return new(call, null, user, TypedAskError(call, settled.Code, details));
         }
-        return kinds.Contains(card.Definition!.Form, StringComparer.Ordinal)
-            ? new(call, card.Definition, user, null)
-            : new(call, null, user, TypedAskError(call, "ask_form_unsupported"));
+        if (kinds.Contains(card.Definition!.Form, StringComparer.Ordinal))
+            return new(call, card.Definition, user, null);
+        results.RefusedAsk = call;
+        return new(call, null, user, TypedAskError(call, "ask_form_unsupported"));
     }
 
     private async Task<ToolCallOutcome> IssueChangePlanAskAsync(ChangePlanAskDecision decision,
