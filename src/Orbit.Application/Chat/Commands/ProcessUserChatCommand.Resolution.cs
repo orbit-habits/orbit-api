@@ -108,15 +108,15 @@ public partial class ProcessUserChatCommandHandler
             return ResolveHabitCreation(call, arguments, results);
 
         if (!ResolveHabitIdentifiers(arguments, call, results)
-            || !ResolveSearchFilter(call, arguments, results))
+            || !ResolveSearchFilter(call.Id, call.Name, arguments, results))
             return null;
 
         return call with { Args = JsonSerializer.SerializeToElement(arguments) };
     }
 
-    private static bool ResolveSearchFilter(AiToolCall call, JsonObject arguments, ToolExecutionAccumulator results)
+    private static bool ResolveSearchFilter(string callId, string operationId, JsonObject arguments, ToolExecutionAccumulator results)
     {
-        if (!BulkNoChangesOutcome.Supports(call.Name) || BulkItemsArgument.Get(call.Name, arguments) is not null
+        if (!BulkNoChangesOutcome.Supports(operationId) || BulkItemsArgument.Get(operationId, arguments) is not null
             || arguments["filter"] is not JsonObject)
             return true;
         var (filter, error) = BulkHabitToolArguments.ParseRequiredFilter(JsonSerializer.SerializeToElement(arguments));
@@ -124,7 +124,7 @@ public partial class ProcessUserChatCommandHandler
             || results.AllHabits.Any(habit => HabitNameMatcher.Matches(habit.Title, filter.Search)))
             return true;
         results.MissingHabitNames.Add(filter.Search);
-        results.RecordUnmatched(call.Id, filter.Search, []);
+        results.RecordUnmatched(callId, filter.Search, []);
         return false;
     }
 
@@ -360,7 +360,7 @@ public partial class ProcessUserChatCommandHandler
         if (resolved is not null)
             return resolved;
         var matches = results.Habits.Where(habit => HabitNameMatcher.Matches(habit.Title, name)).ToArray();
-        string[] titles = matches.Length > 1 ? [.. matches.Select(habit => habit.Title)] : [];
+        string[] titles = [.. matches.Select(habit => habit.Title)];
         if (titles.Length > 0)
             results.AmbiguousHabitNames[name] = titles;
         else
@@ -393,7 +393,7 @@ public partial class ProcessUserChatCommandHandler
             }), error is null ? null : new ActionResult(ToolNameToPascalCase(call.Name), ActionStatus.Failed, Error: ToolFailureMessage(language))
                 .WithToolResultMessage(call, key: "toolFailure"), null, null, null,
             needsNoChange ? ChangeListMeaning.NeedsNoChange : ChangeListMeaning.Error,
-            Resolution: needsNoChange ? null : ResolutionErrorOf(call.Id, results));
+            Resolution: ResolutionErrorOf(call.Id, results));
     }
 
     /// <summary>The typed error of a change that names a habit which matches no habit, or more than one.</summary>

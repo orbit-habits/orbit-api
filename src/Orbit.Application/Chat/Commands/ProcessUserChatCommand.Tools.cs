@@ -1095,7 +1095,7 @@ public partial class ProcessUserChatCommandHandler
         Error
     }
 
-    private static ChangeListMeaning MeaningOf(AgentOperationStatus status, PendingAgentOperation? preview) => status switch
+    internal static ChangeListMeaning MeaningOf(AgentOperationStatus status, PendingAgentOperation? preview) => status switch
     {
         AgentOperationStatus.PendingConfirmation when preview is not null => ChangeListMeaning.HoldsPreview,
         AgentOperationStatus.Succeeded => preview is null ? ChangeListMeaning.NeedsNoChange : ChangeListMeaning.HoldsPreview,
