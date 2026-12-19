@@ -368,6 +368,8 @@ public partial class ProcessUserChatCommandHandler
     private static ToolCallOutcome ResolvedWithoutWrite(AiToolCall call, ToolExecutionAccumulator results, string? language)
     {
         var merged = results.MergedCallIds.Contains(call.Id);
+        if (merged && results.HabitDayRefusals.TryGetValue(WriteArrayForms.KindOf(call.Name), out var refusal))
+            return refusal with { ToolResult = refusal.ToolResult with { Id = call.Id, Name = call.Name } };
         var alreadyLogged = results.AlreadyLoggedCallIds.Contains(call.Id);
         var error = results.InvalidCalls.GetValueOrDefault(call.Id);
         return new ToolCallOutcome(new AiToolCallResult(call.Name, call.Id, error is null, null, null,

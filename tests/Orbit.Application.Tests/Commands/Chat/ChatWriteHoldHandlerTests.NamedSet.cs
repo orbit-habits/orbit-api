@@ -24,11 +24,17 @@ public sealed partial class ChatWriteHoldHandlerTests
 
     private readonly List<AiToolCallResult> _roundResults = [];
 
-    private Task<Result<ChatResponse>> RunRoundsAsync(OneCallRun run, string message, AiToolCall first, params AiToolCall[][] next)
+    private bool _changePlan = true;
+
+    private Task<Result<ChatResponse>> RunRoundsAsync(OneCallRun run, string message, AiToolCall first, params AiToolCall[][] next) =>
+        RunTurnAsync(run, message, [first], next);
+
+    private Task<Result<ChatResponse>> RunTurnAsync(OneCallRun run, string message, AiToolCall[] first, params AiToolCall[][] next)
     {
-        EnableChangePlanFlag();
+        if (_changePlan)
+            EnableChangePlanFlag();
         _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new AiResponse { ToolCalls = [first], ConversationContext = new() }));
+            .Returns(Result.Success(new AiResponse { ToolCalls = first, ConversationContext = new() }));
         var replies = next.Select(calls => Result.Success(new AiResponse { ToolCalls = calls, ConversationContext = new() }))
             .Append(Result.Success(new AiResponse { TextMessage = "Review the changes." })).ToArray();
         _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Do<IReadOnlyList<AiToolCallResult>>(_roundResults.AddRange),

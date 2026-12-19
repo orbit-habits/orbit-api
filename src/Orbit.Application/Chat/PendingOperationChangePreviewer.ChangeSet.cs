@@ -20,18 +20,23 @@ public sealed partial class PendingOperationChangePreviewer
         var reservations = AccountChangeSet.Reservations(arguments);
         var items = new List<PendingOperationItem>();
         var normalized = new List<AccountChangeSet.Member>();
+        var habitDays = new List<HabitDaySlot>();
+        var today = await userDateService.GetUserTodayAsync(userId, ct);
         for (var index = 0; index < members.Count; index++)
         {
             var member = members[index];
             var result = await PreviewPlainAsync(userId, member.OperationId, member.Arguments, ct, clientContext);
             if (result.IsFailure || result.Value?.Items is not { Count: > 0 } children) return null;
             items.AddRange(children.Select(item => item with { ItemId = $"{index}/{item.ItemId}" }));
+            habitDays.AddRange(HabitDaySlots.Read(member.OperationId, result.Value.ExecutionArguments ?? member.Arguments, children, today));
             normalized.Add(member with
             {
                 Arguments = result.Value.ExecutionArguments ?? member.Arguments,
                 PreviewFingerprint = result.Value.PreviewFingerprint!
             });
         }
+        if ((await HabitDaySlotCheck.RefusedAsync(habitRepository, userDateService, userId, [], habitDays, ct)).Count > 0)
+            return null;
         var view = normalized.Select(member => new
         {
             member.PendingOperationId,

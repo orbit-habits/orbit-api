@@ -137,7 +137,8 @@ public sealed partial class ChatWriteHoldHandlerTests
     }
 
     private sealed record OneCallRun(ChatToolPipeline Pipeline, AgentOperationExecutor Executor, ProcessUserChatCommandHandler Handler,
-        List<AgentExecuteOperationRequest> Reached, List<AgentExecuteOperationResponse> Held, CommandLog Commands);
+        List<AgentExecuteOperationRequest> Reached, List<AgentExecuteOperationResponse> Held, CommandLog Commands,
+        PendingOperationRevisionService Revisions);
 
     private OneCallRun BuildOneCallRun(CommandLog commands, ChatToolPipeline pipeline)
     {
@@ -170,6 +171,9 @@ public sealed partial class ChatWriteHoldHandlerTests
             new DeleteTagTool(mediator),
             new UpdateTagTool(mediator),
             new QueryHabitsTool(pipeline.HabitRepository, pipeline.Users, pipeline.UserDates, _scheduleLogReader),
+            new SkipHabitTool(mediator, pipeline.HabitRepository),
+            new BulkSkipHabitsTool(mediator, pipeline.HabitRepository, pipeline.UserDates, planner),
+            new UndoSkipHabitTool(mediator),
             new AskTool(new BulkCreateHabitsTool(mediator),
                 new BulkLogHabitsTool(mediator, pipeline.HabitRepository, pipeline.UserDates, planner),
                 new BulkSkipHabitsTool(mediator, pipeline.HabitRepository, pipeline.UserDates, planner), pipeline.UserDates)
@@ -203,7 +207,8 @@ public sealed partial class ChatWriteHoldHandlerTests
                 _clarificationStore, _goalProgressReadSyncer, _gamificationService, mediator, _productAnalytics, _scheduleLogReader,
                 Substitute.For<IIssuedAiBlockStore>(), _pendingOperationStore),
             _handlerLogger, Substitute.For<IAppConfigService>(), Orbit.Application.Tests.ModerationTestDouble.Clean());
-        return new OneCallRun(pipeline, executor, handler, reached, held, commands);
+        return new OneCallRun(pipeline, executor, handler, reached, held, commands, new PendingOperationRevisionService(
+            _pendingOperationStore, previewer, new Orbit.Application.Chat.Validators.RevisePendingOperationRequestValidator(), registry));
     }
 
     [Theory]

@@ -120,6 +120,8 @@ public partial class ProcessUserChatCommandHandler
         public HashSet<string> MissingHabitNames { get; } = new(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> PreviewedCalls { get; } = new(StringComparer.Ordinal);
         public HashSet<string> MergedCallIds { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, ToolCallOutcome> HabitDayRefusals { get; } = new(StringComparer.Ordinal);
+        public HashSet<(Guid HabitId, DateOnly Date)> PreparedHabitDays { get; } = [];
         public List<AiToolCall> PreviousWriteCalls { get; } = [];
 
         /// <summary>The kinds that went over <see cref="ChatTurnLimits.MaxItemsPerKind"/>: the model sends the rest in a second call.</summary>

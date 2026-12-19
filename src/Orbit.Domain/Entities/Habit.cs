@@ -425,7 +425,7 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
         return Result.Success();
     }
 
-    public int GetRemainingCompletions(DateOnly date, IReadOnlyCollection<HabitLog> logs, int weekStartDay)
+    public (DateOnly Start, DateOnly End) CompletionPeriod(DateOnly date, int weekStartDay)
     {
         var windowStart = FrequencyUnit switch
         {
@@ -441,6 +441,12 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
             Enums.FrequencyUnit.Year => new DateOnly(date.Year, 12, 31),
             _ => date
         };
+        return (windowStart, windowEnd);
+    }
+
+    public int GetRemainingCompletions(DateOnly date, IReadOnlyCollection<HabitLog> logs, int weekStartDay)
+    {
+        var (windowStart, windowEnd) = CompletionPeriod(date, weekStartDay);
         var windowLogs = logs.Where(log => !log.IsDeleted && log.Date >= windowStart && log.Date <= windowEnd).ToList();
         var adjustedTarget = Math.Max(0, (FrequencyQuantity ?? 1) - windowLogs.Count(log => log.Value == 0));
         return Math.Max(0, adjustedTarget - windowLogs.Count(log => log.Value > 0));

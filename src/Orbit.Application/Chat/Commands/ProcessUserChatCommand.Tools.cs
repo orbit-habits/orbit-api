@@ -790,7 +790,7 @@ public partial class ProcessUserChatCommandHandler
         if (capability is null)
             return UnsupportedByPolicyOutcome(call, tool);
 
-        var access = tool.IsReadOnly ? "read" : "write";
+        var access = AccessOf(tool);
         Func<Task>? onExecutionStarted = null;
         if (request.StreamSink is { } streamSink && request.ClientContext?.SupportsToolSteps == true)
         {
@@ -801,6 +801,8 @@ public partial class ProcessUserChatCommandHandler
             ? await DispatchToolCallAsync(call, request, operationExecutor, onExecutionStarted, cancellationToken)
             : await operationExecutor.ExecuteAsync(correctionRequest with { OnExecutionStarted = onExecutionStarted }, cancellationToken);
         executionResponse = RevisedPreviewResponse(call, executionResponse);
+        if (await RefuseHeldHabitDayAsync(call, executionResponse, request.UserId, executionResults, cancellationToken) is { } refused)
+            return refused;
         RegisterPreviewDiscussion(call, executionResponse, executionResults);
         var operationResult = executionResults.Policy.ReadSelectionOf(call, StatusCardBuilder.ForClient(
             executionResponse.Operation with { Access = access }, request.ClientContext), request);
@@ -857,6 +859,43 @@ public partial class ProcessUserChatCommandHandler
             PreparedResponse = executionResponse as PreparedToolOperationResponse,
             ArgumentRepairAllowed = AllowsArgumentRepair(executionResponse, request)
         };
+    }
+
+    private static string AccessOf(IAiTool tool) => tool.IsReadOnly ? "read" : "write";
+
+    /// <summary>Withdraws a preview that <see cref="HabitDaySlots"/> refuses, before it closes or joins another preview.</summary>
+    private async Task<ToolCallOutcome?> RefuseHeldHabitDayAsync(AiToolCall call, AgentExecuteOperationResponse response,
+        Guid userId, ToolExecutionAccumulator results, CancellationToken ct)
+    {
+        var store = execution.PendingOperationStore;
+        if (!HabitDaySlots.Tools.Contains(call.Name) || response.PendingOperation is not { } prepared
+            || results.PendingWriteCalls.ContainsKey(prepared.Id) || !results.Previews.IsOfTurn(prepared.Id)
+            || store.GetExecution(userId, prepared.Id) is not { } stored)
+            return null;
+        var today = await execution.UserDateService.GetUserTodayAsync(userId, ct);
+        var added = HabitDaySlots.Read(stored.OperationId, stored.Arguments, prepared.Items, today);
+        var held = results.PendingWriteCalls
+            .Where(entry => results.Previews.IsOfTurn(entry.Key)
+                && !(IsOneKind(entry.Value.ToolName, call.Name) && CoversPendingChanges(prepared, entry.Value.Preview)))
+            .SelectMany(entry => store.GetExecution(userId, entry.Key) is { } other
+                ? HabitDaySlots.Read(other.OperationId, other.Arguments, entry.Value.Preview.Items, today) : [])
+            .ToArray();
+        var colliding = await HabitDaySlotCheck.RefusedAsync(data.HabitRepository, execution.UserDateService, userId, held, added, ct);
+        if (colliding.Count == 0)
+        {
+            results.PreparedHabitDays.UnionWith(added.Select(entry => (entry.HabitId, entry.Date)));
+            return null;
+        }
+        store.Withdraw(userId, prepared.Id, AgentOperationFingerprint.Compute(stored.OperationId, stored.Arguments.GetRawText()));
+        var message = "One preview holds one log, undo or skip of a habit on a date, and this call adds a second one of "
+            + $"{string.Join(", ", colliding.Select(entry => $"\"{entry.Title}\" on {entry.Date:O}"))}. Nothing of this call is held. "
+            + "Keep one of the two: send the call again without that habit, or ask the person which one they want.";
+        var records = colliding.Select(entry => new { habit_id = entry.HabitId, title = entry.Title, date = entry.Date }).ToArray();
+        var outcome = results.Policy.FailedOutcome(call, ChangeListCompiler.RecordInTwoChanges, message, null,
+            new Dictionary<string, object?> { ["records"] = records }) with
+        { DayRefusal = new(message, added, colliding) };
+        results.HabitDayRefusals[call.Name] = outcome;
+        return outcome;
     }
 
     private static void RegisterPreviewDiscussion(AiToolCall call, AgentExecuteOperationResponse response, ToolExecutionAccumulator results)
@@ -1076,5 +1115,6 @@ public partial class ProcessUserChatCommandHandler
         AgentOperationStatus? TraceStatus = null,
         PreparedToolOperationResponse? PreparedResponse = null,
         bool ArgumentRepairAllowed = false,
-        string? FailureKey = null);
+        string? FailureKey = null,
+        HabitDayRefusal? DayRefusal = null);
 }

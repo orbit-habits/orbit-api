@@ -252,6 +252,8 @@ public partial class ProcessUserChatCommandHandler
         if (outcome.ToolResult.Payload is HabitSetupMissingFieldResult missing)
             return new(call.Id, null, new ChangeError(call.Id, missing.MissingField, ChangeListCompiler.MissingField,
                 $"The new habit {missing.Title} needs a value for {missing.MissingField}."));
+        if (outcome.DayRefusal is { } day)
+            return new(call.Id, null, new ChangeError(call.Id, "arguments", ChangeListCompiler.RecordInTwoChanges, day.Message));
         if (outcome.PendingOperation is { } preview)
             return new(call.Id, preview, null);
         if (outcome.ToolResult.Success && (results.MergedCallIds.Contains(call.Id) || results.AlreadyLoggedCallIds.Contains(call.Id)

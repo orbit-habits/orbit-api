@@ -65,7 +65,8 @@ public partial class ProcessUserChatCommandHandler
         results.Previews.HoldsChange
         && (results.OperationResults.Any(IsUnsettledWrite)
             || results.PendingSelection is null && results.AskBlock is null
-            && results.RefusedWrites.Any(refused => !CarriesRefusedWrite(refused.Call, results)));
+            && results.RefusedWrites.Any(refused => !(refused.Outcome.DayRefusal?.Entries
+                .All(entry => results.PreparedHabitDays.Contains((entry.HabitId, entry.Date))) ?? CarriesRefusedWrite(refused.Call, results))));
 
     /// <summary>A write that the ownership check turned down, or that failed on anything but the habit limit.</summary>
     private bool IsUnsettledWrite(AgentOperationResult operation) =>
@@ -164,8 +165,10 @@ public partial class ProcessUserChatCommandHandler
         /// revised. An earlier preview that the turn only read, or that a write found already waiting, stays the
         /// person's earlier card and is never a prepared write of this turn.
         /// </summary>
-        public IEnumerable<PendingAgentOperation> Prepared => results.PendingOperations.Where(pending =>
-            !earlierIds.Contains(pending.Id) || _earlierRevisions.ContainsKey(pending.Id));
+        public IEnumerable<PendingAgentOperation> Prepared => results.PendingOperations.Where(pending => IsOfTurn(pending.Id));
+
+        /// <summary>True for a preview that this turn created or revised.</summary>
+        public bool IsOfTurn(Guid id) => !earlierIds.Contains(id) || _earlierRevisions.ContainsKey(id);
 
         /// <summary>
         /// Closes a preview that a write or a revision of the turn replaced or emptied. A preview of this turn closes
