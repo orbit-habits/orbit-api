@@ -160,6 +160,15 @@ public partial class ProcessUserChatCommandHandlerTests
         .Should().Be(5);
 
     [Fact]
+    public void ACreateThatTakesTheUsualTimeAlsoKeepsItsStatedFrequency()
+    {
+        var args = Keep("create_habit", """{"frequency_unit":"Day","suggested_fields":["frequency_unit"]}""", "stretch every morning");
+
+        args.GetProperty("due_time").GetString().Should().Be("08:00");
+        args.GetProperty("suggested_fields").GetArrayLength().Should().Be(0);
+    }
+
+    [Fact]
     public void AOneTimeTaskThatTakesTheUsualTimeAlsoTakesTheDefaultReminder()
     {
         var offers = new AgentClientContext(SupportsParts: true, SupportsPendingOperationChanges: true,
