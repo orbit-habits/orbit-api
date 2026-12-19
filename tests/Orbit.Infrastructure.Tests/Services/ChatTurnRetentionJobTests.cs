@@ -62,6 +62,28 @@ public sealed class ChatTurnRetentionJobTests
         (await read.ChatTurns.CountAsync()).Should().Be(100);
     }
 
+    [Fact]
+    public async Task ChatTurnRetention_FailedAiTurnOlderThanThirtyDays_IsDeleted()
+    {
+        using var factory = new SqliteOrbitDbContextFactory(new Deletes());
+        var nowAtUtc = TimeProvider.System.GetUtcNow().UtcDateTime;
+        using (var db = factory.CreateContext())
+        {
+            var user = User.Create("Retention", "retention@example.com").Value;
+            db.Add(user);
+            db.FailedAiTurns.AddRange(
+                FailedAiTurn.Create(user.Id, "old", "en", [], null, null, "[]", nowAtUtc.AddDays(-31)),
+                FailedAiTurn.Create(user.Id, "recent", "en", [], null, null, "[]", nowAtUtc.AddDays(-29)));
+            await db.SaveChangesAsync();
+        }
+        using var provider = Provider(factory);
+
+        await new ChatTurnRetentionJob(provider.GetRequiredService<IServiceScopeFactory>()).RunAsync(default);
+
+        using var read = factory.CreateContext();
+        (await read.FailedAiTurns.Select(turn => turn.Message).ToListAsync()).Should().Equal("recent");
+    }
+
     private static ServiceProvider Provider(SqliteOrbitDbContextFactory factory) => new ServiceCollection()
         .AddScoped(_ => factory.CreateContext())
         .AddScoped<IUnitOfWork>(scope => new UnitOfWork(scope.GetRequiredService<OrbitDbContext>(), new DatabaseConnectionSettings()))

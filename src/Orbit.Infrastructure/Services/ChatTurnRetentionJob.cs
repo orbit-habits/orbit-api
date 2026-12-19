@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Orbit.Domain.Entities;
 using Orbit.Infrastructure.BackgroundJobs;
 using Orbit.Infrastructure.Persistence;
 
@@ -16,5 +17,7 @@ public sealed class ChatTurnRetentionJob(IServiceScopeFactory scopeFactory) : IS
         var db = scope.ServiceProvider.GetRequiredService<OrbitDbContext>();
         var cutoffAtUtc = TimeProvider.System.GetUtcNow().UtcDateTime.AddDays(-30);
         await BatchedDelete.ExecuteAsync(db.ChatTurns.Where(turn => turn.ExpiresAtUtc < cutoffAtUtc), cancellationToken);
+        var failedCutoffAtUtc = TimeProvider.System.GetUtcNow().UtcDateTime - FailedAiTurn.Retention;
+        await BatchedDelete.ExecuteAsync(db.FailedAiTurns.Where(turn => turn.CreatedAtUtc < failedCutoffAtUtc), cancellationToken);
     }
 }

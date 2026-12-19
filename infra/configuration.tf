@@ -27,10 +27,10 @@ locals {
   ])
 
   api_eval_secret_keys = {
-    for environment, parameters in data.aws_ssm_parameters_by_path.onboarding_platform : environment => (
-      contains(parameters.names, "/orbit/${environment}/api/AI__EvalApiKey")
-      ? toset(["AI__EvalApiKey"]) : toset([])
-    )
+    for environment, parameters in data.aws_ssm_parameters_by_path.onboarding_platform : environment => toset([
+      for key in ["AI__EvalApiKey", "FailedTurnCapture__AccountIds"] : key
+      if contains(parameters.names, "/orbit/${environment}/api/${key}")
+    ])
   }
 
   staging_api_billing_keys = toset([

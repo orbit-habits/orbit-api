@@ -220,7 +220,8 @@ public partial class ProcessUserChatCommandHandlerTests
 
         return new ProcessUserChatCommandHandler(
             dataDeps, aiDeps, executionDeps, _logger, _appConfig, _moderation, _conversationRecorder, timeProvider: _turnClock, offerStore: _offers,
-            references: new ChatReferenceDependencies(_shortReferences, _notificationRepo, _apiKeyRepo, _skipRepo));
+            references: new ChatReferenceDependencies(_shortReferences, _notificationRepo, _apiKeyRepo, _skipRepo),
+            failedTurns: _failedTurns);
     }
 
     public ProcessUserChatCommandHandlerTests()

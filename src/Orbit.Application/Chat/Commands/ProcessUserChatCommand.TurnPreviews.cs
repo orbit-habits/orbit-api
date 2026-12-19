@@ -40,6 +40,8 @@ public partial class ProcessUserChatCommandHandler
             return loop with { FinalResponse = new AiResponse(), HadToolFailure = false, ProviderError = null, TokenBudgetExceeded = false };
         WithdrawPartialPreview(request.UserId, executionResults, language, failed: false);
         EndOnFailedWrite(request, loop, executionResults, language);
+        if (executionResults.RequestNotPrepared)
+            executionResults.Recording?.MarkFailed(request, language, FailureCodesOf(executionResults));
         return executionResults.RequestNotPrepared
             ? loop with
             {
@@ -115,11 +117,13 @@ public partial class ProcessUserChatCommandHandler
     /// in the store after the withdrawal, whether the turn touched that preview or not.
     /// </summary>
     private static string RequestNotPreparedMessage(ToolExecutionAccumulator results, string? language) =>
-        TurnFailureAnswer.Answer(
-            results.ListErrorCodes.Count > 0 ? results.ListErrorCodes
-                : [.. results.OperationResults.Where(operation => operation.Status == AgentOperationStatus.Failed
-                    || IsOwnershipWriteDenial(operation)).Select(operation => operation.ErrorCode)],
-            results.Previews.KeepsEarlierPreview, LocaleHelper.IsPortuguese(language));
+        TurnFailureAnswer.Answer(FailureCodesOf(results), results.Previews.KeepsEarlierPreview,
+            LocaleHelper.IsPortuguese(language));
+
+    private static IReadOnlyCollection<string?> FailureCodesOf(ToolExecutionAccumulator results) =>
+        results.ListErrorCodes.Count > 0 ? results.ListErrorCodes
+            : [.. results.OperationResults.Where(operation => operation.Status == AgentOperationStatus.Failed
+                || IsOwnershipWriteDenial(operation)).Select(operation => operation.ErrorCode)];
 
     /// <summary>A revision that removes every item of a preview discards it, through the preview ledger of the turn.</summary>
     private Task DiscardPreviewAsync(AiToolCall call, PendingPreviewDiscard discard, ProcessUserChatCommand request,

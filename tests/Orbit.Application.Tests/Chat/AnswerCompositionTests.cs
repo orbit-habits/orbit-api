@@ -17,6 +17,9 @@ using Orbit.Application.Referrals.Queries;
 using Orbit.Application.Tags.Queries;
 using Orbit.Application.Chat.Tools;
 using Orbit.Domain.Entities;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using System.Linq.Expressions;
 using System.Text.Json;
 
@@ -24,6 +27,92 @@ namespace Orbit.Application.Tests.Commands.Chat;
 
 public partial class ProcessUserChatCommandHandlerTests
 {
+    private IFailedTurnRecorder? _failedTurns;
+
+    private List<FailedAiTurn> CaptureFailedTurns(Guid namedAccount, Exception? failure = null)
+    {
+        var written = new List<FailedAiTurn>();
+        var turns = Substitute.For<IGenericRepository<FailedAiTurn>>();
+        turns.AddAsync(Arg.Do<FailedAiTurn>(written.Add), Arg.Any<CancellationToken>())
+            .Returns(failure is null ? Task.CompletedTask : Task.FromException(failure));
+        Habit[] stored = [Habit.Create(new HabitCreateParams(Orbit.Domain.Enums.HabitSchedule.OneTime, UserId, "Stored habit", null, null, Today)).Value,
+            Habit.Create(new HabitCreateParams(Orbit.Domain.Enums.HabitSchedule.OneTime, Guid.NewGuid(), "Other person", null, null, Today)).Value];
+        var habits = Substitute.For<IGenericRepository<Habit>>();
+        habits.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => stored.Where(call.Arg<Expression<Func<Habit, bool>>>().Compile()).ToList());
+        var logs = Substitute.For<IGenericRepository<HabitLog>>();
+        logs.FindAsync(Arg.Any<Expression<Func<HabitLog, bool>>>(), Arg.Any<CancellationToken>()).Returns([]);
+        var services = new ServiceCollection().AddSingleton(turns).AddSingleton(logs).AddSingleton(habits)
+            .AddSingleton(_unitOfWork).BuildServiceProvider();
+        var configuration = Substitute.For<IConfiguration>();
+        configuration[FailedTurnRecorder.AccountIdsKey].Returns(namedAccount.ToString());
+        configuration["RENDER_GIT_COMMIT"].Returns("abc123");
+        _failedTurns = new FailedTurnRecorder(services.GetRequiredService<IServiceScopeFactory>(), configuration,
+            TimeProvider.System, NullLogger<FailedTurnRecorder>.Instance);
+        return written;
+    }
+
+    private static AiResponse UnknownRename() => ChangeList(null, true, RenameChange("rename", [Guid.NewGuid()]));
+
+    private static AiResponse[] Repaired(Habit[] children) => [Split(children[4..], children[..4]), Text("en")];
+
+    /// <summary>
+    /// Each dead-end path of a turn writes one record for a named account and none for another one
+    /// (thomasluizon/orbit-tickets#2880). <c>repaired</c> logs "held nothing" and then ends with a preview.
+    /// <c>oldFlow</c> answers that nothing was prepared with no change list at all.
+    /// </summary>
+    [Theory]
+    [InlineData("repaired", true)]
+    [InlineData("nothingWaits", true)]
+    [InlineData("earlierKept", true)]
+    [InlineData("oldFlow", true)]
+    [InlineData("repaired", false)]
+    [InlineData("nothingWaits", false)]
+    [InlineData("earlierKept", false)]
+    [InlineData("oldFlow", false)]
+    public async Task FailedTurn_EachDeadEndPathWritesOneRecordOnlyForANamedAccount(string path, bool named)
+    {
+        var written = CaptureFailedTurns(named ? UserId : Guid.NewGuid());
+
+        var answer = path == "oldFlow"
+            ? (await RunDeniedAnswerTurnAsync("en", _ => [Text("en"), Text("en")])).Result
+            : (await RunChangeListAsync("en", path == "repaired" ? FailedSplit : _ => UnknownRename(),
+                children => path == "repaired" ? Repaired(children) : [UnknownRename(), UnknownRename()],
+                arrange: path != "earlierKept" ? null : (store, _) =>
+                    StoreHeldWrite(store, ExternalTool, JsonSerializer.Serialize(new { note = "older" }), "older"))).Result;
+
+        answer.IsSuccess.Should().BeTrue(answer.Error);
+        if (path == "repaired")
+            answer.Value.PendingOperations.Should().ContainSingle();
+        else
+            answer.Value.AiMessage.Should().StartWith("We hit an error on our side")
+                .And.Contain(path == "earlierKept" ? "Your earlier changes" : "nothing is waiting");
+        if (!named)
+        {
+            written.Should().BeEmpty();
+            return;
+        }
+        var turn = written.Should().ContainSingle().Subject;
+        (turn.UserId, turn.Locale, turn.ApiCommit).Should().Be((UserId, "en", "abc123"));
+        turn.Message.Should().NotBeNullOrEmpty();
+        if (path != "oldFlow")
+            turn.ErrorCodes.Should().NotBeEmpty();
+        turn.HabitsJson.Should().Contain("Stored habit").And.Contain("parentHabitId").And.NotContain("Other person");
+        await _unitOfWork.Received().SaveChangesAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task FailedTurn_ARecordThatCannotBeWrittenDoesNotFailTheTurn()
+    {
+        var written = CaptureFailedTurns(UserId, new InvalidOperationException("database down"));
+
+        var run = await RunChangeListAsync("en", FailedSplit, Repaired);
+
+        written.Should().ContainSingle();
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        run.Result.Value.PendingOperations.Should().ContainSingle();
+    }
+
     [Theory]
     [InlineData("query_habits", "habitList")]
     [InlineData("query_goals", "goalList")]

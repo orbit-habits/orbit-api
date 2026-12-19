@@ -14,6 +14,7 @@ public class AccountResetRepository(OrbitDbContext context, IAccountEventCollect
         if (storage is not null)
             await storage.DeleteConversationObjectsAsync(userId, cancellationToken: cancellationToken);
         await context.ChatTurns.Where(turn => turn.UserId == userId).ExecuteDeleteAsync(cancellationToken);
+        await context.FailedAiTurns.Where(turn => turn.UserId == userId).ExecuteDeleteAsync(cancellationToken);
         await context.ConversationTurns.Where(turn => turn.UserId == userId).ExecuteDeleteAsync(cancellationToken);
         await context.ConversationOffers.Where(offer => offer.UserId == userId).ExecuteDeleteAsync(cancellationToken);
         await context.NotionTasks.Where(t => t.UserId == userId).ExecuteDeleteAsync(cancellationToken);
