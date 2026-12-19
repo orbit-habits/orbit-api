@@ -22,6 +22,8 @@ pattern() {
     # tests/Shared and tests/Orbit.Infrastructure.Tests.
     docker) echo '^(src|tests/(Shared|Orbit\.Memory\.Tests|Orbit\.Infrastructure\.Tests))/|^(Dockerfile|\.dockerignore|Directory\.Build\.(props|targets)|global\.json|CodeMetricsConfig\.txt)$|^\.github/(scripts/(api-memory-[^/]+|changed-inputs\.sh)|workflows/test\.yml)$' ;;
     openapi) echo '^src/Orbit\.Api/(openapi[^/]*\.json|OpenApi/artifacts\.json)$|^(\.oasdiff\.yaml|\.github/oasdiff-levels\.txt)$|^\.github/(scripts/(openapi_artifacts\.py|changed-inputs\.sh)|workflows/test\.yml)$' ;;
+    # Mutation Tests: the known survivor of orbit-api#1264 proves each change to the check itself.
+    mutation) echo '^tools/mutation-diff\.mjs$|^tests/Orbit\.Infrastructure\.Tests/stryker-config\.json$|^\.config/dotnet-tools\.json$|^\.github/(scripts/changed-inputs\.sh|workflows/test\.yml)$' ;;
     # CodeQL legs, named after the matrix language.
     csharp) echo '^src/|^(Directory\.Build\.(props|targets)|global\.json)$|^\.github/(scripts/changed-inputs\.sh|workflows/codeql\.yml)$' ;;
     actions) echo '^\.github/(workflows|actions)/|^\.github/scripts/changed-inputs\.sh$' ;;

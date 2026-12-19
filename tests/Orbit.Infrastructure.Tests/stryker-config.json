@@ -1,0 +1,7 @@
+{
+  "stryker-config": {
+    "mutation-level": "Standard",
+    "additional-timeout": 30000,
+    "test-case-filter": "FullyQualifiedName!=Orbit.Infrastructure.Tests.Memory.TokenizerMemoryProbeTests.Estimate_LoadsTheProductionTokenizerAndReportsRetainedMemory"
+  }
+}
