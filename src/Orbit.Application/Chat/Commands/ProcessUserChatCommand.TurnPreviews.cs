@@ -79,7 +79,7 @@ public partial class ProcessUserChatCommandHandler
     private void EndOnFailedWrite(ProcessUserChatCommand request, ToolLoopResult loop, ToolExecutionAccumulator results, string? language)
     {
         if (request.BlockAnswer is not null || !loop.HadToolFailure || results.RequestNotPrepared
-            || results.PendingSelection is not null || results.AskBlock is not null
+            || results.PendingSelection is not null || results.AskBlock is not null || HasResolutionQuestion(results)
             || HasSucceededWrite(results) || !results.OperationResults.Any(IsUnsettledWrite))
             return;
         results.Previews.ReadEarlierPreviews(request.UserId, execution.PendingOperationStore);
