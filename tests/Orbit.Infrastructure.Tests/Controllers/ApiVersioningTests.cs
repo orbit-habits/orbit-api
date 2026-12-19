@@ -1,8 +1,8 @@
 using System.Security.Claims;
 using System.Text.Json;
+using System.Linq.Expressions;
 using Asp.Versioning;
 using FluentAssertions;
-using MediatR;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.Http;
@@ -18,9 +18,8 @@ using NSubstitute;
 using Orbit.Api.Controllers;
 using Orbit.Api.Extensions;
 using Orbit.Application.Common;
-using Orbit.Application.Habits.Queries;
+using Orbit.Application.Habits.Services;
 using Orbit.Application.Profile.Queries;
-using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
 
@@ -28,8 +27,8 @@ namespace Orbit.Infrastructure.Tests.Controllers;
 
 public sealed class ApiVersioningTests : IAsyncLifetime
 {
-    private readonly Guid _userId = Guid.NewGuid();
-    private readonly IMediator _mediator = Substitute.For<IMediator>();
+    private readonly User _user = User.Create("Member", "member@example.com").Value;
+    private readonly IGenericRepository<User> _users = Substitute.For<IGenericRepository<User>>();
     private readonly WebApplication _application;
     private readonly RequestDelegate _pipeline;
     private IReadOnlyList<RouteEndpoint> _endpoints = [];
@@ -45,9 +44,12 @@ public sealed class ApiVersioningTests : IAsyncLifetime
         builder.Services.AddControllers().AddApplicationPart(typeof(HabitsController).Assembly);
         builder.Services.AddAuthentication();
         builder.Services.AddAuthorization();
-        builder.Services.AddSingleton(_mediator);
-        builder.Services.AddSingleton(Substitute.For<IUserDateService>());
-        builder.Services.AddSingleton(Substitute.For<IGenericRepository<User>>());
+        _users.GetByIdAsync(_user.Id, Arg.Any<CancellationToken>()).Returns(_user);
+        var dates = Substitute.For<IUserDateService>();
+        dates.GetUserTodayAsync(_user.Id, Arg.Any<CancellationToken>()).Returns(new DateOnly(2026, 1, 1));
+        builder.Services.AddSingleton(dates);
+        builder.Services.AddSingleton(_users);
+        AddReadPorts(builder.Services);
 
         var config = Substitute.For<IAppConfigService>();
         config.GetAllAsync(Arg.Any<CancellationToken>())
@@ -60,25 +62,6 @@ public sealed class ApiVersioningTests : IAsyncLifetime
         flags.ResolveForUserAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>())
             .Returns(new[] { new ResolvedFeatureFlag("astra_eval_trace", false, null) });
         builder.Services.AddSingleton(flags);
-
-        _mediator.Send(Arg.Any<GetHabitScheduleQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new PaginatedResponse<HabitScheduleItem>([], 1, 20, 0, 0)));
-        _mediator.Send(Arg.Any<GetProfileQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new ProfileResponse(
-                UserId: _userId, Name: "Member", Email: "member@example.com", TimeZone: "America/Sao_Paulo",
-                AiMemoryEnabled: false, AiSummaryEnabled: true,
-                HasCompletedOnboarding: true, HasCompletedTour: true,
-                HasCreatedFirstHabit: true, HasLoggedFirstHabit: true, HasTriedAi: false,
-                HasCompletedOnboardingChecklist: true, Language: "en", Plan: "Free",
-                HasProAccess: false, IsTrialActive: false, TrialEndsAt: null, PlanExpiresAt: null,
-                AiMessagesUsed: 0, AiMessagesLimit: 10, HasImportedCalendar: false,
-                HasSeenImportPrompt: false, HasGoogleConnection: false,
-                SubscriptionInterval: null, SubscriptionSource: null, IsLifetimePro: false,
-                WeekStartDay: 1, TotalXp: 0, Level: 1, LevelTitle: "Beginner",
-                AdRewardsClaimedToday: 0, CurrentStreak: 0, LongestStreak: 0, StreakFreezesAvailable: 0,
-                ThemePreference: null, ColorScheme: null, GoogleCalendarAutoSyncEnabled: false,
-                GoogleCalendarAutoSyncStatus: default, GoogleCalendarLastSyncedAt: null,
-                CanViewGamification: false, Handle: null, SocialOptIn: false)));
 
         _application = builder.Build();
         var pipeline = new ApplicationBuilder(_application.Services);
@@ -98,6 +81,26 @@ public sealed class ApiVersioningTests : IAsyncLifetime
                 .OfType<RouteEndpoint>().ToArray();
         });
         _pipeline = pipeline.Build();
+    }
+
+    /// <summary>The real pipeline and the ports of the habit schedule and profile reads.</summary>
+    private static void AddReadPorts(IServiceCollection services)
+    {
+        var work = Substitute.For<IUnitOfWork>();
+        work.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<Func<CancellationToken, Task>>()(call.Arg<CancellationToken>()));
+        services.AddRealMediator()
+            .AddSingleton(work)
+            .AddSingleton(Substitute.For<IHabitSchedulePageLoader>())
+            .AddSingleton(Substitute.For<IHabitScheduleLogReader>())
+            .AddSingleton(Substitute.For<IRepeatReminderReader>())
+            .AddSingleton(Substitute.For<IGenericRepository<Habit>>())
+            .AddSingleton(Substitute.For<IGenericRepository<ApiKey>>())
+            .AddSingleton(Substitute.For<IGenericRepository<StreakFreeze>>())
+            .AddSingleton(Substitute.For<IHabitLogReader>())
+            .AddSingleton(Substitute.For<IUserStreakService>())
+            .AddSingleton<ProfileStreakServices>()
+            .AddSingleton<IPayGateService, PayGateService>();
     }
 
     public Task InitializeAsync() => Task.CompletedTask;
@@ -132,8 +135,7 @@ public sealed class ApiVersioningTests : IAsyncLifetime
     [Fact]
     public async Task ProfileNotFound_PreservesErrorResponseAcrossVersions()
     {
-        _mediator.Send(Arg.Any<GetProfileQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<ProfileResponse>(ErrorMessages.UserNotFound));
+        _users.GetByIdAsync(_user.Id, Arg.Any<CancellationToken>()).Returns((User?)null);
         var unversioned = await SendAsync("GET", "/api/profile", null);
         foreach (var version in new[] { "1.0", "2.0" })
         {
@@ -257,7 +259,7 @@ public sealed class ApiVersioningTests : IAsyncLifetime
         context.Request.QueryString = new QueryString(query);
         context.Response.Body = new MemoryStream();
         context.User = new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim(ClaimTypes.NameIdentifier, _userId.ToString())], "UnitTest"));
+            [new Claim(ClaimTypes.NameIdentifier, _user.Id.ToString())], "UnitTest"));
         if (version is not null)
             context.Request.Headers["api-version"] = version;
         if (selectControllerOnly)
