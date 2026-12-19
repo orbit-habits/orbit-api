@@ -176,9 +176,81 @@ public partial class ProcessUserChatCommandHandlerTests
             .And.OnlyContain(habit => habit.EnumerateObject().All(property => property.Name != "due_time"));
     }
 
+    [Theory]
+    [InlineData("lunch walk at noon every day", "12:00")]
+    [InlineData("walk the dog every afternoon", "15:00")]
+    [InlineData("read every evening", "20:00")]
+    public void EachPartOfTheDayGivesItsUsualTime(string message, string time) =>
+        TimedCreate("{}", message).GetProperty("due_time").GetString().Should().Be(time);
+
+    [Theory]
+    [InlineData("05:00", 0)]
+    [InlineData("11:59", 0)]
+    [InlineData("08:00:00", 0)]
+    [InlineData("04:59", 1)]
+    public void OnlyATimeInsideThePartOfTheDayIsRequested(string time, int suggested) =>
+        TimedCreate($$"""{"due_time":"{{time}}","suggested_fields":["due_time"]}""", "stretch every morning")
+            .GetProperty("suggested_fields").GetArrayLength().Should().Be(suggested);
+
+    [Theory]
+    [InlineData("""{"title":"Read"}""", "read a book")]
+    [InlineData("""{"title":"Read","due_time":"09:30"}""", "read every morning")]
+    public void ACallWithNothingToKeepComesBackAsSent(string arguments, string message)
+    {
+        var call = Call("create_habit", arguments);
+
+        ProactiveProposal.KeepRequestedSchedule(call, message).Should().BeSameAs(call);
+    }
+
+    [Theory]
+    [InlineData("""{"due_time":"09:30"}""", "09:30")]
+    [InlineData("""{"scheduled_reminders":[{"when":"same_day","time":"07:00"}]}""", null)]
+    [InlineData("""{"sub_habits":[{"title":"Stretch"}]}""", null)]
+    [InlineData("""{"habit_id":"0f8fad5b-d9cb-469f-a165-70867728950e"}""", null)]
+    public void ACreateThatHoldsATimeOrAHabitKeepsItsOwnTime(string arguments, string? time)
+    {
+        var args = TimedCreate(arguments, "stretch every morning");
+
+        (args.TryGetProperty("due_time", out var due) ? due.GetString() : null).Should().Be(time);
+    }
+
+    [Fact]
+    public void ABulkCreateOfOneHabitTakesTheUsualTimeOnThatHabit()
+    {
+        var args = Keep("bulk_create_habits", """{"habits":[{"title":"Stretch"}]}""", "stretch every morning");
+
+        args.GetProperty("habits")[0].GetProperty("due_time").GetString().Should().Be("08:00");
+        args.TryGetProperty("due_time", out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public void CreatedHabitsCountsEachNewHabitOfTheRound() => ProactiveProposal.CreatedHabits([
+        Call("create_habit", "{}"), Call("create_sub_habit", "{}"),
+        Call("bulk_create_habits", """{"habits":[{},{},{}]}"""), Call("update_habit", "{}")]).Should().Be(5);
+
+    [Theory]
+    [InlineData("bulk_create_habits", """{"habits":[{"frequency_unit":"Day","suggested_fields":["frequency_unit"]},{"frequency_unit":"Day","suggested_fields":["frequency_unit"]}]}""")]
+    [InlineData("update_habit", """{"habit":{"frequency_unit":"Day","suggested_fields":["frequency_unit"]},"sub_habits":[{"frequency_unit":"Day","suggested_fields":["frequency_unit"]}]}""")]
+    public void EveryNestedHabitKeepsItsStatedFrequency(string operation, string arguments) =>
+        Keep(operation, arguments, "do it daily").GetRawText().Should().NotContain("[\"frequency_unit\"]");
+
+    [Fact]
+    public void ASentTimeDecidesOverASuggestedValue() =>
+        TimedCreate("""{"due_time":"08:00","suggested_fields":{"due_time":"21:00"}}""", "stretch every morning")
+            .GetProperty("suggested_fields").TryGetProperty("due_time", out _).Should().BeFalse();
+
+    [Fact]
+    public void ASuggestedTimeInsideThePartOfTheDayIsRequested() =>
+        Keep("bulk_create_habits", """{"habits":[{"suggested_fields":{"due_time":"08:30"}},{"suggested_fields":{"due_time":"08:30"}}]}""",
+            "stretch and journal every morning").GetProperty("habits").EnumerateArray()
+            .Select(habit => habit.TryGetProperty("due_time", out var due) ? due.GetString() : null)
+            .Should().Equal("08:30", "08:30");
+
+    private static AiToolCall Call(string operation, string arguments) =>
+        new(operation, "call", JsonDocument.Parse(arguments).RootElement.Clone());
+
     private static JsonElement TimedCreate(string arguments, string message) => Keep("create_habit", arguments, message);
 
     private static JsonElement Keep(string operation, string arguments, string message) =>
-        ProactiveProposal.KeepRequestedSchedule(new AiToolCall(operation, "call",
-            JsonDocument.Parse(arguments).RootElement.Clone()), message).Args;
+        ProactiveProposal.KeepRequestedSchedule(Call(operation, arguments), message).Args;
 }

@@ -104,7 +104,7 @@ public static partial class ProactiveProposal
             : root["habits"] is JsonArray { Count: 1 } habits ? habits[0] as JsonObject : null;
         if (habit is null || TimedFields.Any(field => HasValue(habit[field]))
             || habit["is_general"]?.GetValueKind() == JsonValueKind.True) return false;
-        habit["due_time"] = part.Usual.ToString("HH:mm", CultureInfo.InvariantCulture);
+        habit["due_time"] = string.Create(CultureInfo.InvariantCulture, $"{part.Usual:HH:mm}");
         return true;
     }
 

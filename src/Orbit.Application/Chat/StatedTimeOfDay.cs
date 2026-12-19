@@ -24,7 +24,7 @@ internal static partial class StatedTimeOfDay
 
     internal static IReadOnlyList<Part> Named(string message)
     {
-        var matches = PartOfDay().Matches(OtherUse().Replace(HabitNameMatcher.Normalize(message), " "));
+        var matches = PartOfDay().Matches(string.Join(' ', OtherUse().Split(HabitNameMatcher.Normalize(message))));
         return [.. Parts.Where(part => matches.Any(match => match.Groups[part.Name].Success)).Select(part => part.Part)];
     }
 
