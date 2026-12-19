@@ -3,9 +3,9 @@ using FluentAssertions;
 using Microsoft.AspNetCore.Mvc;
 using NSubstitute;
 using Orbit.Application.Chat.Commands;
-using Orbit.Application.Chat.Queries;
 using Orbit.Domain.Common;
 using Orbit.Domain.Enums;
+using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
 
 namespace Orbit.Infrastructure.Tests.Controllers;
@@ -20,12 +20,17 @@ public partial class ChatControllerTests
     {
         var draft = SuggestionDraft();
         var refined = draft with { DueTime = new(22, 30), DueEndTime = new(22, 45) };
-        _mediator.Send(Arg.Any<RefineHabitSuggestionQuery>(), Arg.Any<CancellationToken>()).Returns(Result.Success(refined));
-        var result = await _controller.RefineHabitSuggestion(new(draft, "weekdays at 22:30", "en"), default);
+        GivenDraft(refined);
+        var result = await Real.RefineHabitSuggestion(new(draft, "weekdays at 22:30", "en"), default);
         result.Should().BeOfType<OkObjectResult>().Which.Value.Should().Be(refined);
-        await _mediator.Received(1).Send(Arg.Is<RefineHabitSuggestionQuery>(query => query.UserId == UserId
-            && query.Draft == draft && query.Instruction == "weekdays at 22:30"), Arg.Any<CancellationToken>());
+        await Port<IHabitDraftGenerator>().Received(1).GenerateAsync(Arg.Is<HabitSuggestionRequest>(request =>
+            request.UserId == UserId && request.Original == draft && request.Instruction == "weekdays at 22:30"),
+            Arg.Any<CancellationToken>());
     }
+
+    private void GivenDraft(HabitSuggestionDraft draft) =>
+        Port<IHabitDraftGenerator>().GenerateAsync(Arg.Any<HabitSuggestionRequest>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Success<IReadOnlyList<HabitSuggestionDraft>>([draft]));
 
     [Theory]
     [InlineData("api_key", false)]
@@ -39,25 +44,26 @@ public partial class ChatControllerTests
         if (goalsScope) claims.Add(new("scope", AgentScopes.ReadGoals));
         _controller.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity(claims, "Test"));
         var draft = SuggestionDraft();
-        _mediator.Send(Arg.Any<RefineHabitSuggestionQuery>(), Arg.Any<CancellationToken>()).Returns(Result.Success(draft));
-        _mediator.Send(Arg.Any<PreviewHabitSuggestionCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<AgentExecuteOperationResponse>("Invalid draft."));
+        GivenDraft(draft);
+        ExecutorReturns(AgentOperationStatus.PendingConfirmation);
+        Real.HttpContext.User = _controller.HttpContext.User;
 
-        var refine = await _controller.RefineHabitSuggestion(new(draft, "make it easier"), default);
-        var preview = await _controller.PreviewHabitSuggestion(new(draft), default);
+        var refine = await Real.RefineHabitSuggestion(new(draft, "make it easier"), default);
+        var preview = await Real.PreviewHabitSuggestion(new(draft), default);
 
         if (goalsScope)
         {
             refine.Should().BeOfType<OkObjectResult>();
-            preview.Should().NotBeOfType<ForbidResult>();
-            await _mediator.Received(1).Send(Arg.Is<PreviewHabitSuggestionCommand>(command => command.UserId == UserId
-                && command.GrantedScopes != null && command.GrantedScopes.Contains(AgentScopes.ReadGoals)), Arg.Any<CancellationToken>());
+            preview.Should().BeOfType<OkObjectResult>();
+            await ExecutorReceived(1, request => request.UserId == UserId && request.PreviewOnly
+                && request.GrantedScopes!.Contains(AgentScopes.ReadGoals));
         }
         else
         {
             refine.Should().BeOfType<ForbidResult>();
             preview.Should().BeOfType<ForbidResult>();
-            _mediator.ReceivedCalls().Should().BeEmpty();
+            Port<IHabitDraftGenerator>().ReceivedCalls().Should().BeEmpty();
+            Port<IAgentOperationExecutor>().ReceivedCalls().Should().BeEmpty();
         }
     }
 

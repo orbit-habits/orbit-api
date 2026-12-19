@@ -2,8 +2,8 @@ using System.Text.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.Mvc;
 using NSubstitute;
-using Orbit.Application.Chat.Commands;
 using Orbit.Application.Common;
+using Orbit.Domain.Interfaces;
 
 namespace Orbit.Infrastructure.Tests.Controllers;
 
@@ -18,8 +18,6 @@ public partial class ChatControllerTests
     {
         foreach (var transport in new[] { "json", "stream", "replay" })
         {
-            using var turns = new ChatTurnStreamTestServices(_mediator, UserId);
-            _controller.HttpContext.RequestServices = turns.Provider;
             var message = rule == "message" ? new string('a', AppConstants.MaxChatMessageLength + 1) : "Hello";
             var history = rule switch
             {
@@ -30,15 +28,15 @@ public partial class ChatControllerTests
             };
             var json = history is null ? null : JsonSerializer.Serialize(history);
             var result = transport == "json"
-                ? await _controller.ProcessChat(message, json, null, default)
-                : await _controller.ProcessChatStream(message, json, null, default,
+                ? await Real.ProcessChat(message, json, null, default)
+                : await Real.ProcessChatStream(message, json, null, default,
                     idempotencyKey: transport == "replay" ? "invalid-turn" : null);
             var response = result.Should().BeOfType<BadRequestObjectResult>().Which;
             var body = JsonSerializer.SerializeToElement(response.Value);
             body.GetProperty("errorCode").GetString().Should().Be(expectedCode);
-            _controller.Response.HasStarted.Should().BeFalse();
-            _controller.Response.ContentType.Should().NotBe("text/event-stream");
+            Real.Response.HasStarted.Should().BeFalse();
+            Real.Response.ContentType.Should().NotBe("text/event-stream");
         }
-        await _mediator.DidNotReceive().Send(Arg.Any<ProcessUserChatCommand>(), Arg.Any<CancellationToken>());
+        Port<IAiIntentService>().ReceivedCalls().Should().BeEmpty();
     }
 }

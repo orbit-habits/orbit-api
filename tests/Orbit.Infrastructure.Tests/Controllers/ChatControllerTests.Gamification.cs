@@ -5,10 +5,10 @@ using Microsoft.AspNetCore.Mvc;
 using NSubstitute;
 using Orbit.Api.Controllers;
 using Orbit.Application.Chat;
-using Orbit.Application.Chat.Queries;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Gamification.Queries;
 using Orbit.Domain.Common;
+using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
 
 namespace Orbit.Infrastructure.Tests.Controllers;
@@ -19,27 +19,24 @@ public partial class ChatControllerTests
     public async Task GamificationRefresh_UsesDedicatedContractAndAuthenticatedOwner()
     {
         var context = new AgentClientContext(SupportsParts: true, PartKinds: ["gamification"]);
-        var read = new ReadBlockMetadata(Guid.NewGuid(), "get_gamification_overview",
-            JsonSerializer.SerializeToElement(new { include_profile = false, include_achievements = true, include_streak = false }),
-            "revision", "complete", "refreshed-token");
-        var card = new GamificationCard(new GamificationOverviewPayload(null, new AchievementsResponse([]), null), Read: read);
-        _mediator.Send(Arg.Any<RefreshReadBlockQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new QueryReadBlock("gamification", card, read)));
+        GivenReadTicket("original-token", "get_gamification_overview", "gamification",
+            new { include_profile = false, include_achievements = true, include_streak = false });
+        var overview = new GamificationOverviewPayload(null, new AchievementsResponse([]), null);
+        ExecutorReturns(AgentOperationStatus.Succeeded, overview);
 
-        var result = await _controller.RefreshGamificationReadBlock(new("original-token", context), default);
+        var result = await Real.RefreshGamificationReadBlock(new("original-token", context), default);
 
         var response = result.Should().BeOfType<OkObjectResult>().Which.Value
             .Should().BeOfType<GamificationReadBlockRefreshResponse>().Subject;
         response.Kind.Should().Be("gamification");
-        response.Block.Should().Be(card);
-        response.Read.Should().Be(read);
+        response.Block.State.Should().Be(overview);
+        response.Read.RefreshToken.Should().Be("refreshed-token");
         var wire = JsonSerializer.SerializeToElement(response, new JsonSerializerOptions(JsonSerializerDefaults.Web));
         wire.GetProperty("block").GetProperty("state").GetProperty("profile").ValueKind.Should().Be(JsonValueKind.Null);
         wire.GetProperty("block").GetProperty("state").GetProperty("streak").ValueKind.Should().Be(JsonValueKind.Null);
         wire.GetProperty("block").TryGetProperty("$type", out _).Should().BeFalse();
-        await _mediator.Received(1).Send(Arg.Is<RefreshReadBlockQuery>(query => query.UserId == UserId
-            && query.Token == "original-token" && query.ClientContext == context && query.GamificationOnly
-            && !query.Page && query.AuthMethod == AgentAuthMethod.Jwt), Arg.Any<CancellationToken>());
+        await ExecutorReceived(1, request => request.UserId == UserId && request.OperationId == "get_gamification_overview"
+            && request.AuthMethod == AgentAuthMethod.Jwt);
         typeof(ChatController).GetMethod(nameof(ChatController.RefreshGamificationReadBlock))!
             .GetCustomAttributes(typeof(HttpPostAttribute), true).Cast<HttpPostAttribute>()
             .Single().Template.Should().Be("gamification/refresh");
@@ -57,22 +54,24 @@ public partial class ChatControllerTests
         if (chat) claims.Add(new("scope", AgentScopes.ChatInteract));
         if (read) claims.Add(new("scope", AgentScopes.ReadGamification));
         _controller.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity(claims, "Test"));
-        _mediator.Send(Arg.Any<RefreshReadBlockQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<QueryReadBlock>("Query unavailable.", "READ_QUERY_EXPIRED"));
+        GivenReadTicket("token", "get_gamification_overview", "gamification", new { });
+        ExecutorReturns(AgentOperationStatus.Failed, errorCode: "READ_QUERY_EXPIRED");
+        Real.HttpContext.User = _controller.HttpContext.User;
 
-        var result = await _controller.RefreshGamificationReadBlock(new("token"), default);
+        var result = await Real.RefreshGamificationReadBlock(new("token",
+            new AgentClientContext(SupportsParts: true, PartKinds: ["gamification"])), default);
 
         if (chat && read)
         {
             result.Should().BeOfType<ObjectResult>().Which.StatusCode.Should().Be(410);
-            await _mediator.Received(1).Send(Arg.Is<RefreshReadBlockQuery>(query => query.AuthMethod == AgentAuthMethod.ApiKey
-                && query.ReadOnlyCredential && query.GrantedScopes != null && query.GrantedScopes.Contains(AgentScopes.ChatInteract)
-                && query.GrantedScopes.Contains(AgentScopes.ReadGamification) && query.GamificationOnly), Arg.Any<CancellationToken>());
+            await ExecutorReceived(1, request => request.AuthMethod == AgentAuthMethod.ApiKey && request.IsReadOnlyCredential
+                && request.GrantedScopes!.Contains(AgentScopes.ChatInteract)
+                && request.GrantedScopes!.Contains(AgentScopes.ReadGamification));
         }
         else
         {
             result.Should().BeOfType<ForbidResult>();
-            _mediator.ReceivedCalls().Should().BeEmpty();
+            Port<IAgentOperationExecutor>().ReceivedCalls().Should().BeEmpty();
         }
     }
 

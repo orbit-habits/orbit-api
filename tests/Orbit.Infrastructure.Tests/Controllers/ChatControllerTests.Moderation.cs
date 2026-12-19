@@ -10,12 +10,11 @@ using NSubstitute;
 using Orbit.Api.Middleware;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Commands;
-using Orbit.Application.Chat.Tools;
 using Orbit.Application.Common;
-using Orbit.Application.Goals.Services;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
+using Orbit.Infrastructure.Persistence;
 
 namespace Orbit.Infrastructure.Tests.Controllers;
 
@@ -36,15 +35,15 @@ public partial class ChatControllerTests
         string profileLanguage, string? acceptLanguage, string clientContext, string expectedLanguage)
     {
         var users = PrepareModeratedChatHandler(profileLanguage, false);
-        _controller.Request.Headers.AcceptLanguage = acceptLanguage;
-        var result = await _controller.ProcessChat(ModeratedInput, "[]", null, default,
+        Real.Request.Headers.AcceptLanguage = acceptLanguage;
+        var result = await Real.ProcessChat(ModeratedInput, "[]", null, default,
             clientContext: clientContext);
-        var actionContext = new ActionContext(_controller.HttpContext, new RouteData(), new ActionDescriptor());
-        var context = new ResultExecutingContext(actionContext, [], result, _controller);
+        var actionContext = new ActionContext(Real.HttpContext, new RouteData(), new ActionDescriptor());
+        var context = new ResultExecutingContext(actionContext, [], result, Real);
 
         await new LocalizedErrorResultFilter(new RequestLanguageResolver(users, NullLogger<RequestLanguageResolver>.Instance))
             .OnResultExecutionAsync(context, () => Task.FromResult(
-                new ResultExecutedContext(context, context.Filters, context.Result, _controller)));
+                new ResultExecutedContext(context, context.Filters, context.Result, Real)));
 
         var error = context.Result.Should().BeOfType<ObjectResult>().Subject;
         error.StatusCode.Should().Be(400);
@@ -66,15 +65,15 @@ public partial class ChatControllerTests
         string profileLanguage, string? acceptLanguage, string clientContext, string expectedLanguage)
     {
         var users = PrepareModeratedChatHandler(profileLanguage, false);
-        _controller.Request.Headers.AcceptLanguage = acceptLanguage;
+        Real.Request.Headers.AcceptLanguage = acceptLanguage;
         using var services = new ServiceCollection()
             .AddSingleton<IRequestLanguageResolver>(new RequestLanguageResolver(users, NullLogger<RequestLanguageResolver>.Instance))
             .BuildServiceProvider();
-        _controller.HttpContext.RequestServices = services;
+        Real.HttpContext.RequestServices = services;
         using var body = new MemoryStream();
-        _controller.Response.Body = body;
+        Real.Response.Body = body;
 
-        await _controller.ProcessChatStream(ModeratedInput, "[]", null, default,
+        await Real.ProcessChatStream(ModeratedInput, "[]", null, default,
             clientContext: clientContext);
 
         var events = System.Text.Encoding.UTF8.GetString(body.ToArray())
@@ -106,9 +105,9 @@ public partial class ChatControllerTests
         string language, bool? supportsAllowance, bool parts, bool crisis)
     {
         PrepareModeratedChatHandler(language, crisis);
-        _controller.Request.Headers.AcceptLanguage = language == "pt-BR" ? "*" : "pt-BR";
+        Real.Request.Headers.AcceptLanguage = language == "pt-BR" ? "*" : "pt-BR";
 
-        var result = await _controller.ProcessChat("screen this input", null, null, default,
+        var result = await Real.ProcessChat("screen this input", null, null, default,
             clientContext: ModeratedClientContext(supportsAllowance, parts));
 
         if (supportsAllowance != true && !crisis)
@@ -143,16 +142,16 @@ public partial class ChatControllerTests
         using var services = new ServiceCollection()
             .AddSingleton<IRequestLanguageResolver>(new RequestLanguageResolver(users, NullLogger<RequestLanguageResolver>.Instance))
             .BuildServiceProvider();
-        _controller.HttpContext.RequestServices = services;
-        _controller.Request.Headers.AcceptLanguage = language == "pt-BR" ? "*" : "pt-BR";
+        Real.HttpContext.RequestServices = services;
+        Real.Request.Headers.AcceptLanguage = language == "pt-BR" ? "*" : "pt-BR";
         using var body = new MemoryStream();
-        _controller.Response.Body = body;
+        Real.Response.Body = body;
 
-        var result = await _controller.ProcessChatStream("screen this input", null, null, default,
+        var result = await Real.ProcessChatStream("screen this input", null, null, default,
             clientContext: ModeratedClientContext(supportsAllowance, parts));
 
         result.Should().BeOfType<EmptyResult>();
-        _controller.Response.StatusCode.Should().Be(200);
+        Real.Response.StatusCode.Should().Be(200);
         var events = System.Text.Encoding.UTF8.GetString(body.ToArray())
             .Split("\n\n", StringSplitOptions.RemoveEmptyEntries)
             .Select(line => JsonSerializer.Deserialize<JsonElement>(line["data: ".Length..])).ToArray();
@@ -194,28 +193,13 @@ public partial class ChatControllerTests
 
     private IGenericRepository<User> PrepareModeratedChatHandler(string language, bool crisis)
     {
-        var user = User.Create("Person", "moderation@example.com").Value;
-        user.SetLanguage(language);
-        var users = Substitute.For<IGenericRepository<User>>();
-        users.GetByIdAsync(UserId, Arg.Any<CancellationToken>()).Returns(user);
-        var moderation = Substitute.For<IContentModerationService>();
-        moderation.CheckTextAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+        var scope = Real.HttpContext.RequestServices;
+        var db = scope.GetRequiredService<OrbitDbContext>();
+        db.Users.Single().SetLanguage(language);
+        db.SaveChanges();
+        Port<IContentModerationService>().CheckTextAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(new ModerationResult(true, false, crisis ? ["self-harm/intent"] : ["violence"]));
-        var handler = new ProcessUserChatCommandHandler(
-            new ChatDataDependencies(Substitute.For<IGenericRepository<Habit>>(), Substitute.For<IGenericRepository<Goal>>(),
-                users, Substitute.For<IGenericRepository<Tag>>(), Substitute.For<IGenericRepository<ChecklistTemplate>>(),
-                Substitute.For<IFeatureFlagService>()),
-            new ChatAiDependencies(Substitute.For<IAiIntentService>(), new AiToolRegistry([]),
-                Substitute.For<ISystemPromptBuilder>(), Substitute.For<IAgentCatalogService>()),
-            new ChatExecutionDependencies(Substitute.For<IUserDateService>(), Substitute.For<IUserStreakService>(),
-                Substitute.For<IPayGateService>(), Substitute.For<IUnitOfWork>(), Substitute.For<IServiceScopeFactory>(),
-                Substitute.For<IAgentOperationExecutor>(), Substitute.For<IPendingClarificationStore>(),
-                Substitute.For<IGoalProgressReadSyncer>(), Substitute.For<IGamificationService>(), _mediator,
-                Substitute.For<IProductAnalytics>(), Substitute.For<IHabitScheduleLogReader>(),
-                Substitute.For<IIssuedAiBlockStore>(), Substitute.For<IPendingAgentOperationStore>()),
-            NullLogger<ProcessUserChatCommandHandler>.Instance, Substitute.For<IAppConfigService>(), moderation);
-        _mediator.Send(Arg.Any<ProcessUserChatCommand>(), Arg.Any<CancellationToken>())
-            .Returns(call => handler.Handle(call.Arg<ProcessUserChatCommand>(), call.Arg<CancellationToken>()));
+        var users = scope.GetRequiredService<IGenericRepository<User>>();
         return users;
     }
 }
