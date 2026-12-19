@@ -1,5 +1,11 @@
 using FluentAssertions;
 using Orbit.Application.Chat;
+using Orbit.Application.Chat.Models;
+using Orbit.Application.Common;
+using Orbit.Application.Tests.Chat;
+using Orbit.Application.Tests.Common;
+using Orbit.Domain.Common;
+using NSubstitute;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Models;
 
@@ -126,4 +132,66 @@ public partial class ProcessUserChatCommandHandlerTests
 
         await ShouldOnlyAskAboutTheSetAsync(run, issued);
     }
+
+    [Fact]
+    public async Task SameTitleRepair_ThirdAttempt_AnIncompleteLastListIsNotHeld()
+    {
+        var issued = CaptureIssuedBlocks();
+
+        var run = await ReplayThirdAttemptAsync(children => ExchangedSplit(children, complete: false));
+
+        await ShouldOnlyAskAboutTheSetAsync(run, issued);
+    }
+
+    [Fact]
+    public async Task SameTitleRepair_ThirdAttempt_AfterACardAnswerAWrongLastListStillEndsInAQuestionCard()
+    {
+        _unitOfWork.PassThroughTransactions<Result<PreparedAiBlockAnswer>>();
+        var issued = CaptureIssuedBlocks();
+        AiBlockAnswer Answer(Habit[] children)
+        {
+            var block = IssuedAiBlock.Create(UserId, new(AiBlockKinds.Question, string.Empty, [], [],
+                Questions: [new AiQuestion("record", "multipleChoice", WaterQuestion,
+                    [.. children.Select(child => new AiQuestionOption(child.Id.ToString(), child.Title))], false)]));
+            _blockStore.GetAsync(block.Id, UserId, Arg.Any<CancellationToken>()).Returns(block);
+            _blockStore.MarkAnsweredAsync(block.Id, UserId, Arg.Any<DateTime>(), Arg.Any<CancellationToken>())
+                .Returns(call => { block.MarkAnswered(call.ArgAt<DateTime>(2)); return true; });
+            _blockStore.CheckpointAnswerAsync(block.Id, UserId, Arg.Any<DateTime>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true);
+            return new(block.Id, [], Answers: [new("record", [.. children[4..].Select(child => child.Id.ToString())])]);
+        }
+
+        var run = await ReplayThirdAttemptAsync(children => ExchangedSplit(children, complete: false), Answer);
+
+        await ShouldOnlyAskAboutTheSetAsync(run, issued);
+    }
+
+    [Theory]
+    [MemberData(nameof(ChangeListMixedKindsTests.OwnerWaterConversations), MemberType = typeof(ChangeListMixedKindsTests))]
+    public void SameTitleRepair_NoOwnerWaterPhrasingNamesFewerDeletesThanTwo(List<string> messages) =>
+        NamedDeleteCount.Of(messages).Should().Match(count => count == null || count >= 2);
+
+    [Theory]
+    [InlineData("delete two of them", 2)]
+    [InlineData("keep the first 4, that means delete the last 2", 2)]
+    [InlineData("ja respondi, isso significa q é pra excluir os 2 ultimos", 2)]
+    [InlineData("eu falei: apaga os dois últimos", 2)]
+    [InlineData("to com 7 na lista, tira dois e bota 1.18L nos outros", 2)]
+    [InlineData("delete 2 water and 3 gym", 5)]
+    [InlineData("delete my walk and delete 2 water", null)]
+    [InlineData("delete them all", null)]
+    [InlineData("don't delete 2 of them", null)]
+    [InlineData("delete the 2nd one", null)]
+    [InlineData("delete 710ml water", null)]
+    [InlineData("delete 2 710ml water habits", null)]
+    [InlineData("os 2 ultimos vc apaga, os 4 primeiros vc renomeia", null)]
+    [InlineData("first 4", null)]
+    public void SameTitleRepair_TheCountRightAfterADeleteWordIsTheNamedCount(string message, int? count) =>
+        NamedDeleteCount.Of([message]).Should().Be(count);
+
+    [Theory]
+    [InlineData(2, "delete two of them", "first 4")]
+    [InlineData(1, "delete two of them", "now delete one of them")]
+    [InlineData(null, "delete two of them", "no, delete them all")]
+    public void SameTitleRepair_TheNewestMessageWithADeleteWordNamesTheCount(int? count, params string[] messages) =>
+        NamedDeleteCount.Of(messages).Should().Be(count);
 }

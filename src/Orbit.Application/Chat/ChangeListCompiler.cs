@@ -274,7 +274,7 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     /// One error for each same-title group of which the list, with the earlier previews of the turn, deletes more records
     /// than the person named (<see cref="NamedDeleteCount"/>). The split check returns a group only once, so this limit
     /// holds for each later list. The error names the field and the count to correct:
-    /// https://docs.anthropic.com/en/docs/agents-and-tools/tool-use/implement-tool-use
+    /// https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls
     /// </summary>
     private static IEnumerable<ChangeError> ExcessDeleteErrors(HeldRecord[] listed, IReadOnlyList<HeldPreview> earlier,
         IReadOnlyList<Habit[]> groups, int? named)

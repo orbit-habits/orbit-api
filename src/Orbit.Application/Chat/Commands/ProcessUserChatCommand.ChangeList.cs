@@ -144,7 +144,8 @@ public partial class ProcessUserChatCommandHandler
 
     /// <summary>
     /// Runs the whole change list, or the question, that the response after the last round holds, with no further model
-    /// call, as the last step of a tool loop runs its calls: https://ai-sdk.dev/docs/agents/loop-control
+    /// call, as the last step of a tool loop runs its calls before the step limit stops it:
+    /// https://github.com/vercel/ai/blob/main/packages/ai/src/generate-text/generate-text.ts
     /// </summary>
     private async Task<AiResponse> RunLastChangeListAsync(AiResponse response, ProcessUserChatCommand request,
         ChatContext context, ToolExecutionAccumulator results, int iteration, string? language, CancellationToken ct) =>
