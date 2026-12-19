@@ -68,6 +68,26 @@ public class HabitCorrectionProposalValidatorTests
             validation.Errors.Should().Contain(error => error.ErrorCode == "CORRECTION_PRESERVES_SCHEDULE");
     }
 
+    [Theory]
+    [InlineData("no walk on fridays anymore", "Monday,Tuesday,Wednesday,Thursday,Saturday,Sunday", true)]
+    [InlineData("add friday to my walk", "Tuesday,Thursday,Friday", true)]
+    [InlineData("tira a quinta da caminhada", "Tuesday", true)]
+    [InlineData("troca terça por sexta", "Thursday,Friday", true)]
+    [InlineData("rename walk to Run", "Monday", false)]
+    [InlineData("walk was great on monday", "Wednesday,Friday", false)]
+    [InlineData("make walk positive", "Monday,Friday", false)]
+    public void WeekdayChange_NeedsTheMessageToNameTheDays(string message, string days, bool allowed)
+    {
+        DayOfWeek[] held = message.Contains("add friday") || message.Contains("quinta") || message.Contains("sexta")
+            ? [DayOfWeek.Tuesday, DayOfWeek.Thursday] : [];
+        var current = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, Guid.NewGuid(), "Walk", FrequencyUnit.Day, 1,
+            new DateOnly(2026, 11, 10), Days: held)).Value;
+        var changes = JsonSerializer.SerializeToElement(new { days = days.Split(',') });
+
+        new HabitCorrectionProposalValidator().Validate(new HabitCorrectionProposal(message, changes, current))
+            .IsValid.Should().Be(allowed);
+    }
+
     [Fact]
     public void ConfirmationReply_WithoutAPreviousScheduleRequest_StillPreservesTheSchedule()
     {

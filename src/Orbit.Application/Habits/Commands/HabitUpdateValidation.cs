@@ -82,7 +82,7 @@ internal static class HabitUpdateValidation
         var (frequencyUnit, frequencyQuantity, intervalWeeks, days) = ResolveCadence(habit, changes, single);
         var schedule = LegacyHabitSchedule.Resolve(
             changes.HasIsGeneral ? changes.IsGeneral : habit.Schedule == HabitSchedule.General,
-            changes.HasIsFlexible ? changes.IsFlexible : habit.Schedule == HabitSchedule.Flexible,
+            changes.HasIsFlexible ? changes.IsFlexible : habit.Schedule == HabitSchedule.Flexible && !IsWeekdayRule(changes),
             frequencyUnit, frequencyQuantity, changes.HasIsBadHabit ? changes.IsBadHabit : habit.IsBadHabit,
             days, intervalWeeks);
         if (schedule.IsFailure)
@@ -110,6 +110,14 @@ internal static class HabitUpdateValidation
             UserToday: today,
             IntervalWeeks: intervalWeeks), changes));
     }
+
+    /// <summary>
+    /// Daily with named weekdays is one complete rule, so it replaces a flexible window:
+    /// https://datatracker.ietf.org/doc/html/rfc5545#section-3.3.10
+    /// </summary>
+    private static bool IsWeekdayRule(BulkHabitChanges changes) =>
+        changes is { FrequencyUnit: FrequencyUnit.Day, FrequencyQuantity: 1, Days.Count: > 0 };
+
     private static BulkHabitChanges FoldOneTimeStartDate(HabitSchedule schedule, BulkHabitChanges changes)
     {
         if (schedule != HabitSchedule.OneTime || changes.StartDate is null)
