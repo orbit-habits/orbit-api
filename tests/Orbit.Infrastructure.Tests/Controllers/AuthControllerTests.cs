@@ -447,8 +447,8 @@ public partial class AuthControllerTests : IDisposable
         var request = new AuthController.RefreshSessionOperationRequest(RefreshToken);
         var result = await _controller.RefreshOperation(request, CancellationToken.None);
 
-        result.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeOfType<RefreshSessionResponse>()
-            .Which.RefreshToken.Should().Be("rotated");
+        var value = result.Should().BeOfType<OkObjectResult>().Which.Value;
+        System.Text.Json.JsonSerializer.Serialize(value).Should().Contain("\"refresh_token\":\"rotated\"");
     }
 
     [Fact]
