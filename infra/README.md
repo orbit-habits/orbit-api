@@ -44,7 +44,7 @@ Create a separate evaluation project in OpenAI Platform with its own budget and 
 
 The parameter `/orbit/<environment>/api/StagingEval__AccountIds` holds the evaluation account UUIDs, separated by commas. It reaches the API through the environment group. Do not set a service-level override. These accounts use the evaluation key, and their usage label is `eval_<purpose>`.
 
-The optional parameter `/orbit/<environment>/api/FailedTurnCapture__AccountIds` holds the UUIDs of the accounts whose failed AI turns the API keeps for 30 days, separated by commas. Name only the account of the owner and test accounts: their words and habits can become cases in a public repository. An absent parameter captures nothing.
+`FailedTurnCapture__AccountIds`, in the same path and format, lists the accounts whose failed AI turns the API keeps 30 days. Name only owner and test accounts: turns may go public.
 
 `AI__EvalDailyBudgetUsd` is `0.50` in code and in `production_api_values`. `staging_api_values` sets it to `1.20`. All evaluation accounts of one environment share one UTC daily ceiling that includes unsettled reservations. This holds when `astra_eval_unmetered` is on. A reservation error prevents the dispatch, and a settlement error keeps the reservation.
 
