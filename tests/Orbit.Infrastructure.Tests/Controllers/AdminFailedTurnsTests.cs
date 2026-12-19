@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Orbit.Api.Controllers;
 using Orbit.Application.Chat.Queries;
+using Orbit.Application.FeatureFlags;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
@@ -64,6 +65,44 @@ public sealed class AdminFailedTurnsTests : IDisposable
         record.Habits[0].GetProperty("title").GetString().Should().Be("Run");
         last.HasMore.Should().BeFalse();
         last.Items.Should().ContainSingle().Which.Message.Should().Be($"message {GetFailedTurnsQuery.PageSize + 1}");
+    }
+
+    [Fact]
+    public async Task ListFailedTurns_OrdersTurnsOfTheSameTimeById()
+    {
+        var user = User.Create("Failed", "failed@example.com").Value;
+        var turns = Enumerable.Range(0, 3)
+            .Select(index => FailedAiTurn.Create(user.Id, $"message {index}", null, ["CODE"], null, null, "[]", Start))
+            .ToList();
+        _factory.Context.Add(user);
+        _factory.Context.AddRange(turns);
+        await _factory.Context.SaveChangesAsync();
+        _factory.Context.ChangeTracker.Clear();
+
+        var page = await Read(Start.AddMinutes(-1));
+
+        page.Items.Select(item => item.Id).Should()
+            .Equal(turns.Select(turn => turn.Id).OrderBy(id => id.ToString(), StringComparer.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(AgentCapabilityIds.FailedTurnsRead)]
+    [InlineData(FeatureFlagActions.CapabilityId)]
+    public void AdminCapability_HasANameAndADescription(string capabilityId)
+    {
+        var capability = new AgentCatalogService().GetCapability(capabilityId)!;
+
+        capability.DisplayName.Should().NotBeNullOrWhiteSpace();
+        capability.Description.Should().NotBeNullOrWhiteSpace();
+    }
+
+    [Fact]
+    public void FailedTurnsRead_IsAReadOnlyCapability()
+    {
+        var capability = new AgentCatalogService().GetCapability(AgentCapabilityIds.FailedTurnsRead)!;
+
+        capability.IsMutation.Should().BeFalse();
+        capability.IsPhaseOneReadOnly.Should().BeTrue();
     }
 
     [Fact]
