@@ -36,7 +36,7 @@ internal static partial class StatedSchedule
             fields.UnionWith(["frequency_unit", "frequency_quantity", "is_flexible"]);
         if (flexible != true && States(Interval(), text, unit, quantity))
             fields.UnionWith(["frequency_unit", "frequency_quantity"]);
-        if (value("days") is JsonArray named && NamesEach(text, named.Select(day => day?.ToString() ?? string.Empty)))
+        if (value("days") is JsonArray named && NamesEach(text, named.Select(day => $"{day}")))
             fields.UnionWith(["days", "frequency_unit", "frequency_quantity"]);
         if (Number(value("interval_weeks")) is { } weeks && States(Interval(), text, "Week", weeks))
             fields.Add("interval_weeks");
