@@ -51,7 +51,7 @@ public partial class SuggestHabitSetupCommandHandler(
         }
 
         var detailsOnly = request.Stage == HabitSetupStages.Details
-            && HabitSetupSuggestionCache.TryGetSchedule(
+            && HabitSetupSuggestionCache.TryGetPaidSchedule(
                 cache, request.UserId, request.Title, language, out paidSchedule);
 
         if (!detailsOnly)
@@ -75,7 +75,8 @@ public partial class SuggestHabitSetupCommandHandler(
 
         if (scheduleOnly)
         {
-            HabitSetupSuggestionCache.SetSchedule(cache, request.UserId, request.Title, language, suggestionResult.Value);
+            HabitSetupSuggestionCache.SetSchedule(
+                cache, request.UserId, request.Title, language, suggestionResult.Value, isPaid: true);
         }
         else
         {

@@ -27,6 +27,8 @@ public class ReadHabitPhraseCommandHandlerTests
     private readonly IFeatureFlagService _flags = Substitute.For<IFeatureFlagService>();
     private readonly IProductAnalytics _analytics = Substitute.For<IProductAnalytics>();
     private readonly IMemoryCache _cache = new MemoryCache(new MemoryCacheOptions());
+    private readonly IPayGateService _payGate = Substitute.For<IPayGateService>();
+    private readonly IHabitSuggestionService _paidSuggestions = Substitute.For<IHabitSuggestionService>();
     private readonly User _user = User.Create("Test User", "test@example.com").Value;
     private readonly ReadHabitPhraseCommandHandler _handler;
 
@@ -41,7 +43,7 @@ public class ReadHabitPhraseCommandHandlerTests
             .Returns(AppConstants.DefaultPhraseReadsPerDay);
         _flags.GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>(), Arg.Any<bool>())
             .Returns(Array.Empty<string>());
-        _suggestions.SuggestSetupAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+        _suggestions.SuggestScheduleAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(_ => Result.Success(Suggestion()));
         _handler = new ReadHabitPhraseCommandHandler(
             _suggestions, _users, _unitOfWork, _dates, _config, _flags, _analytics, _cache,
@@ -49,13 +51,16 @@ public class ReadHabitPhraseCommandHandlerTests
     }
 
     private static HabitSetupSuggestion Suggestion() =>
-        new("💊", FrequencyUnit.Day, 1, [], false, null, "08:00", [], []);
+        new("💊", FrequencyUnit.Day, 1, [], false, null, "08:00", [], [], IsComplete: false);
+
+    private static HabitSetupSuggestion FullSuggestion() =>
+        Suggestion() with { SubHabits = ["Water"], ChecklistItems = ["Pill"], IsComplete = true };
 
     private static ReadHabitPhraseCommand Command(string phrase = "tomar remédio todo dia às 8") =>
         new(UserId, phrase, "pt-BR");
 
     private int ProviderCalls() =>
-        _suggestions.ReceivedCalls().Count(call => call.GetMethodInfo().Name == nameof(IHabitSuggestionService.SuggestSetupAsync));
+        _suggestions.ReceivedCalls().Count(call => call.GetMethodInfo().Name == nameof(IHabitSuggestionService.SuggestScheduleAsync));
 
     private void ExpectOutcome(string outcome) =>
         _analytics.Received().CaptureUserEvent(UserId, "phrase_read", null,
@@ -69,8 +74,15 @@ public class ReadHabitPhraseCommandHandlerTests
         result.IsSuccess.Should().BeTrue();
         result.Value.Read.Should().BeTrue();
         result.Value.Emoji.Should().Be("💊");
+        result.Value.FrequencyUnit.Should().Be(FrequencyUnit.Day);
+        result.Value.FrequencyQuantity.Should().Be(1);
         result.Value.DueTime.Should().Be("08:00");
+        result.Value.SubHabits.Should().BeEmpty();
+        result.Value.ChecklistItems.Should().BeEmpty();
         _user.AiMessagesUsedToday.Should().Be(0);
+        ProviderCalls().Should().Be(1);
+        await _suggestions.DidNotReceive()
+            .SuggestSetupAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
         ExpectOutcome("ai");
     }
 
@@ -129,25 +141,96 @@ public class ReadHabitPhraseCommandHandlerTests
     }
 
     [Fact]
-    public async Task Handle_ASuggestSetupReadIsAFreeCacheHit()
+    public async Task Handle_ASuggestSetupReadIsAFreeCacheHitWithNoLists()
     {
-        var payGate = Substitute.For<IPayGateService>();
-        payGate.TryConsumeAiMessage(UserId, _unitOfWork, Arg.Any<CancellationToken>()).Returns(Result.Success());
-        var paidSuggestions = Substitute.For<IHabitSuggestionService>();
-        paidSuggestions.SuggestSetupAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(Suggestion()));
-        var suggestSetup = new SuggestHabitSetupCommandHandler(payGate, paidSuggestions, _unitOfWork, _cache,
-            NullLogger<SuggestHabitSetupCommandHandler>.Instance);
-        (await suggestSetup.Handle(new SuggestHabitSetupCommand(UserId, "Tomar Remédio", "pt-BR"), CancellationToken.None))
-            .IsSuccess.Should().BeTrue();
+        await SuggestSetup("Tomar Remédio", stage: null);
 
         var result = await _handler.Handle(Command("  tomar remédio "), CancellationToken.None);
 
         result.Value.Read.Should().BeTrue();
+        result.Value.SubHabits.Should().BeEmpty();
+        result.Value.ChecklistItems.Should().BeEmpty();
         ProviderCalls().Should().Be(0);
         _user.PhraseReadsToday.Should().Be(0);
         ExpectOutcome("cache");
     }
+
+    [Fact]
+    public async Task Handle_AReadThenAFullSuggestSetup_PaysAndReturnsTheLists()
+    {
+        await _handler.Handle(Command(), CancellationToken.None);
+
+        var full = await SuggestSetup(Command().Phrase, stage: null);
+
+        full.SubHabits.Should().Equal("Water");
+        full.ChecklistItems.Should().Equal("Pill");
+        await ExpectPaidMessages(1);
+    }
+
+    [Fact]
+    public async Task Handle_AReadThenTheTwoStages_PaysForTheDetails()
+    {
+        await _handler.Handle(Command(), CancellationToken.None);
+
+        var schedule = await SuggestSetup(Command().Phrase, HabitSetupStages.Schedule);
+
+        schedule.IsComplete.Should().BeFalse();
+        await ExpectPaidMessages(0);
+
+        var details = await SuggestSetup(Command().Phrase, HabitSetupStages.Details);
+
+        details.SubHabits.Should().Equal("Water");
+        await ExpectPaidMessages(1);
+    }
+
+    [Fact]
+    public async Task Handle_APaidScheduleAnswer_IsAFreeCacheHitAndStaysPaid()
+    {
+        await SuggestSetup(Command().Phrase, HabitSetupStages.Schedule);
+
+        (await _handler.Handle(Command(), CancellationToken.None)).Value.Read.Should().BeTrue();
+        await SuggestSetup(Command().Phrase, HabitSetupStages.Details);
+
+        ProviderCalls().Should().Be(0);
+        await ExpectPaidMessages(1);
+    }
+
+    [Fact]
+    public async Task Handle_ReadEndsAfterAPaidScheduleAnswer_TheCreationStaysPaid()
+    {
+        _suggestions.SuggestScheduleAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(async _ =>
+            {
+                await SuggestSetup(Command().Phrase, HabitSetupStages.Schedule);
+                return Result.Success(Suggestion());
+            });
+
+        await _handler.Handle(Command(), CancellationToken.None);
+        await SuggestSetup(Command().Phrase, HabitSetupStages.Details);
+
+        await ExpectPaidMessages(1);
+    }
+
+    private async Task<HabitSetupSuggestion> SuggestSetup(string title, string? stage)
+    {
+        _payGate.TryConsumeAiMessage(UserId, _unitOfWork, Arg.Any<CancellationToken>()).Returns(Result.Success());
+        _paidSuggestions.SuggestSetupAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Success(FullSuggestion()));
+        _paidSuggestions.SuggestScheduleAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Success(Suggestion()));
+        _paidSuggestions.SuggestDetailsAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Success(FullSuggestion()));
+        var handler = new SuggestHabitSetupCommandHandler(_payGate, _paidSuggestions, _unitOfWork, _cache,
+            NullLogger<SuggestHabitSetupCommandHandler>.Instance);
+
+        var result = await handler.Handle(
+            new SuggestHabitSetupCommand(UserId, title, "pt-BR", stage), CancellationToken.None);
+
+        return result.Value;
+    }
+
+    private Task ExpectPaidMessages(int count) =>
+        _payGate.Received(count).TryConsumeAiMessage(UserId, _unitOfWork, Arg.Any<CancellationToken>());
 
     [Fact]
     public async Task Handle_KillSwitchOn_MakesNoProviderCall()
@@ -169,7 +252,7 @@ public class ReadHabitPhraseCommandHandlerTests
     [InlineData("ai_provider_quota_exhausted")]
     public async Task Handle_ProviderFailure_ReturnsUnreadAndStillCounts(string code)
     {
-        _suggestions.SuggestSetupAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+        _suggestions.SuggestScheduleAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(Result.Failure<HabitSetupSuggestion>(new AppError(code, "failure")));
 
         var result = await _handler.Handle(Command(), CancellationToken.None);
