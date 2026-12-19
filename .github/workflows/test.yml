@@ -1,8 +1,8 @@
 name: API Tests
 
-# Every job reports its context on every pull request. A job skips only the steps whose inputs
-# the pull request did not change (.github/scripts/changed-inputs.sh), so a required context is
-# never missing. A push to main or a dispatch runs every step: release admission reads that run.
+# A job skips only the steps whose inputs the pull request did not change
+# (.github/scripts/changed-inputs.sh), so a required context is never missing. The Docker migration
+# bundle runs on a push to main or a dispatch: release admission reads that run.
 
 on:
   workflow_dispatch:
@@ -30,21 +30,14 @@ jobs:
     name: Docker migration bundle
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    if: github.event_name != 'pull_request'
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 2
-
-      - name: Select the inputs that changed
-        id: inputs
-        run: bash .github/scripts/changed-inputs.sh docker
 
       - name: Set up Docker Buildx
-        if: steps.inputs.outputs.docker == 'true'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Build the API image
-        if: steps.inputs.outputs.docker == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -54,21 +47,17 @@ jobs:
           tags: orbit-api-bundle-test
 
       - name: Run the migration bundle
-        if: steps.inputs.outputs.docker == 'true'
         run: docker run --rm --platform linux/amd64 --entrypoint /app/efbundle orbit-api-bundle-test --help
 
       - name: Guard API container memory at 512 MiB
-        if: steps.inputs.outputs.docker == 'true'
         run: bash .github/scripts/api-memory-container.sh orbit-api-bundle-test
 
       - name: Setup .NET
-        if: steps.inputs.outputs.docker == 'true'
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: "10.0.x"
 
       - name: Restore the NuGet package cache
-        if: steps.inputs.outputs.docker == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.nuget/packages
@@ -76,11 +65,9 @@ jobs:
           restore-keys: nuget-${{ runner.os }}-
 
       - name: Build API memory workload
-        if: steps.inputs.outputs.docker == 'true'
         run: dotnet build tests/Orbit.Memory.Tests
 
       - name: Guard API memory headroom
-        if: steps.inputs.outputs.docker == 'true'
         env:
           ORBIT_MEMORY_GUARD: "1"
           DOTNET_gcServer: "0"

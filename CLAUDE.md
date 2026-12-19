@@ -49,6 +49,6 @@ Make a DTO change append-only and deploy the API first. A breaking change uses e
 
 - Use xUnit and FluentAssertions. Each new feature needs unit tests for its commands, queries, validators and domain logic.
 - A handler test mocks at the ports. A relational query-shape test uses `SqliteOrbitDbContextFactory`. A test that needs Postgres behavior uses `tests/Orbit.Infrastructure.Tests/Persistence/PostgresTestDatabase.cs`.
-- A pull request that changes `src/` runs two jobs: Unit Tests and Guards. The push to `main` also runs the Docker migration bundle and CodeQL.
+- A pull request that changes `src/` runs three jobs: Unit Tests, Guards and Mutation Tests. The push to `main` also runs the Docker migration bundle and CodeQL.
 - After a deterministic test failure, rerun only the failed job with `gh run rerun <run-id> --failed`.
 - `tests/Orbit.Infrastructure.Tests/Persistence/QueryRoundTripCountTests.cs` guards against N+1 queries. Read `tests/CLAUDE.md` for the test accounts and the run commands.
