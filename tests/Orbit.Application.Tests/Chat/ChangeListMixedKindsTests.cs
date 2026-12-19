@@ -313,6 +313,26 @@ public sealed class ChangeListMixedKindsTests
     }
 
     [Theory]
+    [InlineData("Reading", null, "delete one of my Water - 710ml habits", "now get rid of all 3 Reading habits")]
+    [InlineData("Water - 710ml", ChangeListCompiler.DeletesBeyondRequest, "clean up Water - 710ml", "delete one of them")]
+    [InlineData("Reading", null, "show me my Reading habits", "delete two of my Water - 710ml habits", "now get rid of the Reading ones")]
+    public async Task ANamedDeleteCountLimitsOnlyTheTitlesThatTheMessagesName(string title, string? code, params string[] messages)
+    {
+        Habit[] group = [.. Enumerable.Range(0, 3).Select(_ => Habit.Create(new(HabitSchedule.Recurring,
+            UserId, title, FrequencyUnit.Day, 1, new DateOnly(2026, 12, 17))).Value)];
+        ProposedChange[] changes = [new("c0", "bulk_delete_habits", AnyRecord, ["delete"])];
+        IReadOnlyList<ChangeResult> prepared =
+            [Prepared("c0", "bulk_delete_habits", "delete", [.. group.Select(habit => habit.Id)])];
+
+        var outcome = await new ChangeListCompiler(Registry).CompileAsync(UserId, changes, new HashSet<Guid>(),
+            (_, _) => Task.FromResult(prepared), Substitute.For<IPendingAgentOperationStore>(), default, earlier: () => [],
+            indexed: [group], personMessages: messages, namedDeletes: NamedDeleteCount.Of(messages),
+            habitTitles: [title, "Water - 710ml"]);
+
+        outcome.Errors.Select(error => error.Code).Should().Equal(code is null ? [] : [code]);
+    }
+
+    [Theory]
     [MemberData(nameof(OwnerWaterConversations))]
     public async Task ADeleteAloneForARequestThatNamesANewTitleIsMissingTheEdit(List<string> messages)
     {

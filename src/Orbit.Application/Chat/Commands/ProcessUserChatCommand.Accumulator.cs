@@ -41,6 +41,7 @@ public partial class ProcessUserChatCommandHandler
 
         /// <summary>The change lists of the turn that failed to compile. The model gets two repair rounds.</summary>
         public int FailedChangeLists { get; set; }
+        public bool RefusedExcessDelete { get; set; }
 
         /// <summary>The error codes of the last failed change list, which decide what a turn with nothing held says.</summary>
         public IReadOnlyList<string?> ListErrorCodes { get; set; } = [];

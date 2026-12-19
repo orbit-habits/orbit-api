@@ -79,6 +79,8 @@ public partial class ProcessUserChatCommandHandler
                 LogAiRequestTokenCeilingReached(logger, totalReportedTokens, totalBudgetTokens, AppConstants.MaxAiRequestTotalTokens, iteration);
         }
 
+        aiResponse = await RunLastChangeListAsync(aiResponse, request, context, executionResults, iteration, language, cancellationToken);
+        hasUnexecutedCalls &= aiResponse.HasToolCalls;
         if (hasUnexecutedCalls && executionResults.EvalTrace is { } remainingTrace)
         {
             foreach (var call in aiResponse.ToolCalls!)
