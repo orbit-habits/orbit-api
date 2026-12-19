@@ -97,6 +97,8 @@ public partial class ProcessUserChatCommandHandler
         public IReadOnlyList<Orbit.Domain.Entities.Habit> AllHabits { get; set; } = [];
         public bool HasMutationContext { get; set; }
         public bool RequestNotPrepared { get; set; }
+        /// <summary>The answer of a turn that stops on a failed write, which a composed reply shows beside its cards.</summary>
+        public string? FailedWriteAnswer { get; set; }
         public bool RequiresCreationProposal { get; set; }
         public bool RequiresExistingParent { get; init; }
         public IReadOnlyList<HabitHeadingParents.Heading> ParentHeadings { get; init; } = [];

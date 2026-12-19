@@ -585,7 +585,7 @@ public partial class ProcessUserChatCommandHandler(
             if (MustFailToolTurn(request, toolLoopResult))
                 return await CompleteFailedToolTurnAsync(request, context, executionResults, toolLoopResult, cancellationToken);
             if (toolLoopResult.HadToolFailure)
-                executionResults.SanitizeFailedActions(ToolFailureMessage(userLanguage));
+                EndFailedTurn(request.UserId, executionResults, userLanguage);
             if (aiStreamFilter is not null)
                 await aiStreamFilter.FlushAsync();
             if (executionResults.PendingOperations.Count == 0 && request.StreamSink is { } streamSink

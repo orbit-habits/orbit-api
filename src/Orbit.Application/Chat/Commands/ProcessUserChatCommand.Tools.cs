@@ -88,7 +88,7 @@ public partial class ProcessUserChatCommandHandler
         if (correction is not null)
         {
             hadToolFailure = true;
-            aiResponse = MessageResponse(language);
+            aiResponse = MessageResponse(request.UserId, executionResults, language);
         }
 
         return ValidateTerminalAnswer(new ToolLoopResult(
@@ -211,7 +211,7 @@ public partial class ProcessUserChatCommandHandler
 
         if (correction is not null)
             return correction.HasUnresolvedFailures
-                ? new ToolRoundResult(MessageResponse(language), HadToolFailure: true)
+                ? new ToolRoundResult(MessageResponse(request.UserId, executionResults, language), HadToolFailure: true)
                 : new ToolRoundResult(new AiResponse());
 
         if (BulkNoChangesMessage(executionResults, language) is { } noChanges)
@@ -236,7 +236,7 @@ public partial class ProcessUserChatCommandHandler
             correction = HasCorrectionAllowance(request, context, iteration, totalBudgetTokens)
                 ? ChooseCorrection(request, executionResults.CorrectionOccurrences, holdsChange) : null;
             if (correction is null)
-                return new ToolRoundResult(MessageResponse(language), HadToolFailure: true);
+                return new ToolRoundResult(MessageResponse(request.UserId, executionResults, language), HadToolFailure: true);
             OfferCorrections(toolResults, outcomesByCallId, correction);
         }
 
@@ -252,7 +252,7 @@ public partial class ProcessUserChatCommandHandler
         {
             LogContinueWithToolResultsFailed(logger, continueResult.Error);
             if (correction is not null)
-                return new ToolRoundResult(MessageResponse(language), HadToolFailure: true);
+                return new ToolRoundResult(MessageResponse(request.UserId, executionResults, language), HadToolFailure: true);
             if (RecoverBudgetDeniedContinuation(continueResult.ErrorCode, request, executionResults, language, cancellationToken) is { } recovery)
                 return new ToolRoundResult(recovery);
             return new ToolRoundResult(aiResponse, ProviderError: new AppError(
@@ -430,10 +430,31 @@ public partial class ProcessUserChatCommandHandler
         AppError? ProviderError = null,
         ICallCorrection? Correction = null);
 
-    private static AiResponse MessageResponse(string? language) => new()
+    private AiResponse MessageResponse(Guid userId, ToolExecutionAccumulator results, string? language) => new()
     {
-        TextMessage = ToolFailureMessage(language)
+        TextMessage = FailedTurnMessage(userId, results, language)
     };
+
+    /// <summary>
+    /// The answer of a turn that stops on a failed call. A turn whose failed operations are all reads keeps the tool
+    /// failure copy. Any other one names what the person must change or a fault of ours, and says whether an earlier
+    /// preview still waits.
+    /// </summary>
+    private string FailedTurnMessage(Guid userId, ToolExecutionAccumulator results, string? language)
+    {
+        if (!results.OperationResults.Any(IsUnsettledWrite) && results.OperationResults.Any(operation =>
+            operation.Status is AgentOperationStatus.Failed or AgentOperationStatus.Denied))
+            return ToolFailureMessage(language);
+        results.Previews.ReadEarlierPreviews(userId, execution.PendingOperationStore);
+        return RequestNotPreparedMessage(results, language);
+    }
+
+    private void EndFailedTurn(Guid userId, ToolExecutionAccumulator results, string? language)
+    {
+        var answer = FailedTurnMessage(userId, results, language);
+        results.SanitizeFailedActions(answer);
+        results.FailedWriteAnswer = results.OperationResults.Any(IsUnsettledWrite) ? answer : null;
+    }
 
     private static string ToolFailureMessage(string? language) =>
         ErrorCopy.Resolve("chat.answer.toolFailure", LocaleHelper.IsPortuguese(language));

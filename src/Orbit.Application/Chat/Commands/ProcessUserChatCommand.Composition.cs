@@ -95,6 +95,9 @@ public partial class ProcessUserChatCommandHandler
             parts.Add(new ChatTextPart(text));
         }
 
+        if (status is null && results.FailedWriteAnswer is { } failedWrite)
+            parts.Add(new ChatTextPart(failedWrite));
+
         CaptureComposition(request, context, results, candidates, built, missingProjection, hasOutcome);
         var cards = new ResponseCards(JoinPartText(parts), Parts: parts)
         {
