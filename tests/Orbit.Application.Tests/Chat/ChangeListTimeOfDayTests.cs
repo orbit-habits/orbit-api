@@ -92,6 +92,11 @@ public sealed class ChangeListTimeOfDayTests
             .Select(habit => habit.TryGetProperty("due_time", out var due) ? due.GetString() : null)
             .Should().Equal("08:30", "08:30");
 
+    [Fact]
+    public void TimesInTwoNestedPlacesOfOneCallAreBothRequested() =>
+        Keep("create_habit", """{"habit":{"due_time":"08:00","suggested_fields":["due_time"]},"sub_habits":[{"due_time":"09:00","suggested_fields":["due_time"]}]}""",
+            "stretch every morning").GetRawText().Should().NotContain("[\"due_time\"]");
+
     [Theory]
     [InlineData("""{"title":"Read"}""", "read a book")]
     [InlineData("""{"title":"Read","due_time":"09:30"}""", "read every morning")]
