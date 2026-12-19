@@ -207,7 +207,8 @@ public partial class ProcessUserChatCommandHandler
         RecordReadOfferIntents(aiResponse, request, executionResults);
         executionResults.CapturePreviewDiscussionText(aiResponse.TextMessage);
         var holdsChange = executionResults.Previews.HoldsChange;
-        var hadToolFailure = outcomesByCallId.Values.Any(outcome => IsToolFailure(outcome, holdsChange));
+        var hadToolFailure = OutcomesThatCanFailTheRound(request, outcomesByCallId.Values, executionResults)
+            .Any(outcome => IsToolFailure(outcome, holdsChange));
 
         if (correction is not null)
             return correction.HasUnresolvedFailures
