@@ -131,6 +131,19 @@ public class AiHabitSuggestionStreamTests
         (timing.FirstTokenMs, timing.AnswerCompleteMs, timing.TotalMs).Should().Be((100L, 200L, 400L));
     }
 
+    [Fact]
+    public async Task SuggestScheduleAsync_AnswerIsNotAnObject_LeavesTheScheduleTimeUnset()
+    {
+        var timing = ModelStreamTiming.Begin();
+        var body = ResponsesTestData.Stream(ResponsesTestData.Response("[1]"), "[1", "]");
+
+        await Service(new StreamHandler(body)).SuggestScheduleAsync("Ler", "pt-BR");
+
+        timing.FirstTokenMs.Should().NotBeNull();
+        timing.TotalMs.Should().NotBeNull();
+        timing.AnswerCompleteMs.Should().BeNull();
+    }
+
     private Exception LoggedFailure() => _log.ReceivedCalls()
         .Where(call => call.GetMethodInfo().Name == "Log")
         .Select(call => call.GetArguments()[3]).OfType<Exception>().Single();
