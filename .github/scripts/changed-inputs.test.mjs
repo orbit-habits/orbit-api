@@ -184,7 +184,7 @@ test('Unit Tests runs the migration guards on a pull request, with the deploymen
   }
   const barrier = index('Require deployment barriers for schema contractions')
   assert.ok(barrier > index('Build'))
-  assert.match(steps[barrier], /if: github\.event_name == 'pull_request' && steps\.inputs\.outputs\.tests == 'true'\n {8}env:\n {10}ORBIT_MIGRATION_GUARD_BASE: origin\/\$\{\{ github\.base_ref \}\}\n {8}run: dotnet test .*~RollingMigrationGateTests\|FullyQualifiedName~MigrationLockGateTests/)
+  assert.match(steps[barrier], /if: github\.event_name == 'pull_request' && steps\.inputs\.outputs\.tests == 'true'\n {8}env:\n {10}ORBIT_MIGRATION_GUARD_BASE: origin\/\$\{\{ github\.base_ref \}\}\n {8}run: dotnet test tests\/Orbit\.Infrastructure\.Tests --no-build --filter "FullyQualifiedName~RollingMigrationGateTests" --nologo\n/)
   assert.equal(workflow.match(/ORBIT_MIGRATION_GUARD_BASE:/g).length, 1)
 })
 

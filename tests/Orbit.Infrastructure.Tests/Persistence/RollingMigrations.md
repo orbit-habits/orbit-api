@@ -19,6 +19,23 @@ sets it and checks every recorded contract against real Git ancestry with the
 full-history checkout. A missing base or
 unrecognized migration fails the repository case instead of silently skipping inspection.
 
+## Lock limit
+
+`MigrationLockGate.cs` is a separate rule from the deployment barrier. An
+`ALTER TABLE` of an existing table needs a lock limit first, even to add a
+nullable column. Put this line before the operation in `Up`:
+
+```csharp
+migrationBuilder.Sql("SET LOCAL lock_timeout = '5s';");
+```
+
+The step `Run the test projects` of Unit Tests checks it through
+`MigrationLockGateTests`. Run both rules locally after committing the migration:
+
+```sh
+ORBIT_MIGRATION_GUARD_BASE=origin/main dotnet test tests/Orbit.Infrastructure.Tests --filter "FullyQualifiedName~RollingMigrationGateTests|FullyQualifiedName~MigrationLockGateTests"
+```
+
 ## Expand, deploy, contract
 
 1. **Expand.** Add the replacement column or table without dropping or renaming

@@ -207,7 +207,7 @@ jobs:
         if: github.event_name == 'pull_request' && steps.inputs.outputs.tests == 'true'
         env:
           ORBIT_MIGRATION_GUARD_BASE: origin/${{ github.base_ref }}
-        run: dotnet test tests/Orbit.Infrastructure.Tests --no-build --filter "FullyQualifiedName~RollingMigrationGateTests|FullyQualifiedName~MigrationLockGateTests" --nologo
+        run: dotnet test tests/Orbit.Infrastructure.Tests --no-build --filter "FullyQualifiedName~RollingMigrationGateTests" --nologo
 
       - name: Fail if committed OpenAPI documents are stale
         run: python3 .github/scripts/openapi_artifacts.py freshness
