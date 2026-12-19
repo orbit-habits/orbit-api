@@ -14,6 +14,8 @@ using Orbit.Domain.Interfaces;
 using Orbit.Infrastructure.Configuration;
 using Orbit.Infrastructure.Persistence;
 using Orbit.Infrastructure.Tests.Persistence;
+using Microsoft.Extensions.DependencyInjection;
+using Orbit.Tests.Shared;
 
 namespace Orbit.Infrastructure.Tests.Controllers;
 
@@ -21,15 +23,19 @@ public partial class OAuthClientSecurityTests : IDisposable
 {
     private const string RedirectUri = "https://claude.ai/api/mcp/auth_callback";
     private readonly SqliteOrbitDbContextFactory _db = new();
-    private readonly IMediator _mediator = Substitute.For<IMediator>();
+    private const string SignInKey = "verify:user@example.com";
+    private readonly ChallengeTestDatabase _challenges = new();
+    private readonly IGoogleAuthorizationCodeService _google = Substitute.For<IGoogleAuthorizationCodeService>();
+    private readonly ServiceProvider _services;
     private readonly OAuthController _controller;
     private readonly OAuthAuthorizationStore _store;
 
     public OAuthClientSecurityTests()
     {
         _store = new OAuthAuthorizationStore(new OAuthStateStore(_db.Context, TimeProvider.System), TimeProvider.System);
-        OAuthTestClient.RegisterWith(_mediator, new GenericRepository<OAuthClient>(_db.Context), new UnitOfWork(_db.Context, new DatabaseConnectionSettings()));
-        _controller = new OAuthController(_mediator, _store,
+        _challenges.Seed(SignInKey, "123456");
+        _services = OAuthTestClient.Pipeline(_db.Context, new UnitOfWork(_db.Context, new DatabaseConnectionSettings()), _challenges, _google);
+        _controller = new OAuthController(_services.GetRequiredService<IMediator>(), _store,
             Substitute.For<IGenericRepository<ApiKey>>(), new UnitOfWork(_db.Context, new DatabaseConnectionSettings()),
             Options.Create(new GoogleSettings()), new ConfigurationBuilder().Build(),
             NullLogger<OAuthController>.Instance, Substitute.For<IOAuthClientMetadataService>(), new GenericRepository<OAuthClient>(_db.Context))
@@ -71,5 +77,10 @@ public partial class OAuthClientSecurityTests : IDisposable
         JsonSerializer.SerializeToElement(result.Should().BeOfType<BadRequestObjectResult>().Subject.Value)
             .GetProperty("error").GetString();
 
-    public void Dispose() => _db.Dispose();
+    public void Dispose()
+    {
+        _services.Dispose();
+        _db.Dispose();
+        GC.SuppressFinalize(this);
+    }
 }

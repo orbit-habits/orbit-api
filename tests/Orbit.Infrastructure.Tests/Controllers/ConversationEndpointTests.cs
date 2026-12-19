@@ -5,6 +5,7 @@ using MediatR;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Orbit.Api.Controllers;
@@ -34,10 +35,8 @@ public class ConversationEndpointTests
         using var fixture = new ConversationTurnRecorderTests.Fixture();
         await fixture.Store.RecordAsync(fixture.Capture(image: true));
         var user = owner ? fixture.User.Id : Guid.NewGuid();
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<DeleteConversationCommand>(), Arg.Any<CancellationToken>()).Returns(call =>
-            new DeleteConversationCommandHandler(fixture.Store).Handle(call.Arg<DeleteConversationCommand>(), default));
-        var result = await Controller(mediator, user).DeleteConversation(fixture.ConversationId, default);
+        using var services = Pipeline(fixture);
+        var result = await Controller(RealMediator.Of(services), user).DeleteConversation(fixture.ConversationId, default);
         if (owner)
         {
             result.Should().BeOfType<NoContentResult>();
@@ -58,13 +57,8 @@ public class ConversationEndpointTests
         using var fixture = new ConversationTurnRecorderTests.Fixture();
         var turn = fixture.Capture(image: true);
         await fixture.Store.RecordAsync(turn);
-        var flags = Substitute.For<IFeatureFlagService>();
-        flags.GetEnabledKeysForUserAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(new[] { FeatureFlagKeys.AiConversationRecording });
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<GetLatestConversationQuery>(), Arg.Any<CancellationToken>()).Returns(call =>
-            new GetLatestConversationQueryHandler(fixture.Store, flags, SameTitleDetailWriters.NoHabits(), Substitute.For<IGenericRepository<User>>()).Handle(call.Arg<GetLatestConversationQuery>(), default));
-        mediator.Send(Arg.Any<GetConversationImageQuery>(), Arg.Any<CancellationToken>()).Returns(call =>
-            new GetConversationImageQueryHandler(fixture.Store, flags).Handle(call.Arg<GetConversationImageQuery>(), default));
+        using var services = Pipeline(fixture);
+        var mediator = RealMediator.Of(services);
         var controller = Controller(mediator, fixture.User.Id);
         var latest = (await controller.GetLatestConversation(default)).Should().BeOfType<OkObjectResult>().Which.Value
             .Should().BeOfType<ConversationPage>().Subject;
@@ -112,14 +106,9 @@ public class ConversationEndpointTests
         var responseJson = JsonSerializer.Serialize(new ChatResponse("Review the changes.", [], PendingOperations: previews),
             JsonSerializerOptions.Web);
         await fixture.Store.RecordAsync(capture with { ResponseJson = responseJson });
-        var flags = Substitute.For<IFeatureFlagService>();
-        flags.GetEnabledKeysForUserAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(new[] { FeatureFlagKeys.AiConversationRecording });
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<GetLatestConversationQuery>(), Arg.Any<CancellationToken>()).Returns(call =>
-            new GetLatestConversationQueryHandler(fixture.Store, flags, SameTitleDetailWriters.Over(fixture.Db), new Orbit.Infrastructure.Persistence.GenericRepository<User>(fixture.Db))
-                .Handle(call.Arg<GetLatestConversationQuery>(), default));
+        using var services = Pipeline(fixture);
 
-        var result = await Controller(mediator, fixture.User.Id).GetLatestConversation(default, clientContext: clientContext);
+        var result = await Controller(RealMediator.Of(services), fixture.User.Id).GetLatestConversation(default, clientContext: clientContext);
 
         var turn = result.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeOfType<ConversationPage>().Subject
             .Turns.Single(row => row.Role == "assistant");
@@ -142,13 +131,19 @@ public class ConversationEndpointTests
     [InlineData("[]")]
     public async Task LatestEndpoint_RefusesAClientContextThatIsNotAnObject(string clientContext)
     {
-        var mediator = Substitute.For<IMediator>();
+        using var fixture = new ConversationTurnRecorderTests.Fixture();
+        using var services = Pipeline(fixture);
 
-        var result = await Controller(mediator, Guid.NewGuid()).GetLatestConversation(default, clientContext: clientContext);
+        var result = await Controller(RealMediator.Of(services), fixture.User.Id).GetLatestConversation(default, clientContext: clientContext);
 
         result.Should().BeOfType<BadRequestObjectResult>();
-        await mediator.DidNotReceiveWithAnyArgs().Send(default(GetLatestConversationQuery)!, default);
+        await fixture.Flags.DidNotReceiveWithAnyArgs().GetEnabledKeysForUserAsync(default, default);
     }
+
+    private static ServiceProvider Pipeline(ConversationTurnRecorderTests.Fixture fixture) => RealMediator.Create(ports => ports
+        .AddSingleton<IConversationTurnRecorder>(fixture.Store).AddSingleton(fixture.Flags)
+        .AddScoped(_ => SameTitleDetailWriters.Over(fixture.Db))
+        .AddSingleton<IGenericRepository<User>>(new Orbit.Infrastructure.Persistence.GenericRepository<User>(fixture.Db)));
 
     private static ChatController Controller(IMediator mediator, Guid user) => new(mediator, Substitute.For<IImageValidationService>(), NullLogger<ChatController>.Instance)
     {

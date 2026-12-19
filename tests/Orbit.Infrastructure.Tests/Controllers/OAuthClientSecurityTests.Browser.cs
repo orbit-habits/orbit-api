@@ -28,7 +28,7 @@ public partial class OAuthClientSecurityTests
         var result = await _controller.VerifyCode(new OAuthController.VerifyCodeRequest("user@example.com", "123456",
             "state", "challenge", RedirectUri, client.Id.ToString()), default);
         Error(result).Should().Be("invalid_request");
-        await _mediator.DidNotReceive().Send(Arg.Any<VerifyCodeCommand>(), Arg.Any<CancellationToken>());
+        _challenges.HasCode(SignInKey).Should().BeTrue();
     }
 
     [Fact]
@@ -40,7 +40,7 @@ public partial class OAuthClientSecurityTests
         var pending = _store.TryCreateGoogleRequest(client.Id.ToString(), RedirectUri, "state", "challenge", null,
             "https://api.useorbit.org/oauth/google/callback", "en")!;
         Error(await _controller.GoogleCallback(pending.GoogleState, "code", null, default)).Should().Be("invalid_request");
-        await _mediator.DidNotReceive().Send(Arg.Any<GoogleCodeAuthCommand>(), Arg.Any<CancellationToken>());
+        await _google.DidNotReceiveWithAnyArgs().ExchangeAsync(default!, default!, default!, default);
     }
 
     [Theory]
@@ -51,7 +51,8 @@ public partial class OAuthClientSecurityTests
         Error(await _controller.VerifyCode(new("user@example.com", "123456", "state", "challenge", redirect, "x"), default)).Should().Be("invalid_client");
         OAuthTestClient.ErrorPage(await _controller.GoogleStart("x", redirect, "state", "challenge", "S256"));
         Error(await _controller.Token("authorization_code", "code", "verifier", redirect, default, client_id: "x")).Should().Be("invalid_client");
-        _mediator.ReceivedCalls().Should().BeEmpty();
+        _google.ReceivedCalls().Should().BeEmpty();
+        _challenges.HasCode(SignInKey).Should().BeTrue();
     }
 
     [Fact]

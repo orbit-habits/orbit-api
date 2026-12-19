@@ -70,7 +70,7 @@ public partial class OAuthAppleControllerTests
             McpRedirectUri = "https://api.example.com/oauth/apple/callback"
         }), TimeProvider.System);
         _store = new(_states, TimeProvider.System);
-        _controller = new(Substitute.For<IMediator>(), _store, Substitute.For<IGenericRepository<ApiKey>>(), work,
+        _controller = new(RealMediator.Of(RealMediator.Create(_ => { })), _store, Substitute.For<IGenericRepository<ApiKey>>(), work,
             Options.Create(new GoogleSettings()), new ConfigurationBuilder().Build(), NullLogger<OAuthController>.Instance, _metadata, Substitute.For<IGenericRepository<OAuthClient>>())
         { ControllerContext = new() { HttpContext = new DefaultHttpContext() } };
     }
