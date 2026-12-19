@@ -23,6 +23,16 @@ public static class ChangeDeclarations
         "bulk_delete_habits", "bulk_update_habits", "bulk_update_habit_emojis", "update_habit"
     };
 
+    /// <summary>
+    /// The rule that both the <c>ask</c> declaration and the short prompt hold, because a model reads a tool description
+    /// to decide whether to call that tool:
+    /// https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools
+    /// </summary>
+    public const string ClearRequestRule = "A create or rename request that names what to create or rename is complete: write the change with no question. "
+        + "A new habit needs only its title: each other value is the stated one or the default, and the preview is a proposal that the person can edit or reject. "
+        + "An activity that no habit holds is a new habit: never ask which existing habit it means, and never change another habit for it. "
+        + "Only a title that two or more records share, two or more parents that fit a new habit, or a missing_field error can still need a question.";
+
     private const string ActionsDescription = "Every action that the change calls of this response must hold for the request, the same list on each call. "
         + "delete removes a whole record. edit changes a stored record, also a rename, a move, a link or an undo. log and skip record a day. other is any action that is none of these. "
         + "Leave out only an action that needs a result of this response first.";
