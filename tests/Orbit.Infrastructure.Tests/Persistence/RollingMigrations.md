@@ -22,15 +22,10 @@ unrecognized migration fails the repository case instead of silently skipping in
 ## Lock limit
 
 `MigrationLockGate.cs` is a separate rule from the deployment barrier. An
-`ALTER TABLE` of an existing table needs a lock limit first, even to add a
-nullable column. Put this line before the operation in `Up`:
-
-```csharp
-migrationBuilder.Sql("SET LOCAL lock_timeout = '5s';");
-```
-
-The step `Run the test projects` of Unit Tests checks it through
-`MigrationLockGateTests`. Run both rules locally after committing the migration:
+`ALTER TABLE` of an existing table needs `migrationBuilder.Sql("SET LOCAL lock_timeout = '5s';");`
+before the operation in `Up`, even to add a nullable column. The step
+`Run the test projects` of Unit Tests checks it through `MigrationLockGateTests`.
+Run both rules locally after committing the migration:
 
 ```sh
 ORBIT_MIGRATION_GUARD_BASE=origin/main dotnet test tests/Orbit.Infrastructure.Tests --filter "FullyQualifiedName~RollingMigrationGateTests|FullyQualifiedName~MigrationLockGateTests"
