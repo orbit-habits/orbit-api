@@ -572,7 +572,7 @@ db.ProactiveItems.Where(i => ids.Contains(i.UserId)
         var facts = await EvaluateUserAsync(batch, user, nowUtc, false, cancellationToken);
         var today = batch.LocalDates[user.Id];
         var current = batch.Items.Where(i => i.UserId == userId && i.LocalDate == today && !i.EndedAtUtc.HasValue)
-            .OrderBy(i => SlotRank(i.Trigger, facts)).ThenBy(i => i.Trigger).ThenBy(i => i.CreatedAtUtc).FirstOrDefault();
+            .OrderBy(i => SlotRank(i.Trigger, facts)).FirstOrDefault();
         if (current is not null)
         {
             current.Show(nowUtc);

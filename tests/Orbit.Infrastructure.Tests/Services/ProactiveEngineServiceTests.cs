@@ -640,6 +640,32 @@ public sealed class ProactiveEngineServiceTests
         (await h.Engine.GetCurrentAsync(h.User.Id, default))!.Trigger.Should().Be(ProactiveTrigger.WeeklyReview);
     }
 
+    [Fact]
+    public void SlotRank_GivesEachTriggerItsOwnPlaceInPriorityOrder()
+    {
+        ProactiveTrigger[] priority = [ProactiveTrigger.RestartAfterMiss, ProactiveTrigger.EveningCheckin,
+            ProactiveTrigger.BusyCalendarDay, ProactiveTrigger.GoalBehind, ProactiveTrigger.WeeklyReview,
+            ProactiveTrigger.MorningPlan];
+
+        priority.Select(trigger => ProactiveEngineService.SlotRank(trigger, []))
+            .Should().BeInAscendingOrder().And.OnlyHaveUniqueItems();
+    }
+
+    [Theory]
+    [InlineData(new[] { "Read" }, new[] { "Read" }, false)]
+    [InlineData(new[] { "Read" }, new[] { "Walk" }, true)]
+    [InlineData(new[] { "Read" }, null, true)]
+    public void SlotRank_MovesTheWeeklyLineAfterTheMorningLineOnlyWhileTheMorningLineNamesAnOpenHabit(
+        string[] open, string[]? morning, bool weeklyFirst)
+    {
+        List<ProactiveFacts> facts = [new(ProactiveTrigger.EveningCheckin, open)];
+        if (morning is not null) facts.Add(new(ProactiveTrigger.MorningPlan, morning));
+
+        var weekly = ProactiveEngineService.SlotRank(ProactiveTrigger.WeeklyReview, facts);
+
+        (weekly < ProactiveEngineService.SlotRank(ProactiveTrigger.MorningPlan, facts)).Should().Be(weeklyFirst);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
