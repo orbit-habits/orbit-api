@@ -242,6 +242,20 @@ public partial class AuthControllerTests : IDisposable
     }
 
     [Fact]
+    public async Task GoogleCodeAuth_PersistentConflict_ExchangesTheCodeOnce()
+    {
+        _google.ExchangeAsync("code", "verifier", "https://app.test/callback", Arg.Any<CancellationToken>())
+            .Returns(Result.Success(new GoogleCodeIdentity(Email, "Name", null, null)));
+        _work.SaveChangesAsync(Arg.Any<CancellationToken>()).Returns(Task.FromException<int>(new DbUpdateConcurrencyException()));
+
+        var act = () => _controller.GoogleCodeAuth(
+            new AuthController.GoogleCodeAuthRequest("code", "verifier", "https://app.test/callback"), CancellationToken.None);
+
+        await act.Should().ThrowAsync<DbUpdateConcurrencyException>();
+        await _google.Received(1).ExchangeAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task GoogleCodeAuth_FailureReturnsSpecificErrorCode()
     {
         _google.ExchangeAsync("code", "verifier", "https://evil.test", Arg.Any<CancellationToken>())
