@@ -10,15 +10,19 @@ namespace Orbit.Application.Chat;
 /// </summary>
 internal static partial class StatedSchedule
 {
-    private static readonly Dictionary<string, string[]> Weekdays = new(StringComparer.Ordinal)
+    /// <summary>
+    /// A property, so that no mutant is static. A static mutant runs each test and the mutation job passes its time limit:
+    /// https://stryker-mutator.io/docs/mutation-testing-elements/static-mutants/
+    /// </summary>
+    private static Dictionary<string, string> Weekdays => new(StringComparer.Ordinal)
     {
-        ["Monday"] = ["monday", "mondays", "mon", "segunda", "segundas", "seg", "2a", "2as", "weekday", "weekdays", "uteis"],
-        ["Tuesday"] = ["tuesday", "tuesdays", "tue", "tues", "tu", "terca", "tercas", "ter", "3a", "3as", "weekday", "weekdays", "uteis"],
-        ["Wednesday"] = ["wednesday", "wednesdays", "wed", "quarta", "quartas", "qua", "4a", "4as", "weekday", "weekdays", "uteis"],
-        ["Thursday"] = ["thursday", "thursdays", "thu", "thurs", "th", "quinta", "quintas", "qui", "5a", "5as", "weekday", "weekdays", "uteis"],
-        ["Friday"] = ["friday", "fridays", "fri", "sexta", "sextas", "sex", "6a", "6as", "weekday", "weekdays", "uteis"],
-        ["Saturday"] = ["saturday", "saturdays", "sat", "sabado", "sabados", "sab", "weekend", "weekends"],
-        ["Sunday"] = ["sunday", "sundays", "sun", "domingo", "domingos", "dom", "weekend", "weekends"]
+        ["Monday"] = "monday mondays mon segunda segundas seg 2a 2as weekday weekdays uteis",
+        ["Tuesday"] = "tuesday tuesdays tue tues tu terca tercas ter 3a 3as weekday weekdays uteis",
+        ["Wednesday"] = "wednesday wednesdays wed quarta quartas qua 4a 4as weekday weekdays uteis",
+        ["Thursday"] = "thursday thursdays thu thurs th quinta quintas qui 5a 5as weekday weekdays uteis",
+        ["Friday"] = "friday fridays fri sexta sextas sex 6a 6as weekday weekdays uteis",
+        ["Saturday"] = "saturday saturdays sat sabado sabados sab weekend weekends",
+        ["Sunday"] = "sunday sundays sun domingo domingos dom weekend weekends"
     };
 
     internal static HashSet<string> Fields(string message, bool creates, Func<string, JsonNode?> value)
@@ -67,8 +71,9 @@ internal static partial class StatedSchedule
     private static bool NamesEach(string text, IEnumerable<string> days)
     {
         var words = text.Split(' ');
+        var forms = Weekdays;
         var named = days.ToArray();
-        return named.Length > 0 && named.All(day => Weekdays.TryGetValue(day, out var forms) && forms.Any(words.Contains));
+        return named.Length > 0 && named.All(day => forms.TryGetValue(day, out var listed) && listed.Split(' ').Any(words.Contains));
     }
 
     private static string Unit(string word) => word[0] switch
