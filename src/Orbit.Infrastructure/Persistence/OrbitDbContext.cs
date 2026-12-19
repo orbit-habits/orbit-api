@@ -88,6 +88,7 @@ public class OrbitDbContext : DbContext
     public DbSet<ChatTurn> ChatTurns => Set<ChatTurn>();
     public DbSet<ProcessedRequest> ProcessedRequests => Set<ProcessedRequest>();
     public DbSet<ConversationTurn> ConversationTurns => Set<ConversationTurn>();
+    public DbSet<FailedAiTurn> FailedAiTurns => Set<FailedAiTurn>();
     public DbSet<ConversationObjectCleanup> ConversationObjectCleanups => Set<ConversationObjectCleanup>();
     public DbSet<ConversationOffer> ConversationOffers => Set<ConversationOffer>();
     public DbSet<AiUsageDaily> AiUsageDaily => Set<AiUsageDaily>();
@@ -196,6 +197,16 @@ public class OrbitDbContext : DbContext
                 entity.Property(turn => turn.TerminalEvent).HasConversion(nullableEncConverter);
         });
         ConfigureAiUsageDailyEntity(modelBuilder);
+        modelBuilder.Entity<FailedAiTurn>(entity =>
+        {
+            entity.HasIndex(turn => turn.CreatedAtUtc);
+            entity.HasOne<User>().WithMany().HasForeignKey(turn => turn.UserId).OnDelete(DeleteBehavior.Cascade);
+            if (encConverter is not null)
+            {
+                entity.Property(turn => turn.Message).HasConversion(encConverter);
+                entity.Property(turn => turn.HabitsJson).HasConversion(encConverter);
+            }
+        });
         modelBuilder.Entity<ConversationOffer>(entity =>
         {
             entity.HasKey(offer => offer.Id);

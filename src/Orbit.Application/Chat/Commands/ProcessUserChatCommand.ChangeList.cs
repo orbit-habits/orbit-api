@@ -91,6 +91,7 @@ public partial class ProcessUserChatCommandHandler
             results.ProposedHabitNames.IntersectWith(titles);
             results.PendingDuplicateNames.IntersectWith(duplicates);
             results.RefusedChanges.AddRange(changes);
+            results.Recording?.MarkFailed(request, language, results.ListErrorCodes);
             LogChangeListNotPrepared(logger, iteration, request.CorrelationId ?? string.Empty, ErrorCodesOf(errors));
         }
         else if (changes.Length > 0)

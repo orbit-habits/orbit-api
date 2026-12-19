@@ -43,6 +43,12 @@ public partial class ProcessUserChatCommandHandler
         public bool ConversationPrepared { get; set; }
         public Guid? ConversationId { get; set; }
         public AiPlan? Plan { get; set; }
+        public FailedTurn? Failure { get; private set; }
+
+        /// <summary>Marks the turn as one that held nothing. The codes of each mark add up to one failed turn.</summary>
+        public void MarkFailed(ProcessUserChatCommand request, string? locale, IEnumerable<string?> codes) =>
+            Failure = new(request.UserId, request.Message, locale,
+                [.. (Failure?.ErrorCodes ?? []).Union(codes.OfType<string>())], request.CorrelationId);
 
         /// <summary>
         /// The previews that were open before the turn ran a tool: each one that awaited the person's approval and each
