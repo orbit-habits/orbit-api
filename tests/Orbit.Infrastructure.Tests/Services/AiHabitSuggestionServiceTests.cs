@@ -144,8 +144,8 @@ public class AiHabitSuggestionServiceTests
     [Fact]
     public async Task SuggestScheduleAsync_AnswerWithLists_ReturnsTheScheduleWithEmptyLists()
     {
-        var handler = new CannedHandler(HttpStatusCode.OK, ResponsesTestData.Text(
-            """{"emoji":"📖","frequencyUnit":"Day","frequencyQuantity":1,"subHabits":["Brush teeth"],"checklistItems":["Eggs"]}"""));
+        var handler = new CannedHandler(HttpStatusCode.OK, ResponsesTestData.Stream(ResponsesTestData.Response(
+            """{"emoji":"📖","frequencyUnit":"Day","frequencyQuantity":1,"subHabits":["Brush teeth"],"checklistItems":["Eggs"]}""")));
 
         var result = await BuildService(handler).SuggestScheduleAsync("Ler", "pt-BR");
 

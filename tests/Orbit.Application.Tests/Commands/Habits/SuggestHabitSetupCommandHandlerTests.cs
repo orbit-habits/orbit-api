@@ -185,6 +185,35 @@ public class SuggestHabitSetupCommandHandlerTests
     }
 
     [Fact]
+    public async Task Handle_ScheduleStage_LogsTheModelTimesOfTheAiCallOnly()
+    {
+        AnswerBothModelCalls();
+        _suggestionService.SuggestScheduleAsync("Run", "en", Arg.Any<CancellationToken>())
+            .Returns(async _ =>
+            {
+                await Task.Yield();
+                ModelStreamTiming.Current!.FirstTokenMs = 11;
+                ModelStreamTiming.Current.AnswerCompleteMs = 22;
+                ModelStreamTiming.Current.TotalMs = 33;
+                return Result.Success(SampleSchedule());
+            });
+        var logger = Substitute.For<ILogger<SuggestHabitSetupCommandHandler>>();
+        logger.IsEnabled(LogLevel.Debug).Returns(true);
+        var handler = HandlerWithRealPayGate(logger);
+
+        await handler.Handle(ScheduleCommand(), CancellationToken.None);
+        await handler.Handle(ScheduleCommand(), CancellationToken.None);
+
+        var states = logger.ReceivedCalls().Where(call => call.GetMethodInfo().Name == "Log")
+            .Select(call => ((IEnumerable<KeyValuePair<string, object?>>)call.GetArguments()[2]!)
+                .ToDictionary(item => item.Key, item => item.Value))
+            .ToArray();
+        states.Select(state => state["FirstTokenMs"]).Should().Equal(11L, null);
+        states.Select(state => state["ScheduleMs"]).Should().Equal(22L, null);
+        states.Select(state => state["ModelMs"]).Should().Equal(33L, null);
+    }
+
+    [Fact]
     public async Task Handle_ScheduleStageAfterFullAnswer_ReturnsTheWholeSetupWithoutASecondMessage()
     {
         AnswerBothModelCalls();

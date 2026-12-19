@@ -87,13 +87,14 @@ public sealed class BudgetedAiCompletionClient(AiCompletionClient inner, IAiDail
 
     public async Task<T?> CompleteJsonAsync<T>(string systemPrompt, string userPrompt, double temperature = 0.1,
         int? maxOutputTokens = null, string purpose = "json", AiModelTier tier = AiModelTier.Primary,
-        Guid? userId = null, CancellationToken cancellationToken = default, bool requireComplete = false)
+        Guid? userId = null, CancellationToken cancellationToken = default, bool requireComplete = false,
+        bool stream = false)
     {
-        using var completionCancellation = inner.CreateCompletionCancellation(cancellationToken);
+        using var completionCancellation = inner.CreateCompletionCancellation(cancellationToken, stream);
         cancellationToken = completionCancellation.Token;
         var outputTokens = AiOutputTokenLimits.Resolve(purpose, maxOutputTokens);
         var request = inner.SerializeTextRequest(systemPrompt, userPrompt, temperature, outputTokens, tier, userId, json: true);
         return await RunAsync(userId, client => client.CompleteJsonAsync<T>(systemPrompt, userPrompt, temperature,
-            outputTokens, purpose, tier, userId, cancellationToken, requireComplete), cancellationToken, request);
+            outputTokens, purpose, tier, userId, cancellationToken, requireComplete, stream), cancellationToken, request);
     }
 }

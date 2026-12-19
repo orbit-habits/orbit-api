@@ -46,7 +46,7 @@ public partial class SuggestHabitSetupCommandHandler(
             || (scheduleOnly && HabitSetupSuggestionCache.TryGetSchedule(
                 cache, request.UserId, request.Title, language, out cached)))
         {
-            LogTiming(logger, stage, "cache", 0, ElapsedMilliseconds(started));
+            LogTiming(logger, stage, "cache", 0, ElapsedMilliseconds(started), null, null, null);
             return Result.Success(cached);
         }
 
@@ -64,12 +64,13 @@ public partial class SuggestHabitSetupCommandHandler(
                 return reservation.PropagateError<HabitSetupSuggestion>();
         }
 
+        var modelTiming = ModelStreamTiming.Begin();
         var suggestionStarted = Stopwatch.GetTimestamp();
         var suggestionResult = await CallModel(request.Title, language, scheduleOnly, detailsOnly, paidSchedule, cancellationToken);
         var suggestionMs = ElapsedMilliseconds(suggestionStarted);
         if (suggestionResult.IsFailure)
         {
-            LogTiming(logger, stage, "failed", suggestionMs, ElapsedMilliseconds(started));
+            LogTiming(logger, stage, "failed", suggestionMs, ElapsedMilliseconds(started), null, null, null);
             return suggestionResult;
         }
 
@@ -85,7 +86,8 @@ public partial class SuggestHabitSetupCommandHandler(
                 HabitSetupSuggestionCache.RemoveSchedule(cache, request.UserId, request.Title, language);
         }
 
-        LogTiming(logger, stage, "ai", suggestionMs, ElapsedMilliseconds(started));
+        LogTiming(logger, stage, "ai", suggestionMs, ElapsedMilliseconds(started),
+            modelTiming.FirstTokenMs, modelTiming.AnswerCompleteMs, modelTiming.TotalMs);
 
         return suggestionResult;
     }
@@ -113,6 +115,7 @@ public partial class SuggestHabitSetupCommandHandler(
     private static long ElapsedMilliseconds(long started) =>
         (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
 
-    [LoggerMessage(Level = LogLevel.Debug, Message = "Habit setup suggestion stage {StageCode} outcome {OutcomeCode} suggestion {SuggestionMs} latency {LatencyMs}")]
-    private static partial void LogTiming(ILogger logger, string stageCode, string outcomeCode, long suggestionMs, long latencyMs);
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Habit setup suggestion stage {StageCode} outcome {OutcomeCode} suggestion {SuggestionMs} latency {LatencyMs} first token {FirstTokenMs} schedule {ScheduleMs} model {ModelMs}")]
+    private static partial void LogTiming(ILogger logger, string stageCode, string outcomeCode, long suggestionMs, long latencyMs,
+        long? firstTokenMs, long? scheduleMs, long? modelMs);
 }
