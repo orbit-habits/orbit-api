@@ -1,5 +1,6 @@
 using System.Text.Json;
 using FluentAssertions;
+using NSubstitute;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Models;
 
@@ -75,6 +76,56 @@ public partial class ProcessUserChatCommandHandlerTests
 
         run.ToolResults.Should().ContainSingle().Which.Should().ContainSingle().Which.Error.Should().Be(code);
         run.Issued.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task RefusedAsk_ABadRecordReferenceGetsTheCardOfTheSetThatTheMessageNames()
+    {
+        _shortReferences = true;
+        Habit[] water = [CreateHabit("Water"), CreateHabit("Water")];
+        var pickList = new AiToolCall("ask", "ask", ParseArguments(
+            """{"form":"pickList","missing_input":"bulk_selection","title":"Which ones?","action":"log_habits","items":[{"id":"a","label":"Water","arguments":{"habit_id":"ffffffff"}}]}"""));
+
+        var run = await ReplayTurnAsync("Log my Water habit", "en", water, [[pickList]], partKinds: ["choice", "question", "pickList"]);
+
+        run.ToolResults.Should().ContainSingle().Which.Should().ContainSingle().Which.Error.Should().StartWith("unknown_reference");
+        CardRecords(run.Issued.Should().ContainSingle().Subject).Should().BeEquivalentTo(water.Select(habit => habit.Id.ToString()));
+    }
+
+    [Fact]
+    public async Task RefusedAsk_AFormThatTheClientCannotShowGetsTheRecordsCard()
+    {
+        Habit[] water = [CreateHabit("Water"), CreateHabit("Water")];
+        var several = new AiToolCall("ask", "ask", ParseArguments(
+            """{"form":"question","missing_input":"preference","questions":[{"id":"when","type":"multipleChoice","prompt":"Which times?","options":[{"id":"am","label":"Morning"},{"id":"pm","label":"Evening"}]}]}"""));
+
+        var run = await ReplayTurnAsync("Delete one of my Water habits", "en", water, [[several]], partKinds: ["choice"]);
+
+        run.ToolResults.Should().ContainSingle().Which.Should().ContainSingle().Which.Error.Should().Be("ask_form_unsupported");
+        CardRecords(run.Issued.Should().ContainSingle().Subject).Should().BeEquivalentTo(water.Select(habit => habit.Id.ToString()));
+    }
+
+    [Theory]
+    [InlineData("en")]
+    [InlineData("pt-BR")]
+    public async Task RefusedAsk_AHabitLimitRefusalKeepsTheCapacityAnswer(string language)
+    {
+        var yesNo = new AiToolCall("ask", "ask", ParseArguments(
+            """{"form":"question","missing_input":"preference","questions":[{"id":"ok","type":"yesNo","prompt":"Create one more habit?"}]}"""));
+        var refused = ChangeList(null, true, ("refused", RefusedTool, new { note = "one more habit" }));
+        var issued = new List<IssuedAiBlock>();
+        _blockStore.AddAsync(Arg.Do<IssuedAiBlock>(issued.Add), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
+
+        var run = await RunChangeListAsync(language,
+            _ => new AiResponse { ConversationContext = new(), ToolCalls = [yesNo] },
+            _ => [refused, Text(language)],
+            arrange: (_, _) => RefuseWritesOf(language, "capacity"),
+            message: "create one more habit for me",
+            tools: [new RefusedChangeTool(), RealAskTool()]);
+
+        run.ToolResults[0].Should().ContainSingle().Which.Error.Should().Be("preview_asks_approval");
+        issued.Should().BeEmpty();
+        run.Result.Value.AiMessage.Should().Be(LimitReasonFor(language) + " " + CapacityNextStepFor(language));
     }
 
     [Fact]

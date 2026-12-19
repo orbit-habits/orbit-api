@@ -533,7 +533,8 @@ public partial class ProcessUserChatCommandHandlerTests
 
     /// <summary>One <c>ai_change_plan</c> turn in which the model sends the recorded calls of each round, then text.</summary>
     private async Task<ReplayedTurn> ReplayTurnAsync(string message, string language, Habit[] habits, AiToolCall[][] rounds,
-        List<ChatHistoryMessage>? history = null, AiBlockAnswer? blockAnswer = null, List<string?>? feedbacks = null, byte[]? image = null)
+        List<ChatHistoryMessage>? history = null, AiBlockAnswer? blockAnswer = null, List<string?>? feedbacks = null, byte[]? image = null,
+        string[]? partKinds = null)
     {
         EnableChangePlan();
         var user = User.Create("Reader", "reader@example.test").Value;
@@ -567,7 +568,7 @@ public partial class ProcessUserChatCommandHandlerTests
 
         var result = await handler.Handle(new ProcessUserChatCommand(UserId, message, History: history, BlockAnswer: blockAnswer,
             ImageData: image, ImageMimeType: image is null ? null : "image/png",
-            ClientContext: new(SupportsParts: true, PartKinds: ["habitList", "choice", "question"],
+            ClientContext: new(SupportsParts: true, PartKinds: partKinds ?? ["habitList", "choice", "question"],
                 SupportsHabitListCard: true, SupportsDatedHabitListCard: true)), default);
 
         result.IsSuccess.Should().BeTrue(result.Error);

@@ -59,7 +59,7 @@ public partial class ProcessUserChatCommandHandler
     private static bool HoldsOnlyARefusedAsk(ToolExecutionAccumulator results) =>
         (results.RefusedAsk is not null || results.HeldAsk is not null) && !results.AskRefusedAsAnswered
         && !results.Previews.HoldsChange && results.PendingOperations.Count == 0 && results.ActionResults.Count == 0
-        && results.PendingSelection is null;
+        && results.PendingSelection is null && results.RefusedChanges.Count == 0;
 
     /// <summary>
     /// The <c>ask</c> about the same-title sets that a message of the person names and that the refused lists change, or,

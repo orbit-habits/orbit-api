@@ -50,12 +50,9 @@ public partial class ProcessUserChatCommandHandler
     {
         using var phase = ChatTurnTimer.Measure(ChatPhase.ToolCall);
         if (_referenceTurn?.FailureOf(call.Id) is { } referenceFailure)
-        {
-            results.RefusedAsk = call;
             return new ToolCallOutcome(new AiToolCallResult(call.Name, call.Id, false, null, null,
                 referenceFailure.Error() + AskRecoveryInstruction(request, results)), null, null, null, null,
                 FailureKey: NormalizedToolCall.ErrorCode);
-        }
         call = call with { Args = AskTool.ExecutionArguments(call.Args) };
         return await results.Policy.ExecuteAskAsync(this, call, request, results, ct);
     }
