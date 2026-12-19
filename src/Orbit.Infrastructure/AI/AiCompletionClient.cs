@@ -386,7 +386,7 @@ public sealed partial class AiCompletionClient
         var cancelled = false;
         try
         {
-            response = await DispatchAsync(options, userId, stream, stopwatch, cancellationToken);
+            response = await DispatchAsync(options, userId, stream, cancellationToken);
             return response;
         }
         catch (OperationCanceledException) when (CompletionCancellation.CurrentCallerCancelled)
@@ -424,9 +424,9 @@ public sealed partial class AiCompletionClient
     }
 
     private async Task<ResponseResult> DispatchAsync(CreateResponseOptions options, Guid? userId, bool stream,
-        Stopwatch stopwatch, CancellationToken cancellationToken)
+        CancellationToken cancellationToken)
         => stream
-            ? await ReadStreamedResponseAsync(options, userId, stopwatch, cancellationToken)
+            ? await ReadStreamedResponseAsync(options, userId, cancellationToken)
             : (await GetResponsesClient(userId: userId).CreateResponseAsync(options, cancellationToken)).Value;
 
     /// <summary>
@@ -435,9 +435,11 @@ public sealed partial class AiCompletionClient
     /// WHY: https://developers.openai.com/api/docs/guides/latency-optimization
     /// </summary>
     private async Task<ResponseResult> ReadStreamedResponseAsync(
-        CreateResponseOptions options, Guid? userId, Stopwatch stopwatch, CancellationToken cancellationToken)
+        CreateResponseOptions options, Guid? userId, CancellationToken cancellationToken)
     {
         options.StreamingEnabled = true;
+        var started = _timeProvider.GetTimestamp();
+        long Elapsed() => (long)_timeProvider.GetElapsedTime(started).TotalMilliseconds;
         var timing = ModelStreamTiming.Current;
         var text = new StringBuilder();
         var completedItems = new SortedDictionary<int, ResponseItem>();
@@ -452,10 +454,10 @@ public sealed partial class AiCompletionClient
                     case StreamingResponseOutputTextDeltaUpdate delta when !string.IsNullOrEmpty(delta.Delta):
                         if (timing is null)
                             break;
-                        timing.FirstTokenMs ??= stopwatch.ElapsedMilliseconds;
+                        timing.FirstTokenMs ??= Elapsed();
                         text.Append(delta.Delta);
                         if (timing.AnswerCompleteMs is null && delta.Delta.Contains('}') && IsCompleteJson(text.ToString()))
-                            timing.AnswerCompleteMs = stopwatch.ElapsedMilliseconds;
+                            timing.AnswerCompleteMs = Elapsed();
                         break;
                     case StreamingResponseOutputItemDoneUpdate done:
                         completedItems[done.OutputIndex] = done.Item;
@@ -482,7 +484,7 @@ public sealed partial class AiCompletionClient
         if (response is null)
             throw new IOException("AI response stream ended before a terminal event.");
         if (timing is not null)
-            timing.TotalMs = stopwatch.ElapsedMilliseconds;
+            timing.TotalMs = Elapsed();
 
         for (var index = 0; index < response.OutputItems.Count; index++)
             completedItems[index] = response.OutputItems[index];

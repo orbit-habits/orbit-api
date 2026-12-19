@@ -1,17 +1,20 @@
 #pragma warning disable OPENAI001
 
-using System.ClientModel;
 using System.ClientModel.Primitives;
 using System.IO.Pipelines;
 using System.Net;
 using System.Text;
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using OpenAI.Responses;
 using Orbit.Application.Common;
 using Orbit.Domain.Interfaces;
 using Orbit.Infrastructure.AI;
+using Orbit.Infrastructure.Configuration;
 using Orbit.Infrastructure.Services;
 using Orbit.Infrastructure.Tests.AI;
 
@@ -25,6 +28,7 @@ public class AiHabitSuggestionStreamTests
         ["{\"emoji\":\"📖\",\"frequencyUnit\":\"Day\",", "\"frequencyQuantity\":1,\"days\":[\"Monday\"],", "\"dueTime\":\"07:00\"}"];
 
     private readonly IAiUsageRecorder _usage = Substitute.For<IAiUsageRecorder>();
+    private readonly ILogger<AiHabitSuggestionService> _log = Substitute.For<ILogger<AiHabitSuggestionService>>();
 
     private static string Delta(string text) => ResponsesTestData.Event(new StreamingResponseOutputTextDeltaUpdate
     {
@@ -60,12 +64,13 @@ public class AiHabitSuggestionStreamTests
     }
 
     [Theory]
-    [InlineData("error")]
-    [InlineData("failed")]
-    [InlineData("cut")]
-    [InlineData("truncated")]
-    public async Task SuggestScheduleAsync_StreamFails_ReturnsAiUnavailable(string failure)
+    [InlineData("error", "AI response stream reported an error.")]
+    [InlineData("failed", "AI response did not complete successfully.")]
+    [InlineData("cut", "AI response stream ended before a terminal event.")]
+    [InlineData("truncated", "*open JSON object*")]
+    public async Task SuggestScheduleAsync_StreamFails_ReturnsAiUnavailable(string failure, string logged)
     {
+        var timing = ModelStreamTiming.Begin();
         var response = ResponsesTestData.Response();
         response.Status = failure == "failed" ? ResponseStatus.Failed : ResponseStatus.Incomplete;
         var body = Delta("{\"emoji\":") + failure switch
@@ -82,6 +87,8 @@ public class AiHabitSuggestionStreamTests
         var result = await Service(new StreamHandler(body)).SuggestScheduleAsync("Ler", "pt-BR");
 
         result.Error.Should().Be(ErrorMessages.AiUnavailable.Message);
+        LoggedFailure().Message.Should().Match(logged);
+        timing.AnswerCompleteMs.Should().BeNull();
     }
 
     [Fact]
@@ -101,77 +108,58 @@ public class AiHabitSuggestionStreamTests
         await pipe.Writer.WriteAsync(Encoding.UTF8.GetBytes(Delta("{")));
         var handler = new StreamHandler(pipe.Reader.AsStream());
 
-        var result = await Service(handler, TimeSpan.FromMilliseconds(200)).SuggestScheduleAsync("Ler", "pt-BR");
+        var result = await Service(handler).SuggestScheduleAsync("Ler", "pt-BR");
 
         result.Error.Should().Be(ErrorMessages.AiUnavailable.Message);
+        LoggedFailure().Message.Should().Be("AI response stream timed out.");
     }
 
     [Fact]
     public async Task SuggestScheduleAsync_StreamedAnswer_TimesTheFirstTokenTheClosedObjectAndTheEnd()
     {
-        var body = new PacedStream(Delta("{\"frequencyUnit\":"), Delta("\"Day\"}"),
+        var clock = new FakeTimeProvider();
+        var body = new PacedStream(clock, Delta("{\"emoji\":\"}\","), Delta("\"frequencyUnit\":\"Day\"}"), Delta(" "),
             ResponsesTestData.Event(new StreamingResponseCompletedUpdate
             {
                 Response = ResponsesTestData.Response("{\"frequencyUnit\":\"Day\"}")
             }));
         var timing = ModelStreamTiming.Begin();
 
-        var result = await Service(new StreamHandler(body)).SuggestScheduleAsync("Ler", "pt-BR");
+        var result = await Service(new StreamHandler(body), clock).SuggestScheduleAsync("Ler", "pt-BR");
 
         result.IsSuccess.Should().BeTrue();
-        timing.FirstTokenMs.Should().NotBeNull();
-        timing.AnswerCompleteMs.Should().BeGreaterThan(timing.FirstTokenMs!.Value);
-        timing.TotalMs.Should().BeGreaterThan(timing.AnswerCompleteMs!.Value);
+        (timing.FirstTokenMs, timing.AnswerCompleteMs, timing.TotalMs).Should().Be((100L, 200L, 400L));
     }
 
-    private AiHabitSuggestionService Service(StreamHandler handler, TimeSpan? networkTimeout = null)
+    private Exception LoggedFailure() => _log.ReceivedCalls()
+        .Where(call => call.GetMethodInfo().Name == "Log")
+        .Select(call => call.GetArguments()[3]).OfType<Exception>().Single();
+
+    /// <summary>The buffered client waits 90 s for bytes and the streaming client 1 s, so a stall tells them apart.</summary>
+    private AiHabitSuggestionService Service(StreamHandler handler, TimeProvider? clock = null)
     {
-        var responses = new ResponsesClient(new ApiKeyCredential("test-key"), new ResponsesClientOptions
-        {
-            Endpoint = new Uri("https://orbit.test/v1"),
-            Transport = new HttpClientPipelineTransport(new HttpClient(handler)),
-            NetworkTimeout = networkTimeout ?? TimeSpan.FromSeconds(30),
-            RetryPolicy = new ClientRetryPolicy(0),
-        });
-        var client = new AiCompletionClient(responses, NullLogger<AiCompletionClient>.Instance, _usage);
-        return new AiHabitSuggestionService(
-            AiBudgetTestDouble.Wrap(client), NullLogger<AiHabitSuggestionService>.Instance);
+        _log.IsEnabled(default).ReturnsForAnyArgs(true);
+        var settings = Options.Create(new AiSettings { ApiKey = "test-key", NetworkTimeoutSeconds = 1, MaxRetries = 7 });
+        var client = new AiCompletionClient(settings, NullLogger<AiCompletionClient>.Instance, _usage,
+            new HttpClientPipelineTransport(new HttpClient(handler)), clock);
+        return new AiHabitSuggestionService(AiBudgetTestDouble.Wrap(client), _log);
     }
 
-    /// <summary>Gives one event for each read, after a pause, so each event gets a later time than the one before.</summary>
-    private sealed class PacedStream(params string[] events) : Stream
+    /// <summary>Moves the clock 100 ms before it gives each event, so each event has its own time.</summary>
+    private sealed class PacedStream(FakeTimeProvider clock, params string[] events) : MemoryStream
     {
         private readonly Queue<byte[]> _events = new(events.Select(Encoding.UTF8.GetBytes));
-        private ReadOnlyMemory<byte> _pending;
 
-        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        public override int Read(byte[] buffer, int offset, int count)
         {
-            if (_pending.IsEmpty)
+            if (Position == Length && _events.TryDequeue(out var next))
             {
-                if (!_events.TryDequeue(out var next))
-                    return 0;
-                await Task.Delay(30, cancellationToken);
-                _pending = next;
+                clock.Advance(TimeSpan.FromMilliseconds(100));
+                Write(next);
+                Position -= next.Length;
             }
-            var count = Math.Min(buffer.Length, _pending.Length);
-            _pending[..count].CopyTo(buffer);
-            _pending = _pending[count..];
-            return count;
+            return base.Read(buffer, offset, count);
         }
-
-        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
-            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
-
-        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-        public override bool CanRead => true;
-        public override bool CanSeek => false;
-        public override bool CanWrite => false;
-        public override long Length => throw new NotSupportedException();
-        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
-        public override void Flush() { }
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-        public override void SetLength(long value) => throw new NotSupportedException();
-        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     private sealed class StreamHandler(Stream body, HttpStatusCode status = HttpStatusCode.OK) : HttpMessageHandler
