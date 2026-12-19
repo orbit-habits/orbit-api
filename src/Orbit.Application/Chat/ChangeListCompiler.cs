@@ -267,7 +267,8 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     {
         ChangeError[] split = checkedSplits is null ? []
             : [.. SplitErrors(changes, results, earlier, groups, checkedSplits, personMessages)];
-        return split.Length > 0 ? split : [.. ExcessDeleteErrors(Listed(changes, results), earlier, groups, named)];
+        return split.Length > 0 ? split
+            : [.. ExcessDeleteErrors(Listed(changes, results), earlier, NamedDeleteCount.Limited(personMessages, groups), named)];
     }
 
     /// <summary>

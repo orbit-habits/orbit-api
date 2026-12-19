@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Orbit.Domain.Entities;
 
 namespace Orbit.Application.Chat;
 
@@ -27,6 +28,15 @@ internal static partial class NamedDeleteCount
         }
         return null;
     }
+
+    /// <summary>
+    /// The groups that the count limits: those whose title the counting message names or, when it names none, those that
+    /// the newest older message with a title names. A count for one title sets no limit on another.
+    /// </summary>
+    public static Habit[][] Limited(IReadOnlyList<string> messages, IReadOnlyList<Habit[]> groups) => messages.Reverse()
+        .SkipWhile(message => !ClauseBreak().Split(message).Any(clause => DeleteWord().IsMatch(HabitNameMatcher.Normalize(clause))))
+        .Select(message => groups.Where(group => HabitNameMatcher.MentionsTitle(message, group[0].Title)).ToArray())
+        .FirstOrDefault(named => named.Length > 0) ?? [];
 
     private static int Value(string word) =>
         int.TryParse(word, out var digits) ? digits : Array.FindIndex(Numbers, names => names.Split('|').Contains(word)) + 1;
