@@ -155,38 +155,26 @@ public sealed class TestAssertsRealElapsedTimeAnalyzerTests
         """, TestAssembly);
 
     [Fact]
-    public Task Ignores_A_Method_Or_A_Class_Marked_As_A_Performance_Measurement() => VerifyAnalyzerAsync("""
+    public Task Flags_A_Bound_On_A_Method_Or_A_Class_Marked_As_A_Performance_Measurement() => VerifyAnalyzerAsync("""
         using System;
         using System.Diagnostics;
         using Xunit;
 
-        [AttributeUsage(AttributeTargets.Method)]
-        public sealed class CustomTraitAttribute(string name, string value) : Attribute { }
-
         public sealed class ClockTests
         {
             [Trait("Category", "Performance")]
-            public void Measured() => Stopwatch.StartNew().Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(8));
+            public void Measured() => {|ORBIT0007:Stopwatch.StartNew().Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(8))|};
 
             [Trait("Category", "Performance")]
-            public void MeasuredCloseTo() => DateTime.MinValue.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromSeconds(5));
-
-            [Trait("Category", "Slow")]
-            public void OtherTrait() => {|ORBIT0007:Stopwatch.StartNew().Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(8))|};
-
-            [Trait("Suite", "Performance")]
-            public void OtherTraitName() => {|ORBIT0007:Stopwatch.StartNew().Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(8))|};
-
-            [CustomTrait("Category", "Performance")]
-            public void NonXunitTrait() => {|ORBIT0007:Stopwatch.StartNew().Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(8))|};
+            public void MeasuredCloseTo() => {|ORBIT0007:DateTime.MinValue.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromSeconds(5))|};
         }
 
         [Trait("Category", "Performance")]
         public sealed class RankingPerformanceTests
         {
-            public void Measured() => Stopwatch.StartNew().Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(8));
+            public void Measured() => {|ORBIT0007:Stopwatch.StartNew().Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(8))|};
 
-            public void MeasuredCloseTo() => DateTime.MinValue.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromSeconds(5));
+            public void MeasuredCloseTo() => {|ORBIT0007:DateTime.MinValue.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromSeconds(5))|};
         }
         """, TestAssembly);
 
