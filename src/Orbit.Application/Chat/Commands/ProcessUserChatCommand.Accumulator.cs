@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Orbit.Application.Chat.Models;
+using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Models;
 using Orbit.Domain.ValueObjects;
@@ -83,8 +84,14 @@ public partial class ProcessUserChatCommandHandler
         /// <summary>The turn refused a question as <c>repeated_decision</c>: the person already answered it, so the model owes the change.</summary>
         public bool AskRefusedAsAnswered { get; set; }
 
-        /// <summary>The last <c>ask</c> of the turn that was refused as <c>ask_invalid_arguments</c>, so it showed no card.</summary>
+        /// <summary>The last refused <c>ask</c> of the turn that a records card of the server can stand for.</summary>
         public AiToolCall? RefusedAsk { get; set; }
+
+        /// <summary>
+        /// A valid card that the server refused, so the model would prepare the change in its place. A card that asks for
+        /// items that the request already names (<c>OnlyForNoReply</c>) takes the place of an empty reply only.
+        /// </summary>
+        public (AiToolCall Call, AiBlockDefinition Definition, User? User, bool OnlyForNoReply)? HeldAsk { get; set; }
 
         /// <summary>The changes of each refused list of the turn.</summary>
         public List<ProposedChange> RefusedChanges { get; } = [];
