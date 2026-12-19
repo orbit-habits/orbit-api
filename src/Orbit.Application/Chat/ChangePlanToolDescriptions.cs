@@ -28,7 +28,8 @@ internal static class ChangePlanToolDescriptions
     public const string ReadComplete = "True only when the request asks for information alone and the reads of this round answer it. "
         + "False when the request asks to log, skip, create, change or delete anything, even when this is the last read it needs: true ends the turn at the read, with no preview and no question.";
 
-    public const string Ask = "Ask the person one question when the act-or-ask rule of the system prompt calls for it. Never call ask for a request that only reads records: call the read tool and answer. Put the form and its fields inside input, and set missing_input to the kind of input you ask for. "
+    public const string Ask = "Ask the person one question when the act-or-ask rule of the system prompt calls for it. Never call ask for a request that only reads records: call the read tool and answer. "
+        + ChangeDeclarations.ClearRequestRule + " Put the form and its fields inside input, and set missing_input to the kind of input you ask for. "
         + "Call it once, before any change, when two or more records share the title that the person named and nothing in the message, the conversation or the account tells them apart; send no change on those records beside it. "
         + "Never call it when the message names the records by order, count, group, parent or as a whole set, when the person answered your last question, or when a read or a create with a title and a schedule is enough to act. "
         + "Choice about records: set about to the IDs of the records that fit equally. The server builds one option for each record, with its title, its parent and its place in the app list, as a choice for up to 4 records or as a question form for up to 10 when the client supports it. Set several=true when the person can pick more than one record. "
