@@ -56,9 +56,17 @@ jobs:
           exit "$status"
 
   infrastructure:
-    name: Database tests
+    name: Tests of ${{ matrix.part }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: services, filter: "FullyQualifiedName~Tests.Services." }
+          - { part: persistence, filter: "FullyQualifiedName~Tests.Persistence." }
+          - { part: controllers, filter: "FullyQualifiedName~Tests.Controllers.|FullyQualifiedName~Tests.Mcp." }
+          - { part: the rest, filter: "FullyQualifiedName!~Tests.Services.&FullyQualifiedName!~Tests.Persistence.&FullyQualifiedName!~Tests.Controllers.&FullyQualifiedName!~Tests.Mcp." }
     services:
       postgres:
         image: postgres:17
@@ -78,7 +86,7 @@ jobs:
           path: ~/.nuget/packages
           key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props', 'Directory.Build.props', 'global.json', '.config/dotnet-tools.json') }}
           restore-keys: nuget-${{ runner.os }}-
-      - run: dotnet test tests/Orbit.Infrastructure.Tests --nologo -v q
+      - run: dotnet test tests/Orbit.Infrastructure.Tests --nologo -v q --filter "${{ matrix.filter }}"
 
   ci:
     name: CI
