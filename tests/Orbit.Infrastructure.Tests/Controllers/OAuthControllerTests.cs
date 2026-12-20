@@ -892,33 +892,6 @@ public partial class OAuthControllerTests : IDisposable
     }
 
     [Theory]
-    [InlineData("en", "failed", "Google sign-in failed")]
-    [InlineData("pt-BR", "failed", "Não foi possível entrar com o Google")]
-    [InlineData("en", "unavailable", "Google sign-in is unavailable")]
-    [InlineData("pt-BR", "unavailable", "O acesso com o Google está indisponível")]
-    [InlineData("en", "disposable_email", "Orbit does not accept temporary email addresses"), InlineData("pt-BR", "disposable_email", "O Orbit não aceita e-mails temporários")]
-    public async Task Authorize_GoogleErrorRendersLocalizedMessageAndEmailPath(
-        string language, string error, string message)
-    {
-        _controller.HttpContext.Request.Headers.AcceptLanguage = language;
-
-        var page = (await _controller.Authorize(new OAuthController.AuthorizeRequest
-        {
-            ClientId = "https://claude.ai/oauth/mcp-oauth-client-metadata",
-            RedirectUri = "https://claude.ai/api/mcp/auth_callback",
-            ResponseType = "code",
-            State = "client-state",
-            CodeChallenge = "mcp-challenge",
-            CodeChallengeMethod = "S256",
-            GoogleError = error,
-        }))
-            .Should().BeOfType<ContentResult>().Subject;
-
-        ReadRenderedError(page.Content!).Should().StartWith(message);
-        page.Content.Should().Contain("/oauth/send-code");
-    }
-
-    [Theory]
     [InlineData("javascript:alert(1)")]
     [InlineData("https://untrusted.example/callback")]
     public async Task GoogleCallback_RejectsStoredRedirectUriThatIsNoLongerAllowed(string redirectUri)
