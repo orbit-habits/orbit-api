@@ -98,11 +98,12 @@ public partial class ProcessUserChatCommandHandler
     /// the same operation in its single or bulk form prepared, and together these writes hold each target id of the
     /// refused write in their targets or prepared previews (<see cref="CarriesCreatedTitles"/> for a creation). The guard
     /// asked for other arguments, so the change may differ. An earlier write carries a refused repeat of itself. A prepared
-    /// restart plan carries each refused restart plan, because <c>RestartPlanValidator</c> holds it to the complete set.
+    /// restart plan carries each refused restart plan, because <c>RestartPlanValidator</c> holds it to the complete set. A write that
+    /// <see cref="HabitDaySlots"/> refused is carried by a prepared write of any operation: the other write holds its record.
     /// </summary>
-    private static bool CarriesRefusedWrite(AiToolCall refused, ToolExecutionAccumulator results)
+    private static bool CarriesRefusedWrite(AiToolCall refused, ToolExecutionAccumulator results, bool anyOperation = false)
     {
-        var family = results.PreparedWrites.Where(write => IsSameOperation(refused.Name, write.Call.Name)).ToArray();
+        var family = results.PreparedWrites.Where(write => anyOperation || IsSameOperation(refused.Name, write.Call.Name)).ToArray();
         if (family.Length == 0)
             return false;
         if (refused.Name is "create_habit" or "create_sub_habit" or "bulk_create_habits")

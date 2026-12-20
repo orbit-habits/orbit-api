@@ -14,6 +14,7 @@ using Orbit.Application.Chat.Commands;
 using Orbit.Application.Chat.Models;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
+using Orbit.Application.Chat.Validators;
 using Orbit.Application.Goals.Services;
 using Orbit.Application.Tests.Chat.Tools;
 using Orbit.Application.Tests.Common;
@@ -131,7 +132,8 @@ public sealed partial class ChatWriteHoldHandlerTests
     }
 
     private sealed record OneCallRun(ChatToolPipeline Pipeline, AgentOperationExecutor Executor, ProcessUserChatCommandHandler Handler,
-        List<AgentExecuteOperationRequest> Reached, List<AgentExecuteOperationResponse> Held, CommandLog Commands);
+        List<AgentExecuteOperationRequest> Reached, List<AgentExecuteOperationResponse> Held, CommandLog Commands,
+        PendingOperationRevisionService Revisions);
 
     private OneCallRun BuildOneCallRun(CommandLog commands, ChatToolPipeline pipeline)
     {
@@ -157,6 +159,9 @@ public sealed partial class ChatWriteHoldHandlerTests
                 Substitute.For<IUserStreakService>(), Substitute.For<IGoalCompletionService>(), mediator),
             new LogHabitTool(mediator, pipeline.HabitRepository, pipeline.UserDates),
             new BulkLogHabitsTool(mediator, pipeline.HabitRepository, pipeline.UserDates, planner),
+            new SkipHabitTool(mediator, pipeline.HabitRepository),
+            new BulkSkipHabitsTool(mediator, pipeline.HabitRepository, pipeline.UserDates, planner),
+            new UndoSkipHabitTool(mediator),
             new AssignTagsTool(pipeline.HabitRepository, pipeline.TagRepository, pipeline.UnitOfWork),
             new CreateGoalTool(mediator),
             new DeleteGoalTool(mediator),
@@ -199,7 +204,9 @@ public sealed partial class ChatWriteHoldHandlerTests
                 _clarificationStore, _goalProgressReadSyncer, _gamificationService, mediator, _productAnalytics, _scheduleLogReader,
                 Substitute.For<IIssuedAiBlockStore>(), _pendingOperationStore),
             _handlerLogger, Substitute.For<IAppConfigService>(), Orbit.Application.Tests.ModerationTestDouble.Clean());
-        return new OneCallRun(pipeline, executor, handler, reached, held, commands);
+        var revisions = new PendingOperationRevisionService(_pendingOperationStore, previewer,
+            new RevisePendingOperationRequestValidator(), registry);
+        return new OneCallRun(pipeline, executor, handler, reached, held, commands, revisions);
     }
 
     [Theory]
