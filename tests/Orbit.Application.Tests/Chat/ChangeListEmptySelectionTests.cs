@@ -115,7 +115,6 @@ public partial class ProcessUserChatCommandHandlerTests
 
     [Theory]
     [InlineData("delete my walk and rename it", null)]
-    [InlineData(null, "Which Water - 710ml habits should I delete?")]
     [InlineData("delete my walk and rename it", null, "How many Water - 710ml habits do I have?")]
     public async Task EmptySelection_ATurnWithNoOpenSameTitleSetKeepsTheNotPreparedAnswer(string? message, string? asked,
         string? earlier = null)
@@ -129,6 +128,28 @@ public partial class ProcessUserChatCommandHandlerTests
 
         issued.Should().BeEmpty();
         run.Result.Value.AiMessage.Should().Be(NotPreparedFor("en"));
+    }
+
+    /// <summary>
+    /// A refused call of the model is no error of the server (thomasluizon/orbit-tickets#2877): when the last answer
+    /// already asked about these habits and the lists are still refused, the same question is the answer.
+    /// </summary>
+    [Theory]
+    [InlineData("en", "Which Water - 710ml habits should I delete?", "Which “Water - 710ml” habits should I delete?")]
+    [InlineData("pt-BR", "Quais hábitos Water - 710ml devo excluir?", "Quais hábitos “Water - 710ml” devo excluir?")]
+    public async Task EmptySelection_ATurnRefusedAfterThatAskedTheSameHabitsAsksAgain(string language, string asked, string question)
+    {
+        var issued = CaptureIssuedBlocks();
+        List<ChatHistoryMessage> history =
+            [new(ChatHistoryMessage.UserRole, OwnerSplitMessageEn), new(ChatHistoryMessage.AssistantRole, asked)];
+
+        var run = await RunRefusedThreeTimesAsync(_ => EmptyWaterDelete(), language, history: history);
+
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        run.Result.Value.AiMessage.Should().NotBe(NotPreparedFor(language));
+        run.Result.Value.PendingOperations.Should().BeNullOrEmpty();
+        issued.Should().ContainSingle().Which.ReadDefinition().Questions!.Should().ContainSingle().Which.Prompt.Should().Be(question);
+        ShouldAskWhichHabits(run);
     }
 
     [Fact]
