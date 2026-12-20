@@ -111,6 +111,8 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     public const string RecordsMissing = "records_missing";
     public const string NoRecordSelected = "no_record_selected";
     public const string DeletesBeyondRequest = "deletes_beyond_request";
+    public const string RecordNotFound = "record_not_found";
+    public const string RecordAmbiguous = "record_ambiguous";
 
     /// <summary>
     /// The arguments that select the records of each delete and edit kind. A kind that is not here selects every record

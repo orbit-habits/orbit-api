@@ -841,19 +841,22 @@ public partial class ProcessUserChatCommandHandler
                 null,
                 executionResponse.PolicyDenial,
                 executionResponse.PendingOperation,
+                ChangeMeaningOf(executionResponse.PendingOperation, succeeded: false),
                 AgentOperationStatus.PendingConfirmation),
             AgentOperationStatus.Denied or AgentOperationStatus.UnsupportedByPolicy => new ToolCallOutcome(
                 toolResult,
                 tool.IsReadOnly ? null : new ActionResult(ToolNameToPascalCase(call.Name), ActionStatus.Failed, Error: toolResult.Error).WithToolResultMessage(call),
                 operationResult,
                 executionResponse.PolicyDenial,
-                null),
+                null,
+                ChangeMeaning.IsError),
             _ => new ToolCallOutcome(
                 toolResult,
                 BuildActionResult(call, tool, ToToolResult(operationResult)),
                 operationResult,
                 executionResponse.PolicyDenial,
-                executionResponse.PendingOperation)
+                executionResponse.PendingOperation,
+                ChangeMeaningOf(executionResponse.PendingOperation, operationResult.Status == AgentOperationStatus.Succeeded))
         }) with
         {
             PreparedResponse = executionResponse as PreparedToolOperationResponse,
@@ -953,6 +956,7 @@ public partial class ProcessUserChatCommandHandler
                 AgentConfirmationRequirement.None,
                 Orbit.Application.Common.AgentPolicyReasons.UnsupportedByPolicy),
             null,
+            ChangeMeaning.IsError,
             FailureKey: "unknown_tool");
     }
 
@@ -976,7 +980,8 @@ public partial class ProcessUserChatCommandHandler
                 AgentRiskClass.Low,
                 AgentConfirmationRequirement.None,
                 Orbit.Application.Common.AgentPolicyReasons.UnsupportedByPolicy),
-            null);
+            null,
+            ChangeMeaning.IsError);
     }
 
     private static async Task<AgentExecuteOperationResponse> DispatchToolCallAsync(
@@ -1039,7 +1044,8 @@ public partial class ProcessUserChatCommandHandler
                     Error: "Tool arguments exceeded the clarification stash limit.").WithToolResultMessage(call),
                 operationResult,
                 executionResponse.PolicyDenial,
-                executionResponse.PendingOperation);
+                executionResponse.PendingOperation,
+                ChangeMeaningOf(executionResponse.PendingOperation, succeeded: true));
         }
 
         var stashedId = await clarificationStore.CreateAsync(
@@ -1066,7 +1072,31 @@ public partial class ProcessUserChatCommandHandler
                 ClarificationRequest: clarification).WithToolResultMessage(call),
             operationResult,
             executionResponse.PolicyDenial,
-            executionResponse.PendingOperation);
+            executionResponse.PendingOperation,
+            ChangeMeaningOf(executionResponse.PendingOperation, succeeded: true));
+    }
+
+    /// <summary>
+    /// What a write call means for a change list, from what the executor gave: a preview holds a change, a success with no
+    /// preview needs none, and any other result is an error.
+    /// </summary>
+    private static ChangeMeaning ChangeMeaningOf(PendingAgentOperation? preview, bool succeeded) =>
+        preview is not null ? ChangeMeaning.HoldsPreview : succeeded ? ChangeMeaning.NeedsNoChange : ChangeMeaning.IsError;
+
+    /// <summary>
+    /// What a tool call means for a change list. Each <see cref="ToolCallOutcome"/> states one, so no reader infers it from a
+    /// success flag: a call with no preview is no error when it needs no change, and an error when it does not.
+    /// </summary>
+    internal enum ChangeMeaning
+    {
+        /// <summary>The call prepared a preview that holds its change.</summary>
+        HoldsPreview,
+
+        /// <summary>The call changes nothing and needs no preview: a merged call, a repeated title or habits that are already logged.</summary>
+        NeedsNoChange,
+
+        /// <summary>The call prepared nothing that the person asked for, so the change list holds nothing.</summary>
+        IsError
     }
 
     internal sealed record ToolCallOutcome(
@@ -1075,8 +1105,10 @@ public partial class ProcessUserChatCommandHandler
         AgentOperationResult? OperationResult,
         AgentPolicyDenial? PolicyDenial,
         PendingAgentOperation? PendingOperation,
+        ChangeMeaning Meaning,
         AgentOperationStatus? TraceStatus = null,
         PreparedToolOperationResponse? PreparedResponse = null,
         bool ArgumentRepairAllowed = false,
-        string? FailureKey = null);
+        string? FailureKey = null,
+        ChangeError? TypedError = null);
 }

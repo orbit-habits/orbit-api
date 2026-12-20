@@ -117,7 +117,7 @@ public partial class ProcessUserChatCommandHandler
 
         public ToolCallOutcome FailedOutcome(AiToolCall call, string code, string instruction, ActionResult? action,
             IReadOnlyDictionary<string, object?>? details = null) =>
-            new(Failed(call, code, instruction, details), action, null, null, null, FailureKey: code);
+            new(Failed(call, code, instruction, details), action, null, null, null, ChangeMeaning.IsError, FailureKey: code);
     }
 
     /// <summary>The typed error of a tool call: <c>{ error, ...details }</c> with the code as its error text.</summary>

@@ -107,34 +107,34 @@ public partial class ProcessUserChatCommandHandler
         if (call.Name is "create_habit" or BulkCreateHabits or "create_sub_habit")
             return ResolveHabitCreation(call, arguments, results);
 
-        if (!ResolveHabitIdentifiers(arguments, call.Name, results)
-            || !ResolveSearchFilter(call.Name, arguments, results))
+        if (!ResolveHabitIdentifiers(arguments, call, results)
+            || !ResolveSearchFilter(call, arguments, results))
             return null;
 
         return call with { Args = JsonSerializer.SerializeToElement(arguments) };
     }
 
-    private static bool ResolveSearchFilter(string operationId, JsonObject arguments, ToolExecutionAccumulator results)
+    private static bool ResolveSearchFilter(AiToolCall call, JsonObject arguments, ToolExecutionAccumulator results)
     {
-        if (!BulkNoChangesOutcome.Supports(operationId) || BulkItemsArgument.Get(operationId, arguments) is not null
+        if (!BulkNoChangesOutcome.Supports(call.Name) || BulkItemsArgument.Get(call.Name, arguments) is not null
             || arguments["filter"] is not JsonObject)
             return true;
         var (filter, error) = BulkHabitToolArguments.ParseRequiredFilter(JsonSerializer.SerializeToElement(arguments));
         if (error is not null || string.IsNullOrWhiteSpace(filter?.Search)
             || results.AllHabits.Any(habit => HabitNameMatcher.Matches(habit.Title, filter.Search)))
             return true;
-        results.MissingHabitNames.Add(filter.Search);
+        RecordUnresolved(results, call.Id, "filter.search", filter.Search, matches: null);
         return false;
     }
 
-    private static bool ResolveHabitIdentifiers(JsonObject arguments, string operationId, ToolExecutionAccumulator results)
+    private static bool ResolveHabitIdentifiers(JsonObject arguments, AiToolCall call, ToolExecutionAccumulator results)
     {
         foreach (var key in new[] { HabitId, ParentHabitId })
         {
             if (arguments[key] is not JsonValue value || !value.TryGetValue<string>(out var name)
                 || Guid.TryParse(name, out _))
                 continue;
-            var habit = ResolveHabitName(results, name);
+            var habit = ResolveHabitName(results, call.Id, key, name);
             if (habit is null)
                 return false;
             arguments[key] = habit.Id.ToString();
@@ -149,12 +149,18 @@ public partial class ProcessUserChatCommandHandler
                     return true;
                 if (Guid.TryParse(name, out var id))
                     ids.Add(id);
-                else if (ResolveHabitName(results, name) is { } habit)
+                else if (ResolveHabitName(results, call.Id, "habit_ids", name) is { } habit)
                     ids.Add(habit.Id);
             }
+            if (ids.Count == 0 && names.Count == 0 && call.Name == "create_goal")
+                return true;
             if (ids.Count == 0)
+            {
+                if (names.Count == 0)
+                    RecordUnresolved(results, call.Id, "habit_ids", string.Empty, matches: null, isEmpty: true);
                 return false;
-            if (operationId == "create_goal" && ids.Count != names.Count)
+            }
+            if (call.Name == "create_goal" && ids.Count != names.Count)
                 return false;
             arguments["habit_ids"] = new JsonArray(ids.Order().Select(id => (JsonNode?)JsonValue.Create(id.ToString())).ToArray());
         }
@@ -181,14 +187,14 @@ public partial class ProcessUserChatCommandHandler
             .All(item => HabitHeadingParents.ForItem(item, results.ParentHeadings) is not null);
         if (allHaveHeadings)
             arguments.Remove(ParentHabitId);
-        else if (!ResolveHabitIdentifiers(arguments, call.Name, results))
+        else if (!ResolveHabitIdentifiers(arguments, call, results))
             return null;
         if (!BindHeadingItems(call, items, results))
             return null;
         if (results.RequiresExistingParent && items.Count == 1 && items[0] is JsonObject root
             && root["title"] is JsonValue titleValue && titleValue.TryGetValue<string>(out var title)
             && root[SubHabits] is JsonArray children
-            && ResolveHabitName(results, title) is { } parent)
+            && ResolveHabitName(results, call.Id, "title", title) is { } parent)
         {
             arguments = new JsonObject { [ParentHabitId] = parent.Id.ToString(), [ToolArgumentNames.Habits] = children.DeepClone() };
             call = call with { Name = BulkCreateHabits };
@@ -198,7 +204,7 @@ public partial class ProcessUserChatCommandHandler
         {
             var name = (items.FirstOrDefault() as JsonObject)?["title"]?.ToString() ?? string.Empty;
             if (!results.AmbiguousHabitNames.ContainsKey(name))
-                results.MissingHabitNames.Add(name);
+                RecordUnresolved(results, call.Id, ParentHabitId, name, matches: null);
             return null;
         }
         var proposed = NewHabitItems(items, arguments, results);
@@ -208,7 +214,10 @@ public partial class ProcessUserChatCommandHandler
             return null;
         }
         if (proposed.Count == 0)
+        {
+            results.RepeatedTitleCallIds.Add(call.Id);
             return null;
+        }
         return BindCreationOperation(call, arguments, proposed, allHaveHeadings);
     }
 
@@ -222,7 +231,7 @@ public partial class ProcessUserChatCommandHandler
             {
                 if (!results.RequiresExistingParent)
                     item[HabitHeadingParents.SuggestedParentField] = true;
-                if (!ResolveHabitIdentifiers(item, call.Name, results)) return false;
+                if (!ResolveHabitIdentifiers(item, call, results)) return false;
             }
         }
         return true;
@@ -278,7 +287,8 @@ public partial class ProcessUserChatCommandHandler
             var key = (itemParentId, HabitNameMatcher.TitleKey(name));
             if (!results.ProposedHabitNames.Add(key))
             {
-                results.PendingDuplicateNames.Add(results.PendingHabitNames.GetValueOrDefault(key, name));
+                if (!results.Policy.ChangePlan || results.PendingHabitNames.ContainsKey(key))
+                    results.PendingDuplicateNames.Add(results.PendingHabitNames.GetValueOrDefault(key, name));
                 continue;
             }
             proposed.Add(item.DeepClone());
@@ -352,7 +362,7 @@ public partial class ProcessUserChatCommandHandler
         }
     }
 
-    private static Habit? ResolveHabitName(ToolExecutionAccumulator results, string name)
+    private static Habit? ResolveHabitName(ToolExecutionAccumulator results, string callId, string path, string name)
     {
         var resolved = HabitNameMatcher.Resolve(results.Habits, name);
         if (resolved is not null)
@@ -360,16 +370,47 @@ public partial class ProcessUserChatCommandHandler
         var matches = results.Habits.Where(habit => HabitNameMatcher.Matches(habit.Title, name)).ToArray();
         if (matches.Length > 1)
             results.AmbiguousHabitNames[name] = matches.Select(habit => habit.Title).ToArray();
-        else
-            results.MissingHabitNames.Add(name);
+        RecordUnresolved(results, callId, path, name, matches.Length > 1 ? results.AmbiguousHabitNames[name] : null);
         return null;
     }
+
+    /// <summary>
+    /// Records why a call resolved to no write, per call id as <see cref="ToolExecutionAccumulator.InvalidCalls"/> does, beside the
+    /// name sets of the whole turn that the person's question reads: a name that no habit matches, or one that several match.
+    /// </summary>
+    private static void RecordUnresolved(ToolExecutionAccumulator results, string callId, string path, string name,
+        string[]? matches, bool isEmpty = false)
+    {
+        if (matches is null && !isEmpty)
+            results.MissingHabitNames.Add(name);
+        var error = isEmpty
+            ? new ChangeError(callId, path, ChangeListCompiler.InvalidArguments, $"{path} is empty. Name at least one habit.")
+            : matches is null
+                ? new ChangeError(callId, path, ChangeListCompiler.RecordNotFound,
+                    $"No habit matches \"{name}\". Read the habits to find the one that the person means, or ask the person which habit to use.")
+                : new ChangeError(callId, path, ChangeListCompiler.RecordAmbiguous,
+                    $"\"{name}\" matches more than one habit: {string.Join(", ", matches)}. Use the ID of the habit that the person means, or ask the person which one.",
+                    Candidates: matches);
+        if (!results.UnresolvedCalls.TryGetValue(callId, out var errors))
+            results.UnresolvedCalls[callId] = errors = [];
+        errors.Add(error);
+    }
+
+    /// <summary>One typed error for a call that named several names that resolved to nothing: the first error, with every message and candidate.</summary>
+    private static ChangeError UnresolvedError(IReadOnlyList<ChangeError> errors) => errors.Count == 1 ? errors[0] : errors[0] with
+    {
+        Message = string.Join(" ", errors.Select(error => error.Message)),
+        Candidates = errors.SelectMany(error => error.Candidates ?? []).ToArray() is { Length: > 0 } candidates ? candidates : null
+    };
 
     private static ToolCallOutcome ResolvedWithoutWrite(AiToolCall call, ToolExecutionAccumulator results, string? language)
     {
         var merged = results.MergedCallIds.Contains(call.Id);
         var alreadyLogged = results.AlreadyLoggedCallIds.Contains(call.Id);
         var error = results.InvalidCalls.GetValueOrDefault(call.Id);
+        var unresolved = results.UnresolvedCalls.TryGetValue(call.Id, out var reasons) ? UnresolvedError(reasons) : null;
+        var meaning = error is null && (merged || alreadyLogged || results.RepeatedTitleCallIds.Contains(call.Id) && unresolved is null)
+            ? ChangeMeaning.NeedsNoChange : ChangeMeaning.IsError;
         return new ToolCallOutcome(new AiToolCallResult(call.Name, call.Id, error is null, null, null,
             error, new
             {
@@ -386,7 +427,7 @@ public partial class ProcessUserChatCommandHandler
                         ? "These arguments were rejected before dispatch and produced no preview. Correct the validation error using the person's request, preserve all other requested actions and fields, then call the write tool again. Do not claim anything was saved."
                         : "No new preview was prepared. Ask about the returned missing, ambiguous or duplicate names. Ignore unsolicited creates for a tag-only request.")
             }), error is null ? null : new ActionResult(ToolNameToPascalCase(call.Name), ActionStatus.Failed, Error: ToolFailureMessage(language))
-                .WithToolResultMessage(call, key: "toolFailure"), null, null, null);
+                .WithToolResultMessage(call, key: "toolFailure"), null, null, null, meaning, TypedError: unresolved);
     }
 
     private static string? AddResolutionQuestion(string? message, ToolExecutionAccumulator results, string? language)

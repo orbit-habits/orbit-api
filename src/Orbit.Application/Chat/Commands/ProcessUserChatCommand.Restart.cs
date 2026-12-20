@@ -16,7 +16,7 @@ public partial class ProcessUserChatCommandHandler
                 continue;
             if (await ValidateRestartPlanAsync(call, userId, results, currentReads, ct) is { } error)
                 outcomes[id] = new ToolCallOutcome(new AiToolCallResult(call.Name, call.Id, false, null, null, error),
-                    null, null, null, null);
+                    null, null, null, null, ChangeMeaning.IsError);
         }
     }
 

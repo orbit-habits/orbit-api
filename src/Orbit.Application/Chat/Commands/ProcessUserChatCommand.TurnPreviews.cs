@@ -117,8 +117,16 @@ public partial class ProcessUserChatCommandHandler
     /// in the store after the withdrawal, whether the turn touched that preview or not.
     /// </summary>
     private static string RequestNotPreparedMessage(ToolExecutionAccumulator results, string? language) =>
-        TurnFailureAnswer.Answer(FailureCodesOf(results), results.Previews.KeepsEarlierPreview,
+        HoldsNameError(results) ? AddResolutionQuestion(null, results, language)!
+        : TurnFailureAnswer.Answer(FailureCodesOf(results), results.Previews.KeepsEarlierPreview,
             LocaleHelper.IsPortuguese(language));
+
+    /// <summary>
+    /// The last change list failed on a name or filter that matched no habit or several. The person can settle it, so the answer is
+    /// the question about that name and not the server error.
+    /// </summary>
+    private static bool HoldsNameError(ToolExecutionAccumulator results) => HasResolutionQuestion(results)
+        && results.ListErrorCodes.Any(code => code is ChangeListCompiler.RecordNotFound or ChangeListCompiler.RecordAmbiguous);
 
     private static IReadOnlyCollection<string?> FailureCodesOf(ToolExecutionAccumulator results) =>
         results.ListErrorCodes.Count > 0 ? results.ListErrorCodes
