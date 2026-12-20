@@ -24,7 +24,9 @@ public class BoundedReadIndexMigrationTests(Xunit.Abstractions.ITestOutputHelper
             "20261102153013_PersistOAuthClients",
             "20261102193912_CompleteBoundedReadIndexes");
         var initializer = db.GetService<IModelRuntimeInitializer>();
-        var target = initializer.Initialize(new AddFailedAiTurns().TargetModel, designTime: true);
+        var latestType = migrations.Migrations.OrderBy(entry => entry.Key, StringComparer.Ordinal).Last().Value;
+        var target = initializer.Initialize(
+            migrations.CreateMigration(latestType, db.Database.ProviderName!).TargetModel, designTime: true);
         var snapshot = initializer.Initialize(new OrbitDbContextModelSnapshot().Model, designTime: true);
 
         target.FindEntityType("Orbit.Domain.Entities.OAuthClient").Should().NotBeNull();
@@ -43,6 +45,8 @@ public class BoundedReadIndexMigrationTests(Xunit.Abstractions.ITestOutputHelper
         target.FindEntityType("Orbit.Domain.Entities.User")!.FindProperty("PhraseReadsToday").Should().NotBeNull();
         target.FindEntityType("Orbit.Domain.Entities.PendingClarification")!.FindProperty("ClientContextJson")!.IsNullable
             .Should().BeTrue("a clarification stashed before the column existed has no stored client context");
+        target.FindEntityType("Orbit.Domain.Entities.User")!.FindProperty("FirstHabitNudgeSentAtUtc")!.IsNullable
+            .Should().BeTrue("an account created before the column existed has no recorded nudge time");
         db.GetService<IMigrationsModelDiffer>().GetDifferences(target.GetRelationalModel(), snapshot.GetRelationalModel())
             .Should().BeEmpty();
         db.Database.HasPendingModelChanges().Should().BeFalse();
