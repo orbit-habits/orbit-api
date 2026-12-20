@@ -35,6 +35,31 @@ public sealed class StatedScheduleWeekdayTests
     public void ClearedWeekdaysNeedTheAddedDaysByName(string message, bool named) =>
         StatedSchedule.NamesWeekdayChange(message, [DayOfWeek.Tuesday, DayOfWeek.Thursday], []).Should().Be(named);
 
+    [Theory]
+    [InlineData("run twice a week")]
+    [InlineData("add running 2x per week")]
+    [InlineData("correr 2 vezes na semana")]
+    [InlineData("every other day")]
+    [InlineData("gym on monday")]
+    [InlineData("só consigo caminhar de 3a e 5a")]
+    [InlineData("lixo seg/qua/sex")]
+    [InlineData("read every day")]
+    [InlineData("daily reading 21:00")]
+    [InlineData("ler todo dia")]
+    [InlineData("leitura diariamente")]
+    [InlineData("quero ler todos os dias")]
+    public void AMessageThatStatesAScheduleNamesIt(string message) =>
+        StatedSchedule.NamesSchedule(message).Should().BeTrue();
+
+    [Theory]
+    [InlineData("Help me")]
+    [InlineData("move my Gym habit to a free evening of this week")]
+    [InlineData("walk is now run.. change the name")]
+    [InlineData("rename walk to Run")]
+    [InlineData("delete my water habit")]
+    public void AMessageThatStatesNoScheduleNamesNone(string message) =>
+        StatedSchedule.NamesSchedule(message).Should().BeFalse();
+
     [Fact]
     public void OneNamedDayOfTwoIsNotTheChange() =>
         StatedSchedule.NamesWeekdayChange("walk was great on monday", [], [DayOfWeek.Monday, DayOfWeek.Friday])

@@ -111,6 +111,7 @@ public sealed partial class ChangeListCompiler(AiToolRegistry registry)
     public const string MissingField = "missing_field";
     public const string InvalidArguments = "invalid_arguments";
     public const string AskNeeded = "ask_needed";
+    public const string RecordNotNamed = "record_not_named";
     public const string AnsweredRecord = "answered_record";
     public const string RecordInTwoChanges = "record_in_two_changes";
     public const string ActionMissing = "action_missing";
