@@ -1,28 +1,40 @@
+using System.Linq.Expressions;
 using System.Security.Claims;
 using FluentAssertions;
-using MediatR;
+using FluentValidation;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
 using Orbit.Api.Controllers;
 using Orbit.Application.Common;
 using Orbit.Application.Notifications.Commands;
 using Orbit.Application.Notifications.Queries;
-using Orbit.Domain.Common;
+using Orbit.Domain.Entities;
+using Orbit.Domain.Interfaces;
 
 namespace Orbit.Infrastructure.Tests.Controllers;
 
-public class NotificationControllerTests
+public sealed class NotificationControllerTests : IDisposable
 {
-    private readonly IMediator _mediator = Substitute.For<IMediator>();
+    private const string WebEndpoint = "https://fcm.googleapis.com/fcm/send/token";
+    private readonly IGenericRepository<Notification> _notifications = Substitute.For<IGenericRepository<Notification>>();
+    private readonly IGenericRepository<PushSubscription> _pushSubscriptions = Substitute.For<IGenericRepository<PushSubscription>>();
+    private readonly INotificationInboxAggregateReader _aggregate = Substitute.For<INotificationInboxAggregateReader>();
+    private readonly IPushNotificationService _pushService = Substitute.For<IPushNotificationService>();
+    private readonly IUnitOfWork _unitOfWork = Substitute.For<IUnitOfWork>();
     private readonly ILogger<NotificationController> _logger = Substitute.For<ILogger<NotificationController>>();
+    private readonly ServiceProvider _services;
     private readonly NotificationController _controller;
     private static readonly Guid UserId = Guid.NewGuid();
 
     public NotificationControllerTests()
     {
-        _controller = new NotificationController(_mediator, _logger);
+        _services = RealMediator.Create(services => services
+            .AddSingleton(_notifications).AddSingleton(_pushSubscriptions).AddSingleton(_aggregate)
+            .AddSingleton(_pushService).AddSingleton(_unitOfWork));
+        _controller = new NotificationController(RealMediator.Of(_services), _logger);
         var claims = new[] { new Claim(ClaimTypes.NameIdentifier, UserId.ToString()) };
         var identity = new ClaimsIdentity(claims, "Test");
         var principal = new ClaimsPrincipal(identity);
@@ -32,176 +44,199 @@ public class NotificationControllerTests
         };
     }
 
+    public void Dispose() => _services.Dispose();
+
+    private Notification StoreNotification(Guid? owner = null)
+    {
+        var row = Notification.Create(owner ?? UserId, "Reminder", "Drink water");
+        _notifications.FindOneTrackedAsync(Arg.Any<Expression<Func<Notification, bool>>>(), default, Arg.Any<CancellationToken>())
+            .ReturnsForAnyArgs(call => call.Arg<Expression<Func<Notification, bool>>>().Compile()(row) ? row : null);
+        _notifications.FindTrackedAsync(Arg.Any<Expression<Func<Notification, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => new[] { row }.Where(call.Arg<Expression<Func<Notification, bool>>>().Compile()).ToList());
+        return row;
+    }
+
+    private PushSubscription StoreSubscription(Guid owner, string endpoint = WebEndpoint, string p256dh = "p256dh", string auth = "auth")
+    {
+        var row = PushSubscription.Create(owner, endpoint, p256dh, auth).Value;
+        _pushSubscriptions.FindOneTrackedAsync(Arg.Any<Expression<Func<PushSubscription, bool>>>(), default, Arg.Any<CancellationToken>())
+            .ReturnsForAnyArgs(call => call.Arg<Expression<Func<PushSubscription, bool>>>().Compile()(row) ? row : null);
+        return row;
+    }
+
     [Fact]
     public async Task GetNotifications_Success_ReturnsOk()
     {
-        _mediator.Send(Arg.Any<GetNotificationsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new GetNotificationsResponse([], 0)));
+        var row = Notification.Create(UserId, "Reminder", "Drink water");
+        _notifications.FindAsync(Arg.Any<Expression<Func<Notification, bool>>>(), Arg.Any<Func<IQueryable<Notification>, IQueryable<Notification>>?>(), Arg.Any<CancellationToken>()).Returns([row]);
+        _aggregate.ReadAsync(UserId, Arg.Any<CancellationToken>()).Returns(new NotificationInboxAggregate(1, 1, "rev-1"));
 
         var result = await _controller.GetNotifications(CancellationToken.None);
 
-        result.Should().BeOfType<OkObjectResult>();
+        var body = result.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeOfType<GetNotificationsResponse>().Subject;
+        body.Items.Should().ContainSingle(item => item.Id == row.Id);
+        body.UnreadCount.Should().Be(1);
     }
 
     [Fact]
     public async Task GetSubscriptions_UsesAuthenticatedUserId()
     {
-        var response = new GetPushSubscriptionsResponse([], 5);
-        _mediator.Send(Arg.Any<GetPushSubscriptionsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(response));
+        var own = PushSubscription.Create(UserId, WebEndpoint, "p256dh", "auth").Value;
+        var foreign = PushSubscription.Create(Guid.NewGuid(), "https://fcm.googleapis.com/fcm/send/other", "p256dh", "auth").Value;
+        _pushSubscriptions.FindAsync(Arg.Any<Expression<Func<PushSubscription, bool>>>(), Arg.Any<Func<IQueryable<PushSubscription>, IQueryable<PushSubscription>>?>(), Arg.Any<CancellationToken>())
+            .Returns(call => new[] { own, foreign }.Where(call.Arg<Expression<Func<PushSubscription, bool>>>().Compile()).ToList());
 
         var result = await _controller.GetSubscriptions(CancellationToken.None);
 
-        result.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeSameAs(response);
-        await _mediator.Received(1).Send(
-            Arg.Is<GetPushSubscriptionsQuery>(query => query.UserId == UserId),
-            Arg.Any<CancellationToken>());
+        result.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeOfType<GetPushSubscriptionsResponse>()
+            .Which.Items.Should().ContainSingle(item => item.Id == own.Id);
     }
 
     [Fact]
-    public async Task GetNotifications_Failure_ReturnsBadRequest()
+    public async Task GetNotifications_EmptyUser_IsRejectedByValidation()
     {
-        _mediator.Send(Arg.Any<GetNotificationsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<GetNotificationsResponse>("Error"));
+        _controller.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, Guid.Empty.ToString())], "Test"));
 
-        var result = await _controller.GetNotifications(CancellationToken.None);
+        var act = () => _controller.GetNotifications(CancellationToken.None);
 
-        result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(400);
+        await act.Should().ThrowAsync<ValidationException>();
+        await _notifications.DidNotReceiveWithAnyArgs().FindAsync(default!, default, default);
     }
 
     [Fact]
     public async Task MarkAsRead_Success_ReturnsNoContent()
     {
-        _mediator.Send(Arg.Any<MarkNotificationReadCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
+        var row = StoreNotification();
 
-        var result = await _controller.MarkAsRead(Guid.NewGuid(), CancellationToken.None);
+        var result = await _controller.MarkAsRead(row.Id, CancellationToken.None);
 
         result.Should().BeOfType<NoContentResult>();
+        row.IsRead.Should().BeTrue();
+        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task MarkAsRead_NotFound_ReturnsNotFound()
     {
-        _mediator.Send(Arg.Any<MarkNotificationReadCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure(ErrorMessages.NotificationNotFound));
-
         var result = await _controller.MarkAsRead(Guid.NewGuid(), CancellationToken.None);
 
         result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(404);
+        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task MarkAllAsRead_Success_ReturnsNoContent()
     {
-        _mediator.Send(Arg.Any<MarkAllNotificationsReadCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(0));
+        var row = StoreNotification();
 
         var result = await _controller.MarkAllAsRead(CancellationToken.None);
 
         result.Should().BeOfType<NoContentResult>();
+        row.IsRead.Should().BeTrue();
+        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
-    public async Task MarkAllAsRead_Failure_ReturnsBadRequest()
+    public async Task MarkAllAsRead_OtherUsersNotification_LeavesItUnread()
     {
-        _mediator.Send(Arg.Any<MarkAllNotificationsReadCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<int>("Error"));
+        var foreign = StoreNotification(Guid.NewGuid());
 
         var result = await _controller.MarkAllAsRead(CancellationToken.None);
 
-        result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(400);
+        result.Should().BeOfType<NoContentResult>();
+        foreign.IsRead.Should().BeFalse();
     }
 
     [Fact]
     public async Task Delete_Success_ReturnsNoContent()
     {
-        _mediator.Send(Arg.Any<DeleteNotificationCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
+        var row = StoreNotification();
 
-        var result = await _controller.Delete(Guid.NewGuid(), CancellationToken.None);
+        var result = await _controller.Delete(row.Id, CancellationToken.None);
 
         result.Should().BeOfType<NoContentResult>();
+        row.IsDeleted.Should().BeTrue();
+        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
-    public async Task Delete_Failure_ReturnsBadRequest()
+    public async Task Delete_EmptyId_IsRejectedByValidation()
     {
-        _mediator.Send(Arg.Any<DeleteNotificationCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure("Error"));
+        var act = () => _controller.Delete(Guid.Empty, CancellationToken.None);
 
-        var result = await _controller.Delete(Guid.NewGuid(), CancellationToken.None);
-
-        result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(400);
+        await act.Should().ThrowAsync<ValidationException>();
+        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task DeleteAll_Success_ReturnsNoContent()
     {
-        _mediator.Send(Arg.Any<DeleteAllNotificationsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
+        var row = StoreNotification();
 
         var result = await _controller.DeleteAll(CancellationToken.None);
 
         result.Should().BeOfType<NoContentResult>();
+        row.IsDeleted.Should().BeTrue();
+        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
-    public async Task DeleteAll_Failure_ReturnsBadRequest()
+    public async Task DeleteAll_OtherUsersNotification_LeavesItUndeleted()
     {
-        _mediator.Send(Arg.Any<DeleteAllNotificationsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure("Error"));
+        var foreign = StoreNotification(Guid.NewGuid());
 
         var result = await _controller.DeleteAll(CancellationToken.None);
 
-        result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(400);
+        result.Should().BeOfType<NoContentResult>();
+        foreign.IsDeleted.Should().BeFalse();
     }
 
     [Fact]
     public async Task Subscribe_Success_ReturnsOk()
     {
-        _mediator.Send(Arg.Any<SubscribePushCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
-
-        var request = new NotificationController.SubscribeRequest("https://endpoint", "p256dh", "auth");
+        var request = new NotificationController.SubscribeRequest(WebEndpoint, "p256dh", "auth");
         var result = await _controller.Subscribe(request, CancellationToken.None);
 
         result.Should().BeOfType<OkResult>();
+        await _pushSubscriptions.Received(1).AddAsync(
+            Arg.Is<PushSubscription>(sub => sub.UserId == UserId && sub.Endpoint == WebEndpoint), Arg.Any<CancellationToken>());
+        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task Subscribe_DesktopMetadata_IsForwarded()
     {
-        _mediator.Send(Arg.Any<SubscribePushCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
         var deviceId = Guid.NewGuid();
         var request = new NotificationController.SubscribeRequest("token", "apns", "apns", "org.useorbit.desktop", deviceId);
         (await _controller.Subscribe(request, default)).Should().BeOfType<OkResult>();
-        await _mediator.Received(1).Send(Arg.Is<SubscribePushCommand>(command => command.UserId == UserId
-            && command.ApnsTopic == request.ApnsTopic && command.DeviceId == deviceId), Arg.Any<CancellationToken>());
+        await _pushSubscriptions.Received(1).AddAsync(
+            Arg.Is<PushSubscription>(sub => sub.UserId == UserId && sub.ApnsTopic == request.ApnsTopic && sub.DeviceId == deviceId),
+            Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task Subscribe_Failure_ReturnsBadRequest()
     {
-        _mediator.Send(Arg.Any<SubscribePushCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure("Error"));
+        var foreign = StoreSubscription(Guid.NewGuid(), WebEndpoint, "other-p256dh", "other-auth");
 
-        var request = new NotificationController.SubscribeRequest("https://endpoint", "p256dh", "auth");
+        var request = new NotificationController.SubscribeRequest(WebEndpoint, "p256dh", "auth");
         var result = await _controller.Subscribe(request, CancellationToken.None);
 
         result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(400);
+        foreign.UserId.Should().NotBe(UserId);
     }
 
     [Fact]
     public async Task Unsubscribe_Success_ReturnsOk()
     {
-        _mediator.Send(Arg.Any<UnsubscribePushCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
+        var own = StoreSubscription(UserId);
 
-        var request = new NotificationController.UnsubscribeRequest("https://endpoint", "p256dh", "auth");
+        var request = new NotificationController.UnsubscribeRequest(WebEndpoint, "p256dh", "auth");
         var result = await _controller.Unsubscribe(request, CancellationToken.None);
 
         result.Should().BeOfType<OkResult>();
+        await _pushSubscriptions.Received(1).DeleteAsync(
+            Arg.Is<Expression<Func<PushSubscription, bool>>>(predicate => predicate.Compile()(own)), Arg.Any<CancellationToken>());
     }
 
     [Theory]
@@ -209,79 +244,72 @@ public class NotificationControllerTests
     [InlineData("""{"endpoint":"https://endpoint","p256dh":"fcm","auth":"fcm"}""")]
     public async Task Unsubscribe_LegacyRequest_ReleasesOnlyTheCallersRow(string json)
     {
-        _mediator.Send(Arg.Any<UnsubscribePushCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
+        StoreSubscription(Guid.NewGuid(), "https://endpoint", "fcm", "secret");
         var request = System.Text.Json.JsonSerializer.Deserialize<NotificationController.UnsubscribeRequest>(
             json,
             new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
 
         request.Should().NotBeNull();
-        var result = await _controller.Unsubscribe(request!, CancellationToken.None);
+        (await _controller.Unsubscribe(request!, CancellationToken.None)).Should().BeOfType<OkResult>();
+        await _pushSubscriptions.DidNotReceiveWithAnyArgs().DeleteAsync(default!, default);
 
-        result.Should().BeOfType<OkResult>();
-        await _mediator.Received(1).Send(
-            Arg.Is<UnsubscribePushCommand>(c => c.Endpoint == "https://endpoint" && c.P256dh == request.P256dh && c.Auth == request.Auth && !c.ReleaseOtherAccount),
-            Arg.Any<CancellationToken>());
+        var own = StoreSubscription(UserId, "https://endpoint", "fcm", "secret");
+        (await _controller.Unsubscribe(request!, CancellationToken.None)).Should().BeOfType<OkResult>();
+        await _pushSubscriptions.Received(1).DeleteAsync(
+            Arg.Is<Expression<Func<PushSubscription, bool>>>(predicate => predicate.Compile()(own)), Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task Unsubscribe_ForwardsExplicitCrossAccountReleaseWithDeviceKeys()
     {
-        _mediator.Send(Arg.Any<UnsubscribePushCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
+        var foreign = StoreSubscription(Guid.NewGuid(), WebEndpoint, "p256dh", "auth");
 
-        var request = new NotificationController.UnsubscribeRequest("https://endpoint", "p256dh", "auth", ReleaseOtherAccount: true);
-        await _controller.Unsubscribe(request, CancellationToken.None);
+        var request = new NotificationController.UnsubscribeRequest(WebEndpoint, "p256dh", "auth", ReleaseOtherAccount: true);
+        (await _controller.Unsubscribe(request, CancellationToken.None)).Should().BeOfType<OkResult>();
 
-        await _mediator.Received(1).Send(
-            Arg.Is<UnsubscribePushCommand>(c => c.Endpoint == "https://endpoint" && c.P256dh == "p256dh" && c.Auth == "auth" && c.ReleaseOtherAccount),
-            Arg.Any<CancellationToken>());
+        await _pushSubscriptions.Received(1).DeleteAsync(
+            Arg.Is<Expression<Func<PushSubscription, bool>>>(predicate => predicate.Compile()(foreign)), Arg.Any<CancellationToken>());
     }
 
     [Fact]
-    public async Task Unsubscribe_Failure_ReturnsBadRequest()
+    public async Task Unsubscribe_EmptyEndpoint_IsRejectedByValidation()
     {
-        _mediator.Send(Arg.Any<UnsubscribePushCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure("Error"));
+        var request = new NotificationController.UnsubscribeRequest("", "p256dh", "auth");
+        var act = () => _controller.Unsubscribe(request, CancellationToken.None);
 
-        var request = new NotificationController.UnsubscribeRequest("https://endpoint", "p256dh", "auth");
-        var result = await _controller.Unsubscribe(request, CancellationToken.None);
-
-        result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(400);
+        await act.Should().ThrowAsync<ValidationException>();
+        await _pushSubscriptions.DidNotReceiveWithAnyArgs().DeleteAsync(default!, default);
     }
 
     [Fact]
     public async Task TestPush_Success_ReturnsOk()
     {
-        var response = new TestPushNotificationResponse(2, "sent");
-        _mediator.Send(Arg.Any<TestPushNotificationCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(response));
+        _pushSubscriptions.CountAsync(Arg.Any<Expression<Func<PushSubscription, bool>>>(), Arg.Any<CancellationToken>()).Returns(2);
 
         var result = await _controller.TestPush(CancellationToken.None);
 
-        result.Should().BeOfType<OkObjectResult>();
+        result.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeEquivalentTo(new TestPushNotificationResponse(2, "sent"));
+        await _pushService.Received(1).SendToUserAsync(UserId, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task TestPush_Failure_ReturnsBadRequest()
     {
-        _mediator.Send(Arg.Any<TestPushNotificationCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<TestPushNotificationResponse>("No subscriptions"));
-
         var result = await _controller.TestPush(CancellationToken.None);
 
         result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(400);
+        await _pushService.DidNotReceiveWithAnyArgs().SendToUserAsync(default, default!, default!, default, default);
     }
 
     [Fact]
     public async Task TestPush_FailedStatus_StillReturnsOk()
     {
-        var response = new TestPushNotificationResponse(1, "failed", "Send error");
-        _mediator.Send(Arg.Any<TestPushNotificationCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(response));
+        _pushSubscriptions.CountAsync(Arg.Any<Expression<Func<PushSubscription, bool>>>(), Arg.Any<CancellationToken>()).Returns(1);
+        _pushService.SendToUserAsync(UserId, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns<Task>(_ => throw new HttpRequestException("Send error"));
 
         var result = await _controller.TestPush(CancellationToken.None);
 
-        result.Should().BeOfType<OkObjectResult>();
+        result.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeOfType<TestPushNotificationResponse>().Which.Status.Should().Be("failed");
     }
 }
