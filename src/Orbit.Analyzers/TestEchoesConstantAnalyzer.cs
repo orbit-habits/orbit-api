@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Immutable;
+using System.Linq;
 using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -13,14 +14,18 @@ public sealed class TestEchoesConstantAnalyzer : DiagnosticAnalyzer
 {
     public const string DiagnosticId = "ORBIT0006";
 
+    private const int LocalDepth = 3;
+
+    private static readonly string[] FactoryPrefixes = { "Create", "Parse", "From", "New", "Empty", "Of", "With" };
+
     private static readonly DiagnosticDescriptor Rule = new(
         DiagnosticId,
-        "Test asserts a production constant equal to a literal",
-        "This test asserts a production constant equal to a literal, so it restates the code (CODING_STANDARDS.md LIE-1). Assert the behaviour that the constant drives.",
+        "Test restates production code in its expected value",
+        "This test asserts a production constant equal to a literal or computes its expected value with a production method, so it restates the code (CODING_STANDARDS.md LIE-1). Take the expected value from a worked example.",
         "Reliability",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        description: "A test that repeats the value of a constant cannot find a defect in the behaviour that uses the constant.");
+        description: "A test that repeats the value of a constant or computes its expected value with a production method cannot find a defect in that code.");
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => ImmutableArray.Create(Rule);
 
@@ -58,7 +63,7 @@ public sealed class TestEchoesConstantAnalyzer : DiagnosticAnalyzer
     {
         if (invocation.Expression is not MemberAccessExpressionSyntax
             {
-                Name.Identifier.ValueText: "Be",
+                Name.Identifier.ValueText: "Be" or "BeEquivalentTo" or "BeSameAs",
                 Expression: InvocationExpressionSyntax
                 {
                     ArgumentList.Arguments.Count: 0,
@@ -84,7 +89,7 @@ public sealed class TestEchoesConstantAnalyzer : DiagnosticAnalyzer
         if (arguments.Count < 2)
             return false;
 
-        if (semanticModel.GetSymbolInfo(invocation, cancellationToken).Symbol is not IMethodSymbol { Name: "Equal" } method
+        if (semanticModel.GetSymbolInfo(invocation, cancellationToken).Symbol is not IMethodSymbol { Name: "Equal" or "Equivalent" } method
             || !SymbolEqualityComparer.Default.Equals(method.ContainingType, xunitAssertType))
         {
             return false;
@@ -102,10 +107,48 @@ public sealed class TestEchoesConstantAnalyzer : DiagnosticAnalyzer
         SemanticModel semanticModel,
         CancellationToken cancellationToken)
     {
-        return IsLiteral(expected)
-            && semanticModel.GetSymbolInfo(Unwrap(subject), cancellationToken).Symbol is IFieldSymbol field
-            && IsProductionConstant(field);
+        return (IsLiteral(expected)
+                && semanticModel.GetSymbolInfo(Unwrap(subject), cancellationToken).Symbol is IFieldSymbol field
+                && IsProductionConstant(field))
+            || Reaches(expected, semanticModel, LocalDepth, cancellationToken, (node, symbol) =>
+                node is InvocationExpressionSyntax && symbol is IMethodSymbol method && IsProductionMethod(method));
     }
+
+    private static bool Reaches(
+        ExpressionSyntax expression,
+        SemanticModel model,
+        int depth,
+        CancellationToken cancellationToken,
+        Func<ExpressionSyntax, ISymbol?, bool> match) =>
+        expression.DescendantNodesAndSelf().OfType<ExpressionSyntax>().Any(node =>
+        {
+            var symbol = model.GetSymbolInfo(node, cancellationToken).Symbol;
+            return match(node, symbol)
+                || (depth > 0 && symbol is ILocalSymbol local && local.DeclaringSyntaxReferences.Any(reference =>
+                    LocalInitializer(reference.GetSyntax(cancellationToken)) is { } value
+                    && Reaches(value, model, depth - 1, cancellationToken, match)));
+        });
+
+    private static ExpressionSyntax? LocalInitializer(SyntaxNode syntax) =>
+        syntax switch
+        {
+            VariableDeclaratorSyntax { Initializer.Value: var value } => value,
+            SingleVariableDesignationSyntax => syntax.Ancestors()
+                .OfType<AssignmentExpressionSyntax>()
+                .FirstOrDefault(assignment => assignment.Left.Contains(syntax))?.Right,
+            _ => null,
+        };
+
+    private static bool IsProductionMethod(IMethodSymbol method) =>
+        IsOrbitProductionAssembly(method.ContainingAssembly)
+        && (method.IsStatic || method.IsExtensionMethod)
+        && !method.ReturnsVoid
+        && method.ReturnType.ToDisplayString() != "System.Threading.Tasks.Task"
+        && !SymbolEqualityComparer.Default.Equals(method.ReturnType, method.ContainingType)
+        && !HasFactoryPrefix(method.Name);
+
+    private static bool HasFactoryPrefix(string name) =>
+        FactoryPrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.Ordinal));
 
     private static bool IsLiteral(ExpressionSyntax expression)
     {
@@ -132,12 +175,13 @@ public sealed class TestEchoesConstantAnalyzer : DiagnosticAnalyzer
     {
         var isFixedValue = field.IsConst
             || (field.IsStatic && field.IsReadOnly && IsStringOrNumeric(field.Type.SpecialType));
-        var assemblyName = field.ContainingAssembly.Name;
 
-        return isFixedValue
-            && assemblyName.StartsWith("Orbit.", StringComparison.Ordinal)
-            && !TestAssemblyName.Matches(assemblyName);
+        return isFixedValue && IsOrbitProductionAssembly(field.ContainingAssembly);
     }
+
+    private static bool IsOrbitProductionAssembly(IAssemblySymbol assembly) =>
+        assembly.Name.StartsWith("Orbit.", StringComparison.Ordinal)
+        && !TestAssemblyName.Matches(assembly.Name);
 
     private static bool IsStringOrNumeric(SpecialType type)
     {
