@@ -45,8 +45,8 @@ public sealed partial class ChatWriteHoldHandlerTests
         public ChatToolPipeline Pipeline { get; } = pipeline;
         public List<Habit> Habits { get; } = [];
         public List<Goal> Goals { get; } = [];
-        public Tag Tag { get; set; } = null!;
-        public Habit Parent { get; set; } = null!;
+        public Tag Tag { get; } = Tag.Create(userId, "Focus", "#336699").Value;
+        public Habit Parent { get; } = Habit.Create(new HabitCreateParams(HabitSchedule.OneTime, userId, "Parent", null, null, today)).Value;
         public Guid UserId { get; } = userId;
         public DateOnly Today { get; } = today;
 
@@ -125,15 +125,9 @@ public sealed partial class ChatWriteHoldHandlerTests
         }
         world.AddHabits(logged: tool == "unlog_habit");
         if (tool == "move_habit_parent")
-        {
-            world.Parent = Habit.Create(new HabitCreateParams(HabitSchedule.OneTime, world.UserId, "Parent", null, null, world.Today)).Value;
             world.Pipeline.Habits.Add(world.Parent);
-        }
         if (tool == "assign_tags")
-        {
-            world.Tag = Tag.Create(world.UserId, "Focus", "#336699").Value;
             world.Pipeline.Tags.Add(world.Tag);
-        }
     }
 
     private sealed record OneCallRun(ChatToolPipeline Pipeline, AgentOperationExecutor Executor, ProcessUserChatCommandHandler Handler,

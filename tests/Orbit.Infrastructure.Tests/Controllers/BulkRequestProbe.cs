@@ -12,10 +12,7 @@ internal sealed class BulkRequestProbe
     internal T Wrap<T>(object target, Func<MethodInfo, string?> phase) where T : class
     {
         var proxy = DispatchProxy.Create<T, TimedPort<T>>();
-        var port = (TimedPort<T>)(object)proxy;
-        port.Target = target;
-        port.Probe = this;
-        port.Phase = phase;
+        ((TimedPort<T>)(object)proxy).Bind(target, this, phase);
         return proxy;
     }
 
@@ -37,34 +34,38 @@ internal sealed class BulkRequestProbe
 
     private sealed class Frame { internal double Children; }
 
+    private sealed record PortBinding(object Target, BulkRequestProbe Probe, Func<MethodInfo, string?> Phase);
+
     internal class TimedPort<T> : DispatchProxy where T : class
     {
-        internal object Target { get; set; } = default!;
-        internal BulkRequestProbe Probe { get; set; } = default!;
-        internal Func<MethodInfo, string?> Phase { get; set; } = default!;
+        private PortBinding? _binding;
+
+        internal void Bind(object target, BulkRequestProbe probe, Func<MethodInfo, string?> phase) =>
+            _binding = new PortBinding(target, probe, phase);
 
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {
             var method = targetMethod ?? throw new ArgumentNullException(nameof(targetMethod));
+            var binding = _binding ?? throw new InvalidOperationException("TimedPort is not bound.");
             object? Call()
             {
-                try { return method.Invoke(Target, args); }
+                try { return method.Invoke(binding.Target, args); }
                 catch (TargetInvocationException error) when (error.InnerException is not null)
                 {
                     ExceptionDispatchInfo.Capture(error.InnerException).Throw();
                     throw;
                 }
             }
-            var phase = Phase(method);
+            var phase = binding.Phase(method);
             if (phase is null) return Call();
             if (method.ReturnType == typeof(Task))
-                return Probe.Measure(phase, async () => { await (Task)Call()!; return true; });
-            return typeof(TimedPort<T>).GetMethod(nameof(MeasureResult), BindingFlags.Instance | BindingFlags.NonPublic)!
+                return binding.Probe.Measure(phase, async () => { await (Task)Call()!; return true; });
+            return typeof(TimedPort<T>).GetMethod(nameof(MeasureResult), BindingFlags.Static | BindingFlags.NonPublic)!
                 .MakeGenericMethod(method.ReturnType.GenericTypeArguments.Single())
-                .Invoke(this, [phase, (Func<object?>)Call]);
+                .Invoke(null, [binding.Probe, phase, (Func<object?>)Call]);
         }
 
-        private Task<TResult> MeasureResult<TResult>(string phase, Func<object?> call) =>
-            Probe.Measure(phase, () => (Task<TResult>)call()!);
+        private static Task<TResult> MeasureResult<TResult>(BulkRequestProbe probe, string phase, Func<object?> call) =>
+            probe.Measure(phase, () => (Task<TResult>)call()!);
     }
 }

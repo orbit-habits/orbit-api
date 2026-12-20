@@ -15,12 +15,11 @@ namespace Orbit.Benchmarks;
 [JsonExporterAttribute.Full]
 public class RetrospectiveMetricsBenchmarks
 {
-    private List<Habit> _habits = null!;
-    private DateOnly _dateFrom;
-    private DateOnly _dateTo;
+    private readonly List<Habit> _habits;
+    private readonly DateOnly _dateFrom;
+    private readonly DateOnly _dateTo;
 
-    [GlobalSetup]
-    public void Setup()
+    public RetrospectiveMetricsBenchmarks()
     {
         _dateTo = new DateOnly(2026, 7, 1);
         _dateFrom = _dateTo.AddDays(-89);
