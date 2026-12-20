@@ -24,6 +24,7 @@ public class CompleteSignupJobTests
     private readonly IProductAnalytics _analytics = Substitute.For<IProductAnalytics>();
     private readonly IBackgroundJobClient _jobs = Substitute.For<IBackgroundJobClient>();
     private readonly ConcurrentQueue<Job> _queued = new();
+    private readonly List<(Job Job, ScheduledState State)> _scheduled = [];
 
     public CompleteSignupJobTests()
     {
@@ -31,9 +32,42 @@ public class CompleteSignupJobTests
             .Returns(call => call.Arg<Func<CancellationToken, Task>>()(call.Arg<CancellationToken>()));
         _jobs.Create(Arg.Any<Job>(), Arg.Any<IState>()).Returns(call =>
         {
-            _queued.Enqueue(call.Arg<Job>());
+            if (call.Arg<IState>() is ScheduledState scheduled)
+                _scheduled.Add((call.Arg<Job>(), scheduled));
+            else
+                _queued.Enqueue(call.Arg<Job>());
             return Guid.NewGuid().ToString();
         });
+    }
+
+    [Fact]
+    public async Task NewAccount_SchedulesOneFirstHabitNudgeADayLater()
+    {
+        var user = User.Create("Person", "person@example.com").Value;
+        _users.FindOneTrackedIgnoringFiltersAsync(Arg.Any<Expression<Func<User, bool>>>(), Arg.Any<CancellationToken>()).Returns(user);
+        var before = DateTime.UtcNow;
+
+        await RunSignupAsync(user.Id, "en", null);
+        await RunSignupAsync(user.Id, "en", null);
+
+        var (job, state) = _scheduled.Should().ContainSingle().Subject;
+        job.Type.Should().Be(typeof(SendFirstHabitNudgeJob));
+        job.Args.Should().Equal(user.Id);
+        state.EnqueueAt.Should().BeOnOrAfter(before.AddHours(24)).And.BeOnOrBefore(DateTime.UtcNow.AddHours(24));
+    }
+
+    [Fact]
+    public async Task LaterSignInWithPendingSignupWork_SchedulesNoSecondNudge()
+    {
+        var user = User.Create("Person", "person@example.com").Value;
+        user.BeginSignup("en", null);
+        user.CompleteSignupAnalytics();
+        _users.FindOneTrackedIgnoringFiltersAsync(Arg.Any<Expression<Func<User, bool>>>(), Arg.Any<CancellationToken>()).Returns(user);
+
+        await CreateJob().ExecuteAsync(user.Id, true, "en", null);
+
+        _queued.Should().NotBeEmpty();
+        _scheduled.Should().BeEmpty();
     }
 
     [Fact]

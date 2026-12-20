@@ -34,7 +34,11 @@ public sealed partial class CompleteSignupJob(
             if (user.SignupReferralCompletedAtUtc is null)
                 backgroundJobClient.Enqueue<CompleteSignupJob>(job => job.ProcessReferralAsync(userId, user.SignupReferralCode));
             if (user.SignupAnalyticsCompletedAtUtc is null)
+            {
                 backgroundJobClient.Enqueue<CompleteSignupJob>(job => job.CaptureSignupAsync(userId));
+                backgroundJobClient.Schedule<SendFirstHabitNudgeJob>(job => job.ExecuteAsync(userId),
+                    SendFirstHabitNudgeJob.DelayAfterSignup);
+            }
             var signupLanguage = user.SignupLanguage ?? language;
             if (user.SignupWelcomeCompletedAtUtc is null)
                 backgroundJobClient.Enqueue<SendWelcomeEmailJob>(job => job.ExecuteAsync(userId, signupLanguage));
