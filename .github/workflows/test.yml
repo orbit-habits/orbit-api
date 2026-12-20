@@ -1,26 +1,15 @@
 name: API Tests
 
-# A job skips only the steps whose inputs the pull request did not change
-# (.github/scripts/changed-inputs.sh), so a required context is never missing. The Docker migration
-# bundle runs on a push to main or a dispatch: release admission reads that run.
+# The complete suites of main. Release admission reads this run. A pull request runs ci.yml.
 
 on:
   workflow_dispatch:
-    inputs:
-      mutation_base:
-        description: Base commit of the Mutation Tests diff
-        type: string
-      mutation_paths:
-        description: Space-separated src/ paths for Mutation Tests
-        type: string
-  pull_request:
-    branches: [main]
   push:
     branches: [main]
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_attempt && github.run_attempt != '1' && github.run_id || github.event_name == 'workflow_dispatch' && github.sha || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.run_attempt && github.run_attempt != '1' && github.run_id || github.event_name == 'workflow_dispatch' && github.sha || github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -30,7 +19,6 @@ jobs:
     name: Docker migration bundle
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    if: github.event_name != 'pull_request'
     steps:
       - uses: actions/checkout@v7
 
@@ -79,8 +67,6 @@ jobs:
     name: Unit Tests
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    outputs:
-      barrier: ${{ steps.barrier.outcome }}
     services:
       postgres:
         image: postgres:17
@@ -102,33 +88,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-
-      - name: Select the inputs that changed
-        id: inputs
-        run: bash .github/scripts/changed-inputs.sh tests
-
-      - name: Fail on edits to applied migrations
-        if: github.event_name == 'pull_request'
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          violations=$(git diff --name-status --diff-filter=MDR "origin/$BASE_REF...HEAD" -- ':(glob)**/Migrations/**' ':(glob,exclude)**/*ModelSnapshot.cs')
-          if [ -n "$violations" ]; then
-            echo "::error::An already-applied EF migration was modified, deleted, or renamed. Migrations are append-only: add a NEW migration instead of editing an existing one (the ModelSnapshot is the only file EF regenerates)."
-            echo "$violations"
-            exit 1
-          fi
-          echo "OK: no applied migration was edited."
-
-      - name: Fail on non-idempotent raw index SQL in new migrations
-        if: github.event_name == 'pull_request'
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          echo "Changed migration files:"
-          git diff --name-only --diff-filter=d "origin/$BASE_REF...HEAD" -- ':(glob)**/Migrations/*.cs'
-          git diff --name-only -z --diff-filter=d "origin/$BASE_REF...HEAD" -- ':(glob)**/Migrations/*.cs' \
-            | xargs -0 --no-run-if-empty python3 .github/scripts/check_migration_idempotency.py
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
@@ -201,21 +160,12 @@ jobs:
       - name: Build
         run: dotnet build --no-restore
 
-      # orbit-drive reads this step name. The repository case of the rolling gate runs only here, because it returns early without a base.
-      - name: Require deployment barriers for schema contractions
-        id: barrier
-        if: github.event_name == 'pull_request' && steps.inputs.outputs.tests == 'true'
-        env:
-          ORBIT_MIGRATION_GUARD_BASE: origin/${{ github.base_ref }}
-        run: dotnet test tests/Orbit.Infrastructure.Tests --no-build --filter "FullyQualifiedName~RollingMigrationGateTests|FullyQualifiedName~MigrationLockGateTests" --nologo
-
       - name: Fail if committed OpenAPI documents are stale
         run: python3 .github/scripts/openapi_artifacts.py freshness
 
       # Infrastructure tests wait on Postgres, timers and single long cases, so the CPU-bound
       # Domain, Application and Analyzer tests run beside them. Each line carries its project.
       - name: Run the test projects
-        if: steps.inputs.outputs.tests == 'true'
         env:
           ORBIT_POSTGRES_TEST_CONNECTION: Host=localhost;Port=5432;Database=postgres;Username=orbit_test
         run: |
@@ -238,7 +188,6 @@ jobs:
           exit "$status"
 
       - name: Enforce line-coverage threshold
-        if: steps.inputs.outputs.tests == 'true'
         run: python3 .github/scripts/check_coverage.py ./TestResults 78
 
       - name: Test infra scripts with coverage
@@ -254,76 +203,15 @@ jobs:
         run: dotnet sonarscanner end /d:sonar.token="${SONAR_TOKEN}"
 
       - name: Save the NuGet package cache
-        if: github.event_name != 'pull_request' && steps.nuget-cache.outputs.cache-hit != 'true'
+        if: steps.nuget-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.nuget/packages
           key: ${{ steps.nuget-cache.outputs.cache-primary-key }}
 
       - name: Save the SonarScanner cache
-        if: github.event_name != 'pull_request' && steps.sonar-cache.outputs.cache-hit != 'true'
+        if: steps.sonar-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.sonar/cache
           key: ${{ steps.sonar-cache.outputs.cache-primary-key }}
-
-  # orbit-drive parks a barrier failure for the owner only under this job name and step name. The job starts only after that failure.
-  # https://github.com/orbit-habits/orbit-ui-mobile/blob/main/tools/lib/github.mjs
-  migration-guard:
-    name: Guard Migrations
-    needs: unit-tests
-    if: ${{ !cancelled() && needs.unit-tests.outputs.barrier == 'failure' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    steps:
-      - name: Require deployment barriers for schema contractions
-        run: |
-          echo "::error::A schema contraction has no deployment barrier. The step with this name in Unit Tests shows the failure."
-          exit 1
-
-  # A mutant that survives on a changed src/ line is a branch that no test guards: https://stryker-mutator.io/docs/stryker-net/configuration/
-  mutation-tests:
-    name: Mutation Tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    if: github.event_name == 'pull_request' || inputs.mutation_base != ''
-    services:
-      postgres:
-        image: postgres:17
-        env: { POSTGRES_USER: orbit_test, POSTGRES_HOST_AUTH_METHOD: trust, POSTGRES_DB: postgres }
-        ports: ["5432:5432"]
-        options: --health-cmd "pg_isready -U orbit_test -d postgres" --health-interval 10s --health-timeout 5s --health-retries 5
-    env:
-      ORBIT_POSTGRES_TEST_CONNECTION: Host=localhost;Port=5432;Database=postgres;Username=orbit_test
-    steps:
-      - uses: actions/checkout@v7
-        with: { fetch-depth: 0 }
-      - name: Select the inputs that changed
-        id: inputs
-        run: bash .github/scripts/changed-inputs.sh mutation
-      - uses: actions/setup-dotnet@v6
-        with: { dotnet-version: "10.0.x" }
-      - name: Restore local tools
-        run: dotnet tool restore
-      - name: Restore
-        run: dotnet restore
-      - name: Mutate the changed src lines
-        env:
-          MUTATION_BASE: ${{ inputs.mutation_base || format('origin/{0}', github.base_ref) }}
-          MUTATION_PATHS: ${{ inputs.mutation_paths }}
-        run: |
-          read -r -a paths <<< "$MUTATION_PATHS"
-          node tools/mutation-diff.mjs "$MUTATION_BASE" "${paths[@]}"
-      # The merge of orbit-api#1264 holds a known survivor, so a change to this check must still name it.
-      - name: Fail unless the check names the known survivor at ProactiveEngineService.cs:477
-        if: github.event_name == 'pull_request' && steps.inputs.outputs.mutation == 'true'
-        run: |
-          git clone -q . "$RUNNER_TEMP/canary"
-          cd "$RUNNER_TEMP/canary"
-          git checkout -q 81bc800a969dc2ecf7b73879a8d71e0ca3117d30
-          git fetch -q "$GITHUB_WORKSPACE" "+refs/remotes/origin/$GITHUB_BASE_REF:refs/remotes/origin/$GITHUB_BASE_REF"
-          cp "$GITHUB_WORKSPACE/.config/dotnet-tools.json" .config/dotnet-tools.json
-          dotnet tool restore
-          dotnet restore
-          node "$GITHUB_WORKSPACE/tools/mutation-diff.mjs" 15067e9e230fe7dd7d595cfe0cbac3f2396dbe57 src/Orbit.Infrastructure/Services/ProactiveEngineService.cs 2>&1 | sed -u 's/^::error /known survivor: /' | tee canary.log
-          grep -q 'ProactiveEngineService.cs,line=477::' canary.log
