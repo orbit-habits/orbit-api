@@ -492,7 +492,7 @@ public sealed class AiBlockAnswerService(
             return Failure(ErrorCodes.AiBlockUnknownSelection);
         if (!block.MultiSelect && answer.SelectedIds.Count > 1)
             return Failure(ErrorCodes.AiBlockSingleSelection);
-        if (block.MultiSelect && answer.SelectedIds.Count == 0)
+        if (block.MultiSelect && answer.SelectedIds.Count == 0 && string.IsNullOrWhiteSpace(answer.FreeText))
             return Failure(ErrorCodes.AiBlockEmptySelection);
         if (answer.FreeText is not null && !block.AllowFreeText)
             return Failure(ErrorCodes.AiBlockFreeTextDisabled);
