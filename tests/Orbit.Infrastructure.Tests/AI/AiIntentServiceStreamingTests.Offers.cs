@@ -66,7 +66,7 @@ public partial class AiIntentServiceStreamingTests
         handler.RequestBodies[2].Should().Be(handler.RequestBodies[1]);
         result.Value.IsTruncated.Should().Be(exhausted);
         (result.Value.ToolCalls ?? []).Should().NotContain(call => call.Id == "discarded");
-        ((List<ResponseItem>)result.Value.ConversationContext!.Messages).OfType<FunctionCallResponseItem>()
+        result.Value.ConversationContext!.Messages.Should().BeOfType<List<ResponseItem>>().Subject.OfType<FunctionCallResponseItem>()
             .Should().NotContain(call => call.CallId == "discarded");
         if (!exhausted)
             result.Value.ToolCalls.Should().ContainSingle(call => call.Args.GetProperty("title").GetString() == "Correct");
@@ -107,7 +107,7 @@ public partial class AiIntentServiceStreamingTests
         next.Value.IsTruncated.Should().BeTrue();
         next.Value.HasToolCalls.Should().BeFalse();
         handler.RequestBodies.Should().HaveCount(2);
-        ((List<ResponseItem>)next.Value.ConversationContext!.Messages).OfType<FunctionCallResponseItem>()
+        next.Value.ConversationContext!.Messages.Should().BeOfType<List<ResponseItem>>().Subject.OfType<FunctionCallResponseItem>()
             .Should().NotContain(call => call.CallId == "partial");
     }
 

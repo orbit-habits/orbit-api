@@ -53,7 +53,7 @@ public class ToolCorrectionPromptTests
         var initial = await service.SendWithToolsAsync(new AiToolRequest("Create Read", "system", []));
         initial.IsSuccess.Should().BeTrue();
         var context = initial.Value.ConversationContext!;
-        var messages = (List<ResponseItem>)context.Messages;
+        var messages = context.Messages.Should().BeOfType<List<ResponseItem>>().Subject;
         var outputIndex = messages.Count;
         var offer = new { correction_allowed = true };
 

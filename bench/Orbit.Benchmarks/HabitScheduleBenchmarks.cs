@@ -14,17 +14,16 @@ namespace Orbit.Benchmarks;
 [JsonExporterAttribute.Full]
 public class HabitScheduleBenchmarks
 {
-    private Habit _dailyHabit = null!;
-    private HashSet<DateOnly> _expected = null!;
-    private HashSet<DateOnly> _completed = null!;
-    private HashSet<DateOnly> _frozen = null!;
-    private DateOnly _from;
-    private DateOnly _to;
-    private DateOnly _seriesFrom;
-    private DateOnly _seedFrom;
+    private readonly Habit _dailyHabit;
+    private readonly HashSet<DateOnly> _expected;
+    private readonly HashSet<DateOnly> _completed;
+    private readonly HashSet<DateOnly> _frozen;
+    private readonly DateOnly _from;
+    private readonly DateOnly _to;
+    private readonly DateOnly _seriesFrom;
+    private readonly DateOnly _seedFrom;
 
-    [GlobalSetup]
-    public void Setup()
+    public HabitScheduleBenchmarks()
     {
         _to = new DateOnly(2026, 7, 1);
         _from = _to.AddDays(-365);

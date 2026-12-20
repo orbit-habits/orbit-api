@@ -54,9 +54,9 @@ public record AiToolCallResult(
 public sealed class AiConversationContext
 {
     /// <summary>Opaque message list. Only consumed by AiIntentService.</summary>
-    public object Messages { get; init; } = null!;
+    public object? Messages { get; init; }
     /// <summary>Opaque options object. Only consumed by AiIntentService.</summary>
-    public object Options { get; init; } = null!;
+    public object? Options { get; init; }
     /// <summary>Encoded image inputs reused by every stateless provider round.</summary>
     public object? ImageInputs { get; init; }
     /// <summary>User attributed to each model round in this conversation.</summary>

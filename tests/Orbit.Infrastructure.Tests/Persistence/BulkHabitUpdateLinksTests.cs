@@ -272,15 +272,16 @@ public sealed class BulkHabitUpdateLinksTests
         private readonly CountingDbCommandInterceptor _counter = new();
         private readonly SqliteOrbitDbContextFactory _factory;
         private readonly int _maxDepth;
+        private readonly User _otherUser;
         private OrbitDbContext Db => _factory.Context;
-        internal User User { get; private set; } = null!;
+        internal User User { get; }
         internal Habit[] Habits { get; private set; } = [];
         internal Habit[] Parents { get; private set; } = [];
-        internal Habit ForeignHabit { get; private set; } = null!;
+        internal Habit ForeignHabit { get; }
         internal Tag[] Tags { get; private set; } = [];
-        internal Tag ForeignTag { get; private set; } = null!;
+        internal Tag ForeignTag { get; }
         internal Goal[] Goals { get; private set; } = [];
-        internal Goal ForeignGoal { get; private set; } = null!;
+        internal Goal ForeignGoal { get; }
         internal int Saves { get; private set; }
         internal int Selects => _counter.SelectCommandCount;
 
@@ -288,7 +289,15 @@ public sealed class BulkHabitUpdateLinksTests
         {
             _maxDepth = maxDepth;
             _factory = new SqliteOrbitDbContextFactory(_counter);
+            User = User.Create("Link user", "links@example.com").Value;
+            _otherUser = User.Create("Other user", "other@example.com").Value;
+            ForeignHabit = NewHabit(_otherUser.Id, "Foreign");
+            ForeignTag = Tag.Create(_otherUser.Id, "Foreign tag", "#00ff00").Value;
+            ForeignGoal = Goal.Create(_otherUser.Id, "Foreign goal", 10, "times").Value;
         }
+
+        private static Habit NewHabit(Guid owner, string title) => Habit.Create(new HabitCreateParams(
+            HabitSchedule.Recurring, owner, title, FrequencyUnit.Day, 1, Today)).Value;
 
         internal static async Task<World> CreateAsync(int count, int maxDepth = 5, int goalCount = 3, int tagCount = 3,
             bool children = false)
@@ -301,21 +310,14 @@ public sealed class BulkHabitUpdateLinksTests
         private async Task SeedAsync(int count, int goalCount, int tagCount, bool children)
         {
             var db = Db;
-            User = User.Create("Link user", "links@example.com").Value;
-            var other = User.Create("Other user", "other@example.com").Value;
-            db.Users.AddRange(User, other);
-            Habit NewHabit(Guid owner, string title) => Habit.Create(new HabitCreateParams(
-                HabitSchedule.Recurring, owner, title, FrequencyUnit.Day, 1, Today)).Value;
+            db.Users.AddRange(User, _otherUser);
             Parents = Enumerable.Range(0, 4).Select(i => NewHabit(User.Id, $"Parent {i}")).ToArray();
             Habits = Enumerable.Range(0, count).Select(i => NewHabit(User.Id, $"Habit {i}")).ToArray();
-            ForeignHabit = NewHabit(other.Id, "Foreign");
             if (children)
                 foreach (var habit in Habits)
                     habit.SetParentHabitId(Parents[0].Id);
             Tags = Enumerable.Range(0, tagCount).Select(i => Tag.Create(User.Id, $"Tag {i}", "#ff0000").Value).ToArray();
-            ForeignTag = Tag.Create(other.Id, "Foreign tag", "#00ff00").Value;
             Goals = Enumerable.Range(0, goalCount).Select(i => Goal.Create(User.Id, $"Goal {i}", 10, "times").Value).ToArray();
-            ForeignGoal = Goal.Create(other.Id, "Foreign goal", 10, "times").Value;
             db.Habits.AddRange(Parents.Concat(Habits).Append(ForeignHabit));
             db.Tags.AddRange(Tags.Append(ForeignTag));
             db.Goals.AddRange(Goals.Append(ForeignGoal));

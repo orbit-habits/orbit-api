@@ -51,7 +51,7 @@ public partial class AiIntentServiceStreamingTests
         result.Value.IsTruncated.Should().Be(exhausted);
         (result.Value.ToolCalls ?? []).Should().NotContain(call => call.Id == "discarded");
         if (!exhausted) result.Value.ToolCalls.Should().ContainSingle(call => call.Name == "create_habit");
-        ((List<ResponseItem>)result.Value.ConversationContext!.Messages).OfType<FunctionCallResponseItem>()
+        result.Value.ConversationContext!.Messages.Should().BeOfType<List<ResponseItem>>().Subject.OfType<FunctionCallResponseItem>()
             .Should().NotContain(call => call.CallId == "discarded");
         logger.WarningProperties.Should().Contain(entry =>
             entry.Properties.ContainsKey("ResponseId") && (string?)entry.Properties["ResponseId"] == "resp_whitespace"

@@ -14,11 +14,10 @@ namespace Orbit.Benchmarks;
 [JsonExporterAttribute.Full]
 public class HabitMetricsBenchmarks
 {
-    private Habit _habit = null!;
-    private DateOnly _today;
+    private readonly Habit _habit;
+    private readonly DateOnly _today;
 
-    [GlobalSetup]
-    public void Setup()
+    public HabitMetricsBenchmarks()
     {
         _today = new DateOnly(2026, 7, 1);
         _habit = BenchmarkFixtures.DailyHabitWithHistory(_today.AddDays(-365), _today, completeEveryNthDay: 2);
