@@ -30,12 +30,13 @@ public sealed partial class HabitEffectPostgresTests
         var world = await SeedWorldAsync(app);
         InferEmoji("🏃");
 
+        var request = await ConfirmAsync(app, new(world.User.Id, "bulk_update_habit_emojis",
+            JsonSerializer.SerializeToElement(new { replace_existing = false, filter = new { all = true }, infer_from_title = true }),
+            AgentExecutionSurface.Mcp, AgentAuthMethod.OAuth, [AgentScopes.WriteHabits]));
+
         AgentExecuteOperationResponse response;
         await using (var scope = app.CreateScope())
-            response = await scope.ServiceProvider.GetRequiredService<AgentOperationExecutor>().ExecuteAsync(new(world.User.Id,
-                "bulk_update_habit_emojis",
-                JsonSerializer.SerializeToElement(new { replace_existing = false, filter = new { all = true }, infer_from_title = true }),
-                AgentExecutionSurface.Mcp, AgentAuthMethod.OAuth, [AgentScopes.WriteHabits]));
+            response = await scope.ServiceProvider.GetRequiredService<AgentOperationExecutor>().ExecuteAsync(request);
 
         response.Operation.Status.Should().Be(AgentOperationStatus.Succeeded, response.Operation.PolicyReason);
         _inferenceTransactions.Should().NotBeEmpty().And.AllBeEquivalentTo(false,
@@ -49,9 +50,9 @@ public sealed partial class HabitEffectPostgresTests
         await using var app = await StartAsync();
         var world = await SeedWorldAsync(app);
         InferEmoji("🏃");
-        var request = new AgentExecuteOperationRequest(world.User.Id, "bulk_update_habit_emojis",
+        var request = await ConfirmAsync(app, new(world.User.Id, "bulk_update_habit_emojis",
             JsonSerializer.SerializeToElement(new { replace_existing = false, filter = new { all = true }, infer_from_title = true }),
-            AgentExecutionSurface.Mcp, AgentAuthMethod.OAuth, [AgentScopes.WriteHabits]);
+            AgentExecutionSurface.Mcp, AgentAuthMethod.OAuth, [AgentScopes.WriteHabits]));
 
         var first = await ExecuteWithIdempotencyKeyAsync(app, "emoji-request", request);
         var providerCalls = _inferenceTransactions.Count;
@@ -65,6 +66,18 @@ public sealed partial class HabitEffectPostgresTests
         JsonSerializer.Serialize(replay).Should().Be(JsonSerializer.Serialize(first));
         (await app.ReadAsync(db => db.Habits.CountAsync(saved => saved.Emoji == "🏃"))).Should().Be(world.Habits.Count);
         (await app.ReadAsync(db => db.ProcessedRequests.CountAsync(saved => saved.UserId == world.User.Id))).Should().Be(1);
+    }
+
+    /// <summary>Takes the held call through its confirmation and returns it with the token that runs it.</summary>
+    private async Task<AgentExecuteOperationRequest> ConfirmAsync(PostgresOrbitApp app, AgentExecuteOperationRequest request)
+    {
+        await using var scope = app.CreateScope();
+        var held = await scope.ServiceProvider.GetRequiredService<AgentOperationExecutor>().ExecuteAsync(request);
+        held.Operation.Status.Should().Be(AgentOperationStatus.PendingConfirmation, held.Operation.PolicyReason);
+        _inferenceTransactions.Should().BeEmpty("a held call reaches no provider");
+        var confirmation = scope.ServiceProvider.GetRequiredService<IPendingAgentOperationStore>()
+            .Confirm(request.UserId, held.PendingOperation!.Id)!;
+        return request with { ConfirmationToken = confirmation.ConfirmationToken };
     }
 
     private static async Task<AgentExecuteOperationResponse> ExecuteWithIdempotencyKeyAsync(PostgresOrbitApp app, string key,
