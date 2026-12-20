@@ -153,6 +153,8 @@ public sealed partial class ChatWriteHoldHandlerTests
         var planner = new BulkHabitReplayPlanner(Substitute.For<IIdempotencyContext>(), Substitute.For<IIdempotencyStore>(), pipeline.UnitOfWork);
         var registry = new AiToolRegistry([
             new BulkUpdateHabitsTool(mediator),
+            new BulkCreateHabitsTool(mediator),
+            new CreateHabitTool(pipeline.UserDates, mediator),
             new UpdateHabitTool(pipeline.HabitRepository, pipeline.UserDates, mediator),
             new MoveHabitParentTool(mediator, pipeline.HabitRepository),
             new BulkDeleteHabitsTool(mediator, pipeline.HabitRepository),

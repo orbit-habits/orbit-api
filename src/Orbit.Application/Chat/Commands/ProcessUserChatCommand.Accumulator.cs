@@ -117,6 +117,30 @@ public partial class ProcessUserChatCommandHandler
         public HashSet<string> BlockedReplacementNames { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, string[]> AmbiguousHabitNames { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, string> InvalidCalls { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>
+        /// The typed errors of the calls that resolved to no write because a habit name or filter matched no habit or several, by call id.
+        /// </summary>
+        public Dictionary<string, List<ChangeError>> UnresolvedCalls { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>The creates whose every title another preview of the turn or an earlier waiting preview already holds, so they need no change.</summary>
+        public HashSet<string> RepeatedTitleCallIds { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>
+        /// Starts the resolution of one change-list round. The reasons by call id are of the round alone, because the model can reuse
+        /// a call id. A round that holds changes also drops the names of the earlier round, so the question of the turn names only
+        /// the names of the last list.
+        /// </summary>
+        public void ClearRoundResolution(bool hasChanges)
+        {
+            UnresolvedCalls.Clear();
+            RepeatedTitleCallIds.Clear();
+            if (!hasChanges)
+                return;
+            MissingHabitNames.Clear();
+            AmbiguousHabitNames.Clear();
+        }
+
         public HashSet<string> MissingHabitNames { get; } = new(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> PreviewedCalls { get; } = new(StringComparer.Ordinal);
         public HashSet<string> MergedCallIds { get; } = new(StringComparer.Ordinal);

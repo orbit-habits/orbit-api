@@ -94,7 +94,7 @@ public class TurnPolicyTests
         var read = new AgentOperationResult("query_habits", "query_habits", AgentRiskClass.Low, AgentConfirmationRequirement.None,
             AgentOperationStatus.Succeeded, Payload: new HabitListCard("all", [item]) { Selection = selection });
 
-        policy.RecordReadSelection(new(new("query_habits", "read", true, null, null, null), null, read, null, null), results);
+        policy.RecordReadSelection(new(new("query_habits", "read", true, null, null, null), null, read, null, null, ProcessUserChatCommandHandler.ChangeMeaning.NeedsNoChange), results);
 
         results.PendingSelection.Should().Be(changePlan ? null : selection);
         results.PendingSelection = selection;

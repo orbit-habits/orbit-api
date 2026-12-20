@@ -51,7 +51,7 @@ public partial class ProcessUserChatCommandHandler
         using var phase = ChatTurnTimer.Measure(ChatPhase.ToolCall);
         if (_referenceTurn?.FailureOf(call.Id) is { } referenceFailure)
             return new ToolCallOutcome(new AiToolCallResult(call.Name, call.Id, false, null, null,
-                referenceFailure.Error() + AskRecoveryInstruction(request, results)), null, null, null, null,
+                referenceFailure.Error() + AskRecoveryInstruction(request, results)), null, null, null, null, ChangeMeaning.IsError,
                 FailureKey: NormalizedToolCall.ErrorCode);
         call = call with { Args = AskTool.ExecutionArguments(call.Args) };
         return await results.Policy.ExecuteAskAsync(this, call, request, results, ct);
@@ -63,7 +63,7 @@ public partial class ProcessUserChatCommandHandler
         results.CanRetryAsk = false;
         PreserveAskRecordSelection(call.Args, request.UserId, results);
         ToolCallOutcome Failed(string key, string error) => new(new AiToolCallResult(call.Name, call.Id, false, null, null,
-            error + AskRecoveryInstruction(request, results)), null, null, null, null, FailureKey: key);
+            error + AskRecoveryInstruction(request, results)), null, null, null, null, ChangeMeaning.IsError, FailureKey: key);
         var flags = await data.FeatureFlagService.GetEnabledKeysForUserAsync(request.UserId, ct);
         if (AskAvailabilityError(call.Args, request, flags, results) is { } availabilityError)
             return Failed(availabilityError.Key, availabilityError.Error);
@@ -82,7 +82,7 @@ public partial class ProcessUserChatCommandHandler
         if (UnknownRecordOptionError(call.Args, definition, results) is { } unknownError)
             return Failed("ask_target", unknownError);
         if (RepeatedDecisionError(call.Args, definition, results) is { } repeatedError)
-            return new ToolCallOutcome(new AiToolCallResult(call.Name, call.Id, false, null, null, repeatedError), null, null, null, null,
+            return new ToolCallOutcome(new AiToolCallResult(call.Name, call.Id, false, null, null, repeatedError), null, null, null, null, ChangeMeaning.IsError,
                 FailureKey: "ask_repeated_decision");
         var user = await data.UserRepository.GetByIdAsync(request.UserId, ct);
         definition = AskBlockNegotiation.Definition(definition, request.ClientContext!, call.Args);
@@ -129,7 +129,7 @@ public partial class ProcessUserChatCommandHandler
                 ["count"] = definition.Questions?.Count ?? (definition.Form == AiBlockKinds.Choice ? definition.Options.Count : definition.Items.Count)
             });
         return new ToolCallOutcome(new AiToolCallResult(call.Name, call.Id, true, block.Id.ToString(), null, null),
-            null, null, null, null);
+            null, null, null, null, ChangeMeaning.NeedsNoChange);
     }
 
     private sealed record AskFailure(string Key, string Error);
