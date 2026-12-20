@@ -334,7 +334,7 @@ public partial class AgentOperationExecutor(
             {
                 pendingOperationStore.Cancel(execution.Request.UserId, pending.Id,
                     AgentOperationFingerprint.Compute(execution.Operation.Id, execution.Arguments.GetRawText()));
-                return await BuildToolOutcomeResponseAsync(execution, policyDecision,
+                return await BuildToolOutcomeResponseAsync(execution,
                     new ToolResult(false, Error: attemptedPreview.ErrorCode ?? attemptedPreview.Error,
                         ErrorCode: attemptedPreview.ErrorCode), cancellationToken);
             }
@@ -344,7 +344,7 @@ public partial class AgentOperationExecutor(
             {
                 pendingOperationStore.Cancel(execution.Request.UserId, pending.Id,
                     AgentOperationFingerprint.Compute(execution.Operation.Id, execution.Arguments.GetRawText()));
-                return await BuildToolOutcomeResponseAsync(execution, policyDecision,
+                return await BuildToolOutcomeResponseAsync(execution,
                     new ToolResult(true, Payload: BulkNoChangesOutcome.For(execution.Operation.Id, execution.Arguments)),
                     cancellationToken);
             }
@@ -356,7 +356,7 @@ public partial class AgentOperationExecutor(
                     AgentOperationFingerprint.Compute(execution.Operation.Id, execution.Arguments.GetRawText()));
                 var refusal = toolRegistry.GetTool(execution.Operation.Id) is IArgumentCheckTool check
                     ? await check.CheckArgumentsAsync(execution.Arguments, execution.Request.UserId, cancellationToken) : Result.Success();
-                return await BuildToolOutcomeResponseAsync(execution, policyDecision, refusal.IsFailure
+                return await BuildToolOutcomeResponseAsync(execution, refusal.IsFailure
                     ? ToolResult.FromFailure(refusal) : new ToolResult(false, Error: "preview_unavailable"), cancellationToken);
             }
 
@@ -423,7 +423,7 @@ public partial class AgentOperationExecutor(
         }
         catch (ToolOutcomeRollbackException ex)
         {
-            return await BuildToolOutcomeResponseAsync(execution, ex.Decision, ex.Result, cancellationToken);
+            return await BuildToolOutcomeResponseAsync(execution, ex.Result, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -450,9 +450,7 @@ public partial class AgentOperationExecutor(
         {
             var capacity = await creation.CheckCreationCapacityAsync(execution.Arguments, execution.Request.UserId, cancellationToken);
             if (capacity.IsFailure)
-                return await BuildToolOutcomeResponseAsync(execution,
-                    new AgentPolicyDecision(AgentPolicyDecisionStatus.Allowed, execution.Capability),
-                    ToolResult.FromFailure(capacity), cancellationToken);
+                return await BuildToolOutcomeResponseAsync(execution, ToolResult.FromFailure(capacity), cancellationToken);
         }
         PreparedToolIntent? preparedIntent = null;
         if (bindsPreparedIntent && execution.Request.Surface == AgentExecutionSurface.Chat && execution.Operation.IsMutation
@@ -465,9 +463,7 @@ public partial class AgentOperationExecutor(
                 var check = preparedIntent.ArgumentValidation;
                 if (check.IsFailure)
                 {
-                    var rejection = await BuildToolOutcomeResponseAsync(execution,
-                        new AgentPolicyDecision(AgentPolicyDecisionStatus.Allowed, execution.Capability),
-                        ToolResult.FromFailure(check), cancellationToken);
+                    var rejection = await BuildToolOutcomeResponseAsync(execution, ToolResult.FromFailure(check), cancellationToken);
                     return new RejectedBeforeDispatchResponse(rejection, execution.Request, preparedIntent);
                 }
                 execution = execution with { Arguments = preparedIntent.ExecutionArguments };
@@ -490,7 +486,6 @@ public partial class AgentOperationExecutor(
                     return await DenyByPolicyAsync(execution, new AgentPolicyDecision(
                         AgentPolicyDecisionStatus.Denied, execution.Capability, validation.ErrorCode));
                 return new RepairableArgumentResponse(await BuildToolOutcomeResponseAsync(execution,
-                    new AgentPolicyDecision(AgentPolicyDecisionStatus.Allowed, execution.Capability),
                     ToolResult.FromFailure(validation), cancellationToken));
             }
         }
@@ -522,8 +517,8 @@ public partial class AgentOperationExecutor(
             if (!policyDecision.ConsumedConfirmation)
                 return await DenyByPolicyAsync(execution, new AgentPolicyDecision(AgentPolicyDecisionStatus.Denied, execution.Capability, "preview_required"));
             var applied = await ExecuteChangeSetAsync(execution, changeSetMembers, cancellationToken);
-            if (!applied.Success) throw new ToolOutcomeRollbackException(policyDecision, applied);
-            return await BuildToolOutcomeResponseAsync(execution, policyDecision, applied, cancellationToken);
+            if (!applied.Success) throw new ToolOutcomeRollbackException(applied);
+            return await BuildToolOutcomeResponseAsync(execution, applied, cancellationToken);
         }
 
         if (tool is null)
@@ -554,15 +549,15 @@ public partial class AgentOperationExecutor(
             var resolved = await readBlocks.ResolveAsync(tool.Name,
                 execution.Arguments, execution.Request.UserId, executionCancellationToken);
             if (resolved.IsFailure)
-                return await BuildToolOutcomeResponseAsync(execution, policyDecision,
+                return await BuildToolOutcomeResponseAsync(execution,
                     ToolResult.FromFailure(resolved), executionCancellationToken);
             execution = execution with { Arguments = resolved.Value };
         }
         var result = await ExecuteToolWithConcurrencyRetryAsync(tool, execution, executionCancellationToken);
         if (AiToolAtomicity.Supports(tool, execution.Arguments) && !result.Success)
-            throw new ToolOutcomeRollbackException(policyDecision, result);
+            throw new ToolOutcomeRollbackException(result);
 
-        return await BuildToolOutcomeResponseAsync(execution, policyDecision, result, executionCancellationToken);
+        return await BuildToolOutcomeResponseAsync(execution, result, executionCancellationToken);
     }
 
     private static bool ResolvesReadArguments(string tool) =>
@@ -634,7 +629,6 @@ public partial class AgentOperationExecutor(
 
     private async Task<AgentExecuteOperationResponse> BuildToolOutcomeResponseAsync(
         OperationExecutionContext execution,
-        AgentPolicyDecision policyDecision,
         ToolResult result,
         CancellationToken cancellationToken)
     {

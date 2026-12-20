@@ -28,7 +28,6 @@ public class GoalDeadlineNotificationServiceTests
     private static readonly DateOnly Today = DateOnly.FromDateTime(DateTime.UtcNow);
 
     private static Goal CreateGoal(
-        decimal currentValue = 5,
         decimal targetValue = 10,
         string unit = "km",
         DateOnly? deadline = null)

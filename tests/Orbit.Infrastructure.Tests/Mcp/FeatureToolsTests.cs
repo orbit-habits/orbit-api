@@ -1,5 +1,4 @@
 using Orbit.Infrastructure.Services;
-using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
 using Orbit.Api.Mcp.Tools;
@@ -22,7 +21,7 @@ public class FeatureToolsTests
         var args = JsonSerializer.SerializeToElement(new { feature_key = key });
 
         var chat = await new DescribeFeatureTool(features, new AppSurfaceCatalog()).ExecuteAsync(args, Guid.NewGuid(), CancellationToken.None);
-        var mcp = new FeatureTools(features).DescribeFeature(new ClaimsPrincipal(), key).AsText();
+        var mcp = new FeatureTools(features).DescribeFeature(key).AsText();
 
         chat.Success.Should().BeTrue();
         var chatBody = JsonSerializer.SerializeToElement(chat.Payload).GetProperty("markdown").GetString();
@@ -33,5 +32,5 @@ public class FeatureToolsTests
     }
     [Fact]
     public void UnknownFeature_IsError() => new FeatureTools(new Orbit.Application.Chat.FeatureExplanations.FeatureExplanationService())
-        .DescribeFeature(new System.Security.Claims.ClaimsPrincipal(), "unknown").IsError.Should().BeTrue();
+        .DescribeFeature("unknown").IsError.Should().BeTrue();
 }

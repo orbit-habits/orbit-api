@@ -185,7 +185,7 @@ public partial class AiInputBudgetTests
         private T[] Rows<T>(IReadOnlyList<T> rows) => rows.Skip(Turn).Concat(rows.Take(Turn)).ToArray();
 
         public void Configure(IGenericRepository<Habit> habits, IGenericRepository<Goal> goals, IGenericRepository<Tag> tags,
-            IUserDateService dates, IGenericRepository<User> users, IHabitScheduleLogReader logs,
+            IUserDateService dates, IGenericRepository<User> users,
             IPendingAgentOperationStore pending, IAgentOperationExecutor executor, PendingOperationChangePreviewer previewer)
         {
             habits.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<CancellationToken>())

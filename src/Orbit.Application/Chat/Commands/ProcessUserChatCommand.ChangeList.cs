@@ -114,7 +114,7 @@ public partial class ProcessUserChatCommandHandler
             return new ToolRoundResult(new AiResponse { TextMessage = noChanges });
         if (await EndsWithAskAsync(response, ordered, outcomes, request, context, results, ct))
             return new ToolRoundResult(response with { ToolCalls = null, ReportedTokenCount = 0, RequestBudgetTokenCount = 0 });
-        var toolResults = ChangeListToolResults(calls, changes, outcomes, errors);
+        var toolResults = ChangeListToolResults(calls, outcomes, errors);
         if (errors.Count == 0 && (CanCompleteChangeList(WithoutEdits(response, emptyEdits), changeCalls.Length - emptyEdits.Length, changes, compiled)
             || changeCalls.Length == 0 && CanCompleteToolRound(response, request, context, results, iteration, ordered, outcomes, toolResults)))
         {
@@ -327,7 +327,7 @@ public partial class ProcessUserChatCommandHandler
     /// The results that the model gets for one response: the result of each call.
     /// </summary>
     private static List<AiToolCallResult> ChangeListToolResults(IReadOnlyList<AiToolCall> calls,
-        IReadOnlyList<ProposedChange> changes, IReadOnlyDictionary<string, ToolCallOutcome> outcomes, IReadOnlyList<ChangeError> errors)
+        IReadOnlyDictionary<string, ToolCallOutcome> outcomes, IReadOnlyList<ChangeError> errors)
     {
         var results = new List<AiToolCallResult>(calls.Count);
         foreach (var call in calls)

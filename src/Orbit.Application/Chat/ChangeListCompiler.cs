@@ -204,9 +204,8 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     /// contradict on, and <c>too_many_previews</c> when the previews of the list need more than
     /// <see cref="MaxPreviews"/> cards. Older previews do not count.
     /// </summary>
-    private async Task<IReadOnlyList<ChangeError>> SettleAsync(Guid userId, IReadOnlyList<AiToolCall> changes,
-        IReadOnlyList<ChangeResult> results, Func<IReadOnlyList<HeldPreview>>? earlier, IPendingAgentOperationStore store,
-        CancellationToken ct)
+    private IReadOnlyList<ChangeError> Settle(Guid userId, IReadOnlyList<AiToolCall> changes,
+        IReadOnlyList<ChangeResult> results, Func<IReadOnlyList<HeldPreview>>? earlier, IPendingAgentOperationStore store)
     {
         var errors = results.Where(result => result.Error is not null).Select(result => result.Error!).ToList();
         if (errors.Count > 0) return errors;
@@ -567,7 +566,7 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
         ChangeError[] errors =
         [
             .. check.Errors,
-            .. await SettleAsync(userId, check.Runnable, results, earlier, store, ct),
+            .. Settle(userId, check.Runnable, results, earlier, store),
             .. PlaceErrors(changes, results, IndexPlaces(indexed ?? []))
         ];
         var held = earlier?.Invoke() ?? [];

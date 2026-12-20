@@ -23,14 +23,13 @@ public sealed class ChangeListCompilerTests
     public ChangeListCompilerTests() =>
         _store.GetExecution(UserId, Arg.Any<Guid>()).Returns(call => _stored.GetValueOrDefault(call.ArgAt<Guid>(1)));
 
-    private sealed class FakeTool(string name, bool readOnly = false, bool? atomic = null) : IAiTool, ITransactionalAiTool
+    private sealed class FakeTool(string name, bool readOnly = false) : IAiTool, ITransactionalAiTool
     {
         public string Name => name;
         public string Description => name;
         public bool IsReadOnly => readOnly;
         public object GetParameterSchema() => new { type = "object", properties = new { } };
         public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) => Task.FromResult(new ToolResult(true));
-        public bool SupportsAtomicExecution(JsonElement arguments) => atomic == true;
     }
 
     private sealed class ExternalTool(string name) : IAiTool
@@ -50,7 +49,7 @@ public sealed class ChangeListCompilerTests
     }
 
     private static readonly AiToolRegistry Registry = new([
-        new FakeTool("bulk_delete_habits", atomic: true), new FakeTool("bulk_update_habits", atomic: true),
+        new FakeTool("bulk_delete_habits"), new FakeTool("bulk_update_habits"),
         new FakeTool("delete_habit"), new FakeTool("log_habit"), new FakeTool("bulk_log_habits"), new FakeTool("create_habit"),
         new FakeTool("create_sub_habit"), new FakeTool("bulk_create_habits"), new FakeTool("query_habits", readOnly: true),
         new ExternalTool("manage_subscription"), new McpOnlyTool()]);

@@ -103,7 +103,7 @@ public partial class ChatController(IMediator mediator, IImageValidationService 
         if (!CanAccessChat())
             return Forbid();
 
-        var parsed = await ParseChatInputsAsync(message, history, image, clientContext, cancellationToken);
+        var parsed = await ParseChatInputsAsync(history, image, clientContext, cancellationToken);
         if (parsed.Error is not null)
             return parsed.Error;
 
@@ -159,7 +159,7 @@ public partial class ChatController(IMediator mediator, IImageValidationService 
         if (!CanAccessChat())
             return Forbid();
 
-        var parsed = await ParseChatInputsAsync(message, history, image, clientContext, cancellationToken);
+        var parsed = await ParseChatInputsAsync(history, image, clientContext, cancellationToken);
         if (parsed.Error is not null)
             return parsed.Error;
 
@@ -294,7 +294,7 @@ public partial class ChatController(IMediator mediator, IImageValidationService 
     }
 
     private async Task<ChatInputParseResult> ParseChatInputsAsync(
-        string message, string? history, IFormFile? image, string? clientContext, CancellationToken cancellationToken)
+        string? history, IFormFile? image, string? clientContext, CancellationToken cancellationToken)
     {
         var (parsedClientContext, clientContextError) = ParseClientContext(clientContext);
         if (clientContextError is not null)

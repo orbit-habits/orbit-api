@@ -70,7 +70,7 @@ public class GamificationController(IMediator mediator, IUserDateService userDat
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> RepairStreak(
-        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] RepairStreakRequest? request,
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] RepairStreakRequest? _,
         CancellationToken cancellationToken)
     {
         var command = new RepairStreakCommand(HttpContext.GetUserId());

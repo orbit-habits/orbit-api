@@ -213,7 +213,7 @@ public partial class AiInputBudgetTests(ITestOutputHelper output)
         var executor = Substitute.For<IAgentOperationExecutor>();
         var registry = new AiToolRegistry(tools);
         var previewer = new PendingOperationChangePreviewer(habitRepo, goalRepo, tags, dates, registry);
-        account?.Configure(habitRepo, goalRepo, tags, dates, users, logs, pending, executor, previewer);
+        account?.Configure(habitRepo, goalRepo, tags, dates, users, pending, executor, previewer);
         var readServices = new ServiceCollection().AddSingleton(executor)
             .AddSingleton(Substitute.For<IPendingClarificationStore>()).BuildServiceProvider();
         return new ProcessUserChatCommandHandler(

@@ -95,7 +95,7 @@ public class MoveHabitParentCommandHandler(
         var allHabits = await repository.FindAsync(h => h.UserId == request.UserId, ct);
         var parentsById = allHabits.ToDictionary(h => h.Id, h => h.ParentHabitId);
         var maxDepth = await config.GetAsync(AppConfigKeys.MaxHabitDepth, AppConstants.MaxHabitDepth, ct);
-        return ValidateMoveCore(request, habit, parent, isGeneral, parent.Schedule == HabitSchedule.General,
+        return ValidateMoveCore(request, parent, isGeneral, parent.Schedule == HabitSchedule.General,
             parentsById, maxDepth);
     }
 
@@ -112,7 +112,7 @@ public class MoveHabitParentCommandHandler(
     /// The move rules over a habit tree that the caller holds: the target, the general match, the cycle and the depth.
     /// A bulk call passes its own tree, with the moves of the items before it applied.
     /// </summary>
-    internal static Result ValidateMoveCore(MoveHabitParentCommand request, Habit habit, Habit? parent,
+    internal static Result ValidateMoveCore(MoveHabitParentCommand request, Habit? parent,
         bool finalIsGeneral, bool parentIsGeneral, IReadOnlyDictionary<Guid, Guid?> parentsById, int maxDepth)
     {
         var target = ValidateMoveTarget(request, parent);
