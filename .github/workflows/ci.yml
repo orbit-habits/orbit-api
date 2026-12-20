@@ -63,7 +63,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: services, filter: "FullyQualifiedName~Tests.Services." }
+          - { part: services A, filter: "FullyQualifiedName~Tests.Services.A" }
+          - { part: services B to Z, filter: "FullyQualifiedName~Tests.Services.&FullyQualifiedName!~Tests.Services.A" }
           - { part: persistence, filter: "FullyQualifiedName~Tests.Persistence." }
           - { part: controllers, filter: "FullyQualifiedName~Tests.Controllers.|FullyQualifiedName~Tests.Mcp." }
           - { part: the rest, filter: "FullyQualifiedName!~Tests.Services.&FullyQualifiedName!~Tests.Persistence.&FullyQualifiedName!~Tests.Controllers.&FullyQualifiedName!~Tests.Mcp." }
@@ -86,6 +87,7 @@ jobs:
           path: ~/.nuget/packages
           key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props', 'Directory.Build.props', 'global.json', '.config/dotnet-tools.json') }}
           restore-keys: nuget-${{ runner.os }}-
+      - run: dotnet restore --nologo -v q
       - run: dotnet test tests/Orbit.Infrastructure.Tests --nologo -v q --filter "${{ matrix.filter }}"
 
   ci:
