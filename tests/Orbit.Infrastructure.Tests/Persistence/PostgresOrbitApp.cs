@@ -70,7 +70,8 @@ internal sealed class PostgresOrbitApp : IAsyncDisposable
             ["Ses:MarketingConfigurationSet"] = "orbit-marketing",
             ["Ses:TopicArn"] = "arn:aws:sns:us-east-2:000000000000:orbit-test"
         });
-        builder.AddOrbitDatabase().AddOrbitAiServices().AddOrbitInfrastructure().AddOrbitProductAnalytics();
+        builder.AddOrbitDatabase().AddOrbitAiServices().AddOrbitInfrastructure().AddOrbitRateLimiting()
+            .AddOrbitProductAnalytics();
         var context = new DefaultHttpContext();
         context.Request.Headers["X-Orbit-Event-Origin"] = Origin;
         var accessor = new FixedHttpContextAccessor { HttpContext = context };

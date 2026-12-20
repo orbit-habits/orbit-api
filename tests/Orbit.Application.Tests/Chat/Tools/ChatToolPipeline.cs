@@ -155,6 +155,7 @@ internal sealed class ChatToolPipeline : IDisposable
             .AddSingleton(Repository(Suggestions))
             .AddSingleton(ChecklistTemplateRepository)
             .AddSingleton(Email)
+            .AddSingleton(SupportRateLimit.Create())
             .AddSingleton(Push)
             .AddSingleton(Calendar)
             .AddSingleton(tokens)

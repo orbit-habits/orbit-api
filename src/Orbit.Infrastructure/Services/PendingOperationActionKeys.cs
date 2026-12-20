@@ -73,6 +73,12 @@ public static class PendingOperationActionKeys
                 "test_push" => "sendTestPush",
                 _ => "updateNotifications"
             },
+            "manage_feature_flags" => action switch
+            {
+                "enable_for_everyone" => "enableFeatureFlagForEveryone",
+                "disable_for_everyone" => "disableFeatureFlagForEveryone",
+                _ => "manageFeatureFlags"
+            },
             "get_referral_code" => "viewReferralCode",
             "send_support_request" => "sendSupportRequest",
             "manage_subscription" => action switch

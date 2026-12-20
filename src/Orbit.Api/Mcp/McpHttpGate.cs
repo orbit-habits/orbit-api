@@ -259,7 +259,9 @@ internal static partial class McpHttpGate
             return new(new LegacyMcpAuditContext(toolCall.ToolName, null, AgentPolicyDecisionStatus.Denied,
                 AgentOperationStatus.UnsupportedByPolicy, AgentPolicyReasons.UnsupportedByPolicy, body),
                 AgentPolicyReasons.UnsupportedByPolicy);
-        if (capability.ConfirmationRequirement is AgentConfirmationRequirement.FreshConfirmation or AgentConfirmationRequirement.StepUp)
+        var confirmation = services.CatalogService.GetOperation(toolCall.ToolName)?.ConfirmationRequirement
+            ?? capability.ConfirmationRequirement;
+        if (confirmation is AgentConfirmationRequirement.FreshConfirmation or AgentConfirmationRequirement.StepUp)
             return new(null);
         var sourceName = toolCall.OperationId ?? toolCall.ToolName;
         var decision = await services.PolicyEvaluator.EvaluateAsync(new AgentPolicyEvaluationContext(capability.Id,

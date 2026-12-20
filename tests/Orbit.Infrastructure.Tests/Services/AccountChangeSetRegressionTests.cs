@@ -126,7 +126,7 @@ public class AccountChangeSetRegressionTests
         {
             "habit" => new CreateHabitTool(dates, mediator),
             "bulk_habit" => new BulkCreateHabitsTool(mediator),
-            _ => new SendSupportRequestTool(mediator)
+            _ => new SendSupportRequestTool(mediator, SupportRateLimit.Create())
         };
         var failure = new ProbeTool("create_tag", false);
         var registry = new AiToolRegistry(new IAiTool[] { effect, failure });

@@ -52,7 +52,9 @@ public partial class AgentCatalogService
                     tool.Description,
                     capability.Id,
                     capability.RiskClass,
-                    capability.ConfirmationRequirement,
+                    FreshConfirmationTools.Contains(tool.Name)
+                        ? AgentConfirmationRequirement.FreshConfirmation
+                        : capability.ConfirmationRequirement,
                     !tool.IsReadOnly,
                     true,
                     CloneJson(ToolSchemaReferences.Compact(tool.GetParameterSchema())),

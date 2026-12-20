@@ -729,7 +729,7 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
         }
     }
 
-    [McpServerTool(Name = "bulk_update_habits"), Description("Update habits in one operation: filterJson with updatesJson for one change shared by every match, or items (up to 100) for each habit with its own updates." + McpConfirmation.ConditionalFlow)]
+    [McpServerTool(Name = "bulk_update_habits"), Description("Update habits in one operation: filterJson with updatesJson for one change shared by every match, or items (up to 100) for each habit with its own updates." + McpConfirmation.RequiredFlow)]
     public async Task<CallToolResult> BulkUpdateHabits(
         ClaimsPrincipal user,
         [Description("JSON filter with all, habit_ids, tag, search, is_completed, has_emoji, is_general, is_bad_habit, or frequency. Use has_emoji=false for habits without an icon. Omit when items is given.")] string? filterJson = null,
@@ -764,7 +764,7 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
         }
     }
 
-    [McpServerTool(Name = "bulk_update_habit_emojis"), Description("Update emojis for the full server-side set matching a filter. Use has_emoji=false for without an icon / sem ícone. Inference preserves existing icons unless replaceExisting=true was explicitly requested. Infer from each title in bounded AI batches, apply an explicit emoji, or pass null to clear. Returns applied_count, total_matched and partial." + McpConfirmation.ConditionalFlow)]
+    [McpServerTool(Name = "bulk_update_habit_emojis"), Description("Update emojis for the full server-side set matching a filter. Use has_emoji=false for without an icon / sem ícone. Inference preserves existing icons unless replaceExisting=true was explicitly requested. Infer from each title in bounded AI batches, apply an explicit emoji, or pass null to clear. Returns applied_count, total_matched and partial." + McpConfirmation.RequiredFlow)]
     public async Task<CallToolResult> BulkUpdateHabitEmojis(
         ClaimsPrincipal user,
         [Description("JSON filter with all, habit_ids, tag, search, is_completed, has_emoji, is_general, is_bad_habit, or frequency. Use has_emoji=false for habits without an icon.")] string filterJson,
@@ -797,7 +797,7 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
         }
     }
 
-    [McpServerTool(Name = "bulk_reschedule_habits"), Description("Reschedule habits in one operation: filterJson with dueDate for one shared date, or items (up to 100) for each habit with its own updates.due_date." + McpConfirmation.ConditionalFlow)]
+    [McpServerTool(Name = "bulk_reschedule_habits"), Description("Reschedule habits in one operation: filterJson with dueDate for one shared date, or items (up to 100) for each habit with its own updates.due_date." + McpConfirmation.RequiredFlow)]
     public async Task<CallToolResult> BulkRescheduleHabits(
         ClaimsPrincipal user,
         [Description("JSON filter with all, habit_ids, tag, search, is_completed, has_emoji, is_general, is_bad_habit, or frequency. Use has_emoji=false for habits without an icon. Omit when items is given.")] string? filterJson = null,
