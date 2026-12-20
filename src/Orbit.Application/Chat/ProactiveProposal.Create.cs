@@ -63,7 +63,7 @@ public static partial class ProactiveProposal
     /// <summary>
     /// The server, not the model, decides that a stated schedule is requested. A habit write keeps the schedule fields
     /// whose values the message states, and each message that asks for a repetition, such as daily, keeps the frequency.
-    /// A create also keeps a time inside a part of the day that the message names, such as morning.
+    /// A create also keeps a time inside a part of the day that the message names, such as morning, and a clock time that the message writes, such as 21:00.
     /// </summary>
     internal static AiToolCall KeepRequestedSchedule(AiToolCall call, string message, int createdHabits = 1)
     {
@@ -138,8 +138,8 @@ public static partial class ProactiveProposal
         var stated = StatedSchedule.Fields(message, creates, field => source[field] ?? (proposed as JsonObject)?[field]);
         if (repeated) stated.UnionWith(ScheduleFields);
         var dueTime = source["due_time"] ?? (proposed as JsonObject)?["due_time"];
-        if (TimeOnly.TryParseExact(dueTime?.ToString(), ["HH:mm", "HH:mm:ss"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var time)
-            && parts.Any(part => part.Holds(time)))
+        if (creates && TimeOnly.TryParseExact(dueTime?.ToString(), ["HH:mm", "HH:mm:ss"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var time)
+            && (parts.Any(part => part.Holds(time)) || StatedTimeOfDay.StatesClockTime(message, time)))
             stated.Add("due_time");
         if (proposed is JsonArray names)
             foreach (var name in names.Where(name => stated.Contains(name?.ToString() ?? string.Empty)).ToArray())

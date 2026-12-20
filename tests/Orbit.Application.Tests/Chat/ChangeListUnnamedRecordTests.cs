@@ -1,0 +1,117 @@
+using System.Text.Json;
+using FluentAssertions;
+using NSubstitute;
+using Orbit.Application.Chat;
+using Orbit.Application.Chat.Tools.Implementations;
+using Orbit.Domain.Entities;
+using Orbit.Domain.Models;
+
+namespace Orbit.Application.Tests.Commands.Chat;
+
+/// <summary>
+/// An edit of a habit that the request does not name (thomasluizon/orbit-tickets#2896). "bota ler 21h todo dia" asks for a new
+/// reading habit, and the model moved the water habit to 21:00 in its place.
+/// </summary>
+public partial class ProcessUserChatCommandHandlerTests
+{
+    private static AiToolCall MoveTo(Habit habit, string time) => new("bulk_update_habits", "update", JsonSerializer.SerializeToElement(new
+    {
+        filter = new { habit_ids = new[] { habit.Id } },
+        updates = new { due_time = time }
+    }));
+
+    private static ChangeError[] ListErrors(ReplayedTurn run) =>
+        [.. run.ToolResults.SelectMany(round => round).Where(result => !result.Success && result.Name != "ask").SelectMany(ErrorsOf)];
+
+    [Theory]
+    [InlineData("pt-BR", "bota ler 21h todo dia")]
+    [InlineData("en", "read every day at 9pm")]
+    [InlineData("en", "run twice a week")]
+    public async Task UnnamedRecord_AnEditOfAHabitThatTheMessageDoesNotNameIsRefusedOnce(string language, string message)
+    {
+        Habit[] habits = language == "en" ? [CreateHabit("Water"), CreateHabit("Walk")] : [CreateHabit("Beber água"), CreateHabit("Caminhada")];
+
+        var run = await ReplayTurnAsync(message, language, habits, [[MoveTo(habits[0], "21:00")], [MoveTo(habits[0], "21:00")]]);
+
+        ListErrors(run).Should().ContainSingle().Which.Should().Match<ChangeError>(error => error.Code == "record_not_named"
+            && error.Message.Contains("send a create change for it"));
+        HeldRecordIds(run).Should().Equal(habits[0].Id.ToString());
+    }
+
+    [Fact]
+    public async Task UnnamedRecord_TheCreateAfterTheRefusalIsHeldWithOnePreview()
+    {
+        var create = new BulkCreateHabitsTool(_mediator);
+        var single = new CreateHabitTool(_userDateService, _mediator);
+        var recorded = new
+        {
+            request_actions = new[] { "create" },
+            habits = new[]
+            {
+                new
+                {
+                    suggested_fields = new[] { "due_time", "emoji" }, title = "Ler", emoji = "📚", frequency_unit = "Day",
+                    frequency_quantity = 1, due_time = "21:00", is_bad_habit = false, is_general = false, is_flexible = false,
+                    reminder_enabled = (bool?)null, reminder_times = (int[]?)null
+                }
+            }
+        };
+        var offers = new AgentClientContext(SupportsParts: true, SupportsPendingOperationChanges: true,
+            SupportsProactiveOffers: true, ConversationId: Guid.NewGuid());
+        _userDateService.GetUserTimeZoneAsync(UserId, Arg.Any<CancellationToken>()).Returns(TimeZoneInfo.Utc);
+
+        var run = await RunChangeListAsync("pt-BR",
+            children => ChangeList(null, true, ("update", "bulk_update_habits",
+                new { filter = new { habit_ids = new[] { children[0].Id.ToString() } }, updates = new { due_time = "21:00" } })),
+            _ => [ChangeList(null, true, ("create", create.Name, recorded)), Text("pt-BR")],
+            arrange: (store, _) => HoldWritesIn(store, offers, create, single),
+            message: "bota ler 21h todo dia", tools: [create, single]);
+
+        run.ToolResults[0].Where(result => !result.Success).SelectMany(ErrorsOf).Should().ContainSingle()
+            .Which.Code.Should().Be("record_not_named");
+        var item = run.Result.Value.PendingOperations.Should().ContainSingle().Subject.Items.Should().ContainSingle().Subject;
+        item.Fields.Single(field => field.Field == "title").NewValue.Should().Be("Ler");
+        item.Fields.Single(field => field.Field == "due_time").Provenance.Should().Be("requested");
+    }
+
+    [Theory]
+    [InlineData("en", "walk only on tuesdays and thursdays", false)]
+    [InlineData("en", "move my walk to 7pm", true)]
+    [InlineData("en", "walk -> 19h", true)]
+    [InlineData("pt-BR", "caminhada só terça e quinta", false)]
+    [InlineData("pt-BR", "só consigo caminhar de 3a e 5a, ajusta ai", false)]
+    [InlineData("pt-BR", "caminhada -> 19h", true)]
+    [InlineData("pt-BR", "coloca minha caminhada às 19 horas", true)]
+    public async Task UnnamedRecord_AnEditOfTheHabitThatTheMessageNamesIsHeldAtTheFirstCall(string language, string message, bool time)
+    {
+        Habit[] habits = language == "en" ? [CreateHabit("Water"), CreateHabit("Walk")] : [CreateHabit("Beber água"), CreateHabit("Caminhada")];
+
+        var run = await ReplayTurnAsync(message, language, habits, [[time ? MoveTo(habits[1], "19:00") : UpdateDays(habits[1])]]);
+
+        ListErrors(run).Should().BeEmpty();
+        HeldRecordIds(run).Should().Equal(habits[1].Id.ToString());
+    }
+
+    [Fact]
+    public async Task UnnamedRecord_AnEditAfterAnEarlierMessageIsHeld()
+    {
+        Habit[] habits = [CreateHabit("Water"), CreateHabit("Walk")];
+
+        var run = await ReplayTurnAsync("every day at 9pm", "en", habits, [[MoveTo(habits[0], "21:00")]],
+            [new("user", "Which habit?"), new("assistant", "Water or Walk")]);
+
+        ListErrors(run).Should().BeEmpty();
+        HeldRecordIds(run).Should().Equal(habits[0].Id.ToString());
+    }
+
+    [Fact]
+    public async Task UnnamedRecord_AMessageWithNoScheduleAndNoTimeIsHeld()
+    {
+        Habit[] habits = [CreateHabit("Water"), CreateHabit("Walk")];
+
+        var run = await ReplayTurnAsync("rename it to Hydrate", "en", habits, [[MoveTo(habits[0], "21:00")]]);
+
+        ListErrors(run).Should().BeEmpty();
+        HeldRecordIds(run).Should().Equal(habits[0].Id.ToString());
+    }
+}

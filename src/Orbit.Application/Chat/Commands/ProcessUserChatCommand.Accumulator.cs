@@ -55,6 +55,9 @@ public partial class ProcessUserChatCommandHandler
         /// <summary>The records that <c>ask_needed</c> refused once in this turn. A second change on them runs.</summary>
         public HashSet<Guid> AskNeededRefused { get; } = [];
 
+        /// <summary>The records that <c>record_not_named</c> refused once in this turn. A second change on them runs.</summary>
+        public HashSet<Guid> UnnamedRecordsRefused { get; } = [];
+
         /// <summary>The refused <c>ask</c> calls of this turn, keyed by refusal code and sorted target record ids.</summary>
         public AskRefusalLedger AskRefusals { get; } = new();
 

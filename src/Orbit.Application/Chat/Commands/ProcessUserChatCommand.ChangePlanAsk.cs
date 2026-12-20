@@ -144,6 +144,11 @@ public partial class ProcessUserChatCommandHandler
                 refused.Add(wrong);
                 continue;
             }
+            if (UnnamedRecordRefusal(change, owned, request, results) is { } unnamed)
+            {
+                refused.Add(unnamed);
+                continue;
+            }
             if (request.BlockAnswer is not null)
                 continue;
             var shared = named.Select(id => HabitAppListOrder.SameTitleGroup(owned[id], account, HabitNameMatcher.TitleKey))
@@ -160,6 +165,33 @@ public partial class ProcessUserChatCommandHandler
                 Candidates: [.. shared.Select(id => id.ToString())]));
         }
         return refused;
+    }
+
+    /// <summary>
+    /// The refusal, once for each record set of a turn, of an edit by id whose habits the message does not name although it states
+    /// a schedule or a clock time. Such a message asks for a new habit, and the edit changes another habit in its place. A word
+    /// of a title counts when it is equal to a word of the message, or when both have five letters or more and the same first
+    /// five letters, so "caminhar" names Caminhada. A turn that answers a card, follows an earlier message or read the account
+    /// holds no such refusal.
+    /// </summary>
+    private static ChangeError? UnnamedRecordRefusal(ProposedChange change, IReadOnlyDictionary<Guid, Habit> owned,
+        ProcessUserChatCommand request, ToolExecutionAccumulator results)
+    {
+        if (change.Kind is not ("update_habit" or "bulk_update_habits")
+            || request.BlockAnswer is not null || request.History is { Count: > 0 } || results.HasSuccessfulAccountRead)
+            return null;
+        var habits = ChangeListCompiler.RecordIds(change.Arguments).Where(owned.ContainsKey).ToHashSet();
+        if (habits.Count == 0 || habits.All(results.UnnamedRecordsRefused.Contains)
+            || !StatedSchedule.NamesSchedule(request.Message) && !StatedTimeOfDay.StatesClockTime(request.Message))
+            return null;
+        var words = HabitNameMatcher.Normalize(request.Message).Split(' ');
+        var titles = habits.SelectMany(id => HabitNameMatcher.Normalize(owned[id].Title).Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        if (titles.Any(title => words.Any(word => word == title
+            || word.Length >= 5 && title.Length >= 5 && string.CompareOrdinal(word, 0, title, 0, 5) == 0)))
+            return null;
+        results.UnnamedRecordsRefused.UnionWith(habits);
+        return new(change.Id, "arguments", ChangeListCompiler.RecordNotNamed,
+            "The message does not name this habit. When the message describes an activity that no habit holds, send a create change for it. Send this change again only when the message means this habit by another name.");
     }
 
     private static bool IsAskedInTurn(IReadOnlyList<Habit> group, IReadOnlySet<Guid> askRecords,
@@ -326,26 +358,84 @@ public partial class ProcessUserChatCommandHandler
             results.NamedItemsRefusals++;
             return NamedItemsRefusal(request, results);
         }
-        (string Code, string Detail)? refusal = null;
+        (string Code, string Detail, IReadOnlyList<NamedHabit> Records)? refusal = null;
         if (AsksYesOrNo(definition) && JsonArgumentParser.GetOptionalString(args, "draft_call_id") is null)
             refusal = (AskRefusalLedger.PreviewAsksApproval,
-                "The preview already asks the person to approve. Prepare the change. Send this question again only when you cannot prepare it.");
+                "The preview already asks the person to approve. Prepare the change. Send this question again only when you cannot prepare it.", []);
         else if (request.BlockAnswer is null && LastAssistantQuestion(request.History) is not null
             && results.AllHabits.FirstOrDefault(habit => targetIds.Contains(habit.Id)) is { } record
             && HabitSetRequestScope.NamesMembersByOrder(request.Message, record.Title))
             refusal = (AskRefusalLedger.RepeatedDecision,
-                "The person answered your last question and named the records by their order. Prepare the change from that answer. Send this question again only when the answer does not settle the records.");
+                "The person answered your last question and named the records by their order. Prepare the change from that answer. Send this question again only when the answer does not settle the records.", []);
         else if (AsksSetupBeforeAnyChange(definition, args, request, results))
             refusal = ("setup_before_change",
-                "The image and the message hold the values of the new habit: write its create change from them now, and the preview lets the person edit every value. Send this question again only when the image and the message give no value for a required field.");
+                "The image and the message hold the values of the new habit: write its create change from them now, and the preview lets the person edit every value. Send this question again only when the image and the message give no value for a required field.", []);
         else if (AskNamesNoRecordOfTheSplitSet(definition, args, request, results))
             refusal = ("ask_names_no_record",
-                "The message splits the habits of one title into groups, and no option of this card selects one of those habits. When the message or the conversation tells which habits each action takes, write the change of each action now. Otherwise ask with form choice and about set to the IDs of those habits, and name the action in the question.");
+                "The message splits the habits of one title into groups, and no option of this card selects one of those habits. When the message or the conversation tells which habits each action takes, write the change of each action now. Otherwise ask with form choice and about set to the IDs of those habits, and name the action in the question.", []);
+        else if (NamedRecordOfTheCard(definition, args, targetIds, request, results) is { } named)
+            refusal = (RecordAlreadyNamed,
+                "The message names this habit. Write the change on it now. Send this question again only when the message means another habit.",
+                [NamedHabit.Of(named)]);
+        else if (AsksWhatTheRequestStates(definition, args, request, results))
+            refusal = (RequestIsComplete,
+                "The request states its schedule. Write the change now. When the message means a habit of the person by another form of its name, such as caminhar for Caminhada, send the update of that habit. Otherwise send the create change with the default for each other value: the preview lets the person edit it. Never offer an existing habit for a new activity. Send this question again only when the message gives no title and means no habit.",
+                []);
         if (refusal is not { } candidate)
             return null;
         var key = AskRefusalKey.Create(candidate.Code, targetIds);
-        return results.AskRefusals.TryRefuse(key, targetIds) ? (candidate.Code, candidate.Detail, []) : null;
+        return results.AskRefusals.TryRefuse(key, targetIds) ? candidate : null;
     }
+
+    private const string RequestIsComplete = "request_is_complete";
+    private const string RecordAlreadyNamed = "record_already_named";
+
+    /// <summary>
+    /// A question about a value or a record although the request states its schedule and holds no word of a title of the
+    /// person. Such a request creates a habit, or it means a habit by another form of its name. Either way the write is
+    /// the answer, and the preview lets the person edit it. A question about a missing field of a draft, a check-in, a
+    /// question after an answer or after a question of the assistant, and a turn that holds a preview stay.
+    /// </summary>
+    private static bool AsksWhatTheRequestStates(AiBlockDefinition definition, JsonElement args, ProcessUserChatCommand request,
+        ToolExecutionAccumulator results)
+    {
+        if (!AsksBeforeAnyAnswer(definition, args, request, results) || !StatedSchedule.NamesSchedule(request.Message))
+            return false;
+        var words = HabitNameMatcher.Normalize(request.Message).Split(' ');
+        return !results.AllHabits.Where(habit => habit.UserId == request.UserId)
+            .Any(habit => HabitNameMatcher.Normalize(habit.Title).Split(' ').Any(word => word.Length > 2 && words.Contains(word)));
+    }
+
+    /// <summary>
+    /// The card offers two or more habits of different titles, by their ids or by labels that equal their titles, and the
+    /// message holds the full title of exactly one of them: that habit is the one that the person means. Returns it.
+    /// </summary>
+    private static Habit? NamedRecordOfTheCard(AiBlockDefinition definition, JsonElement args, IReadOnlyCollection<Guid> targetIds,
+        ProcessUserChatCommand request, ToolExecutionAccumulator results)
+    {
+        if (!AsksBeforeAnyAnswer(definition, args, request, results))
+            return null;
+        var labels = (definition.Form == AiBlockKinds.Choice
+                ? definition.Options.Select(option => option.Label)
+                : (definition.Questions ?? []).SelectMany(question => question.Options ?? []).Select(option => option.Label))
+            .Select(HabitNameMatcher.TitleKey).ToHashSet(StringComparer.Ordinal);
+        var offered = results.AllHabits.Where(habit => habit.UserId == request.UserId
+            && (targetIds.Contains(habit.Id) || labels.Contains(HabitNameMatcher.TitleKey(habit.Title)))).ToArray();
+        if (offered.Select(habit => HabitNameMatcher.TitleKey(habit.Title)).Distinct(StringComparer.Ordinal).Count() < 2)
+            return null;
+        return offered.Where(habit => HabitNameMatcher.MentionsTitle(request.Message, habit.Title)).ToArray() is [var only] ? only : null;
+    }
+
+    /// <summary>
+    /// A question of the form <c>choice</c> or <c>question</c> that no answer, no earlier question, no draft, no check-in and
+    /// no preview of the turn explains.
+    /// </summary>
+    private static bool AsksBeforeAnyAnswer(AiBlockDefinition definition, JsonElement args, ProcessUserChatCommand request,
+        ToolExecutionAccumulator results) =>
+        request.BlockAnswer is null && definition.Form is AiBlockKinds.Choice or AiBlockKinds.Question
+        && JsonArgumentParser.GetOptionalString(args, "missing_input") != "check_in"
+        && JsonArgumentParser.GetOptionalString(args, "draft_call_id") is null
+        && LastAssistantQuestion(request.History) is null && !results.Previews.HoldsChange;
 
     /// <summary>The <c>items_already_named</c> refusal. It holds the habits of a counted set, so the next call can be the write.</summary>
     private static (string Code, string Detail, IReadOnlyList<NamedHabit> Records) NamedItemsRefusal(
