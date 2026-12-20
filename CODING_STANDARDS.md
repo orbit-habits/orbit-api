@@ -22,7 +22,7 @@ The reviewer reads this file: Pullfrog and the local review. Workers do not load
 
 ## Code
 
-- CODE-1 **No workaround:** Find the root cause of each bug. Do not commit `TODO`, `FIXME`, `HACK`, an empty `catch`, or an unjustified `null!`. Check: `ORBIT0010` for an empty `catch`.
+- CODE-1 **No workaround:** Find the root cause of each bug. Do not commit `TODO`, `FIXME`, `HACK`, an empty `catch`, or an unjustified `null!`. Check: `ORBIT0010` for an empty `catch`, `ORBIT0012` for a member set to `null!` or `default!`.
 - CODE-2 **No dead code:** Delete a method, a type, a parameter or a branch when your change leaves it unused.
 - CODE-3 **Logging:** Inject `ILogger<T>`. Write the message in English with PascalCase properties. Use Debug for routine success and AI call detail. Use Information only for a rare business event. Use Warning for a recoverable fault. Use Error for a fault that needs action. Do not add a `LogError` that repeats an exception that Sentry captures. Check: `ORBIT0011` for an Information-level log in AI code.
 - CODE-4 Validate each edge case: date and time ranges, numeric bounds, required fields, and fields that exclude each other. A frontend check does not count.
