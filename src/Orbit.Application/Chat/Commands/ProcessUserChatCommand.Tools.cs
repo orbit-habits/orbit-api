@@ -535,6 +535,7 @@ public partial class ProcessUserChatCommandHandler
         await DropLoggedLogsAsync(writeCalls, resolvedWrites, outcomesByCallId, request.UserId, executionResults, cancellationToken);
         var bulkRedirects = await JoinSameKindCallsAsync(writeCalls, resolvedWrites, outcomesByCallId, executionResults, request.UserId, cancellationToken);
 
+        var roundPrepared = new List<PendingAgentOperation>();
         foreach (var call in writeCalls)
         {
             if (outcomesByCallId.ContainsKey(call.Id))
@@ -545,6 +546,12 @@ public partial class ProcessUserChatCommandHandler
             if (bulkRedirects.TryGetValue(call.Id, out var refusal))
             {
                 outcomesByCallId[call.Id] = RepeatedWriteKindOutcome(call, refusal, executionResults.Policy);
+                continue;
+            }
+            if (resolved is not null
+                && await RefuseHeldHabitDayAsync(call, resolved, roundPrepared, request, executionResults, cancellationToken) is { } dayRefusal)
+            {
+                outcomesByCallId[call.Id] = dayRefusal;
                 continue;
             }
             if (resolved is null || !executionResults.PreviewedCalls.Add(
@@ -560,6 +567,8 @@ public partial class ProcessUserChatCommandHandler
                 : await ExecuteSingleToolCallAsync(
                     resolved, request, executionResults, execution.OperationExecutor, execution.PendingClarificationStore, cancellationToken);
             outcome = DescribeUnownedTargets(resolved, RecordHabitSetupDraft(call, outcome, executionResults), executionResults);
+            if (outcome.PendingOperation is { } prepared)
+                roundPrepared.Add(prepared);
             if (outcome.ToolResult.Success)
                 executionResults.PreviousWriteCalls.Add(call);
             else

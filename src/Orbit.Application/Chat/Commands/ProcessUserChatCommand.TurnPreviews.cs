@@ -65,7 +65,7 @@ public partial class ProcessUserChatCommandHandler
         results.Previews.HoldsChange
         && (results.OperationResults.Any(IsUnsettledWrite)
             || results.PendingSelection is null && results.AskBlock is null
-            && results.RefusedWrites.Any(refused => !CarriesRefusedWrite(refused.Call, results)));
+            && results.RefusedWrites.Any(refused => !CarriesRefusedWrite(refused.Call, results, refused.Outcome.FailureKey == ChangeListCompiler.RecordInTwoChanges)));
 
     /// <summary>A write that the ownership check turned down, or that failed on anything but the habit limit.</summary>
     private bool IsUnsettledWrite(AgentOperationResult operation) =>
