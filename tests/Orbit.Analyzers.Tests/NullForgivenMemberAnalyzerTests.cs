@@ -45,6 +45,12 @@ public sealed class NullForgivenMemberAnalyzerTests
             private string _field;
             public ExpressionBodiedConstructor() => _field = {|ORBIT0012:null!|};
         }
+
+        public sealed class Shared
+        {
+            private static string _s;
+            static Shared() => _s = {|ORBIT0012:null!|};
+        }
         """);
 
     [Fact]

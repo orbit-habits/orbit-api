@@ -82,7 +82,7 @@ public sealed class NullForgivenMemberAnalyzer : DiagnosticAnalyzer
         AssignmentExpressionSyntax assignment, SemanticModel semanticModel, CancellationToken cancellationToken)
     {
         if (semanticModel.GetEnclosingSymbol(assignment.SpanStart, cancellationToken)
-            is not IMethodSymbol { MethodKind: MethodKind.Constructor } constructor)
+            is not IMethodSymbol { MethodKind: MethodKind.Constructor or MethodKind.StaticConstructor } constructor)
         {
             return null;
         }
