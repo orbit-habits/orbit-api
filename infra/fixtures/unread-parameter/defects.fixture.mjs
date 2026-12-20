@@ -1,3 +1,4 @@
+/* eslint-disable local/unread-parameter */
 function c(_x) { return 1 }
 ;[1].map((v, _) => v)
 function b(x, _y) { return x }
