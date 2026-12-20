@@ -403,7 +403,7 @@ public sealed class ChangeListMixedKindsTests
 
     [Theory]
     [InlineData(2, null, true)]
-    [InlineData(3, null, false)]
+    [InlineData(3, null, true)]
     [InlineData(2, 3, false)]
     public async Task ADeleteOfSomeHabitsOfATitleStatesTheirNumber(int deleted, int? keptPlace, bool refused)
     {
@@ -413,8 +413,46 @@ public sealed class ChangeListMixedKindsTests
             keptPlaces: keptPlace is { } place ? [place] : null);
 
         outcome.Errors.Should().Equal(refused
-            ? [new ChangeError("c0", "delete_counts", ChangeListCompiler.DeleteCountMissing, CountMissing(2, 3, "Water - 710ml"))]
+            ? [new ChangeError("c0", "delete_counts", ChangeListCompiler.DeleteCountMissing, CountMissing(deleted, 3, "Water - 710ml"))]
             : []);
+    }
+
+    /// <summary>
+    /// A delete of every habit of a shared title states its number too, so a model that deletes all three where the
+    /// person named one is refused with no number, and with the number that the person named.
+    /// </summary>
+    [Theory]
+    [InlineData("delete one of them", "clean up Water - 710ml", "delete one of them")]
+    [InlineData("delete one Water - 710ml", "delete one Water - 710ml")]
+    [InlineData("delete two of my Water - 710ml habits", "delete two of my Water - 710ml habits")]
+    public async Task ADeleteOfEveryHabitOfASharedTitleStatesItsNumber(string words, params string[] messages)
+    {
+        var group = SameTitle("Water - 710ml");
+        var named = words.Contains("two", StringComparison.Ordinal) ? 2 : 1;
+
+        var unstated = await CompileDeleteAsync(group, group, messages, []);
+        var stated = await CompileDeleteAsync(group, group, messages, [Stated("Water - 710ml", named, words)]);
+        var all = await CompileDeleteAsync(group, group, [.. messages, "no, delete all three"],
+            [Stated("Water - 710ml", 3, "delete all three")]);
+
+        unstated.Errors.Should().Equal(
+            new ChangeError("c0", "delete_counts", ChangeListCompiler.DeleteCountMissing, CountMissing(3, 3, "Water - 710ml")));
+        unstated.Previews.Should().BeEmpty();
+        stated.Errors.Select(error => error.Message).Should().Equal(BeyondRequest(named, 3, "Water - 710ml"));
+        stated.Previews.Should().BeEmpty();
+        all.Errors.Should().BeEmpty();
+        all.Previews.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ADeleteOfTheOneHabitOfATitleNeedsNoNumber()
+    {
+        var group = SameTitle("Water - 710ml");
+
+        var outcome = await CompileDeleteAsync(group[..1], group[..1], ["delete my Water - 710ml habit"], []);
+
+        outcome.Errors.Should().BeEmpty();
+        outcome.Previews.Should().ContainSingle();
     }
 
     [Theory]
@@ -427,7 +465,7 @@ public sealed class ChangeListMixedKindsTests
         var water = SameTitle("Water");
         var gym = SameTitle("Gym");
         StatedDeleteCount[] counts = message.Contains("all Gym", StringComparison.Ordinal)
-            ? [Stated("Water", 2, "delete 2 Water")]
+            ? [Stated("Water", 2, "delete 2 Water"), Stated("Gym", 3, "all Gym habits")]
             : [Stated("Water", 1, "delete 1 Water"), Stated("Gym", 1, "1 Gym")];
         ProposedChange[] changes = [new("c0", "bulk_delete_habits", AnyRecord, ["delete"], DeleteCounts: counts)];
         Habit[] deleted = [.. water[..waterCount], .. gym[..gymCount]];
@@ -469,13 +507,13 @@ public sealed class ChangeListMixedKindsTests
         StatedDeleteCount[] two = [Stated("Water - 710ml", 2, "delete two")];
 
         var outcome = await CompileDeleteAsync(group, group[2..], messages, two, [earlier]);
-        var other = await CompileDeleteAsync(group, SameTitle("Reading"), messages, two, [earlier]);
+        var other = await CompileDeleteAsync(group, SameTitle("Reading")[..1], messages, two, [earlier]);
 
         outcome.Previews.Should().BeEmpty();
         var error = outcome.Errors.Should().ContainSingle().Subject;
         error.Path.Should().Be("habit_ids");
         error.Message.Should().Be(BeyondRequest(2, 3, "Water - 710ml"));
-        other.Errors.Should().BeEmpty("the list deletes no habit of the limited title, and every Reading habit");
+        other.Errors.Should().BeEmpty("the list deletes no habit of the limited title, and the one Reading habit");
     }
 
     [Theory]

@@ -9,7 +9,8 @@ public sealed partial class ChangeListCompiler
     /// Checks the selection of the deletes against the number that the model states for each title in
     /// <c>delete_counts</c>, with the earlier previews of the turn. The server reads no number from the words: the stated
     /// words are in a message of the person, a list deletes no more habits of a title than its stated number, and a list
-    /// that deletes some of the habits of a title, with no kept places, states that number. Each error names the argument
+    /// that deletes any habit of a title that two or more habits share, with no kept places, states that number, also when
+    /// it deletes all of them. Each error names the argument
     /// to correct, so the model fixes the call or asks the person:
     /// https://docs.anthropic.com/en/docs/agents-and-tools/tool-use/implement-tool-use
     /// </summary>
@@ -58,7 +59,7 @@ public sealed partial class ChangeListCompiler
                     + "Send the whole list again, and delete only the records that the person named.")
                 : null;
         var kept = deletes.TryGetValue(source.Source, out var change) && change.KeptPlaces is { Count: > 0 };
-        return count < total && !kept
+        return Math.Max(count, total) > 1 && !kept
             ? new(source.Source, ChangeDeclarations.DeleteCountsArgument, DeleteCountMissing,
                 $"No preview is held. This request deletes {count} of the {total} habits titled \"{title}\", and {ChangeDeclarations.DeleteCountsArgument} states no number for that title. "
                 + "Send the whole list again with the number that the person asked to delete and the person's words that give it, or ask the person how many to delete.")

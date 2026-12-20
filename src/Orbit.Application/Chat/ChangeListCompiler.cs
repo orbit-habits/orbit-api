@@ -98,7 +98,7 @@ public sealed record ChangeListOutcome(IReadOnlyList<ChangeResult> Results, IRea
 /// All atomic changes form one change-set preview, each other change gets its own preview, and one response holds
 /// <see cref="MaxPreviews"/> previews at most. A record that a change deletes takes no other change, and two edits do not set one field of a record.
 /// A list that declares an action, or that follows a refused list which named an action, and holds no change of it is not complete, and a change holds the same-title places
-/// that it declares, and it deletes no more habits of one title than the person names. If one change fails, the list holds nothing and returns every error in one typed list.
+/// that it declares, and a delete of habits that share a title states how many the person named and deletes no more. If one change fails, the list holds nothing and returns every error in one typed list.
 /// </summary>
 public sealed partial class ChangeListCompiler(AiToolRegistry registry)
 {

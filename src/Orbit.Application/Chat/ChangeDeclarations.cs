@@ -47,8 +47,8 @@ public static class ChangeDeclarations
 
     private const string KeptPlacesDescription = "When the person names the same-title habits that stay: the place of each one that stays, such as [1, 2, 3, 4] for keep the first 4 of 6. The server deletes the other places. Null in each other case.";
 
-    private const string DeleteCountsDescription = "For each title of which this call deletes only some of the habits that share it: the title, how many of its habits the person asks to delete, and the words of the person that give that number, copied exactly from one of the person's messages, such as {\"title\": \"Water\", \"count\": 4, \"words\": \"delete the first 2 and the last 2\"}. "
-        + "The server deletes no more habits of that title than the count. When the messages do not make the number certain, ask the person instead of this call. Null when the call deletes every habit of each title that it names.";
+    private const string DeleteCountsDescription = "For each title that two or more habits share and of which this call deletes any habit, also all of them: the title, how many of its habits the person asks to delete, and the words of the person that give that number, copied exactly from one of the person's messages, such as {\"title\": \"Water\", \"count\": 4, \"words\": \"delete the first 2 and the last 2\"}. "
+        + "The server deletes no more habits of that title than the count. When the messages do not make the number certain, ask the person instead of this call. Null when each habit that the call deletes is the only habit of its title.";
 
     private const string PlanTitleDescription = "A title of at most 40 characters for the plan of this request, in the person's language, when the request holds two or more changes. Null for one change.";
 
