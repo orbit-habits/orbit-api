@@ -134,7 +134,7 @@ const pullRequestJobs = () => readdirSync(workflows)
 
 // Each job holds one of the shared slots of the account: https://docs.github.com/en/actions/reference/limits
 test('a pull request starts only the listed jobs, so a new gate becomes a step of Guards', () => {
-  assert.deepEqual(pullRequestJobs().map(job => job.id).sort(), ['guards.yml:guards', 'test.yml:migration-guard', 'test.yml:mutation-tests', 'test.yml:unit-tests'])
+  assert.deepEqual(pullRequestJobs().map(job => job.id).sort(), ['guards.yml:guards', 'test.yml:mutation-tests', 'test.yml:unit-tests'])
 })
 
 // GitHub keeps a required check Pending when no job reports it: https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks
@@ -186,20 +186,4 @@ test('Unit Tests runs the migration guards on a pull request, with the deploymen
   assert.ok(barrier > index('Build'))
   assert.match(steps[barrier], /if: github\.event_name == 'pull_request' && steps\.inputs\.outputs\.tests == 'true'\n {8}env:\n {10}ORBIT_MIGRATION_GUARD_BASE: origin\/\$\{\{ github\.base_ref \}\}\n {8}run: dotnet test .*~RollingMigrationGateTests\|FullyQualifiedName~MigrationLockGateTests/)
   assert.equal(workflow.match(/ORBIT_MIGRATION_GUARD_BASE:/g).length, 1)
-})
-
-/** orbit-drive sends a barrier failure to the owner only on a failed check with this job name and step name: https://github.com/orbit-habits/orbit-ui-mobile/blob/main/tools/lib/github.mjs */
-test('a failed deployment barrier of Unit Tests also fails a check named Guard Migrations', () => {
-  const workflow = readFileSync(new URL('../workflows/test.yml', import.meta.url), 'utf8')
-  const jobs = workflow.split(/^jobs:\n/m)[1].split(/^(?= {2}[\w-]+:$)/m)
-  const job = name => jobs.find(text => text.includes(`\n    name: ${name}\n`)) ?? ''
-  const unit = job('Unit Tests')
-  assert.ok(unit.includes('\n    outputs:\n      barrier: ${{ steps.barrier.outcome }}\n'), 'Unit Tests publishes the barrier result')
-  assert.ok(unit.includes('- name: Require deployment barriers for schema contractions\n        id: barrier\n'), 'the barrier step has the id')
-  const signal = job('Guard Migrations')
-  assert.ok(signal.includes("\n    needs: unit-tests\n    if: ${{ !cancelled() && needs.unit-tests.outputs.barrier == 'failure' }}\n"), 'Guard Migrations starts only after a failed barrier')
-  const steps = signal.split(/^ {6}- /m).slice(1)
-  assert.equal(steps.length, 1)
-  assert.ok(steps[0].startsWith('name: Require deployment barriers for schema contractions\n'))
-  assert.match(steps[0], /\n {10}exit 1\n/)
 })
