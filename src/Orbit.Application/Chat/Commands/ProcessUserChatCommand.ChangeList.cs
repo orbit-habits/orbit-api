@@ -32,7 +32,7 @@ public partial class ProcessUserChatCommandHandler
     /// <summary>
     /// One round of the <c>ai_change_plan</c> path. A list with an error holds nothing and returns every error in one
     /// typed list, and an earlier preview stays. The model gets two repair rounds; a third failed list ends the turn
-    /// with no preview. The changes of an incomplete list join the next list that leaves them out. A refusal that a repair cannot fix ends it with the explanation of that refusal.
+    /// with no preview. The list after the last round ends the turn with what it holds and makes no model call. The changes of an incomplete list join the next list that leaves them out. A refusal that a repair cannot fix ends it with the explanation of that refusal.
     /// </summary>
     private async Task<ToolRoundResult> ProcessChangeListRoundAsync(AiResponse response, ProcessUserChatCommand request,
         ChatContext context, ToolExecutionAccumulator results, int iteration, string? language,
@@ -108,7 +108,7 @@ public partial class ProcessUserChatCommandHandler
         RecordReadOfferIntents(response, request, results);
         results.CapturePreviewDiscussionText(response.TextMessage);
 
-        if (errors.Count > 0 && results.ChangesNotPrepared && results.FailedChangeLists > ChatTurnLimits.MaxChangeListRepairs)
+        if (EndsTurn(results, iteration))
             return new ToolRoundResult(new AiResponse());
         if (BulkNoChangesMessage(results, language) is { } noChanges)
             return new ToolRoundResult(new AiResponse { TextMessage = noChanges });
@@ -132,6 +132,29 @@ public partial class ProcessUserChatCommandHandler
         return new ToolRoundResult(response, ProviderError: new AppError(
             continued.ErrorCode ?? ErrorMessages.AiUnavailable.Code, continued.Error));
     }
+
+    /// <summary>
+    /// The list after the last round, or a third failed list. Only a list with an error raises the failed count and sets
+    /// <see cref="ToolExecutionAccumulator.ChangesNotPrepared"/>, and that round ends the turn, so no list error is checked here.
+    /// </summary>
+    private static bool EndsTurn(ToolExecutionAccumulator results, int iteration) =>
+        iteration > ChatTurnLimits.MaxToolIterations
+        || results.ChangesNotPrepared && results.FailedChangeLists > ChatTurnLimits.MaxChangeListRepairs;
+
+    /// <summary>
+    /// Runs the whole change list, or the question, that the response after the last round holds, with no further model
+    /// call, as the last step of a tool loop runs its calls before the step limit stops it:
+    /// https://github.com/vercel/ai/blob/main/packages/ai/src/generate-text/generate-text.ts
+    /// </summary>
+    private async Task<AiResponse> RunLastChangeListAsync(AiResponse response, ProcessUserChatCommand request,
+        ChatContext context, ToolExecutionAccumulator results, int iteration, string? language, CancellationToken ct) =>
+        iteration >= ChatTurnLimits.MaxToolIterations && results.ChangesNotPrepared
+        && !response.IsTruncated && response.ToolCalls is { } calls
+        && calls.All(call => call.Name == "ask" || IsChangeListCall(call))
+        && (calls.Any(call => call.Name == "ask") || TerminalWriteDirective.IsComplete(response))
+            ? (await ProcessChangeListRoundAsync(HoldToOfferedHabit(response, request, results), request, context, results,
+                iteration + 1, language, null, ct)).Response
+            : response;
 
     /// <summary>
     /// Empty edits join the errors of the list when they are all that the response changes and the turn holds no question and no
