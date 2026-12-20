@@ -23,13 +23,13 @@ internal static class KeptChanges
     /// <summary>
     /// The changes that the server keeps after <paramref name="list"/> returned <paramref name="errors"/>: the whole list when it
     /// is only incomplete, and the changes of <paramref name="kept"/> when the list has another error to correct. Nothing
-    /// stays after a list that is held, or after one that names a record in two changes or deletes more than the person named.
+    /// stays after a list that is held, or after one that names a record in two changes or whose deletes do not fit the number that the person named.
     /// </summary>
     public static IReadOnlyList<ProposedChange> After(IReadOnlyList<ProposedChange> list, IReadOnlyList<ChangeResult> results,
         IReadOnlyList<ChangeError> errors, IReadOnlyList<ProposedChange> kept)
     {
         if (list.Count == 0) return kept;
-        if (errors.Count == 0 || errors.Any(error => error.Code is ChangeListCompiler.RecordInTwoChanges or ChangeListCompiler.DeletesBeyondRequest)) return [];
+        if (errors.Count == 0 || errors.Any(error => error.Code == ChangeListCompiler.RecordInTwoChanges || ChangeListCompiler.IsDeleteCountError(error.Code))) return [];
         if (!errors.All(IsIncomplete)) return kept;
         return AllPrepared(list, results) ? list : [];
     }

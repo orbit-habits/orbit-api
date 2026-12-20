@@ -53,9 +53,11 @@ public partial class ProcessUserChatCommandHandler
     /// Decides the <c>ask</c> of a change-list response before the list compiles: parses the card and runs each refusal
     /// once, without issuing a block. Only a card that will be issued or a <c>repeated_decision</c> refusal counts as the
     /// question of the turn.
+    /// With <paramref name="owed"/>, the card is the one that the server owes the person at the end of a turn, so no
+    /// refusal that sends the model back to prepare the change applies.
     /// </summary>
     private async Task<ChangePlanAskDecision> DecideChangePlanAskAsync(AiToolCall call, ProcessUserChatCommand request,
-        ToolExecutionAccumulator results, CancellationToken ct)
+        ToolExecutionAccumulator results, CancellationToken ct, bool owed = false)
     {
         var flags = await data.FeatureFlagService.GetEnabledKeysForUserAsync(request.UserId, ct);
         if (request.AuthMethod != AgentAuthMethod.Jwt || flags.Contains(FeatureFlagKeys.AiAskBlocksDisabled)
@@ -74,13 +76,13 @@ public partial class ProcessUserChatCommandHandler
             return new(call, null, user, error);
         }
         var targetIds = AskTargetIds(card.Definition!);
-        if (ChangePlanRepeatedDecisionError(targetIds, results) is { } repeated)
+        if (!owed && ChangePlanRepeatedDecisionError(targetIds, results) is { } repeated)
         {
             results.AskRefusals.RecordAnsweredDecision(targetIds);
             results.AskedRecords.UnionWith(WithHierarchy(targetIds.ToHashSet(), results.AllHabits));
             return new(call, null, user, TypedAskError(call, AskRefusalLedger.RepeatedDecision, new Dictionary<string, object?> { ["detail"] = repeated }));
         }
-        if (SettledAskRefusal(card.Definition!, call.Args, targetIds, request, results) is { } settled)
+        if (!owed && SettledAskRefusal(card.Definition!, call.Args, targetIds, request, results) is { } settled)
         {
             var answered = settled.Code == AskRefusalLedger.RepeatedDecision;
             if (answered)

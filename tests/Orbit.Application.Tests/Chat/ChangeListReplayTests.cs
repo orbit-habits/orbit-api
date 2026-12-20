@@ -45,8 +45,15 @@ public partial class ProcessUserChatCommandHandlerTests
         return JsonSerializer.SerializeToElement(node);
     }
 
-    private static (string, string, object) DeleteChange(string id, IEnumerable<Habit> habits) =>
-        (id, "bulk_delete_habits", new { habit_ids = habits.Select(habit => habit.Id.ToString()) });
+    private static (string, string, object) DeleteChange(string id, IEnumerable<Habit> habits, bool stated = true) =>
+        (id, "bulk_delete_habits", new { habit_ids = habits.Select(habit => habit.Id.ToString()), delete_counts = stated ? OwnCount(habits) : null });
+
+    /// <summary>
+    /// The stated delete number of a replay that is not about that number: the number of its own selection for each
+    /// title, with the title as the words, which each request of these replays holds. The tests of the number state it apart.
+    /// </summary>
+    private static object[] OwnCount(IEnumerable<Habit> habits, string? words = null) =>
+        [.. habits.GroupBy(habit => habit.Title).Select(titled => new { title = titled.Key, count = titled.Count(), words = words ?? titled.Key })];
 
     private static (string, string, object) RenameChange(string id, IEnumerable<object> habitIds, string title = RenameTitle) =>
         (id, "bulk_update_habits", new { filter = new { habit_ids = habitIds.Select(item => item.ToString()) }, updates = new { title } });
@@ -86,7 +93,8 @@ public partial class ProcessUserChatCommandHandlerTests
     private async Task<ChangeListRun> RunChangeListAsync(string language,
         Func<Habit[], AiResponse> first, Func<Habit[], AiResponse[]> continuations, Action<PendingAgentOperationStore, Habit[]>? arrange = null,
         string[]? partKinds = null, bool trace = false, List<ChatHistoryMessage>? history = null, string? message = null,
-        Func<Habit[], AiBlockAnswer>? blockAnswer = null, params IAiTool[] tools)
+        Func<Habit[], AiBlockAnswer>? blockAnswer = null, bool realPayGate = false, AppError? thenFails = null,
+        params IAiTool[] tools)
     {
         var database = new OrbitDbContext(new DbContextOptionsBuilder<OrbitDbContext>()
             .UseInMemoryDatabase("ChangeList_" + Guid.NewGuid()).Options);
@@ -104,7 +112,8 @@ public partial class ProcessUserChatCommandHandlerTests
         var delete = new BulkDeleteHabitsTool(_mediator, _habitRepo);
         var update = new BulkUpdateHabitsTool(_mediator);
         var external = new ExternalChangeTool();
-        var handler = CreateHandler([delete, update, external, .. tools]);
+        IAiTool[] declared = [delete, update, external, .. tools];
+        var handler = realPayGate ? CreateHandler(CreateRealPayGate(user), declared) : CreateHandler(declared);
         HoldWritesIn(store, delete, update);
         HoldExternalWritesIn(store);
         DenyUnownedHabitTargets([parent, .. children]);
@@ -113,7 +122,8 @@ public partial class ProcessUserChatCommandHandlerTests
         _aiIntentService.SendWithToolsAsync(Arg.Do<AiToolRequest>(requests.Add), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(first(children)));
         var toolResults = new List<IReadOnlyList<AiToolCallResult>>();
-        var replies = continuations(children).Select(reply => Result.Success(reply)).ToArray();
+        Result<AiResponse>[] replies = [.. continuations(children).Select(reply => Result.Success(reply)),
+            .. thenFails is null ? [] : new[] { Result.Failure<AiResponse>(thenFails) }];
         _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
                 Arg.Do<IReadOnlyList<AiToolCallResult>>(results => toolResults.Add([.. results])),
                 Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
@@ -123,7 +133,7 @@ public partial class ProcessUserChatCommandHandlerTests
             History: history,
             BlockAnswer: blockAnswer?.Invoke(children),
             EvalTraceRequested: trace,
-            ClientContext: new(SupportsParts: true, SupportsPendingOperationChanges: true, PartKinds: partKinds ?? ["choice", "question"], Locale: language),
+            ClientContext: new(SupportsParts: true, SupportsMessageAllowance: realPayGate, SupportsPendingOperationChanges: true, PartKinds: partKinds ?? ["choice", "question"], Locale: language),
             StreamSink: item =>
             {
                 events.Add(item);
@@ -162,6 +172,21 @@ public partial class ProcessUserChatCommandHandlerTests
                 plan = plan with { Steps = [.. plan.Steps.Select(current => current.Id == step.Id ? step : current)] };
         }
         return plan;
+    }
+
+    [Fact]
+    public async Task ChangeListReplayTests_ADeleteCountWithoutATitleStillLimitsTheSelectedRecords()
+    {
+        var issued = CaptureIssuedBlocks();
+        var run = await RunChangeListAsync("en", habits => ChangeList(null, true,
+                ("delete", "bulk_delete_habits", new
+                {
+                    habit_ids = habits.Select(habit => habit.Id.ToString()),
+                    delete_counts = new[] { new { title = "Water - 710ml", count = 2, words = "Delete only two of them" } }
+                })),
+            _ => [PlainText(), Text("en")], message: "Delete only two of them");
+
+        await ShouldOnlyAskAboutTheSetAsync(run, issued);
     }
 
     [Theory]
@@ -265,7 +290,7 @@ public partial class ProcessUserChatCommandHandlerTests
     public async Task ChangeList_ACaseVariantOfASameTitleKeepsThePlaceOfItsIndexLabel()
     {
         AiResponse DeleteLast(Habit[] children) => ChangeList(null, true, ("delete", "bulk_delete_habits",
-            new { request_actions = new[] { "delete" }, same_title_places = new[] { 2 }, habit_ids = new[] { children[5].Id } }));
+            new { request_actions = new[] { "delete" }, same_title_places = new[] { 2 }, habit_ids = new[] { children[5].Id }, delete_counts = OwnCount(children[5..]) }));
 
         var run = await RunChangeListAsync("en", DeleteLast, children => [DeleteLast(children), Text("en")], message: DeleteOnlyMessage("en"),
             arrange: (_, children) =>
@@ -286,7 +311,14 @@ public partial class ProcessUserChatCommandHandlerTests
         var deleted = children.Skip(deleteFrom).Take(2).Select(child => child.Id.ToString()).ToArray();
         var renamed = children.Select(child => child.Id.ToString()).Except(deleted).ToArray();
         (string, string, object) delete = ("delete", "bulk_delete_habits",
-            new { request_actions = actions, same_title_places = deletePlaces, same_title_kept_places = keptPlaces, habit_ids = nameDeleted ? deleted : null });
+            new
+            {
+                request_actions = actions,
+                same_title_places = deletePlaces,
+                same_title_kept_places = keptPlaces,
+                habit_ids = nameDeleted ? deleted : null,
+                delete_counts = OwnCount(children.Skip(deleteFrom).Take(2))
+            });
         (string, string, object) update = ("rename", "bulk_update_habits",
             new { request_actions = actions, same_title_places = renamePlaces, filter = nameRenamed ? new { habit_ids = renamed } : null, updates = new { title = RenameTitle } });
         return ChangeList(null, true, rename ? [delete, update] : [delete]);

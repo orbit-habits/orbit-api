@@ -56,6 +56,8 @@ public partial class ProcessUserChatCommandHandler
         results.ClearRoundResolution(hasChanges: changes.Length > 0);
         string[] duplicates = [.. results.PendingDuplicateNames];
         (Guid?, string)[] titles = [.. results.ProposedHabitNames];
+        var messages = PersonMessages(request);
+        string[] habitTitles = [.. results.AllHabits.Select(habit => habit.Title)];
         var compiled = await new ChangeListCompiler(ai.ToolRegistry).CompileAsync(request.UserId, changes, askRecords,
             async (runnable, token) =>
             {
@@ -74,9 +76,11 @@ public partial class ProcessUserChatCommandHandler
             checkedSplits: results.CheckedSplits,
             kept: ask is null ? results.KeptChanges : [],
             owed: OwedBeside(ask, results),
-            personMessages: PersonMessages(request),
-            storedTitles: askDecision is { WillIssue: true } ? null : [.. results.AllHabits.Select(habit => habit.Title)],
-            typedMessage: TypedThisTurn(request).LastOrDefault());
+            personMessages: messages,
+            storedTitles: askDecision is { WillIssue: true } ? null : habitTitles,
+            typedMessage: TypedThisTurn(request).LastOrDefault(),
+            countDeletes: request.BlockAnswer is null,
+            habitTitles: habitTitles);
         changes = [.. changes, .. compiled.Joined];
         if (ask is null)
         {
@@ -87,6 +91,7 @@ public partial class ProcessUserChatCommandHandler
         if (errors.Count > 0)
         {
             results.ListErrorCodes = [.. errors.Select(error => error.Code)];
+            results.RefusedDeleteCount |= results.ListErrorCodes.Any(ChangeListCompiler.IsDeleteCountError);
             HoldNothing(writes, outcomes, errors, results);
             results.ProposedHabitNames.IntersectWith(titles);
             results.PendingDuplicateNames.IntersectWith(duplicates);

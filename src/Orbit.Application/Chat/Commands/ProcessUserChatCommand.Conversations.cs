@@ -36,6 +36,7 @@ public partial class ProcessUserChatCommandHandler
         public bool Enabled { get; set; }
         public bool UsedModel { get; set; }
         public bool MessageAllowanceConsumed { get; set; }
+        public DateOnly? DeleteClarificationRefund { get; set; }
         public List<ConversationToolCall> ToolCalls { get; } = [];
         public List<AiToolCallResult> ToolResults { get; } = [];
         public bool ExistingConversation { get; set; }

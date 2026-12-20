@@ -75,7 +75,7 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         var run = await RunChangeListAsync(language,
             children => ChangeList(null, true,
-                ("delete", "bulk_delete_habits", new { request_actions = new[] { "delete", "edit" }, same_title_places = new[] { 1, 2 } }),
+                ("delete", "bulk_delete_habits", new { request_actions = new[] { "delete", "edit" }, same_title_places = new[] { 1, 2 }, delete_counts = OwnCount(children[..2]) }),
                 ItemsRename(children[2..], [3, 4, 5, 6])),
             _ => [Text(language)], history: WaterExchange(language == "pt-BR").Take(2).ToList(), message: answer);
 

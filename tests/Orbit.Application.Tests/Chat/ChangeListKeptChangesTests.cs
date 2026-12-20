@@ -13,7 +13,7 @@ namespace Orbit.Application.Tests.Commands.Chat;
 public partial class ProcessUserChatCommandHandlerTests
 {
     private static AiResponse DeleteLastTwo(Habit[] children, params string[] actions) => ChangeList(null, true,
-        ("delete", "bulk_delete_habits", new { request_actions = actions, habit_ids = children[4..].Select(child => child.Id.ToString()) }));
+        ("delete", "bulk_delete_habits", new { request_actions = actions, habit_ids = children[4..].Select(child => child.Id.ToString()), delete_counts = OwnCount(children[4..]) }));
 
     private static AiResponse RenameOnly(IEnumerable<Habit> habits, params string[] actions) => ChangeList(null, true,
         ("rename", "bulk_update_habits", new

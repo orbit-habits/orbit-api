@@ -470,8 +470,8 @@ public partial class ProcessUserChatCommandHandlerTests
         return (result, held);
     }
 
-    private static AiToolCall DeleteCall(IEnumerable<Habit> habits) => new("bulk_delete_habits", "delete",
-        JsonSerializer.SerializeToElement(new { habit_ids = habits.Select(habit => habit.Id) }));
+    private static AiToolCall DeleteCall(IEnumerable<Habit> habits, string? words = null) => new("bulk_delete_habits", "delete",
+        JsonSerializer.SerializeToElement(new { habit_ids = habits.Select(habit => habit.Id), delete_counts = OwnCount(habits, words) }));
 
     private static AiToolCall RenameCall(IEnumerable<Habit> habits) => new("bulk_update_habits", "rename",
         JsonSerializer.SerializeToElement(new
