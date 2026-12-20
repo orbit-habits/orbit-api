@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Orbit.Application.Chat;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
@@ -101,12 +102,12 @@ public sealed class DestructiveOperationPreviewer(OrbitDbContext dbContext) : ID
         var field = action == "set_auto_sync" ? "enabled" : action;
         var oldValue = action switch
         {
-            "set_auto_sync" => user.GoogleCalendarAutoSyncEnabled.ToString(),
-            "dismiss_import" => user.HasImportedCalendar.ToString(),
+            "set_auto_sync" => AgentArgumentPreview.Format(user.GoogleCalendarAutoSyncEnabled),
+            "dismiss_import" => AgentArgumentPreview.Format(user.HasImportedCalendar),
             _ => user.GoogleCalendarLastSyncedAt?.ToString("O")
         };
         var newValue = action == "set_auto_sync" && arguments.TryGetProperty("enabled", out var enabled)
-            ? enabled.ToString() : null;
+            ? AgentArgumentPreview.FormatValue(enabled) : null;
         var change = new PendingOperationChange(userId, "Calendar sync", field,
             oldValue, newValue, action == "set_auto_sync" ? "boolean" : "action",
             action == "set_auto_sync" && arguments.TryGetProperty("enabled", out var proposed)
