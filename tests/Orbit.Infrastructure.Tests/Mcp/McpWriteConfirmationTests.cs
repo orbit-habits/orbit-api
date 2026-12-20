@@ -13,7 +13,10 @@ using NSubstitute;
 using Orbit.Api.Idempotency;
 using Orbit.Api.Mcp;
 using Orbit.Api.Mcp.Tools;
+using Orbit.Application.ApiKeys.Services;
+using Orbit.Application.Auth.Services;
 using Orbit.Application.Behaviors;
+using Orbit.Application.Chat;
 using Orbit.Application.Chat.Commands;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
@@ -93,10 +96,15 @@ public sealed class McpWriteConfirmationTests : IDisposable
         _ownership = new AgentTargetOwnershipService(_db);
         var flags = Substitute.For<IFeatureFlagService>();
         flags.ResolveForUser(_account.Id).Returns([new ResolvedFeatureFlag("checklist_templates", true, null)]);
-        var stepUp = Substitute.For<IAgentStepUpAuthorizationBridge>();
+        var cache = _services.GetRequiredService<IMemoryCache>();
+        var stepUp = new ApiKeyManagementAuthorization(new AppConfigService(_db, cache),
+            new EmailChallengeService(ChallengeTestDatabase.For(cache).Store(TimeProvider.System)));
+        var previewer = new PendingOperationChangePreviewer(new GenericRepository<Habit>(_db),
+            new GenericRepository<Goal>(_db), new GenericRepository<Tag>(_db), Substitute.For<IUserDateService>(),
+            registry);
         executor = new AgentOperationExecutor(catalog,
             new AgentPolicyEvaluator(_db, catalog, _pending, stepUp, flags), Substitute.For<IAgentAuditService>(),
-            _ownership, stepUp, registry, Substitute.For<IPendingOperationChangePreviewer>(), _pending, work,
+            _ownership, stepUp, registry, previewer, _pending, work,
             NullLogger<AgentOperationExecutor>.Instance);
         _bridge = new McpExecutorBridge(new IdempotentAgentOperationExecutor(_mediator, executor, catalog, registry));
     }

@@ -21,7 +21,10 @@ using Orbit.Infrastructure.Tests.Authentication;
 using NSubstitute;
 using Orbit.Api.Mcp;
 using Orbit.Api.Mcp.Tools;
+using Orbit.Application.ApiKeys.Services;
+using Orbit.Application.Auth.Services;
 using Orbit.Application.Behaviors;
+using Orbit.Application.Chat;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Common;
@@ -77,12 +80,16 @@ public class FeatureFlagOperationTests
         var catalog = new AgentCatalogService([adapter]);
         var settings = Options.Create(new AgentPlatformSettings());
         var pending = new PendingAgentOperationStore(context, settings);
-        var stepUp = Substitute.For<IAgentStepUpAuthorizationBridge>();
-        stepUp.GetRequiredConfirmationAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns((AgentConfirmationRequirement?)null);
+        var registry = new AiToolRegistry([adapter]);
+        var stepUp = new ApiKeyManagementAuthorization(new AppConfigService(context, cache),
+            new EmailChallengeService(ChallengeTestDatabase.For(cache).Store(TimeProvider.System)));
+        var previewer = new PendingOperationChangePreviewer(new GenericRepository<Habit>(context),
+            new GenericRepository<Goal>(context), new GenericRepository<Tag>(context),
+            Substitute.For<IUserDateService>(), registry);
         var evaluator = new AgentPolicyEvaluator(context, catalog, pending, stepUp, resolver);
         var executor = new AgentOperationExecutor(catalog, evaluator, provider.GetRequiredService<IAgentAuditService>(),
-            new AgentTargetOwnershipService(context), stepUp, new AiToolRegistry([adapter]),
-            Substitute.For<IPendingOperationChangePreviewer>(), pending,
+            new AgentTargetOwnershipService(context), stepUp, registry,
+            previewer, pending,
             work, NullLogger<AgentOperationExecutor>.Instance);
         var tool = new FeatureFlagTools(provider.GetRequiredService<IMediator>(), new McpExecutorBridge(executor), provider);
         var principal = await AuthenticateAsync(admin.Id, oauthFamily);
