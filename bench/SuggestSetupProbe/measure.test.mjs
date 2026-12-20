@@ -22,11 +22,10 @@ const answer = { emoji: 'x', frequencyUnit: 'Day', frequencyQuantity: 1, days: [
 
 function probe(stage, reply) {
   const bodies = []
-  const fetcher = async (url, init) => {
+  const run = measure(titles, { token: 't', stage, log: () => {}, pause: async () => {}, fetcher: async (_, init) => {
     if (init?.body) bodies.push(JSON.parse(init.body))
     return { ok: true, status: 200, text: async () => JSON.stringify(reply) }
-  }
-  const run = measure(titles, { token: 't', stage, fetcher, log: () => {}, pause: async () => {} })
+  } })
   return { run, bodies }
 }
 
@@ -70,14 +69,13 @@ test('the flag reads the stage and refuses an unknown value', () => {
 
 function splitProbe(scheduleReply, detailsReply) {
   const bodies = []
-  const fetcher = async (url, init) => {
+  const run = measure(titles, { token: 't', stage: 'split', log: () => {}, pause: async () => {}, fetcher: async (_, init) => {
     if (!init?.body) return { ok: true, status: 200, text: async () => '' }
     const body = JSON.parse(init.body)
     bodies.push(body)
     const reply = body.stage === 'details' ? detailsReply : scheduleReply
     return { ok: true, status: 200, text: async () => JSON.stringify(reply) }
-  }
-  const run = measure(titles, { token: 't', stage: 'split', fetcher, log: () => {}, pause: async () => {} })
+  } })
   return { run, bodies }
 }
 
@@ -104,7 +102,7 @@ test('the split stage refuses a details answer with isComplete false and names t
 test('the split stage reports the median of the details time', async () => {
   const ticks = [0, 100, 100, 700, 700, 800]
   const summary = await measure(titles, { token: 't', stage: 'split', log: () => {}, pause: async () => {},
-    now: () => ticks.shift(), fetcher: async (url, init) => {
+    now: () => ticks.shift(), fetcher: async (_, init) => {
       const reply = init?.body && JSON.parse(init.body).stage === 'details' ? { ...answer, isComplete: true } : { ...answer, isComplete: false }
       return { ok: true, status: 200, text: async () => JSON.stringify(reply) }
     } })

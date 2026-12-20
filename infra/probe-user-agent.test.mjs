@@ -13,11 +13,11 @@ const valueToken = `(?:'[^'\\\\\\r\\n]*'|"[^"\\\\\\r\\n]*"|\`[^\`\\\\\\r\\n]*\`|
 
 function stripComments(source, file) {
   if (/\.(?:sh|ya?ml|py)$/.test(file)) {
-    return source.replace(/('(?:\\.|[^'])*'|"(?:\\.|[^"])*")|#[^\r\n]*/g, (_match, quoted) => quoted ?? '')
+    return source.replace(/('(?:\\.|[^'])*'|"(?:\\.|[^"])*")|#[^\r\n]*/g, (_, quoted) => quoted ?? '')
   }
   return source.replace(
     /("(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|`(?:\\.|[^`\\])*`)|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g,
-    (_match, quoted) => quoted ?? '',
+    (_, quoted) => quoted ?? '',
   )
 }
 

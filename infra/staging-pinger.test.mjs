@@ -128,9 +128,9 @@ test("network errors fail the invocation and remain visible in logs", async t =>
 test("a stalled request aborts after 90 seconds and fails the invocation", async t => {
   const { errors } = setup(t)
   let signal
-  t.mock.method(globalThis, "fetch", (_url, options) => {
+  t.mock.method(globalThis, "fetch", (_, options) => {
     signal = options.signal
-    return new Promise((_resolve, reject) => {
+    return new Promise((_, reject) => {
       signal.addEventListener("abort", () => reject(signal.reason), { once: true })
     })
   })
