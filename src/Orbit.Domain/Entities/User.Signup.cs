@@ -8,6 +8,7 @@ public partial class User
     public DateTime? SignupReferralCompletedAtUtc { get; private set; }
     public DateTime? SignupAnalyticsCompletedAtUtc { get; private set; }
     public DateTime? SignupWelcomeCompletedAtUtc { get; private set; }
+    public DateTime? FirstHabitNudgeSentAtUtc { get; private set; }
 
     /// <summary>
     /// Retains the original signup inputs across later sign-ins. A null language identifies
@@ -46,6 +47,12 @@ public partial class User
         SignupWelcomeCompletedAtUtc ??= DateTime.UtcNow;
         CompleteSignupIfReady();
     }
+
+    /// <summary>
+    /// Records the one first-habit message of the account. A later call keeps the first time.
+    /// Signup completion does not wait for it.
+    /// </summary>
+    public void MarkFirstHabitNudgeSent(DateTime sentAtUtc) => FirstHabitNudgeSentAtUtc ??= sentAtUtc;
 
     private void EnsureSignupStarted()
     {

@@ -30,7 +30,7 @@ public sealed class PostgresEmailChallengeStore(
         {
             var nowAtUtc = clock.GetUtcNow().UtcDateTime;
             var row = await FindAsync(operation.ToString(), subject, cancellationToken);
-            if (row is not null && nowAtUtc - row.IssuedAtUtc < TimeSpan.FromSeconds(60))
+            if (fixedCode is null && row is not null && nowAtUtc - row.IssuedAtUtc < TimeSpan.FromSeconds(60))
                 return Result.Failure<string>(ErrorMessages.CodeRequestCooldown);
             var code = fixedCode ?? RandomNumberGenerator.GetInt32(100000, 1000000)
                 .ToString(System.Globalization.CultureInfo.InvariantCulture);

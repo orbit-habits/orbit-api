@@ -2,6 +2,7 @@ root = true
 
 [*.cs]
 dotnet_diagnostic.CA1502.severity = error
+dotnet_diagnostic.CS8509.severity = error
 
 [src/**.cs]
 dotnet_diagnostic.CA1305.severity = error
@@ -49,7 +50,7 @@ dotnet_diagnostic.ORBIT0008.severity = none
 [tests/Orbit.Infrastructure.Tests/Behaviors/IdempotencyBehaviorDbTests.cs]
 dotnet_diagnostic.ORBIT0008.severity = none
 
-[tests/Orbit.Infrastructure.Tests/Controllers/{ChecklistTemplatesControllerTests.cs,GamificationControllerTests.cs,GoalsControllerTests.cs,HabitsControllerTests.cs,MarketingControllerTests.cs,NotificationControllerTests.cs,OAuthControllerTests.cs,OAuthLoginPageTests.cs,OAuthRefreshRaceTests.cs,OfferDeadlineControllerTests.cs,ProfileControllerTests.cs,ReferralControllerTests.cs,ReminderInputContractTests.Save.cs,SubscriptionControllerTests.cs}]
+[tests/Orbit.Infrastructure.Tests/Controllers/{GoalsControllerTests.cs,HabitsControllerTests.cs,OAuthControllerTests.cs,OAuthLoginPageTests.cs,OAuthRefreshRaceTests.cs,OfferDeadlineControllerTests.cs,ProfileControllerTests.cs,ReferralControllerTests.cs,ReminderInputContractTests.Save.cs,SubscriptionControllerTests.cs}]
 dotnet_diagnostic.ORBIT0008.severity = none
 
 [tests/Orbit.Infrastructure.Tests/Controllers/{SupportControllerTests.cs,TagsControllerTests.cs,UploadsControllerTests.cs,WaitlistControllerRateLimitTests.cs,WaitlistControllerTests.cs}]

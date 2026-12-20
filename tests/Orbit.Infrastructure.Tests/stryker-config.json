@@ -1,6 +1,0 @@
-{
-  "stryker-config": {
-    "mutation-level": "Standard",
-    "additional-timeout": 30000
-  }
-}
