@@ -74,6 +74,7 @@ public static partial class ServiceCollectionExtensions
         builder.Services.AddScoped<SendGamificationPushJob>();
         builder.Services.AddScoped<CompleteSignupJob>();
         builder.Services.AddScoped<SendWelcomeEmailJob>();
+        builder.Services.AddScoped<SendFirstHabitNudgeJob>();
         builder.Services.AddScoped<SendAccountDeletionCodeEmailJob>();
         builder.Services.AddScoped<CancelSubscriptionOnDeletionJob>();
         builder.Services.AddScoped<RevokeAppleTokenOnDeletionJob>();

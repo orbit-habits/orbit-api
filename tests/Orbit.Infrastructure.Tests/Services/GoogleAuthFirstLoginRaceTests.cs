@@ -70,7 +70,8 @@ public class GoogleAuthFirstLoginRaceTests
                 database.Context.UserSessions.Count().Should().Be(1);
                 throw new BackgroundJobClientException("Storage unavailable", new InvalidOperationException("Connection failed"));
             }
-            queued.Enqueue(call.Arg<Job>());
+            if (call.Arg<IState>() is not ScheduledState)
+                queued.Enqueue(call.Arg<Job>());
             return "signup-job";
         });
 
@@ -103,7 +104,8 @@ public class GoogleAuthFirstLoginRaceTests
         var queued = new ConcurrentQueue<Job>();
         jobs.Create(Arg.Any<Job>(), Arg.Any<IState>()).Returns(call =>
         {
-            queued.Enqueue(call.Arg<Job>());
+            if (call.Arg<IState>() is not ScheduledState)
+                queued.Enqueue(call.Arg<Job>());
             return "signup-job";
         });
         var tokenService = Substitute.For<ITokenService>();
