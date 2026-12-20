@@ -1,24 +1,6 @@
 # Coding standards
 
-The reviewer reads this file: Pullfrog and the local review. Workers do not load it. The reviewer reads it from the base branch with `git show origin/main:CODING_STANDARDS.md`, so a pull request never changes the rules that judge it.
-
-## Contents
-
-- How review uses this file
-- Code
-- Defects that no gate catches
-- Tests
-- Tests that lie
-- Smells
-
-## How review uses this file
-
-1. Review has two axes, and each runs apart from the other. Standards asks "is it built right?" and reads this file. Spec asks "is it the right thing?" and reads the linked ticket. Report the two axes apart. Never merge or rerank them.
-2. Every finding cites one rule id of this file, one smell name with the hunk, or one line of the ticket. A finding with no citation is not a finding.
-3. Skip what an analyzer, the compiler, `dotnet format` or a test already enforces.
-4. A rule of this file wins over a smell. A smell is always a judgement call.
-5. Act on the findings that have a citation, then stop. Never review again and again until a review comes back clean.
-6. A mechanical rule gets a deterministic check: an analyzer, a type, a test or a hook. A rule here names its check when it has one. A rule that fires on good code is deleted.
+The analyzers and the tests name a rule of this file by its id. A lint rule, a type or a test already enforces most of them.
 
 ## Code
 

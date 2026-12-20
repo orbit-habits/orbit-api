@@ -1,55 +1,101 @@
 using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
-using MediatR;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using Orbit.Api.Controllers;
+using Orbit.Api.Middleware;
 using Orbit.Api.RateLimiting;
 using Orbit.Application.Common;
-using Orbit.Application.Gamification.Commands;
+using Orbit.Application.Gamification;
 using Orbit.Application.Gamification.Queries;
-using Orbit.Domain.Common;
+using Orbit.Application.Gamification.Services;
+using Orbit.Domain.Entities;
+using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
+using Orbit.Domain.Models;
+using Orbit.Infrastructure.Persistence;
+using Orbit.Infrastructure.Tests.Persistence;
 
 namespace Orbit.Infrastructure.Tests.Controllers;
 
-public class GamificationControllerTests
+public sealed class GamificationControllerTests : IDisposable
 {
-    private readonly IMediator _mediator = Substitute.For<IMediator>();
-    private readonly IUserDateService _userDateService = Substitute.For<IUserDateService>();
+    private readonly SqliteOrbitDbContextFactory _database = new();
+    private readonly OrbitDbContext _db;
+    private readonly ServiceProvider _services;
+    private readonly IUserDateService _userDateService;
+    private readonly IUserStreakService _streakService;
+    private readonly User _user;
     private readonly GamificationController _controller;
-    private static readonly Guid UserId = Guid.NewGuid();
+    private Guid UserId => _user.Id;
 
     public GamificationControllerTests()
     {
-        _controller = new GamificationController(_mediator, _userDateService);
-        var claims = new[] { new Claim(ClaimTypes.NameIdentifier, UserId.ToString()) };
-        var identity = new ClaimsIdentity(claims, "Test");
-        var principal = new ClaimsPrincipal(identity);
+        var clock = new FakeTimeProvider(new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        _user = User.Create("Alex", "gamification@example.com", clock).Value;
+        _user.StartTrial(DateTime.UtcNow.AddDays(7));
+        _db = _database.Context;
+        _db.Users.Add(_user);
+        _db.SaveChanges();
+
+        _services = new ServiceCollection()
+            .AddChatTurnPipeline()
+            .AddSingleton(_db)
+            .AddSingleton(Options.Create(new FrontendSettings { BaseUrl = "https://app.useorbit.org" }))
+            .AddScoped<IAchievementProgressService, AchievementProgressService>()
+            .AddScoped<IClosedMonthRecapStore, ClosedMonthRecapStore>()
+            .BuildServiceProvider();
+        _userDateService = _services.GetRequiredService<IUserDateService>();
+        _userDateService.GetUserTimeZoneAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(TimeZoneInfo.Utc);
+        _streakService = _services.GetRequiredService<IUserStreakService>();
+        _controller = new GamificationController(RealMediator.Of(_services), _userDateService);
+        SetAuthenticatedUser(UserId);
+    }
+
+    public void Dispose()
+    {
+        _services.Dispose();
+        _database.Dispose();
+    }
+
+    private void SetAuthenticatedUser(Guid userId)
+    {
+        var claims = new[] { new Claim(ClaimTypes.NameIdentifier, userId.ToString()) };
         _controller.ControllerContext = new ControllerContext
         {
-            HttpContext = new DefaultHttpContext { User = principal }
+            HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity(claims, "Test")) }
         };
+    }
+
+    private Task EndTrialAsync()
+    {
+        _user.StartTrial(DateTime.UnixEpoch);
+        return _db.SaveChangesAsync();
     }
 
     [Fact]
     public async Task GetProfile_Success_ReturnsOk()
     {
-        _mediator.Send(Arg.Any<GetGamificationProfileQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(default(GamificationProfileResponse)!));
+        _user.AddXp(150);
+        await _db.SaveChangesAsync();
 
         var result = await _controller.GetProfile(CancellationToken.None);
 
-        result.Should().BeOfType<OkObjectResult>();
+        var profile = result.Should().BeOfType<OkObjectResult>().Which.Value
+            .Should().BeOfType<GamificationProfileResponse>().Subject;
+        profile.TotalXp.Should().Be(150);
+        profile.IsPro.Should().BeTrue();
     }
 
     [Fact]
     public async Task GetProfile_PayGateFailure_Returns403()
     {
-        _mediator.Send(Arg.Any<GetGamificationProfileQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.PayGateFailure<GamificationProfileResponse>("Pro required"));
+        await EndTrialAsync();
 
         var result = await _controller.GetProfile(CancellationToken.None);
 
@@ -60,19 +106,20 @@ public class GamificationControllerTests
     [Fact]
     public async Task GetAchievements_Success_ReturnsOk()
     {
-        _mediator.Send(Arg.Any<GetAchievementsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(default(AchievementsResponse)!));
+        _db.UserAchievements.Add(UserAchievement.Create(UserId, AchievementDefinitions.FirstOrbit));
+        await _db.SaveChangesAsync();
 
         var result = await _controller.GetAchievements(CancellationToken.None);
 
-        result.Should().BeOfType<OkObjectResult>();
+        var response = result.Should().BeOfType<OkObjectResult>().Which.Value
+            .Should().BeOfType<AchievementsResponse>().Subject;
+        response.Achievements.Should().ContainSingle(a => a.Id == AchievementDefinitions.FirstOrbit && a.IsEarned);
     }
 
     [Fact]
     public async Task GetAchievements_PayGateFailure_Returns403()
     {
-        _mediator.Send(Arg.Any<GetAchievementsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.PayGateFailure<AchievementsResponse>("Pro required"));
+        await EndTrialAsync();
 
         var result = await _controller.GetAchievements(CancellationToken.None);
 
@@ -83,30 +130,33 @@ public class GamificationControllerTests
     [Fact]
     public async Task GetStreakInfo_Success_ReturnsOk()
     {
-        _mediator.Send(Arg.Any<GetStreakInfoQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(default(StreakInfoResponse)!));
+        _user.SetStreakState(5, 12, new DateOnly(2026, 6, 20));
+        await _db.SaveChangesAsync();
 
         var result = await _controller.GetStreakInfo(CancellationToken.None);
 
-        result.Should().BeOfType<OkObjectResult>();
+        var info = result.Should().BeOfType<OkObjectResult>().Which.Value
+            .Should().BeOfType<StreakInfoResponse>().Subject;
+        info.CurrentStreak.Should().Be(5);
+        info.LongestStreak.Should().Be(12);
     }
 
     [Fact]
-    public async Task GetStreakInfo_Failure_ReturnsBadRequest()
+    public async Task GetStreakInfo_UnknownUser_ReturnsNotFound()
     {
-        _mediator.Send(Arg.Any<GetStreakInfoQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<StreakInfoResponse>("Error"));
+        SetAuthenticatedUser(Guid.NewGuid());
 
         var result = await _controller.GetStreakInfo(CancellationToken.None);
 
-        result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(400);
+        var failure = result.Should().BeAssignableTo<ObjectResult>().Subject;
+        failure.StatusCode.Should().Be(404);
+        failure.Value.Should().BeOfType<ErrorResponse>().Which.ErrorCode.Should().Be(ErrorCodes.UserNotFound);
     }
 
     [Fact]
     public async Task GetStreakInfo_PayGateFailure_Returns403()
     {
-        _mediator.Send(Arg.Any<GetStreakInfoQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.PayGateFailure<StreakInfoResponse>("Pro required"));
+        await EndTrialAsync();
 
         var result = await _controller.GetStreakInfo(CancellationToken.None);
 
@@ -117,20 +167,27 @@ public class GamificationControllerTests
     [Fact]
     public async Task RepairStreak_Success_ReturnsOk()
     {
-        _mediator.Send(Arg.Any<RepairStreakCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(default(StreakInfoResponse)!));
+        var today = new DateOnly(2026, 6, 20);
+        var missed = today.AddDays(-1);
+        _userDateService.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(today);
+        _user.SetStreakState(7, 7, today.AddDays(-2));
+        _user.AwardStreakFreezeIfEligible();
+        await _db.SaveChangesAsync();
+        _streakService.EvaluateRepairAsync(UserId, today, missed, Arg.Any<CancellationToken>())
+            .Returns(StreakRepairEvaluation.Available(missed, new UserStreakState(8, 8, missed)));
 
         var result = await _controller.RepairStreak(null, CancellationToken.None);
 
-        result.Should().BeOfType<OkObjectResult>();
+        var info = result.Should().BeOfType<OkObjectResult>().Which.Value
+            .Should().BeOfType<StreakInfoResponse>().Subject;
+        info.CurrentStreak.Should().Be(8);
+        info.FreezesUsedThisMonth.Should().Be(1);
+        _db.StreakFreezes.Should().ContainSingle(freeze => freeze.UserId == UserId && freeze.UsedOnDate == missed);
     }
 
     [Fact]
     public async Task RepairStreak_Unavailable_Returns409WithStableCode()
     {
-        _mediator.Send(Arg.Any<RepairStreakCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<StreakInfoResponse>(ErrorMessages.StreakRepairUnavailable));
-
         var result = await _controller.RepairStreak(null, CancellationToken.None);
 
         var objectResult = result.Should().BeOfType<ObjectResult>().Subject;
@@ -140,6 +197,7 @@ public class GamificationControllerTests
             Error = ErrorMessages.StreakRepairUnavailable.Message,
             ErrorCode = ErrorCodes.StreakRepairUnavailable
         });
+        _db.StreakFreezes.Should().BeEmpty();
     }
 
     [Fact]
@@ -171,21 +229,21 @@ public class GamificationControllerTests
             .Returns(new DateOnly(2026, 6, 20));
         _userDateService.GetUserWeekStartDayAsync(UserId, Arg.Any<CancellationToken>())
             .Returns(1);
-        _mediator.Send(Arg.Any<GetRecapQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(default(RecapResponse)!));
 
         var result = await _controller.GetRecap("week", CancellationToken.None);
 
-        result.Should().BeOfType<OkObjectResult>();
+        var week = result.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeOfType<RecapResponse>().Subject;
+        week.Period.Should().Be("week");
+        week.DateFrom.Should().BeNull();
 
         var closedYear = await _controller.GetRecap("year", CancellationToken.None, 2025);
 
-        closedYear.Should().BeOfType<OkObjectResult>();
-        await _mediator.Received(1).Send(
-            Arg.Is<GetRecapQuery>(query =>
-                query.DateFrom == new DateOnly(2025, 1, 1)
-                && query.DateTo == new DateOnly(2025, 12, 31)),
-            Arg.Any<CancellationToken>());
+        var year = closedYear.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeOfType<RecapResponse>().Subject;
+        year.DateFrom.Should().Be(new DateOnly(2025, 1, 1));
+        year.DateTo.Should().Be(new DateOnly(2025, 12, 31));
+        year.ShareDeepLink.Should().EndWith("?recap=year&year=2025");
+        _db.ClosedMonthRecaps.Should().ContainSingle(recap =>
+            recap.DateFrom == new DateOnly(2025, 1, 1) && recap.DateTo == new DateOnly(2025, 12, 31));
     }
 
     [Fact]
@@ -193,19 +251,13 @@ public class GamificationControllerTests
     {
         _userDateService.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>())
             .Returns(new DateOnly(2026, 8, 1));
-        _mediator.Send(Arg.Any<GetRecapQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(default(RecapResponse)!));
 
         var result = await _controller.GetRecap("month", CancellationToken.None, 2026, 7);
 
-        result.Should().BeOfType<OkObjectResult>();
-        await _mediator.Received(1).Send(
-            Arg.Is<GetRecapQuery>(query =>
-                query.DateFrom == new DateOnly(2026, 7, 1)
-                && query.DateTo == new DateOnly(2026, 7, 31)
-                && query.ClosedYear == 2026
-                && query.ClosedMonth == 7),
-            Arg.Any<CancellationToken>());
+        var recap = result.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeOfType<RecapResponse>().Subject;
+        recap.DateFrom.Should().Be(new DateOnly(2026, 7, 1));
+        recap.DateTo.Should().Be(new DateOnly(2026, 7, 31));
+        recap.ShareDeepLink.Should().EndWith("?recap=month&year=2026&month=7");
         await _userDateService.DidNotReceive()
             .GetUserWeekStartDayAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
     }
@@ -222,20 +274,14 @@ public class GamificationControllerTests
             .Returns(new DateOnly(2026, 8, 24));
         _userDateService.GetUserWeekStartDayAsync(UserId, Arg.Any<CancellationToken>())
             .Returns(currentWeekStartDay);
-        _mediator.Send(Arg.Any<GetRecapQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(default(RecapResponse)!));
 
         var weekStart = new DateOnly(2026, 8, startDay);
         var result = await _controller.GetRecap("week", CancellationToken.None, weekStart: weekStart);
 
-        result.Should().BeOfType<OkObjectResult>();
-        await _mediator.Received(1).Send(
-            Arg.Is<GetRecapQuery>(query => query.DateFrom == weekStart
-                && query.DateTo == new DateOnly(2026, 8, endDay)
-                && query.ClosedWeekStart == weekStart
-                && query.ClosedYear == null
-                && query.ClosedMonth == null),
-            Arg.Any<CancellationToken>());
+        var recap = result.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeOfType<RecapResponse>().Subject;
+        recap.DateFrom.Should().Be(weekStart);
+        recap.DateTo.Should().Be(new DateOnly(2026, 8, endDay));
+        recap.ShareDeepLink.Should().EndWith($"?recap=week&weekStart={weekStart:O}");
         await _userDateService.DidNotReceive()
             .GetUserWeekStartDayAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
     }
@@ -257,7 +303,7 @@ public class GamificationControllerTests
         var objectResult = result.Should().BeOfType<ObjectResult>().Subject;
         objectResult.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
         JsonSerializer.Serialize(objectResult.Value).Should().Contain(errorCode);
-        await _mediator.DidNotReceive().Send(Arg.Any<GetRecapQuery>(), Arg.Any<CancellationToken>());
+        await _streakService.DidNotReceiveWithAnyArgs().RecalculateAsync(default);
     }
 
     [Fact]
@@ -271,7 +317,7 @@ public class GamificationControllerTests
         var objectResult = result.Should().BeOfType<ObjectResult>().Subject;
         objectResult.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
         JsonSerializer.Serialize(objectResult.Value).Should().Contain(ErrorCodes.RecapYearNotClosed);
-        await _mediator.DidNotReceive().Send(Arg.Any<GetRecapQuery>(), Arg.Any<CancellationToken>());
+        await _streakService.DidNotReceiveWithAnyArgs().RecalculateAsync(default);
     }
 
     [Fact]
@@ -280,19 +326,22 @@ public class GamificationControllerTests
         var today = new DateOnly(2026, 8, 22);
         _userDateService.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(today);
         _userDateService.GetUserWeekStartDayAsync(UserId, Arg.Any<CancellationToken>()).Returns(1);
-        _mediator.Send(Arg.Any<GetRecapQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(default(RecapResponse)!));
+        var habit = Habit.Create(new HabitCreateParams(
+            HabitSchedule.Recurring, UserId, "Walk", FrequencyUnit.Day, 1, today.AddDays(-30))).Value;
+        habit.Log(today.AddDays(-30), advanceDueDate: false);
+        habit.Log(today.AddDays(-29), advanceDueDate: false);
+        habit.Log(today, advanceDueDate: false);
+        _db.Habits.Add(habit);
+        await _db.SaveChangesAsync();
 
         var result = await _controller.GetRecap("month", CancellationToken.None);
 
-        result.Should().BeOfType<OkObjectResult>();
-        await _mediator.Received(1).Send(
-            Arg.Is<GetRecapQuery>(query =>
-                query.DateTo.DayNumber - query.DateFrom.DayNumber + 1 == 30
-                && query.DateTo == today
-                && query.ClosedYear == null
-                && query.ClosedMonth == null),
-            Arg.Any<CancellationToken>());
+        var recap = result.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeOfType<RecapResponse>().Subject;
+        recap.DateFrom.Should().BeNull();
+        recap.DateTo.Should().BeNull();
+        recap.Metrics.TotalScheduled.Should().Be(30);
+        recap.Metrics.TotalCompletions.Should().Be(2);
+        _db.ClosedMonthRecaps.Should().BeEmpty();
     }
 
     [Fact]
@@ -308,7 +357,7 @@ public class GamificationControllerTests
         objectResult.Value.Should().NotBeNull();
         System.Text.Json.JsonSerializer.Serialize(objectResult.Value)
             .Should().Contain(ErrorCodes.RecapMonthNotClosed);
-        await _mediator.DidNotReceive().Send(Arg.Any<GetRecapQuery>(), Arg.Any<CancellationToken>());
+        await _streakService.DidNotReceiveWithAnyArgs().RecalculateAsync(default);
     }
 
     [Theory]
@@ -323,6 +372,6 @@ public class GamificationControllerTests
         var result = await _controller.GetRecap(period, CancellationToken.None, year, month);
 
         result.Should().BeOfType<BadRequestObjectResult>();
-        await _mediator.DidNotReceive().Send(Arg.Any<GetRecapQuery>(), Arg.Any<CancellationToken>());
+        await _streakService.DidNotReceiveWithAnyArgs().RecalculateAsync(default);
     }
 }

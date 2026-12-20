@@ -5,6 +5,19 @@ namespace Orbit.Domain.Tests.Entities;
 
 public class UserSignupTests
 {
+    [Fact]
+    public void MarkFirstHabitNudgeSent_KeepsTheFirstTime()
+    {
+        var user = User.Create("Person", "person@example.com").Value;
+        var first = new DateTime(2026, 12, 20, 18, 0, 0, DateTimeKind.Utc);
+        user.FirstHabitNudgeSentAtUtc.Should().BeNull();
+
+        user.MarkFirstHabitNudgeSent(first);
+        user.MarkFirstHabitNudgeSent(first.AddDays(1));
+
+        user.FirstHabitNudgeSentAtUtc.Should().Be(first);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("friend")]
@@ -58,6 +71,7 @@ public class UserSignupTests
         user.CompleteSignupWelcome();
 
         user.SignupCompletedAtUtc.Should().NotBeNull();
+        user.FirstHabitNudgeSentAtUtc.Should().BeNull();
         (user.SignupCompletedAtUtc, user.SignupReferralCompletedAtUtc,
             user.SignupAnalyticsCompletedAtUtc, user.SignupWelcomeCompletedAtUtc).Should().Be(completed);
     }
