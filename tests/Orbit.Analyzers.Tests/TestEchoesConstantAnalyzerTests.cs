@@ -339,6 +339,9 @@ public sealed class TestEchoesConstantAnalyzerTests
                 actual.Should().Be(hop4);
                 var assigned = TryRead(out var fromOut) ? fromOut : Prod.Compute(1);
                 actual.Should().Be(fromOut);
+                int reassigned;
+                reassigned = TryRead(out var assignedOut) ? assignedOut : Prod.Compute(1);
+                actual.Should().Be(assignedOut);
                 actual.Should().NotBe(Prod.Compute(1));
                 Assert.NotEqual(Prod.Compute(1), actual);
                 LocalAssert.Equal(Prod.Compute(1), actual);
