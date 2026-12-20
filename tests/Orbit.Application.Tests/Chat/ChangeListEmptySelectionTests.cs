@@ -113,6 +113,10 @@ public partial class ProcessUserChatCommandHandlerTests
         issued.Should().ContainSingle().Which.ReadDefinition().Questions![0].Prompt.Should().Be("Which “Water - 710ml” habits do you mean?");
     }
 
+    /// <summary>
+    /// No same-title set fits the request. The lists named no record, so the call of the model was refused and the server
+    /// did not fail (thomasluizon/orbit-tickets#2933, #2943).
+    /// </summary>
     [Theory]
     [InlineData("delete my walk and rename it", null)]
     [InlineData("delete my walk and rename it", null, "How many Water - 710ml habits do I have?")]

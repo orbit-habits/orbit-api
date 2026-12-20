@@ -103,6 +103,9 @@ public partial class ProcessUserChatCommandHandler
         /// <summary>The last change list of the turn failed, so the turn holds no preview of it.</summary>
         public bool ChangesNotPrepared { get; set; }
 
+        /// <summary>A write of a refused change list failed with no code or with a server error, so the fault is ours.</summary>
+        public bool ServerFailedWrite { get; set; }
+
         public SemaphoreSlim PlanGate => _toolStepGate;
         public IReadOnlyList<Orbit.Domain.Entities.Habit> Habits { get; set; } = [];
         public IReadOnlyList<Orbit.Domain.Entities.Habit> AllHabits { get; set; } = [];

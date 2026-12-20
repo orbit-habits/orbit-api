@@ -131,7 +131,16 @@ public partial class ProcessUserChatCommandHandler
     private static string RequestNotPreparedMessage(ToolExecutionAccumulator results, string? language) =>
         HoldsNameError(results) ? AddResolutionQuestion(null, results, language)!
         : TurnFailureAnswer.Answer(FailureCodesOf(results), results.Previews.KeepsEarlierPreview,
-            LocaleHelper.IsPortuguese(language));
+            LocaleHelper.IsPortuguese(language), refusedByRules: HoldsOnlyRefusals(results));
+
+    /// <summary>
+    /// Every error of the refused change lists is a refusal of the rules for what the model sent, such as an unknown record or an
+    /// invalid value. The model's call was refused and the server did not fail, so the person gets a question. A failure with no
+    /// code, or a server error, stays an error on our side.
+    /// </summary>
+    private static bool HoldsOnlyRefusals(ToolExecutionAccumulator results) =>
+        results.RefusedChanges.Count > 0 && results.ListErrorCodes.Count > 0
+        && !results.ServerFailedWrite && results.ListErrorCodes.All(code => code is not null and not ErrorCodes.InternalServerError);
 
     /// <summary>
     /// The last change list failed on a name or filter that matched no habit or several. The person can settle it, so the answer is

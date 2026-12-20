@@ -34,9 +34,11 @@ internal static class TurnFailureAnswer
 
     /// <summary>
     /// The answer of a turn that holds nothing. It says what to change when every failure is a limit that the person
-    /// must settle, and otherwise that the fault is ours.
+    /// must settle. Otherwise it says that the fault is ours, except when the model's change lists were refused
+    /// (<paramref name="refusedByRules"/>): a refused call is no fault of the server, so the answer is the one question that
+    /// moves the request on.
     /// </summary>
-    internal static string Answer(IReadOnlyCollection<string?> codes, bool keepsEarlier, bool isPortuguese)
+    internal static string Answer(IReadOnlyCollection<string?> codes, bool keepsEarlier, bool isPortuguese, bool refusedByRules = false)
     {
         var changes = codes.Select(code => code is not null && PersonLimits.TryGetValue(code, out var values)
             && ErrorCopy.TryResolve(code, isPortuguese, values, out var copy) ? EndSentence(copy) : null).Distinct().ToArray();
@@ -46,7 +48,7 @@ internal static class TurnFailureAnswer
         return changes.Length > 0 && changes.All(change => change is not null)
             ? string.Format(CultureInfo.InvariantCulture, ErrorCopy.Resolve("chat.answer.changeNeeded" + suffix, isPortuguese),
                 string.Join(' ', changes))
-            : ErrorCopy.Resolve("chat.answer.serverError" + suffix, isPortuguese);
+            : ErrorCopy.Resolve((refusedByRules ? "chat.answer.askWhichChange" : "chat.answer.serverError") + suffix, isPortuguese);
     }
 
     /// <summary>

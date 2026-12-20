@@ -13,6 +13,8 @@ public static partial class ErrorCopy
         ("chat.answer.refusedSelectionEarlierKept", "I couldn't tell which habits you mean. Your earlier changes are still waiting for your approval. Tell me which habits to change.", "Não consegui identificar quais hábitos você quer dizer. As alterações anteriores continuam esperando a sua aprovação. Diga quais hábitos devo alterar."),
         ("chat.answer.changeNeeded", "{0} Nothing is waiting for your approval yet.", "{0} Por enquanto, nada está esperando a sua aprovação."),
         ("chat.answer.changeNeededEarlierKept", "{0} Your earlier changes are still waiting for your approval.", "{0} As alterações anteriores continuam esperando a sua aprovação."),
+        ("chat.answer.askWhichChange", "I could not prepare that change yet. Which habit should I change, and what should it become?", "Ainda não consegui preparar essa alteração. Qual hábito devo alterar, e como ele deve ficar?"),
+        ("chat.answer.askWhichChangeEarlierKept", "I could not prepare that change yet. Your earlier changes are still waiting for your approval. Which habit should I change, and what should it become?", "Ainda não consegui preparar essa alteração. As alterações anteriores continuam esperando a sua aprovação. Qual hábito devo alterar, e como ele deve ficar?"),
         ("chat.answer.askSameTitleDelete", "Which “{0}” habits should I delete?", "Quais hábitos “{0}” devo excluir?"),
         ("chat.answer.askSameTitleChange", "Which “{0}” habits should I change?", "Quais hábitos “{0}” devo alterar?"),
         ("chat.answer.askSameTitleMean", "Which “{0}” habits do you mean?", "Quais hábitos “{0}” você quer dizer?"),
