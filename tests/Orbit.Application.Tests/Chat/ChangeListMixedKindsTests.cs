@@ -346,6 +346,35 @@ public sealed class ChangeListMixedKindsTests
         outcome.Errors.Select(error => error.Message).Should().Equal(refused ? [BeyondRequest(1, 3, title)] : []);
     }
 
+    [Theory]
+    [InlineData("delete 2 Water and all Gym habits", 2, 3)]
+    [InlineData("delete 2 Water and all Gym habits", 3, 3, "Water:2:3")]
+    [InlineData("delete 1 Water and 1 Gym", 2, 2, "Water:1:2", "Gym:1:2")]
+    public async Task EachTitleInOneMessageTakesItsOwnNamedDeleteLimit(string message, int waterCount, int gymCount,
+        params string[] expected)
+    {
+        var water = SameTitle("Water");
+        var gym = SameTitle("Gym");
+        string[] messages = [message];
+        ProposedChange[] changes = [new("c0", "bulk_delete_habits", AnyRecord, ["delete"])];
+        Habit[] deleted = [.. water[..waterCount], .. gym[..gymCount]];
+        IReadOnlyList<ChangeResult> prepared = [new("c0",
+            new PendingAgentOperation(Guid.NewGuid(), "bulk_delete_habits", "bulk_delete_habits", "bulk_delete_habits",
+                AgentRiskClass.Low, AgentConfirmationRequirement.FreshConfirmation, DateTime.UtcNow.AddMinutes(10),
+                Items: [.. deleted.Select(habit => new PendingOperationItem(habit.Id.ToString(), habit.Id, habit.Title,
+                    [new PendingOperationChange(habit.Id, habit.Title, "delete", null, null, "text")], "state"))]),
+            null)];
+
+        var outcome = await new ChangeListCompiler(Registry).CompileAsync(UserId, changes, new HashSet<Guid>(),
+            (_, _) => Task.FromResult(prepared), Substitute.For<IPendingAgentOperationStore>(), default,
+            indexed: [water, gym], personMessages: messages, namedDeletes: NamedDeleteCount.Of(messages),
+            habitTitles: ["Water", "Gym"]);
+
+        string[] messagesExpected = [.. expected.Select(item => item.Split(':'))
+            .Select(parts => BeyondRequest(int.Parse(parts[1]), int.Parse(parts[2]), parts[0]))];
+        outcome.Errors.Select(error => error.Message).Should().Equal(messagesExpected);
+    }
+
     [Fact]
     public async Task ADeleteCountAddsTheEarlierPreviewsOfTheTurn()
     {
@@ -405,9 +434,10 @@ public sealed class ChangeListMixedKindsTests
     }
 
     [Theory]
-    [InlineData(true, ChangeListCompiler.DeletesBeyondRequest)]
-    [InlineData(false, null)]
-    public async Task ADeleteCountHoldsWithNoIndexAndNoMessages(bool withMessages, string? code)
+    [InlineData(true, 1, ChangeListCompiler.DeletesBeyondRequest)]
+    [InlineData(false, 1, null)]
+    [InlineData(true, null, null)]
+    public async Task ADeleteCountHoldsWithNoIndexAndNoMessages(bool withMessages, int? named, string? code)
     {
         var group = SameTitle("Water");
         ProposedChange[] changes = [new("c0", "bulk_delete_habits", AnyRecord, ["delete"])];
@@ -415,7 +445,7 @@ public sealed class ChangeListMixedKindsTests
 
         var outcome = await new ChangeListCompiler(Registry).CompileAsync(UserId, changes, new HashSet<Guid>(),
             (_, _) => Task.FromResult(prepared), Substitute.For<IPendingAgentOperationStore>(), default,
-            personMessages: withMessages ? ["delete one Water"] : null, namedDeletes: 1, habitTitles: ["Water"]);
+            personMessages: withMessages ? ["delete one Water"] : null, namedDeletes: named, habitTitles: ["Water"]);
 
         outcome.Errors.Select(error => error.Code).Should().Equal(code is null ? [] : [code]);
     }

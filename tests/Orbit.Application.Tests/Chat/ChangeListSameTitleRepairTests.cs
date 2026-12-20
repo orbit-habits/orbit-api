@@ -2,17 +2,22 @@ using System.Text.Json;
 using FluentAssertions;
 using NSubstitute;
 using Orbit.Application.Chat;
+using Orbit.Application.Chat.Commands;
+using Orbit.Application.Chat.Models;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Common;
+using Orbit.Application.Tests.Chat;
+using Orbit.Application.Tests.Common;
+using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Models;
 
 namespace Orbit.Application.Tests.Commands.Chat;
 
 /// <summary>
-/// The failed attempt r3 of the case owner-water-typed-answer-en-3 on api 785e13674
-/// (thomasluizon/orbit-tickets#2895): a list that matched the request came after the last round, so the turn dropped it
-/// and ended in an error reply.
+/// The two failed attempts of the case owner-water-typed-answer-en-3 on api 785e13674
+/// (thomasluizon/orbit-tickets#2895): after the split check the preview deleted four habits where the person named two,
+/// and a list that matched the request came after the last round, so the turn ended in an error reply.
 /// </summary>
 public partial class ProcessUserChatCommandHandlerTests
 {
@@ -42,7 +47,131 @@ public partial class ProcessUserChatCommandHandlerTests
 
     private QueryHabitsTool HabitReads() => new(_habitRepo, _userRepo, _userDateService, _scheduleLogReader);
 
-    private Task<ChangeListRun> ReplayThirdAttemptAsync(Func<Habit[], AiResponse> last, bool trace = false) =>
+    private static AiResponse FewerDeletes(Habit[] children) =>
+        ChangeList(null, true, ItemRename(children[..2]), DeleteChange("delete", children[4..]));
+
+    private static AiResponse ExchangedSplit(Habit[] children, bool complete = true) =>
+        ChangeList(null, complete, PlacedDelete(["delete", "edit"], [1, 2, 3, 4]), ItemRename(children[4..]));
+
+    private Task<ChangeListRun> ReplayFirstAttemptAsync(Func<Habit[], AiResponse[]> after, string language = "en") =>
+        RunChangeListAsync(language, _ => ChangeList(null, false, PlacedDelete(["delete", "edit"], [1, 2, 3, 4])),
+            children => [FewerDeletes(children), ExchangedSplit(children), .. after(children)],
+            history: language == "en" ? AskedTwiceAboutWater() : [.. WaterExchange(true)],
+            message: language == "en" ? TypedAnswerEn : TypedAnswerPt);
+
+    private static async Task ShouldOnlyAskAboutTheSetAsync(ChangeListRun run, List<IssuedAiBlock> issued, string language = "en")
+    {
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        run.Result.Value.AiMessage.Should().NotBe(NotPreparedFor(language))
+            .And.NotBe(ErrorCopy.Resolve("chat.answer.serverError", language != "en"));
+        run.Result.Value.PendingOperations.Should().BeNullOrEmpty();
+        run.Result.Value.Actions.Should().NotContain(action => action.Status == ActionStatus.Failed);
+        (await run.Store.GetAwaitingAsync(UserId)).Should().BeEmpty();
+        issued.Should().ContainSingle().Which.ReadDefinition().Questions!.Single().Options!.Select(option => option.Id)
+            .Should().Equal(run.Children.Select(child => child.Id.ToString()));
+        ShouldAskWhichHabits(run);
+    }
+
+    [Theory]
+    [InlineData("en")]
+    [InlineData("pt-BR")]
+    public async Task SameTitleRepair_FirstAttempt_MoreDeletesThanNamedAreRefusedAndTheCorrectedListIsHeld(string language)
+    {
+        var run = await ReplayFirstAttemptAsync(children => [MatchingPair(children), Text(language)], language);
+
+        run.ToolResults.Select(CodesOf).Should().BeEquivalentTo(new[]
+        {
+            new[] { ChangeListCompiler.ActionMissing },
+            new[] { ChangeListCompiler.CheckSplit },
+            new[] { ChangeListCompiler.DeletesBeyondRequest }
+        }, options => options.WithStrictOrdering());
+        ShouldHoldTheWholeSplit(run);
+    }
+
+    [Theory]
+    [InlineData("en")]
+    [InlineData("pt-BR")]
+    public async Task SameTitleRepair_FirstAttempt_AModelThatStopsAfterTheRefusalEndsInAQuestionCard(string language)
+    {
+        var issued = CaptureIssuedBlocks();
+
+        var run = await ReplayFirstAttemptAsync(_ => [PlainText(), Text(language)], language);
+
+        await ShouldOnlyAskAboutTheSetAsync(run, issued, language);
+    }
+
+    [Fact]
+    public async Task SameTitleRepair_FirstAttempt_TheRefusedListJoinsNoLaterList()
+    {
+        var run = await ReplayFirstAttemptAsync(children =>
+            [ChangeList(null, true, DeleteChange("delete", children[4..])), MatchingPair(children), Text("en")]);
+
+        CodesOf(run.ToolResults[3]).Should().Equal([ChangeListCompiler.ActionMissing], "no rename of the refused list joins");
+        ShouldHoldTheWholeSplit(run);
+    }
+
+    [Fact]
+    public async Task SameTitleRepair_ThirdAttempt_AWrongLastListEndsInAQuestionCard()
+    {
+        var issued = CaptureIssuedBlocks();
+
+        var run = await ReplayThirdAttemptAsync(children => ExchangedSplit(children));
+
+        await ShouldOnlyAskAboutTheSetAsync(run, issued);
+    }
+
+    [Fact]
+    public async Task SameTitleRepair_ThirdAttempt_AfterACardAnswerAWrongLastListStillEndsInAQuestionCard()
+    {
+        _unitOfWork.PassThroughTransactions<Result<PreparedAiBlockAnswer>>();
+        var issued = CaptureIssuedBlocks();
+        AiBlockAnswer Answer(Habit[] children)
+        {
+            var block = IssuedAiBlock.Create(UserId, new(AiBlockKinds.Question, string.Empty, [], [],
+                Questions: [new AiQuestion("record", "multipleChoice", "Which 2 Water - 710ml habits should I delete?",
+                    [.. children.Select(child => new AiQuestionOption(child.Id.ToString(), child.Title))], false)]));
+            _blockStore.GetAsync(block.Id, UserId, Arg.Any<CancellationToken>()).Returns(block);
+            _blockStore.MarkAnsweredAsync(block.Id, UserId, Arg.Any<DateTime>(), Arg.Any<CancellationToken>())
+                .Returns(call => { block.MarkAnswered(call.ArgAt<DateTime>(2)); return true; });
+            _blockStore.CheckpointAnswerAsync(block.Id, UserId, Arg.Any<DateTime>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true);
+            return new(block.Id, [], Answers: [new("record", [.. children[4..].Select(child => child.Id.ToString())])]);
+        }
+
+        var run = await ReplayThirdAttemptAsync(children => ExchangedSplit(children, complete: false), blockAnswer: Answer);
+
+        await ShouldOnlyAskAboutTheSetAsync(run, issued);
+    }
+
+    /// <summary>
+    /// The lists of a spent turn can name no record, and a typed answer can name no title. The message that named the
+    /// title then says what to ask about.
+    /// </summary>
+    [Fact]
+    public async Task SameTitleRepair_ASpentTurnOfEmptyListsAsksAboutTheTitleOfAnEarlierMessage()
+    {
+        var issued = CaptureIssuedBlocks();
+        var empty = ChangeList(null, false, ("delete", "bulk_delete_habits", new { request_actions = new[] { "delete" } }));
+
+        var run = await RunChangeListAsync("en", _ => empty,
+            _ => [HabitRead(), HabitRead(), HabitRead(), HabitRead(), PlainText(), Text("en")],
+            history: AskedTwiceAboutWater(), message: TypedAnswerEn, tools: HabitReads());
+
+        await ShouldOnlyAskAboutTheSetAsync(run, issued);
+    }
+
+    [Theory]
+    [MemberData(nameof(ChangeListMixedKindsTests.OwnerWaterConversations), MemberType = typeof(ChangeListMixedKindsTests))]
+    public void SameTitleRepair_NoOwnerWaterPhrasingLimitsTheWaterDeletesBelowTwoOrDropsTheLimit(List<string> messages)
+    {
+        var named = NamedDeleteCount.Of(messages);
+        var limits = NamedDeleteCount.Limited(messages, [], ["Water", "Water - 710ml"]);
+
+        if (named is not null)
+            limits.Should().ContainKey("Water - 710ml").WhoseValue.Should().BeGreaterThanOrEqualTo(2);
+    }
+
+    private Task<ChangeListRun> ReplayThirdAttemptAsync(Func<Habit[], AiResponse> last, bool trace = false,
+        Func<Habit[], AiBlockAnswer>? blockAnswer = null) =>
         RunChangeListAsync("en",
             _ => ChangeList(null, false, ("delete", "bulk_delete_habits", new { request_actions = new[] { "delete" } })),
             children =>
@@ -54,7 +183,7 @@ public partial class ProcessUserChatCommandHandlerTests
                 last(children),
                 Text("en")
             ],
-            trace: trace, history: AskedTwiceAboutWater(), message: TypedAnswerEn, tools: HabitReads());
+            trace: trace, history: AskedTwiceAboutWater(), message: TypedAnswerEn, blockAnswer: blockAnswer, tools: HabitReads());
 
     private Task<ChangeListRun> RunToTheRoundLimitAsync(Func<Habit[], AiResponse> first, Func<Habit[], AiResponse> last,
         params string[]? flags) =>
@@ -84,12 +213,24 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Fact]
-    public async Task SameTitleRepair_ThirdAttempt_AnIncompleteLastListIsNotHeld() =>
-        await ShouldHoldNothingAsync(await ReplayThirdAttemptAsync(children => MatchingPair(children, complete: false)));
+    public async Task SameTitleRepair_ThirdAttempt_AnIncompleteLastListIsNotHeld()
+    {
+        var issued = CaptureIssuedBlocks();
+
+        var run = await ReplayThirdAttemptAsync(children => MatchingPair(children, complete: false));
+
+        await ShouldOnlyAskAboutTheSetAsync(run, issued);
+    }
 
     [Fact]
-    public async Task SameTitleRepair_ThirdAttempt_ATruncatedLastListIsNotHeld() =>
-        await ShouldHoldNothingAsync(await ReplayThirdAttemptAsync(children => MatchingPair(children) with { IsTruncated = true }));
+    public async Task SameTitleRepair_ThirdAttempt_ATruncatedLastListIsNotHeld()
+    {
+        var issued = CaptureIssuedBlocks();
+
+        var run = await ReplayThirdAttemptAsync(children => MatchingPair(children) with { IsTruncated = true });
+
+        await ShouldOnlyAskAboutTheSetAsync(run, issued);
+    }
 
     [Fact]
     public async Task SameTitleRepair_ThirdAttempt_ALastResponseThatAlsoReadsIsNotHeld() =>
@@ -101,8 +242,14 @@ public partial class ProcessUserChatCommandHandlerTests
         }));
 
     [Fact]
-    public async Task SameTitleRepair_ThirdAttempt_ALastResponseWithNoCallEndsTheTurn() =>
-        await ShouldHoldNothingAsync(await ReplayThirdAttemptAsync(_ => PlainText()));
+    public async Task SameTitleRepair_ThirdAttempt_ALastResponseWithNoCallEndsTheTurn()
+    {
+        var issued = CaptureIssuedBlocks();
+
+        var run = await ReplayThirdAttemptAsync(_ => PlainText());
+
+        await ShouldOnlyAskAboutTheSetAsync(run, issued);
+    }
 
     [Fact]
     public async Task SameTitleRepair_ARefusedListAtTheRoundLimitMakesNoFurtherModelCall()
@@ -135,6 +282,7 @@ public partial class ProcessUserChatCommandHandlerTests
         });
 
         await ShouldHoldNothingAsync(run);
+        run.Result.Value.AiMessage.Should().NotBe(NotPreparedFor("en"));
         issued.Should().ContainSingle().Which.ReadDefinition().Questions!.Single().Prompt.Should().Be("Which ones go?");
         run.ToolResults.Should().HaveCount(5);
     }

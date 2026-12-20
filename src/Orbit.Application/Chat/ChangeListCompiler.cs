@@ -273,10 +273,10 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     {
         ChangeError[] split = checkedSplits is null ? []
             : [.. SplitErrors(changes, results, earlier, groups, checkedSplits, personMessages)];
-        if (split.Length > 0 || named is not int limit)
+        if (split.Length > 0 || named is null)
             return split;
         return [.. ExcessDeleteErrors(Listed(changes, results), earlier,
-            NamedDeleteCount.Limited(personMessages, groups, habitTitles), limit)];
+            NamedDeleteCount.Limited(personMessages, groups, habitTitles))];
     }
 
     /// <summary>
@@ -286,11 +286,11 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     /// https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls
     /// </summary>
     private static IEnumerable<ChangeError> ExcessDeleteErrors(HeldRecord[] listed, IReadOnlyList<HeldPreview> earlier,
-        IReadOnlyList<string> titles, int named)
+        IReadOnlyDictionary<string, int> limits)
     {
         var deletes = earlier.SelectMany(preview => Records(EarlierSource, preview.Kind, preview.Preview)).Concat(listed)
             .Where(record => record.Deletes && ChangeKinds.KindOf(record.Kind) == "bulk_delete_habits").ToArray();
-        foreach (var title in titles)
+        foreach (var (title, named) in limits)
         {
             var titled = deletes.Where(record => record.Item.EntityName == title).ToArray();
             var source = titled.FirstOrDefault(record => record.Source != EarlierSource);

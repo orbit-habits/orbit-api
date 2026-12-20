@@ -49,26 +49,58 @@ public sealed class NamedDeleteCountTests
         NamedDeleteCount.Of([message]).Should().Be(count);
 
     [Theory]
-    [InlineData("Reading", false, "delete one of my Water - 710ml habits", "now get rid of all 3 Reading habits")]
-    [InlineData("Water - 710ml", true, "clean up Water - 710ml", "delete one of them")]
-    [InlineData("Reading", false, "show me my Reading habits", "delete two of my Water - 710ml habits",
+    [InlineData("Reading", null, "delete one of my Water - 710ml habits", "now get rid of all 3 Reading habits")]
+    [InlineData("Water - 710ml", 1, "clean up Water - 710ml", "delete one of them")]
+    [InlineData("Water - 710ml", 2, "clean up Water - 710ml", "delete two of them")]
+    [InlineData("Water - 710ml", 2, "show me my Reading habits", "clean up Water - 710ml", "delete two of them", "first 4 Reading")]
+    [InlineData("Reading", null, "show me my Reading habits", "clean up Water - 710ml", "delete two of them", "first 4 Reading")]
+    [InlineData("Reading", null, "show me my Reading habits", "delete two of my Water - 710ml habits",
         "now get rid of the Reading ones")]
-    [InlineData("Reading", true, "keep my newest Reading habit, delete one of the others")]
-    [InlineData("Reading", false, "show me my Reading habits")]
-    public void ACountLimitsOnlyTheTitlesThatTheMessagesName(string title, bool limited, params string[] messages)
+    [InlineData("Reading", 1, "keep my newest Reading habit, delete one of the others")]
+    [InlineData("Reading", null, "show me my Reading habits")]
+    [InlineData("Reading", null, "delete two of them")]
+    [InlineData("Reading", null, "delete two Reading habits", "no, delete them all")]
+    public void ACountLimitsOnlyTheTitlesThatTheMessagesName(string title, int? expected, params string[] messages)
     {
-        var titles = NamedDeleteCount.Limited(messages, [SameTitle(title)], [title, "Water - 710ml"]);
+        var limits = NamedDeleteCount.Limited(messages, [SameTitle(title)], [title, "Water - 710ml"]);
 
-        titles.Should().NotBeNull();
-        titles.Contains(title).Should().Be(limited);
+        limits.Should().NotBeNull();
+        (limits.TryGetValue(title, out var count) ? count : (int?)null).Should().Be(expected);
     }
+
+    public static TheoryData<string[], string[], Dictionary<string, int>> PerTitleCases() => new()
+    {
+        { ["delete 2 Water and all Gym habits"], ["Water", "Gym"], new() { ["Water"] = 2 } },
+        { ["delete 1 Water and 1 Gym"], ["Water", "Gym"], new() { ["Water"] = 1, ["Gym"] = 1 } },
+        { ["delete 2 Water and rename Gym"], ["Water", "Gym"], new() { ["Water"] = 2 } },
+        { ["delete 2 Water, delete 3 Water"], ["Water", "Gym"], new() { ["Water"] = 5 } },
+        { ["keep my newest Reading habit, delete one of the others"], ["Reading", "Gym"], new() { ["Reading"] = 1 } },
+        { ["clean up Water - 710ml", "delete two of them"], ["Water - 710ml", "Gym"], new() { ["Water - 710ml"] = 2 } },
+        { ["apaga 1 Water e 2 Gym"], ["Water", "Gym"], new() { ["Water"] = 1, ["Gym"] = 2 } },
+        { ["delete 2 Water - 710ml and 1 Gym"], ["Water", "Water - 710ml", "Gym", "?"], new() { ["Water"] = 2, ["Water - 710ml"] = 2, ["Gym"] = 1 } },
+        { ["tira quatro Water e um Gym"], ["Water", "Gym"], new() { ["Water"] = 4, ["Gym"] = 1 } },
+        { ["delete 1 Walk and 2 Gym"], ["Water", "Gym"], new() { ["Gym"] = 2 } },
+        { ["I have repeated Water - 710ml habits. Delete two and rename the other four to Water - 1.18L"], ["Water", "Water - 710ml"], new() { ["Water"] = 2, ["Water - 710ml"] = 2 } },
+        { ["delete two of my Water - 710ml, i already said so"], ["Water - 710ml", "Read"], new() { ["Water - 710ml"] = 2 } },
+        { ["delete 1 of the Water habits and 2 of my Gym habits"], ["Water", "Gym"], new() { ["Water"] = 1, ["Gym"] = 2 } },
+        { ["apaga 2 dos meus habitos Water"], ["Water", "Gym"], new() { ["Water"] = 2 } },
+        { ["delete 2 Gymnastics habits, keep Gym"], ["Gym"], new() { ["Gym"] = 2 } },
+        { ["delete 1 Water", "now get rid of all my Water habits"], ["Water"], new() },
+        { ["get rid of two Water habits"], ["Water"], new() { ["Water"] = 2 } }
+    };
+
+    [Theory]
+    [MemberData(nameof(PerTitleCases))]
+    public void EachTitleTakesTheDeleteCountNearestBeforeIt(string[] messages, string[] titles,
+        Dictionary<string, int> expected) =>
+        NamedDeleteCount.Limited(messages, [], titles).Should().Equal(expected);
 
     [Fact]
     public void ACountLimitsAGroupTitleThatTheTitlesDoNotHold()
     {
-        var titles = NamedDeleteCount.Limited(["delete one of my Reading habits"], [SameTitle("Reading")], []);
+        var limits = NamedDeleteCount.Limited(["delete one of my Reading habits"], [SameTitle("Reading")], []);
 
-        titles.Should().Equal("Reading");
+        limits.Should().Equal(new Dictionary<string, int> { ["Reading"] = 1 });
     }
 
     private static Habit[] SameTitle(string title)
