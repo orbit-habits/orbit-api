@@ -87,9 +87,9 @@ public class AgentCatalogServiceTests
     [InlineData("bulk_create_habits", AgentRiskClass.Low, AgentConfirmationRequirement.None)]
     [InlineData("bulk_log_habits", AgentRiskClass.Low, AgentConfirmationRequirement.None)]
     [InlineData("bulk_skip_habits", AgentRiskClass.Low, AgentConfirmationRequirement.None)]
-    [InlineData("bulk_update_habits", AgentRiskClass.Low, AgentConfirmationRequirement.None)]
-    [InlineData("bulk_update_habit_emojis", AgentRiskClass.Low, AgentConfirmationRequirement.None)]
-    [InlineData("bulk_reschedule_habits", AgentRiskClass.Low, AgentConfirmationRequirement.None)]
+    [InlineData("bulk_update_habits", AgentRiskClass.Low, AgentConfirmationRequirement.FreshConfirmation)]
+    [InlineData("bulk_update_habit_emojis", AgentRiskClass.Low, AgentConfirmationRequirement.FreshConfirmation)]
+    [InlineData("bulk_reschedule_habits", AgentRiskClass.Low, AgentConfirmationRequirement.FreshConfirmation)]
     [InlineData("bulk_delete_habits", AgentRiskClass.Destructive, AgentConfirmationRequirement.FreshConfirmation)]
     [InlineData("delete_habit", AgentRiskClass.Destructive, AgentConfirmationRequirement.FreshConfirmation)]
     public void HabitOperations_ClassifyReversibility(string operationId, AgentRiskClass risk,
@@ -103,7 +103,8 @@ public class AgentCatalogServiceTests
 
         var capability = catalog.GetCapabilityByChatTool(operationId)!;
         capability.RiskClass.Should().Be(risk);
-        capability.ConfirmationRequirement.Should().Be(confirmation);
+        capability.ConfirmationRequirement.Should().Be(risk == AgentRiskClass.Destructive
+            ? confirmation : AgentConfirmationRequirement.None);
         catalog.GetCapabilityByMcpTool(operationId).Should().Be(capability);
         var operation = catalog.GetOperation(operationId)!;
         operation.RiskClass.Should().Be(risk);

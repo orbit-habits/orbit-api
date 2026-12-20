@@ -94,20 +94,21 @@ public class ChecklistTemplateTools(IMediator mediator, McpExecutorBridge execut
         }
     }
 
-    [McpServerTool(Name = "delete_checklist_template"), Description("Delete a checklist template by ID.")]
+    [McpServerTool(Name = "delete_checklist_template", Destructive = true), Description("Delete a checklist template by ID." + McpConfirmation.RequiredFlow)]
     public async Task<CallToolResult> DeleteChecklistTemplate(
         ClaimsPrincipal user,
         [Description("The template ID (GUID)")] string? templateId = null,
         [Description("JSON array of at most 100 objects with template_id, instead of templateId")] string? templatesJson = null,
+        [Description("Confirmation token returned by confirm_agent_operation_v2 through the Claude connector; manual API keys must use the Claude connector or make this change in the Orbit app. (required: deleting a template is destructive)")] string? confirmationToken = null,
         CancellationToken cancellationToken = default)
     {
         try
         {
             if (templatesJson is not null)
-                return await ExecuteBulkAsync(user, "delete_checklist_template", templatesJson, null, [templateId], cancellationToken);
+                return await ExecuteBulkAsync(user, "delete_checklist_template", templatesJson, confirmationToken, [templateId], cancellationToken);
             if (templateId is not null)
                 _ = McpInputParser.ParseGuid(templateId, "templateId");
-            var result = await executorBridge.ExecuteAsync(user, "delete_checklist_template", new { template_id = templateId }, confirmationToken: null, cancellationToken);
+            var result = await executorBridge.ExecuteAsync(user, "delete_checklist_template", new { template_id = templateId }, confirmationToken, cancellationToken);
             return result.Succeeded ? McpToolHelpers.Text($"Deleted checklist template {templateId}.") : McpToolHelpers.Error(result.Message);
         }
         catch (ArgumentException ex)

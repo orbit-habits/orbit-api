@@ -15,14 +15,14 @@ namespace Orbit.Api.Mcp.Tools;
 [McpServerToolType]
 public class FeatureFlagTools(IMediator mediator, McpExecutorBridge executorBridge, IServiceProvider services)
 {
-    [McpServerTool(Name = FeatureFlagActions.ToolName), Description("Manage feature flags. Actions: list, create, enable_for_accounts, disable_for_accounts, enable_for_everyone, disable_for_everyone. Administrator only." + McpConfirmation.ConditionalFlow)]
+    [McpServerTool(Name = FeatureFlagActions.ToolName), Description("Manage feature flags. Actions: list, create, enable_for_accounts, disable_for_accounts, enable_for_everyone, disable_for_everyone. Administrator only. enable_for_everyone and disable_for_everyone need confirmation." + McpConfirmation.ConditionalFlow)]
     public async Task<CallToolResult> ManageFeatureFlags(
         ClaimsPrincipal user,
         [Description("Action to perform")] string action,
         [Description("Feature flag key")] string? key = null,
         [Description("Account email addresses for account targeting")] string[]? emails = null,
         [Description("One-line description for a new flag")] string? description = null,
-        string? confirmationToken = null,
+        [Description("Confirmation token returned by confirm_agent_operation_v2, required for enable_for_everyone and disable_for_everyone")] string? confirmationToken = null,
         CancellationToken cancellationToken = default)
     {
         try

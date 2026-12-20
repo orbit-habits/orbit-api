@@ -62,6 +62,7 @@
 
   <ItemGroup>
     <Compile Include="../Shared/CommandRepository.cs" Link="Common/CommandRepository.cs" />
+    <Compile Include="../Shared/SupportRateLimit.cs" Link="Common/SupportRateLimit.cs" />
     <Compile Include="../Shared/SameTitleDetailWriters.cs" Link="Common/SameTitleDetailWriters.cs" />
     <Compile Include="../Shared/HeldPreviewExecutor.cs" Link="Common/HeldPreviewExecutor.cs" />
     <Compile Include="../Shared/InMemoryHabitRankingReader.cs" Link="Common/InMemoryHabitRankingReader.cs" />

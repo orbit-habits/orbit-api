@@ -54,6 +54,7 @@ public class FeatureFlagAndAgentSupportTests : IDisposable
     [InlineData("positions.goal_id", "goal")]
     [InlineData("habits.sub_habits.parent_habit_id", "habit")]
     [InlineData("filter.habit_ids", "habit")]
+    [InlineData("revised_items.habit_id", "habit")]
     public async Task Ownership_ValidatesNestedTargetsAndMalformedValues(string path, string resource)
     {
         var owner = Guid.NewGuid();
@@ -70,6 +71,7 @@ public class FeatureFlagAndAgentSupportTests : IDisposable
             "positions.habit_id" => JsonSerializer.SerializeToElement(new { positions = new[] { new { habit_id = target } } }),
             "positions.goal_id" => JsonSerializer.SerializeToElement(new { positions = new[] { new { goal_id = target } } }),
             "filter.habit_ids" => JsonSerializer.SerializeToElement(new { filter = new { habit_ids = new[] { target } } }),
+            "revised_items.habit_id" => JsonSerializer.SerializeToElement(new { revised_items = new[] { new { habit_id = target, emoji = "🔥" } } }),
             _ => JsonSerializer.SerializeToElement(new { habits = new[] { new { sub_habits = new[] { new { parent_habit_id = target } } } } })
         };
         var service = new AgentTargetOwnershipService(_dbContext);

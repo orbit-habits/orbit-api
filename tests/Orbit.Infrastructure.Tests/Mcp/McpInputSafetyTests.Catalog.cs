@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
@@ -8,6 +9,7 @@ using ModelContextProtocol.Server;
 using NSubstitute;
 using Orbit.Api.Mcp;
 using Orbit.Api.Mcp.Tools;
+using Orbit.Application.Chat.Tools;
 using Orbit.Application.Common;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
@@ -59,14 +61,16 @@ public class McpInputCatalogTests
     [Fact]
     public void ConfirmationDescriptions_AgreeWithCapabilityRequirements()
     {
-        var catalog = new AgentCatalogService([]);
+        var catalog = new AgentCatalogService(typeof(IAiTool).Assembly.GetTypes()
+            .Where(type => type.IsClass && !type.IsAbstract && typeof(IAiTool).IsAssignableFrom(type))
+            .Select(type => (IAiTool)RuntimeHelpers.GetUninitializedObject(type)));
         foreach (var type in typeof(HabitTools).Assembly.GetTypes())
             foreach (var method in type.GetMethods().Where(method => method.GetCustomAttribute<McpServerToolAttribute>() is not null))
             {
                 var name = method.GetCustomAttribute<McpServerToolAttribute>()!.Name!;
                 foreach (var parameter in method.GetParameters().Where(parameter => parameter.GetCustomAttribute<DescriptionAttribute>()?.Description.Contains("required:", StringComparison.OrdinalIgnoreCase) == true))
-                    catalog.GetCapabilityByMcpTool(name)!.ConfirmationRequirement.Should().NotBe(AgentConfirmationRequirement.None,
-                        $"{name}.{parameter.Name} claims confirmation is required");
+                    (catalog.GetOperation(name)?.ConfirmationRequirement ?? catalog.GetCapabilityByMcpTool(name)!.ConfirmationRequirement)
+                        .Should().NotBe(AgentConfirmationRequirement.None, $"{name}.{parameter.Name} claims confirmation is required");
             }
     }
 

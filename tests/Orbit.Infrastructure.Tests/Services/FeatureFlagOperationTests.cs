@@ -109,9 +109,15 @@ public class FeatureFlagOperationTests
 
         ((await tool.ManageFeatureFlags(principal, FeatureFlagActions.Create, "admin_test", description: "Admin test")).AsText())
             .Should().Contain("admin_test");
-        (await tool.ManageFeatureFlags(principal, FeatureFlagActions.EnableForEveryone, "admin_test")).AsText();
+        (await tool.ManageFeatureFlags(principal, FeatureFlagActions.EnableForEveryone, "admin_test")).IsError.Should().BeTrue();
+        (await ListAsync(tool, principal)).Single(flag => flag.Key == "admin_test").EnabledForEveryone.Should().BeFalse();
+        (await tool.ManageFeatureFlags(principal, FeatureFlagActions.EnableForEveryone, "admin_test",
+            confirmationToken: await ConfirmLatestAsync(context, pending, admin.Id))).AsText();
         (await ListAsync(tool, principal)).Single(flag => flag.Key == "admin_test").EnabledForEveryone.Should().BeTrue();
-        (await tool.ManageFeatureFlags(principal, FeatureFlagActions.DisableForEveryone, "admin_test")).AsText();
+        (await tool.ManageFeatureFlags(principal, FeatureFlagActions.DisableForEveryone, "admin_test")).IsError.Should().BeTrue();
+        (await ListAsync(tool, principal)).Single(flag => flag.Key == "admin_test").EnabledForEveryone.Should().BeTrue();
+        (await tool.ManageFeatureFlags(principal, FeatureFlagActions.DisableForEveryone, "admin_test",
+            confirmationToken: await ConfirmLatestAsync(context, pending, admin.Id))).AsText();
         (await ListAsync(tool, principal)).Single(flag => flag.Key == "admin_test").EnabledForEveryone.Should().BeFalse();
         var operation = (await gateway.ExecuteAgentOperation(principal, FeatureFlagActions.ToolName,
             JsonSerializer.SerializeToElement(new { action = FeatureFlagActions.EnableForAccounts, key = "admin_test", emails = new[] { account.Email } }))).AsOperation();
@@ -140,6 +146,13 @@ public class FeatureFlagOperationTests
         admin.IsAdmin.Should().BeTrue();
         await AssertDeniedAsync(principal, tool, gateway, provider);
         (await context.AppFeatureFlags.SingleAsync(flag => flag.Key == "astra_eval_trace")).Enabled.Should().BeFalse();
+    }
+
+    private static async Task<string> ConfirmLatestAsync(OrbitDbContext context, PendingAgentOperationStore pending, Guid userId)
+    {
+        var id = (await context.PendingAgentOperations.Where(item => item.UserId == userId)
+            .OrderByDescending(item => item.CreatedAtUtc).FirstAsync()).Id;
+        return pending.Confirm(userId, id)!.ConfirmationToken;
     }
 
     private static async Task<ClaimsPrincipal> AuthenticateAsync(Guid userId, bool oauthFamily,

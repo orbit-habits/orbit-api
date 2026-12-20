@@ -60,7 +60,7 @@ public sealed class ChecklistPlatformToolTests : IDisposable
         var manageSubscriptionTool = new ManageSubscriptionTool(mediator);
         var apiKeysTool = new GetApiKeysTool(mediator);
         var manageApiKeysTool = new ManageApiKeysTool(mediator);
-        var supportTool = new SendSupportRequestTool(mediator);
+        var supportTool = new SendSupportRequestTool(mediator, SupportRateLimit.Create());
         var accountTool = new ManageAccountTool(mediator);
 
         checklistTemplatesTool.Name.Should().Be("get_checklist_templates");
@@ -781,7 +781,7 @@ public sealed class ChecklistPlatformToolTests : IDisposable
     [Fact]
     public async Task SendSupportRequestTool_RequiresSubjectAndMessage()
     {
-        var tool = new SendSupportRequestTool(app.Mediator);
+        var tool = new SendSupportRequestTool(app.Mediator, SupportRateLimit.Create());
 
         var result = await tool.ExecuteAsync(Parse("""{"subject":"Help"}"""), UserId, CancellationToken.None);
 
@@ -793,7 +793,7 @@ public sealed class ChecklistPlatformToolTests : IDisposable
     [Fact]
     public async Task SendSupportRequestTool_ReturnsFailure()
     {
-        var tool = new SendSupportRequestTool(app.Mediator);
+        var tool = new SendSupportRequestTool(app.Mediator, SupportRateLimit.Create());
 
         var result = await tool.ExecuteAsync(
             Parse("""{"subject":"Help","message":"Need support"}"""),
@@ -808,7 +808,7 @@ public sealed class ChecklistPlatformToolTests : IDisposable
     [Fact]
     public async Task SendSupportRequestTool_ReturnsSuccess()
     {
-        var tool = new SendSupportRequestTool(app.Mediator);
+        var tool = new SendSupportRequestTool(app.Mediator, SupportRateLimit.Create());
 
         var result = await tool.ExecuteAsync(
             Parse("""{"subject":"Help","message":"Need support"}"""),
@@ -819,6 +819,34 @@ public sealed class ChecklistPlatformToolTests : IDisposable
         result.EntityName.Should().Be("Support request sent");
         await app.Email.Received(1).SendSupportEmailAsync(
             "Alex", "alex@example.com", "Help", Arg.Is<string>(body => body.EndsWith("Need support")), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task SendSupportRequestTool_FourthRequestInAnHour_IsRefusedLikeTheHttpRoute()
+    {
+        var tool = new SendSupportRequestTool(app.Mediator, SupportRateLimit.Create());
+        var arguments = Parse("""{"subject":"Help","message":"Need support"}""");
+
+        for (var attempt = 0; attempt < 3; attempt++)
+            (await tool.ExecuteAsync(arguments, UserId, CancellationToken.None)).Success.Should().BeTrue();
+        var fourth = await tool.ExecuteAsync(arguments, UserId, CancellationToken.None);
+
+        fourth.Success.Should().BeFalse();
+        fourth.ErrorCode.Should().Be(ErrorCodes.RateLimited);
+        await app.Email.Received(3).SendSupportEmailAsync(
+            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task SendSupportRequestTool_ArgumentChecksDoNotSpendAPermit()
+    {
+        var tool = new SendSupportRequestTool(app.Mediator, SupportRateLimit.Create());
+        var arguments = Parse("""{"subject":"Help","message":"Need support"}""");
+
+        for (var attempt = 0; attempt < 5; attempt++)
+            (await tool.CheckArgumentsAsync(arguments, UserId, CancellationToken.None)).IsSuccess.Should().BeTrue();
+
+        (await tool.ExecuteAsync(arguments, UserId, CancellationToken.None)).Success.Should().BeTrue();
     }
 
     [Fact]

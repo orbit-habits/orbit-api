@@ -15,6 +15,16 @@ public partial class AgentCatalogService
     private const string GamificationDomain = "gamification";
     private const string RecordListPageAction = "ChatController.GetRecordListPage";
 
+    /// <summary>
+    /// Tools that need a fresh confirmation although the rest of their capability runs at once: a delete, and each
+    /// overwrite of many habits, which has no undo. The declaration is per tool and not a capability of its own,
+    /// because an installed app chooses the copy of the approval card by the capability id.
+    /// </summary>
+    private static readonly HashSet<string> FreshConfirmationTools = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "bulk_update_habits", "bulk_reschedule_habits", "bulk_update_habit_emojis", "delete_checklist_template"
+    };
+
     private static IReadOnlyList<AgentCapability> BuildCapabilities()
     {
         return
@@ -292,7 +302,7 @@ public partial class AgentCatalogService
             new AgentCapability(
                 AgentCapabilityIds.HabitsBulkWrite,
                 "Bulk Habit Updates",
-                "Runs reversible bulk create, log, skip, update, and reschedule habit operations.",
+                "Runs bulk create, log, skip, update, and reschedule habit operations. An update or a reschedule has no undo, so it needs a fresh confirmation.",
                 HabitsDomain,
                 AgentScopes.WriteHabits,
                 AgentRiskClass.Low,

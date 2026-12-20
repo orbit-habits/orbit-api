@@ -55,10 +55,10 @@ public interface IArgumentCheckTool
 public interface ITransactionalAiTool;
 
 /// <summary>
-/// A transactional tool with an argument shape that calls a model provider. The executor opens no transaction
-/// for such a call, because an open transaction holds its connection and its row locks for the whole provider
-/// call. The tool then commits its own writes. A held call stores arguments that need no provider call, so a
-/// change set member never has this shape.
+/// A tool with an argument shape that calls a provider outside the database, such as a model or an email
+/// provider. The executor opens no transaction for such a call, because an open transaction holds its connection
+/// and its row locks for the whole provider call. The tool then commits its own writes. A held call of a
+/// transactional tool stores arguments that need no provider call, so a change set member never has this shape.
 /// </summary>
 public interface IProviderCallTool
 {
