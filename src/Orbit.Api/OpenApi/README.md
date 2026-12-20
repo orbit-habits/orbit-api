@@ -47,10 +47,9 @@ planner reads the target commit and its catalog. A published identity or path ca
 removed, renamed or substituted. An artifact that is absent from the target is a first
 publication with no prior comparison.
 
-When a pull request changes an OpenAPI input, the `OpenAPI Breaking-Change Gate` step of the
-`Guards` job runs the oasdiff release that `guards.yml` pins by checksum, with the ERR failure
-threshold. It validates the inventory, then compares the v1 document and each additional stream.
-One failed comparison fails the gate. When no OpenAPI input changes, the gate passes without a comparison.
+On each pull request, `ci.yml` runs `.github/scripts/openapi-breaking.sh` with the oasdiff release that it pins by
+checksum. It compares the v1 document and each additional stream with the target branch. One change that breaks an
+installed app fails the check.
 
 The tooling rebuilds each canonical path from a validated ASCII catalog identity. It rejects
 a file whose symlink leaves the repository. It never resolves a path that the generator cache

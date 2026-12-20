@@ -140,6 +140,20 @@ public sealed class EnableOrbitGuidedFlowsMigrationTests
     [PostgresFact]
     public Task PostgresMigrate_UpAndDown_TogglesOnlyOrbitGuidedFlows() => PostgresTestDatabase.WithDatabase(async db =>
     {
+        var migrator = db.GetService<IMigrator>();
+
+        (await ReadFlagEnabledSqlAsync(db, "orbit_guided_flows")).Should().BeFalse();
+        (await ReadFlagEnabledSqlAsync(db, "phrase_reader_ai_disabled")).Should().BeFalse();
+
+        await migrator.MigrateAsync(MigrationId);
+        (await ReadFlagEnabledSqlAsync(db, "orbit_guided_flows")).Should().BeTrue();
+        (await ReadFlagEnabledSqlAsync(db, "phrase_reader_ai_disabled")).Should().BeFalse();
+
+        await migrator.MigrateAsync("20261112193505_AddPhraseReaderAndMascotMotion");
+        (await ReadFlagEnabledSqlAsync(db, "orbit_guided_flows")).Should().BeFalse();
+        (await ReadFlagEnabledSqlAsync(db, "phrase_reader_ai_disabled")).Should().BeFalse();
+
+        await migrator.MigrateAsync();
         var account = User.Create("Staging Smoke", "staging-smoke@example.com").Value;
         account.StartTrial(DateTime.UtcNow.AddDays(-1));
         db.Users.Add(account);
@@ -147,22 +161,15 @@ public sealed class EnableOrbitGuidedFlowsMigrationTests
         db.ChangeTracker.Clear();
 
         (await ReadFlagFromGetConfigAsync(db, account.Id, "orbit_guided_flows"))
-            .GetProperty("enabled").GetBoolean().Should().BeFalse();
-
-        await db.GetService<IMigrator>().MigrateAsync();
-        db.ChangeTracker.Clear();
-
-        (await ReadFlagFromGetConfigAsync(db, account.Id, "orbit_guided_flows"))
             .GetProperty("enabled").GetBoolean().Should().BeTrue();
         (await ReadFlagFromGetConfigAsync(db, account.Id, "phrase_reader_ai_disabled"))
             .GetProperty("enabled").GetBoolean().Should().BeFalse();
-
-        await db.GetService<IMigrator>().MigrateAsync("20261112193505_AddPhraseReaderAndMascotMotion");
-        db.ChangeTracker.Clear();
-
-        (await ReadFlagFromGetConfigAsync(db, account.Id, "orbit_guided_flows"))
-            .GetProperty("enabled").GetBoolean().Should().BeFalse();
     }, "20261112193505_AddPhraseReaderAndMascotMotion");
+
+    private static Task<bool> ReadFlagEnabledSqlAsync(OrbitDbContext context, string key) =>
+        context.Database.SqlQuery<bool>($"""
+            SELECT "Enabled" AS "Value" FROM "AppFeatureFlags" WHERE "Key" = {key}
+            """).SingleAsync();
 
     private static async Task<JsonElement> ReadFlagFromGetConfigAsync(OrbitDbContext context, Guid userId, string key)
     {
