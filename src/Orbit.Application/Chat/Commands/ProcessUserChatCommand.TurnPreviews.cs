@@ -36,7 +36,8 @@ public partial class ProcessUserChatCommandHandler
             WithdrawPartialPreview(request.UserId, executionResults, language, failed: exception is not OperationCanceledException);
             throw;
         }
-        var mustAsk = executionResults.RefusedExcessDelete || loop.Iterations >= ChatTurnLimits.MaxToolIterations;
+        var mustAsk = executionResults.ChangesNotPrepared
+            && (executionResults.RefusedExcessDelete || loop.Iterations >= ChatTurnLimits.MaxToolIterations);
         if (await TryAskSameTitleAsync(request, context, executionResults, loop.FinalResponse.TextMessage, mustAsk, cancellationToken))
             return loop with { FinalResponse = new AiResponse(), HadToolFailure = false, ProviderError = null, TokenBudgetExceeded = false };
         WithdrawPartialPreview(request.UserId, executionResults, language, failed: false);

@@ -24,9 +24,10 @@ public partial class ProcessUserChatCommandHandler
     /// A turn whose lists were all refused, or that holds nothing but refused <c>ask</c> calls, asks in place of the
     /// not-prepared or empty answer. The server writes a card about the same-title habits with no model call, or shows the
     /// valid card that it refused so the model would prepare the change. A card answer and an answered decision are not
-    /// asked again, unless <paramref name="mustAsk"/> says that the turn spent its rounds or refused to delete more than
-    /// the person named. A client that cannot show the card keeps the answer of the turn. Rasa asks the person before it
-    /// gives up: https://legacy-docs-oss.rasa.com/docs/rasa/fallback-handoff/
+    /// asked again, unless <paramref name="mustAsk"/> says that a change list is still refused and the turn spent its
+    /// rounds or refused to delete more than the person named. So a turn that only had a refused <c>ask</c> can still fail,
+    /// which refunds the message of a card answer. A client that cannot show the card keeps the answer of the turn. Rasa
+    /// asks the person before it gives up: https://legacy-docs-oss.rasa.com/docs/rasa/fallback-handoff/
     /// </summary>
     private async Task<bool> TryAskSameTitleAsync(ProcessUserChatCommand request, ChatContext context,
         ToolExecutionAccumulator results, string? reply, bool mustAsk, CancellationToken ct)

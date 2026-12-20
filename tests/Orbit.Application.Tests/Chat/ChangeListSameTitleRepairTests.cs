@@ -120,24 +120,68 @@ public partial class ProcessUserChatCommandHandlerTests
         await ShouldOnlyAskAboutTheSetAsync(run, issued);
     }
 
+    /// <summary>The answer of a card about the six habits that chose the last two.</summary>
+    private AiBlockAnswer LastTwoChosen(Habit[] children)
+    {
+        var block = IssuedAiBlock.Create(UserId, new(AiBlockKinds.Question, string.Empty, [], [],
+            Questions: [new AiQuestion("record", "multipleChoice", "Which 2 Water - 710ml habits should I delete?",
+                [.. children.Select(child => new AiQuestionOption(child.Id.ToString(), child.Title))], false)]));
+        _blockStore.GetAsync(block.Id, UserId, Arg.Any<CancellationToken>()).Returns(block);
+        _blockStore.MarkAnsweredAsync(block.Id, UserId, Arg.Any<DateTime>(), Arg.Any<CancellationToken>())
+            .Returns(call => { block.MarkAnswered(call.ArgAt<DateTime>(2)); return true; });
+        _blockStore.CheckpointAnswerAsync(block.Id, UserId, Arg.Any<DateTime>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true);
+        _blockStore.ReleaseAnswerAsync(block.Id, UserId, Arg.Any<DateTime>(), Arg.Any<CancellationToken>()).Returns(true);
+        return new(block.Id, [], Answers: [new("record", [.. children[4..].Select(child => child.Id.ToString())])]);
+    }
+
+    /// <summary>
+    /// A turn with no refused list owes no card after a card answer: a provider failure or one more call on its last
+    /// round fails the turn, so the answer opens again and its message is refunded.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SameTitleRepair_ACardAnswerThatFailsOnTheLastRoundIsRefundedAndAsksNothing(bool providerFails)
+    {
+        _unitOfWork.PassThroughTransactions<Result<PreparedAiBlockAnswer>>();
+        var issued = CaptureIssuedBlocks();
+        User? user = null;
+        AiResponse RefusedAsk(Habit[] children) => Calls(new AiToolCall("ask", "ask", JsonSerializer.SerializeToElement(new
+        {
+            form = "choice",
+            missing_input = "record_selection",
+            question = "Which ones go?",
+            about = new[] { children[0].Id, children[0].Id },
+            several = true,
+            allowFreeText = false
+        })));
+
+        var run = await RunChangeListAsync("en", _ => HabitRead(),
+            children => [HabitRead(), HabitRead(), HabitRead(), RefusedAsk(children),
+                .. providerFails ? [] : new[] { HabitRead() }],
+            arrange: (_, _) =>
+            {
+                user = _userRepo.GetByIdAsync(UserId, default).Result!;
+                user.GrantLifetimePro();
+            },
+            message: "Answer", blockAnswer: LastTwoChosen, realPayGate: true,
+            thenFails: providerFails ? ErrorMessages.AiUnavailable : null, tools: HabitReads());
+
+        run.Result.IsFailure.Should().BeTrue(run.Result.IsSuccess ? run.Result.Value.AiMessage : null);
+        run.Result.ErrorCode.Should().Be(ErrorMessages.AiUnavailable.Code);
+        run.ToolResults.Should().HaveCount(5);
+        issued.Should().BeEmpty();
+        user!.AiMessagesLocalDate.Should().Be(Today, "the answer reserved a message");
+        user.GetAiMessagesUsedForQuota(Today).Should().Be(0, "the failed answer gives it back");
+        await _blockStore.Received().ReleaseAnswerAsync(Arg.Any<Guid>(), UserId, Arg.Any<DateTime>(), Arg.Any<CancellationToken>());
+    }
+
     [Fact]
     public async Task SameTitleRepair_ThirdAttempt_AfterACardAnswerAWrongLastListStillEndsInAQuestionCard()
     {
         _unitOfWork.PassThroughTransactions<Result<PreparedAiBlockAnswer>>();
         var issued = CaptureIssuedBlocks();
-        AiBlockAnswer Answer(Habit[] children)
-        {
-            var block = IssuedAiBlock.Create(UserId, new(AiBlockKinds.Question, string.Empty, [], [],
-                Questions: [new AiQuestion("record", "multipleChoice", "Which 2 Water - 710ml habits should I delete?",
-                    [.. children.Select(child => new AiQuestionOption(child.Id.ToString(), child.Title))], false)]));
-            _blockStore.GetAsync(block.Id, UserId, Arg.Any<CancellationToken>()).Returns(block);
-            _blockStore.MarkAnsweredAsync(block.Id, UserId, Arg.Any<DateTime>(), Arg.Any<CancellationToken>())
-                .Returns(call => { block.MarkAnswered(call.ArgAt<DateTime>(2)); return true; });
-            _blockStore.CheckpointAnswerAsync(block.Id, UserId, Arg.Any<DateTime>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true);
-            return new(block.Id, [], Answers: [new("record", [.. children[4..].Select(child => child.Id.ToString())])]);
-        }
-
-        var run = await ReplayThirdAttemptAsync(children => ExchangedSplit(children, complete: false), blockAnswer: Answer);
+        var run = await ReplayThirdAttemptAsync(children => ExchangedSplit(children, complete: false), blockAnswer: LastTwoChosen);
 
         await ShouldOnlyAskAboutTheSetAsync(run, issued);
     }

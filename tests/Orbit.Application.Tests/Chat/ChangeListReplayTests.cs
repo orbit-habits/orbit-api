@@ -86,7 +86,8 @@ public partial class ProcessUserChatCommandHandlerTests
     private async Task<ChangeListRun> RunChangeListAsync(string language,
         Func<Habit[], AiResponse> first, Func<Habit[], AiResponse[]> continuations, Action<PendingAgentOperationStore, Habit[]>? arrange = null,
         string[]? partKinds = null, bool trace = false, List<ChatHistoryMessage>? history = null, string? message = null,
-        Func<Habit[], AiBlockAnswer>? blockAnswer = null, params IAiTool[] tools)
+        Func<Habit[], AiBlockAnswer>? blockAnswer = null, bool realPayGate = false, AppError? thenFails = null,
+        params IAiTool[] tools)
     {
         var database = new OrbitDbContext(new DbContextOptionsBuilder<OrbitDbContext>()
             .UseInMemoryDatabase("ChangeList_" + Guid.NewGuid()).Options);
@@ -104,7 +105,8 @@ public partial class ProcessUserChatCommandHandlerTests
         var delete = new BulkDeleteHabitsTool(_mediator, _habitRepo);
         var update = new BulkUpdateHabitsTool(_mediator);
         var external = new ExternalChangeTool();
-        var handler = CreateHandler([delete, update, external, .. tools]);
+        IAiTool[] declared = [delete, update, external, .. tools];
+        var handler = realPayGate ? CreateHandler(CreateRealPayGate(user), declared) : CreateHandler(declared);
         HoldWritesIn(store, delete, update);
         HoldExternalWritesIn(store);
         DenyUnownedHabitTargets([parent, .. children]);
@@ -113,7 +115,8 @@ public partial class ProcessUserChatCommandHandlerTests
         _aiIntentService.SendWithToolsAsync(Arg.Do<AiToolRequest>(requests.Add), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(first(children)));
         var toolResults = new List<IReadOnlyList<AiToolCallResult>>();
-        var replies = continuations(children).Select(reply => Result.Success(reply)).ToArray();
+        Result<AiResponse>[] replies = [.. continuations(children).Select(reply => Result.Success(reply)),
+            .. thenFails is null ? [] : new[] { Result.Failure<AiResponse>(thenFails) }];
         _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
                 Arg.Do<IReadOnlyList<AiToolCallResult>>(results => toolResults.Add([.. results])),
                 Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
