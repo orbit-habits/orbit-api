@@ -328,6 +328,40 @@ public class SendCodeCommandHandlerTests
         });
     }
 
+    [Theory]
+    [InlineData("Staging", SmokeEmail, SmokeCode)]
+    [InlineData("Production", SmokeEmail, SmokeCode)]
+    [InlineData("Production", ReviewEmail, ReviewCode)]
+    public async Task FixedCodeAccount_RepeatedSignInsWithinSixtySeconds_SucceedWithoutQueueingEmail(
+        string environmentName, string email, string code)
+    {
+        var previousTestAccounts = Environment.GetEnvironmentVariable("TEST_ACCOUNTS");
+        try
+        {
+            Environment.SetEnvironmentVariable("TEST_ACCOUNTS", environmentName == "Staging" ? $"{SmokeEmail}:{SmokeCode}" : null);
+            await WithReviewEnv(environmentName, ReviewEmail, ReviewCode, async () =>
+            {
+                for (var run = 0; run < 2; run++)
+                {
+                    var send = await _handler.Handle(new SendCodeCommand(email), CancellationToken.None);
+                    send.IsSuccess.Should().BeTrue();
+
+                    var verify = await BuildVerifyHandler().Handle(new VerifyCodeCommand(email, code), CancellationToken.None);
+                    verify.IsSuccess.Should().BeTrue();
+                    verify.Value.Email.Should().Be(email);
+                }
+
+                _backgroundJobClient.DidNotReceive().Create(
+                    Arg.Is<Job>(job => job.Type == typeof(SendVerificationCodeEmailJob)),
+                    Arg.Any<IState>());
+            });
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("TEST_ACCOUNTS", previousTestAccounts);
+        }
+    }
+
     private void AssertEnqueuedVerificationEmail(string expectedEmail, string expectedCode, string expectedLanguage)
     {
         _backgroundJobClient.Received(1).Create(
