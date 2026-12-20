@@ -41,7 +41,7 @@ public partial class ProcessUserChatCommandHandler
             ? await DecideChangePlanAskAsync(ask, request, results, ct)
             : null;
         if (decision is not { WillIssue: true })
-            decision = results.AskRefusedAsAnswered ? null : held;
+            decision = results.AskRefusals.HasAnsweredRefusal ? null : held;
         if (decision is null)
             return false;
         results.Previews.Withdraw(request.UserId, execution.PendingOperationStore);
@@ -57,7 +57,7 @@ public partial class ProcessUserChatCommandHandler
     }
 
     private static bool HoldsOnlyARefusedAsk(ToolExecutionAccumulator results) =>
-        (results.RefusedAsk is not null || results.HeldAsk is not null) && !results.AskRefusedAsAnswered
+        (results.RefusedAsk is not null || results.HeldAsk is not null) && !results.AskRefusals.HasAnsweredRefusal
         && !results.Previews.HoldsChange && results.PendingOperations.Count == 0 && results.ActionResults.Count == 0
         && results.PendingSelection is null && results.RefusedChanges.Count == 0;
 

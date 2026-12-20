@@ -73,17 +73,18 @@ public partial class ProcessUserChatCommandHandler
             results.RefusedAsk = call;
             return new(call, null, user, error);
         }
-        if (ChangePlanRepeatedDecisionError(card.Definition!, results) is { } repeated)
+        var targetIds = AskTargetIds(card.Definition!);
+        if (ChangePlanRepeatedDecisionError(targetIds, results) is { } repeated)
         {
-            results.AskCalled = true;
-            results.AskRefusedAsAnswered = true;
-            return new(call, null, user, TypedAskError(call, "repeated_decision", new Dictionary<string, object?> { ["detail"] = repeated }));
+            results.AskRefusals.RecordAnsweredDecision(targetIds);
+            results.AskedRecords.UnionWith(WithHierarchy(targetIds.ToHashSet(), results.AllHabits));
+            return new(call, null, user, TypedAskError(call, AskRefusalLedger.RepeatedDecision, new Dictionary<string, object?> { ["detail"] = repeated }));
         }
-        if (SettledAskRefusal(card.Definition!, call.Args, request, results) is { } settled)
+        if (SettledAskRefusal(card.Definition!, call.Args, targetIds, request, results) is { } settled)
         {
-            var answered = settled.Code == "repeated_decision";
-            results.AskCalled |= answered;
-            results.AskRefusedAsAnswered |= answered;
+            var answered = settled.Code == AskRefusalLedger.RepeatedDecision;
+            if (answered)
+                results.AskedRecords.UnionWith(WithHierarchy(targetIds.ToHashSet(), results.AllHabits));
             var namesEveryItem = settled.Code == "items_already_named";
             if (!namesEveryItem)
                 results.RefusedAsk = call;
@@ -103,7 +104,7 @@ public partial class ProcessUserChatCommandHandler
     private async Task<ToolCallOutcome> IssueChangePlanAskAsync(ChangePlanAskDecision decision,
         ProcessUserChatCommand request, ToolExecutionAccumulator results, CancellationToken ct)
     {
-        results.AskCalled = true;
+        results.AskRefusals.ClearAnsweredRefusals();
         return await IssueAskBlockAsync(decision.Call, decision.Definition!, request, results, decision.User, ct);
     }
 
@@ -126,7 +127,7 @@ public partial class ProcessUserChatCommandHandler
     /// each record set: it asks, or it sends the change again when the message already tells the records apart.
     /// </summary>
     private static IReadOnlyList<ChangeError> UnaskedDuplicates(ProcessUserChatCommand request,
-        IReadOnlyList<ProposedChange> changes, ToolExecutionAccumulator results, bool asksInRound)
+        IReadOnlyList<ProposedChange> changes, IReadOnlySet<Guid> askRecords, ToolExecutionAccumulator results)
     {
         var question = LastAssistantQuestion(request.History);
         var cardIds = LastAssistantOptionIds(request.History);
@@ -143,13 +144,13 @@ public partial class ProcessUserChatCommandHandler
                 refused.Add(wrong);
                 continue;
             }
-            if (asksInRound || results.AskCalled || request.BlockAnswer is not null)
+            if (request.BlockAnswer is not null)
                 continue;
             var shared = named.Select(id => HabitAppListOrder.SameTitleGroup(owned[id], account, HabitNameMatcher.TitleKey))
                 .Where(group => group.Count > 1 && LeavesTheRecordsOpen(group, named, request.Message)
+                    && !IsAskedInTurn(group, askRecords, results)
                     && !group.Where(habit => named.Contains(habit.Id)).All(habit => results.AnsweredTargetIds.Contains(habit.Id))
-                    && !(question is not null && CardLabel.Mentions(question, group[0].Title))
-                    && !group.Any(habit => cardIds.Contains(habit.Id.ToString())))
+                    && !AsksAboutSet(group, question, cardIds))
                 .SelectMany(group => group.Select(habit => habit.Id)).Distinct().ToArray();
             if (shared.Length == 0 || shared.All(results.AskNeededRefused.Contains))
                 continue;
@@ -160,6 +161,10 @@ public partial class ProcessUserChatCommandHandler
         }
         return refused;
     }
+
+    private static bool IsAskedInTurn(IReadOnlyList<Habit> group, IReadOnlySet<Guid> askRecords,
+        ToolExecutionAccumulator results) =>
+        group.Any(habit => askRecords.Contains(habit.Id) || results.AskedRecords.Contains(habit.Id));
 
     /// <summary>
     /// The refusal, once for each turn, of a list that holds only some of the habits that the message counts and names. The
@@ -285,14 +290,20 @@ public partial class ProcessUserChatCommandHandler
     /// After the person answered a choice about records in this turn, a new question about the same records asks the same
     /// decision again. The typed error tells the model to prepare the preview from the answer.
     /// </summary>
-    private static string? ChangePlanRepeatedDecisionError(AiBlockDefinition definition, ToolExecutionAccumulator results)
+    private static string? ChangePlanRepeatedDecisionError(IReadOnlyCollection<Guid> targetIds, ToolExecutionAccumulator results)
     {
         if (results.AnsweredTargetIds.Count == 0)
             return null;
-        return AskTargets(definition).Any(target => Guid.TryParse(target, out var id) && results.AnsweredTargetIds.Contains(id))
+        return targetIds.Any(results.AnsweredTargetIds.Contains)
             ? "The person already answered this decision, and the answer covers these records. Do not ask it again, from another side or as a confirmation. Prepare the change for the chosen record with the matching write tool."
             : null;
     }
+
+    private static Guid[] AskTargetIds(AiBlockDefinition definition) =>
+        [.. AskTargets(definition)
+            .Select(target => Guid.TryParse(target, out var id) ? id : Guid.Empty)
+            .Where(id => id != Guid.Empty)
+            .Distinct()];
 
     private static IEnumerable<string> AskTargets(AiBlockDefinition definition) => definition.Form switch
     {
@@ -301,31 +312,28 @@ public partial class ProcessUserChatCommandHandler
     };
 
     /// <summary>
-    /// The refusal, once for each turn, of a question that the turn already answers. A yes or no question asks for the approval
-    /// that the preview asks for. A question about records after the person answered the last question by the order of those
-    /// records asks that decision again. A card that offers no habit of a set that the message splits settles nothing. The same
-    /// question sent again is issued. Both replies are recorded in
+    /// The refusal, once for each distinct question, of a question that the turn already answers. A yes or no question asks
+    /// for the approval that the preview asks for. A question about records after the person answered the last question by
+    /// the order of those records asks that decision again. A card that offers no habit of a set that the message splits
+    /// settles nothing. The same question sent again is issued. Both replies are recorded in
     /// https://github.com/thomasluizon/orbit-tickets/issues/2668
     /// </summary>
     private static (string Code, string Detail, IReadOnlyList<NamedHabit> Records)? SettledAskRefusal(AiBlockDefinition definition, JsonElement args,
-        ProcessUserChatCommand request, ToolExecutionAccumulator results)
+        IReadOnlyCollection<Guid> targetIds, ProcessUserChatCommand request, ToolExecutionAccumulator results)
     {
         if (results.NamedItemsRefusals < MaxNamedItemsRefusals && AsksWhichOfTheNamedItems(definition, args, request))
         {
             results.NamedItemsRefusals++;
             return NamedItemsRefusal(request, results);
         }
-        if (results.SettledAskRefused)
-            return null;
-        (string, string)? refusal = null;
+        (string Code, string Detail)? refusal = null;
         if (AsksYesOrNo(definition) && JsonArgumentParser.GetOptionalString(args, "draft_call_id") is null)
-            refusal = ("preview_asks_approval",
+            refusal = (AskRefusalLedger.PreviewAsksApproval,
                 "The preview already asks the person to approve. Prepare the change. Send this question again only when you cannot prepare it.");
         else if (request.BlockAnswer is null && LastAssistantQuestion(request.History) is not null
-            && AskTargets(definition).ToHashSet(StringComparer.OrdinalIgnoreCase) is var targets
-            && results.AllHabits.FirstOrDefault(habit => targets.Contains(habit.Id.ToString())) is { } record
+            && results.AllHabits.FirstOrDefault(habit => targetIds.Contains(habit.Id)) is { } record
             && HabitSetRequestScope.NamesMembersByOrder(request.Message, record.Title))
-            refusal = ("repeated_decision",
+            refusal = (AskRefusalLedger.RepeatedDecision,
                 "The person answered your last question and named the records by their order. Prepare the change from that answer. Send this question again only when the answer does not settle the records.");
         else if (AsksSetupBeforeAnyChange(definition, args, request, results))
             refusal = ("setup_before_change",
@@ -333,8 +341,10 @@ public partial class ProcessUserChatCommandHandler
         else if (AskNamesNoRecordOfTheSplitSet(definition, args, request, results))
             refusal = ("ask_names_no_record",
                 "The message splits the habits of one title into groups, and no option of this card selects one of those habits. When the message or the conversation tells which habits each action takes, write the change of each action now. Otherwise ask with form choice and about set to the IDs of those habits, and name the action in the question.");
-        results.SettledAskRefused = refusal is not null;
-        return refusal is { } found ? (found.Item1, found.Item2, []) : null;
+        if (refusal is not { } candidate)
+            return null;
+        var key = AskRefusalKey.Create(candidate.Code, targetIds);
+        return results.AskRefusals.TryRefuse(key, targetIds) ? (candidate.Code, candidate.Detail, []) : null;
     }
 
     /// <summary>The <c>items_already_named</c> refusal. It holds the habits of a counted set, so the next call can be the write.</summary>

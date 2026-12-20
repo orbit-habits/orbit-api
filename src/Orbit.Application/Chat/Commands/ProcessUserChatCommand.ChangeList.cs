@@ -67,7 +67,7 @@ public partial class ProcessUserChatCommandHandler
             execution.PendingOperationStore, ct,
             withdraw: prepared => results.Previews.WithdrawList(request.UserId, execution.PendingOperationStore, mark,
                 [.. prepared.Select(preview => preview.Id)]),
-            refused: AskEnabled(request, context) ? UnaskedDuplicates(request, changes, results, askDecision is { WillIssue: true }) : [],
+            refused: AskEnabled(request, context) ? UnaskedDuplicates(request, changes, askRecords, results) : [],
             earlier: () => EarlierPreviewsOfTurn(results),
             indexed: SiblingTitleDisambiguator.IndexGroups(context.PromptHabits, habit => context.TodayFacts.DoneTodayIds.Contains(habit.Id)),
             checkedSplits: results.CheckedSplits,
@@ -175,6 +175,14 @@ public partial class ProcessUserChatCommandHandler
             ? WithHierarchy(ChangeListCompiler.RecordIds(decision.Call.Args).ToHashSet(), habits)
             : [];
 
+    private static ToolCallOutcome RememberAskedRecords(IReadOnlySet<Guid> askRecords, ToolCallOutcome outcome,
+        ToolExecutionAccumulator results)
+    {
+        if (outcome.ToolResult.Success)
+            results.AskedRecords.UnionWith(askRecords);
+        return outcome;
+    }
+
     private async Task RecordRoundAskAsync(ChangePlanAskDecision? decision, IReadOnlyList<ChangeError> errors,
         List<AiToolCall> ordered, Dictionary<string, ToolCallOutcome> outcomes, ProcessUserChatCommand request,
         ToolExecutionAccumulator results, CancellationToken ct)
@@ -195,7 +203,8 @@ public partial class ProcessUserChatCommandHandler
             return;
         }
         using var phase = ChatTurnTimer.Measure(ChatPhase.ToolCall);
-        outcomes[decision.Call.Id] = await IssueChangePlanAskAsync(decision, request, results, ct);
+        outcomes[decision.Call.Id] = RememberAskedRecords(AskRecordsOf(decision, results.AllHabits),
+            await IssueChangePlanAskAsync(decision, request, results, ct), results);
     }
 
     /// <summary>
