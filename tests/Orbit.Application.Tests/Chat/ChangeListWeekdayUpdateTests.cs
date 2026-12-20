@@ -27,7 +27,7 @@ public sealed partial class ChatWriteHoldHandlerTests
         public void Dispose() => _host.Dispose();
 
         private const string RecordedWeekdayCall = """
-            {"orbit_write_complete":true,"orbit_dismissed_offer_keys":[],"suggested_fields":null,"clear_fields":null,"habit_id":"HABIT","start_date":null,"parent_habit_id":null,"clear_parent":null,"tag_ids":null,"goal_ids":null,"title":null,"description":null,"emoji":null,"frequency_unit":"Day","frequency_quantity":1,"interval_weeks":null,"month_days":null,"days":["Tuesday","Thursday"],"due_date":null,"end_date":null,"due_time":null,"due_end_time":null,"is_general":null,"slip_alert_enabled":null,"relative_reminders":null,"repeat_reminder":null,"is_bad_habit":null,"is_flexible":false,"reminder_enabled":null,"reminder_times":null,"checklist_items":null,"scheduled_reminders":null}
+            {"orbit_write_complete":true,"orbit_dismissed_offer_keys":[],"suggested_fields":null,"clear_fields":null,"habit_id":"HABIT","start_date":null,"parent_habit_id":null,"clear_parent":null,"tag_ids":null,"goal_ids":null,"title":null,"description":null,"emoji":null,"frequency_unit":"Day","frequency_quantity":1,"interval_weeks":null,"month_days":null,"days":["Tuesday","Thursday"],"due_date":null,"end_date":null,"due_time":null,"due_end_time":null,"is_general":null,"slip_alert_enabled":null,"relative_reminders":null,"repeat_reminder":null,"is_bad_habit":null,"is_flexible":null,"reminder_enabled":null,"reminder_times":null,"checklist_items":null,"scheduled_reminders":null}
             """;
 
         [Theory]
@@ -47,20 +47,26 @@ public sealed partial class ChatWriteHoldHandlerTests
         [InlineData("walk only on tuesdays and thursdays", FrequencyUnit.Month)]
         [InlineData("walk only on tuesdays and thursdays", null)]
         [InlineData("walk only on tuesdays and thursdays", FrequencyUnit.Week, true)]
-        public async Task Handle_RecordedWeekdayUpdate_HoldsExactlyThoseWeekdays(string message, FrequencyUnit? earlier, bool flexible = false)
+        [InlineData("change my walk to tue and thu", FrequencyUnit.Day, false, false)]
+        [InlineData("walk only on tuesdays and thursdays", FrequencyUnit.Week, true, false)]
+        public async Task Handle_RecordedWeekdayUpdate_HoldsExactlyThoseWeekdays(
+            string message, FrequencyUnit? earlier, bool flexible = false, bool? sentFlexible = null)
         {
             using var pipeline = new ChatToolPipeline();
             var schedule = flexible ? HabitSchedule.Flexible : earlier is null ? HabitSchedule.OneTime : HabitSchedule.Recurring;
             var habit = Habit.Create(new HabitCreateParams(schedule, _host._userId, "Walk", earlier,
                 flexible ? 3 : earlier is null ? null : 1, Today)).Value;
-            var (run, result) = await _host.SendRecordedUpdate(pipeline, habit, message, RecordedWeekdayCall);
+            var call = JsonNode.Parse(RecordedWeekdayCall)!.AsObject();
+            call["is_flexible"] = sentFlexible;
+            var (run, result) = await _host.SendRecordedUpdate(pipeline, habit, message, call.ToJsonString());
 
             var pending = result.Value.PendingOperations.Should().ContainSingle("the change is previewed").Subject;
             pending.Items.Should().ContainSingle().Which.Fields.Should().ContainSingle(field => field.Field == "days")
                 .Which.ProposedValue!.Value.EnumerateArray().Select(day => day.GetString()).Should().Equal("Tuesday", "Thursday");
-            var flexibleRow = pending.Items!.Single().Fields.Single(field => field.Field == "is_flexible");
-            flexibleRow.NewValue.Should().Be("false");
-            flexibleRow.OldValue.Should().Be(flexible ? "true" : "false");
+            var flexibleRows = pending.Items!.Single().Fields.Where(field => field.Field == "is_flexible")
+                .Select(field => (field.OldValue, field.NewValue));
+            (string?, string?)[] expectedRows = sentFlexible is null ? [] : [(flexible ? "true" : "false", "false")];
+            flexibleRows.Should().Equal(expectedRows);
             var execution = _host._pendingOperationStore.GetExecution(_host._userId, pending.Id)!;
             var confirmation = _host._pendingOperationStore.Confirm(_host._userId, pending.Id)!;
             var approved = await run.Executor.ExecuteAsync(new AgentExecuteOperationRequest(_host._userId, execution.OperationId,
