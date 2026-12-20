@@ -11,6 +11,14 @@ namespace Orbit.Application.Chat.Commands;
 public partial class ProcessUserChatCommandHandler
 {
     /// <summary>
+    /// The day of the message to give back: a turn that asks a question because the delete number of a list was not certain
+    /// (<see cref="ChangeListCompiler.IsDeleteCountError"/>), and prepares or writes nothing, leaves the message for the answer.
+    /// </summary>
+    private DateOnly? DeleteRefundDate(ToolExecutionAccumulator results, ChatContext context) =>
+        results.AskBlock is not null && results.PendingOperations.Count == 0 && results.RefusedDeleteCount
+        && !HasSucceededWrite(results) ? context.User?.AiMessagesLocalDate : null;
+
+    /// <summary>
     /// Runs the tool rounds and decides the withdrawal once for every way out of them: a normal end, a provider error, the
     /// round or token limit, a cancellation and any other exception. A turn that leaves part of the request withdraws its
     /// preview, and its answer says so. A turn that ends with an exception still decides, because a block answer replays
@@ -37,7 +45,7 @@ public partial class ProcessUserChatCommandHandler
             throw;
         }
         var mustAsk = executionResults.ChangesNotPrepared
-            && (executionResults.RefusedExcessDelete || loop.Iterations >= ChatTurnLimits.MaxToolIterations);
+            && (executionResults.RefusedDeleteCount || loop.Iterations >= ChatTurnLimits.MaxToolIterations);
         if (await TryAskSameTitleAsync(request, context, executionResults, loop.FinalResponse.TextMessage, mustAsk, cancellationToken))
             return loop with { FinalResponse = new AiResponse(), HadToolFailure = false, ProviderError = null, TokenBudgetExceeded = false };
         WithdrawPartialPreview(request.UserId, executionResults, language, failed: false);

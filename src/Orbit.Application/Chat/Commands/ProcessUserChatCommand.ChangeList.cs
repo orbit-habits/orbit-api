@@ -56,6 +56,8 @@ public partial class ProcessUserChatCommandHandler
         results.ClearRoundResolution(hasChanges: changes.Length > 0);
         string[] duplicates = [.. results.PendingDuplicateNames];
         (Guid?, string)[] titles = [.. results.ProposedHabitNames];
+        var messages = PersonMessages(request);
+        string[] habitTitles = [.. results.AllHabits.Select(habit => habit.Title)];
         var compiled = await new ChangeListCompiler(ai.ToolRegistry).CompileAsync(request.UserId, changes, askRecords,
             async (runnable, token) =>
             {
@@ -74,10 +76,11 @@ public partial class ProcessUserChatCommandHandler
             checkedSplits: results.CheckedSplits,
             kept: ask is null ? results.KeptChanges : [],
             owed: OwedBeside(ask, results),
-            personMessages: PersonMessages(request),
-            storedTitles: askDecision is { WillIssue: true } ? null : [.. results.AllHabits.Select(habit => habit.Title)],
-            typedMessage: TypedThisTurn(request).LastOrDefault(), namedDeletes: NamedDeletes(request),
-            habitTitles: [.. results.AllHabits.Select(habit => habit.Title)]);
+            personMessages: messages,
+            storedTitles: askDecision is { WillIssue: true } ? null : habitTitles,
+            typedMessage: TypedThisTurn(request).LastOrDefault(),
+            countDeletes: request.BlockAnswer is null,
+            habitTitles: habitTitles);
         changes = [.. changes, .. compiled.Joined];
         if (ask is null)
         {
@@ -88,7 +91,7 @@ public partial class ProcessUserChatCommandHandler
         if (errors.Count > 0)
         {
             results.ListErrorCodes = [.. errors.Select(error => error.Code)];
-            results.RefusedExcessDelete |= results.ListErrorCodes.Contains(ChangeListCompiler.DeletesBeyondRequest);
+            results.RefusedDeleteCount |= results.ListErrorCodes.Any(ChangeListCompiler.IsDeleteCountError);
             HoldNothing(writes, outcomes, errors, results);
             results.ProposedHabitNames.IntersectWith(titles);
             results.PendingDuplicateNames.IntersectWith(duplicates);
@@ -135,13 +138,6 @@ public partial class ProcessUserChatCommandHandler
         return new ToolRoundResult(response, ProviderError: new AppError(
             continued.ErrorCode ?? ErrorMessages.AiUnavailable.Code, continued.Error));
     }
-
-    /// <summary>
-    /// The number of records that the person named to delete, which no list of the turn goes past. A card answer has
-    /// none, because the records that the person chose on the card are the newer choice.
-    /// </summary>
-    private static int? NamedDeletes(ProcessUserChatCommand request) =>
-        request.BlockAnswer is null ? NamedDeleteCount.Of(PersonMessages(request)) : null;
 
     /// <summary>
     /// The list after the last round, or a third failed list. Only a list with an error raises the failed count and sets

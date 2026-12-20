@@ -21,11 +21,130 @@ namespace Orbit.Application.Tests.Commands.Chat;
 /// </summary>
 public partial class ProcessUserChatCommandHandlerTests
 {
+    private User WithLastWeeklyMessage()
+    {
+        var user = _userRepo.GetByIdAsync(UserId, default).Result!;
+        user.GrantLifetimePro();
+        for (var index = 0; index < 49; index++)
+            user.IncrementAiMessageCount(Today);
+        return user;
+    }
+
+    /// <summary>
+    /// "Delete the first 2 and the last 2" names 4 records in two parts. The model states the 4 with the words that give
+    /// it, so the server holds the whole selection with no phrase of its own to read.
+    /// </summary>
+    [Theory]
+    [InlineData("en", "Delete the first 2 and the last 2 Water - 710ml habits", "the first 2 and the last 2")]
+    [InlineData("pt-BR", "Apague os dois primeiros e os dois últimos Water - 710ml", "os dois primeiros e os dois últimos")]
+    public async Task ChangeListSameTitleRepairTests_BothEndsFitInTheLastWeeklyMessage(string language, string message, string words)
+    {
+        User? user = null;
+        AiResponse BothEnds(Habit[] habits) =>
+            ChangeList(null, true, CountedDelete([.. habits[..2], .. habits[4..]], count: 4, words: words));
+
+        var run = await RunChangeListAsync(language, BothEnds, habits => [BothEnds(habits), Text(language)],
+            arrange: (_, _) => user = WithLastWeeklyMessage(), message: message, realPayGate: true);
+
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        run.ToolResults.SelectMany(CodesOf).Should().Equal(ChangeListCompiler.CheckSplit);
+        var preview = run.Result.Value.PendingOperations.Should().ContainSingle().Which;
+        preview.Items!.Select(item => item.EntityId).Should().BeEquivalentTo(
+            new[] { run.Children[0].Id, run.Children[1].Id, run.Children[4].Id, run.Children[5].Id });
+        user!.GetAiMessagesUsedForQuota(Today).Should().Be(50);
+    }
+
+    /// <summary>
+    /// A list that deletes more than its stated number, that states no number for some of the habits of a title, or
+    /// whose words are in no message of the person ends in a question card. The number is not certain, so the turn
+    /// gives back its message for the answer.
+    /// </summary>
+    [Theory]
+    [InlineData("en", "Delete the first 2 and the last 2 Water - 710ml habits", ChangeListCompiler.DeletesBeyondRequest)]
+    [InlineData("pt-BR", "Apague os dois primeiros e os dois últimos Water - 710ml", ChangeListCompiler.DeletesBeyondRequest)]
+    [InlineData("en", "Delete some of my Water - 710ml habits", ChangeListCompiler.DeleteCountMissing)]
+    [InlineData("pt-BR", "Apague alguns dos meus Water - 710ml", ChangeListCompiler.DeleteCountMissing)]
+    [InlineData("en", "Clean up my Water - 710ml habits", ChangeListCompiler.CountWordsNotFound)]
+    [InlineData("pt-BR", "Arruma meus Water - 710ml", ChangeListCompiler.CountWordsNotFound)]
+    public async Task ChangeListSameTitleRepairTests_AnUncertainDeleteCardLeavesTheLastWeeklyMessageForTheAnswer(
+        string language, string message, string code)
+    {
+        var issued = CaptureIssuedBlocks();
+        User? user = null;
+        AiResponse Refused(Habit[] habits) => ChangeList(null, true, code switch
+        {
+            ChangeListCompiler.DeletesBeyondRequest => CountedDelete(habits, count: 4, words: message),
+            ChangeListCompiler.DeleteCountMissing => DeleteChange("delete", habits[4..], stated: false),
+            _ => CountedDelete(habits[4..], language)
+        });
+
+        var run = await RunChangeListAsync(language, Refused, habits => [Refused(habits), Refused(habits), PlainText(), Text(language)],
+            arrange: (_, _) => user = WithLastWeeklyMessage(), message: message, realPayGate: true);
+
+        run.ToolResults.SelectMany(CodesOf).Should().EndWith(code)
+            .And.OnlyContain(item => item == code || item == ChangeListCompiler.CheckSplit || item == ChangeListCompiler.AskNeeded);
+        await ShouldOnlyAskAboutTheSetAsync(run, issued, language);
+        user!.GetAiMessagesUsedForQuota(Today).Should().Be(49);
+        run.Result.Value.MessageAllowanceConsumed.Should().BeFalse();
+        var answer = await CreateRealPayGate(user).TryConsumeAiMessage(UserId, _unitOfWork);
+        answer.IsSuccess.Should().BeTrue(answer.Error);
+        user.GetAiMessagesUsedForQuota(Today).Should().Be(50);
+    }
+
+    /// <summary>A card after lists that were refused for another reason than the delete number counts the message.</summary>
+    [Fact]
+    public async Task ChangeListSameTitleRepairTests_ACardAfterOtherRefusalsUsesTheMessage()
+    {
+        var issued = CaptureIssuedBlocks();
+        User? user = null;
+        var empty = ChangeList(null, false, ("delete", "bulk_delete_habits", new { request_actions = new[] { "delete" } }));
+
+        var run = await RunChangeListAsync("en", _ => empty,
+            _ => [HabitRead(), HabitRead(), HabitRead(), HabitRead(), PlainText(), Text("en")],
+            arrange: (_, _) => user = WithLastWeeklyMessage(), history: AskedTwiceAboutWater(), message: TypedAnswerEn,
+            realPayGate: true, tools: HabitReads());
+
+        await ShouldOnlyAskAboutTheSetAsync(run, issued);
+        user!.GetAiMessagesUsedForQuota(Today).Should().Be(50);
+        run.Result.Value.MessageAllowanceConsumed.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ChangeListSameTitleRepairTests_CardSelectionSupersedesAnOlderCount()
+    {
+        _unitOfWork.PassThroughTransactions<Result<PreparedAiBlockAnswer>>();
+        const string older = "Delete one Water - 710ml and rename the others to Water - 1.18L";
+        var run = await RunChangeListAsync("en", habits => ChangeList(null, true,
+                CountedDelete(habits[4..], count: 1, words: "Delete one Water - 710ml"), ItemRename(habits[..4], [1, 2, 3, 4])),
+            _ => [Text("en")], history: [new(ChatHistoryMessage.UserRole, older)], message: "Answer", blockAnswer: LastTwoChosen);
+
+        ShouldHoldTheWholeSplit(run);
+    }
+
     private static List<ChatHistoryMessage> AskedTwiceAboutWater() =>
         [.. WaterExchange(false)[..3], new(ChatHistoryMessage.AssistantRole, "Which 2 Water - 710ml habits should I delete?")];
 
-    private static (string, string, object) PlacedDelete(string[] actions, int[] places) =>
-        ("delete", "bulk_delete_habits", new { request_actions = actions, same_title_places = places });
+    /// <summary>The words of the owner-water request that name the delete number, in each language of the replays.</summary>
+    private static string TwoOfThem(string language = "en") => language == "en" ? "delete two of them" : "deleta dois desses";
+
+    private static object[] TwoWaterDeletes(string language = "en", int count = 2, string? words = null) =>
+        [new { title = "Water - 710ml", count, words = words ?? TwoOfThem(language) }];
+
+    private static (string, string, object) PlacedDelete(string[] actions, int[] places, string language = "en") =>
+        ("delete", "bulk_delete_habits", new
+        {
+            request_actions = actions,
+            same_title_places = places,
+            delete_counts = TwoWaterDeletes(language)
+        });
+
+    private static (string, string, object) CountedDelete(IEnumerable<Habit> habits, string language = "en", int count = 2,
+        string? words = null) =>
+        ("delete", "bulk_delete_habits", new
+        {
+            habit_ids = habits.Select(habit => habit.Id.ToString()),
+            delete_counts = TwoWaterDeletes(language, count, words)
+        });
 
     private static (string, string, object) ItemRename(IEnumerable<Habit> habits, int[]? places = null) =>
         ("rename", "bulk_update_habits", new
@@ -37,8 +156,8 @@ public partial class ProcessUserChatCommandHandlerTests
 
     private static AiResponse DeleteWithNoRename() => ChangeList(null, false, PlacedDelete(["delete", "edit"], [5, 6]));
 
-    private static AiResponse MatchingPair(Habit[] children, bool complete = true) =>
-        ChangeList(null, complete, PlacedDelete(["delete", "edit"], [5, 6]), ItemRename(children[..4], [1, 2, 3, 4]));
+    private static AiResponse MatchingPair(Habit[] children, bool complete = true, string language = "en") =>
+        ChangeList(null, complete, PlacedDelete(["delete", "edit"], [5, 6], language), ItemRename(children[..4], [1, 2, 3, 4]));
 
     private static AiResponse PlainText() => Text("en") with { ConversationContext = new() };
 
@@ -47,15 +166,19 @@ public partial class ProcessUserChatCommandHandlerTests
 
     private QueryHabitsTool HabitReads() => new(_habitRepo, _userRepo, _userDateService, _scheduleLogReader);
 
-    private static AiResponse FewerDeletes(Habit[] children) =>
-        ChangeList(null, true, ItemRename(children[..2]), DeleteChange("delete", children[4..]));
+    private static AiResponse FewerDeletes(Habit[] children, string language = "en") =>
+        ChangeList(null, true, ItemRename(children[..2]), CountedDelete(children[4..], language));
 
-    private static AiResponse ExchangedSplit(Habit[] children, bool complete = true) =>
-        ChangeList(null, complete, PlacedDelete(["delete", "edit"], [1, 2, 3, 4]), ItemRename(children[4..]));
+    private static AiResponse ExchangedSplit(Habit[] children, bool complete = true, string language = "en") =>
+        ChangeList(null, complete, PlacedDelete(["delete", "edit"], [1, 2, 3, 4], language), ItemRename(children[4..]));
 
+    /// <summary>
+    /// Attempt r1 as a model sends it with the stated delete number: it states the two deletes of the request, and its
+    /// third list still deletes the first four.
+    /// </summary>
     private Task<ChangeListRun> ReplayFirstAttemptAsync(Func<Habit[], AiResponse[]> after, string language = "en") =>
-        RunChangeListAsync(language, _ => ChangeList(null, false, PlacedDelete(["delete", "edit"], [1, 2, 3, 4])),
-            children => [FewerDeletes(children), ExchangedSplit(children), .. after(children)],
+        RunChangeListAsync(language, _ => ChangeList(null, false, PlacedDelete(["delete", "edit"], [1, 2, 3, 4], language)),
+            children => [FewerDeletes(children, language), ExchangedSplit(children, language: language), .. after(children)],
             history: language == "en" ? AskedTwiceAboutWater() : [.. WaterExchange(true)],
             message: language == "en" ? TypedAnswerEn : TypedAnswerPt);
 
@@ -77,7 +200,7 @@ public partial class ProcessUserChatCommandHandlerTests
     [InlineData("pt-BR")]
     public async Task SameTitleRepair_FirstAttempt_MoreDeletesThanNamedAreRefusedAndTheCorrectedListIsHeld(string language)
     {
-        var run = await ReplayFirstAttemptAsync(children => [MatchingPair(children), Text(language)], language);
+        var run = await ReplayFirstAttemptAsync(children => [MatchingPair(children, language: language), Text(language)], language);
 
         run.ToolResults.Select(CodesOf).Should().BeEquivalentTo(new[]
         {
@@ -104,7 +227,7 @@ public partial class ProcessUserChatCommandHandlerTests
     public async Task SameTitleRepair_FirstAttempt_TheRefusedListJoinsNoLaterList()
     {
         var run = await ReplayFirstAttemptAsync(children =>
-            [ChangeList(null, true, DeleteChange("delete", children[4..])), MatchingPair(children), Text("en")]);
+            [ChangeList(null, true, CountedDelete(children[4..])), MatchingPair(children), Text("en")]);
 
         CodesOf(run.ToolResults[3]).Should().Equal([ChangeListCompiler.ActionMissing], "no rename of the refused list joins");
         ShouldHoldTheWholeSplit(run);
@@ -203,17 +326,6 @@ public partial class ProcessUserChatCommandHandlerTests
         await ShouldOnlyAskAboutTheSetAsync(run, issued);
     }
 
-    [Theory]
-    [MemberData(nameof(ChangeListMixedKindsTests.OwnerWaterConversations), MemberType = typeof(ChangeListMixedKindsTests))]
-    public void SameTitleRepair_NoOwnerWaterPhrasingLimitsTheWaterDeletesBelowTwoOrDropsTheLimit(List<string> messages)
-    {
-        var named = NamedDeleteCount.Of(messages);
-        var limits = NamedDeleteCount.Limited(messages, [], ["Water", "Water - 710ml"]);
-
-        if (named is not null)
-            limits.Should().ContainKey("Water - 710ml").WhoseValue.Should().BeGreaterThanOrEqualTo(2);
-    }
-
     private Task<ChangeListRun> ReplayThirdAttemptAsync(Func<Habit[], AiResponse> last, bool trace = false,
         Func<Habit[], AiBlockAnswer>? blockAnswer = null) =>
         RunChangeListAsync("en",
@@ -222,7 +334,7 @@ public partial class ProcessUserChatCommandHandlerTests
             [
                 DeleteWithNoRename(),
                 DeleteWithNoRename(),
-                ChangeList(null, true, DeleteChange("delete", children[..4]), ItemRename(children[4..])),
+                ChangeList(null, true, CountedDelete(children[..4]), ItemRename(children[4..])),
                 PlainText(),
                 last(children),
                 Text("en")
@@ -321,12 +433,13 @@ public partial class ProcessUserChatCommandHandlerTests
                 several = true,
                 allowFreeText = false
             }));
-            var list = ChangeList(null, false, DeleteChange("delete", children[4..]));
+            var list = ChangeList(null, false, CountedDelete(children[4..]));
             return list with { ToolCalls = [.. list.ToolCalls!, ask] };
         });
 
         await ShouldHoldNothingAsync(run);
-        run.Result.Value.AiMessage.Should().NotBe(NotPreparedFor("en"));
+        run.Result.Value.AiMessage.Should().NotBe(NotPreparedFor("en"))
+            .And.NotBe(ErrorCopy.Resolve("chat.answer.serverError", false));
         issued.Should().ContainSingle().Which.ReadDefinition().Questions!.Single().Prompt.Should().Be("Which ones go?");
         run.ToolResults.Should().HaveCount(5);
     }
@@ -357,7 +470,7 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         var run = await RunChangeListAsync("en", _ => HabitRead(),
             children => [HabitRead(), HabitRead(), HabitRead(),
-                ChangeList(null, false, DeleteChange("delete", children[4..])), Text("en")],
+                ChangeList(null, false, CountedDelete(children[4..], words: "delete 2")), Text("en")],
             message: DeleteOnlyMessage("en"), tools: HabitReads());
 
         run.ToolResults.Should().HaveCount(5);

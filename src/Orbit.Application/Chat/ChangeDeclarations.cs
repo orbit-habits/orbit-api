@@ -14,6 +14,7 @@ public static class ChangeDeclarations
     public const string ActionsArgument = "request_actions";
     public const string PlacesArgument = "same_title_places";
     public const string KeptPlacesArgument = "same_title_kept_places";
+    public const string DeleteCountsArgument = "delete_counts";
     public const string OtherAction = "other";
 
     private static readonly string[] Actions = ["create", "delete", "edit", "log", "skip", OtherAction];
@@ -45,6 +46,9 @@ public static class ChangeDeclarations
     private const string PlacesDescription = "When this call changes some of the habits that share one title: the place of each one, the n of its (n of N) label in the habit index, such as [5, 6] for the last 2 of 6. Null in each other case.";
 
     private const string KeptPlacesDescription = "When the person names the same-title habits that stay: the place of each one that stays, such as [1, 2, 3, 4] for keep the first 4 of 6. The server deletes the other places. Null in each other case.";
+
+    private const string DeleteCountsDescription = "For each title of which this call deletes only some of the habits that share it: the title, how many of its habits the person asks to delete, and the words of the person that give that number, copied exactly from one of the person's messages, such as {\"title\": \"Water\", \"count\": 4, \"words\": \"delete the first 2 and the last 2\"}. "
+        + "The server deletes no more habits of that title than the count. When the messages do not make the number certain, ask the person instead of this call. Null when the call deletes every habit of each title that it names.";
 
     private const string PlanTitleDescription = "A title of at most 40 characters for the plan of this request, in the person's language, when the request holds two or more changes. Null for one change.";
 
@@ -111,10 +115,35 @@ public static class ChangeDeclarations
                 ["description"] = KeptPlacesDescription
             };
             root["required"]!.AsArray().Add(KeptPlacesArgument);
+            properties[DeleteCountsArgument] = DeleteCountsSchema();
+            root["required"]!.AsArray().Add(DeleteCountsArgument);
         }
         ChatToolControlOrder.Apply(root);
         return root;
     }
+
+    /// <summary>
+    /// The <c>delete_counts</c> argument: the model states the number and quotes the words of the person, and the server
+    /// checks the selection against that statement. A strict schema keeps each field in the call:
+    /// https://developers.openai.com/api/docs/guides/structured-outputs
+    /// </summary>
+    private static JsonObject DeleteCountsSchema() => new()
+    {
+        ["type"] = new JsonArray("array", "null"),
+        ["items"] = new JsonObject
+        {
+            ["type"] = "object",
+            ["properties"] = new JsonObject
+            {
+                ["title"] = new JsonObject { ["type"] = "string" },
+                ["count"] = new JsonObject { ["type"] = "integer" },
+                ["words"] = new JsonObject { ["type"] = "string" }
+            },
+            ["required"] = new JsonArray("title", "count", "words"),
+            ["additionalProperties"] = false
+        },
+        ["description"] = DeleteCountsDescription
+    };
 
     /// <summary>
     /// True when a change of <paramref name="kind"/> is a change of the action <paramref name="action"/>. A
@@ -146,9 +175,18 @@ public static class ChangeDeclarations
 
     /// <summary>The change of one change call: a kind call is one change with the id of the call.</summary>
     public static IReadOnlyList<ProposedChange> Read(AiToolCall call) =>
-        [new ProposedChange(call.Id, call.Name, Without(call.Args, PlanTitleArgument, ActionsArgument, PlacesArgument, KeptPlacesArgument),
+        [new ProposedChange(call.Id, call.Name, Without(call.Args, PlanTitleArgument, ActionsArgument, PlacesArgument, KeptPlacesArgument, DeleteCountsArgument),
             [.. ArrayOf(call.Args, ActionsArgument).Where(item => item.ValueKind == JsonValueKind.String).Select(item => item.GetString()!)],
-            [.. PlacesOf(call.Args, PlacesArgument)], [.. PlacesOf(call.Args, KeptPlacesArgument)])];
+            [.. PlacesOf(call.Args, PlacesArgument)], [.. PlacesOf(call.Args, KeptPlacesArgument)],
+            [.. ArrayOf(call.Args, DeleteCountsArgument).Select(DeleteCountOf).OfType<StatedDeleteCount>()])];
+
+    private static StatedDeleteCount? DeleteCountOf(JsonElement item) =>
+        item.ValueKind == JsonValueKind.Object
+        && item.TryGetProperty("title", out var title) && title.ValueKind == JsonValueKind.String
+        && item.TryGetProperty("count", out var count) && count.ValueKind == JsonValueKind.Number && count.TryGetInt32(out var number)
+        && item.TryGetProperty("words", out var words) && words.ValueKind == JsonValueKind.String
+            ? new StatedDeleteCount(title.GetString()!, number, words.GetString()!)
+            : null;
 
     private static IEnumerable<int> PlacesOf(JsonElement args, string property) =>
         ArrayOf(args, property).Where(item => item.ValueKind == JsonValueKind.Number && item.TryGetInt32(out _)).Select(item => item.GetInt32());

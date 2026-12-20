@@ -13,10 +13,18 @@ namespace Orbit.Application.Chat;
 /// <summary>
 /// One change of the typed change list: its id, its kind and the arguments of that kind. <see cref="Actions"/> holds the
 /// actions that the model declares for the response, <see cref="Places"/> the same-title places that it declares for
-/// this change, and <see cref="KeptPlaces"/> the same-title places that stay when the change is a delete.
+/// this change, <see cref="KeptPlaces"/> the same-title places that stay when the change is a delete, and
+/// <see cref="DeleteCounts"/> the delete number that the model states for each title of a delete.
 /// </summary>
 public sealed record ProposedChange(string Id, string Kind, JsonElement Arguments,
-    IReadOnlyList<string>? Actions = null, IReadOnlyList<int>? Places = null, IReadOnlyList<int>? KeptPlaces = null);
+    IReadOnlyList<string>? Actions = null, IReadOnlyList<int>? Places = null, IReadOnlyList<int>? KeptPlaces = null,
+    IReadOnlyList<StatedDeleteCount>? DeleteCounts = null);
+
+/// <summary>
+/// The number of habits titled <see cref="Title"/> that the person asks to delete, as the model states it, with the
+/// <see cref="Words"/> of the person that give it.
+/// </summary>
+public sealed record StatedDeleteCount(string Title, int Count, string Words);
 
 /// <summary>One habit that a refusal gives to the model, so the next call needs no lookup.</summary>
 public sealed record NamedHabit(
@@ -92,7 +100,7 @@ public sealed record ChangeListOutcome(IReadOnlyList<ChangeResult> Results, IRea
 /// A list that declares an action, or that follows a refused list which named an action, and holds no change of it is not complete, and a change holds the same-title places
 /// that it declares, and it deletes no more habits of one title than the person names. If one change fails, the list holds nothing and returns every error in one typed list.
 /// </summary>
-public sealed class ChangeListCompiler(AiToolRegistry registry)
+public sealed partial class ChangeListCompiler(AiToolRegistry registry)
 {
     public const int MaxPreviews = 3;
     public const string NotPrepared = "changes_not_prepared";
@@ -111,6 +119,8 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     public const string RecordsMissing = "records_missing";
     public const string NoRecordSelected = "no_record_selected";
     public const string DeletesBeyondRequest = "deletes_beyond_request";
+    public const string DeleteCountMissing = "delete_count_missing";
+    public const string CountWordsNotFound = "count_words_not_found";
     public const string RecordNotFound = "record_not_found";
     public const string RecordAmbiguous = "record_ambiguous";
 
@@ -264,42 +274,18 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     private const string EarlierSource = "";
 
     /// <summary>
-    /// The checks of the same-title groups of a list that has no other error: the split check, then the delete limit. A
-    /// caller leaves <paramref name="checkedSplits"/> out to run the limit alone.
+    /// The checks of the same-title groups of a list that has no other error: the split check, then the stated delete
+    /// numbers (<see cref="DeleteCountErrors"/>). A caller leaves <paramref name="checkedSplits"/> out to run the numbers alone.
     /// </summary>
-    private static ChangeError[] GroupErrors(IReadOnlyList<AiToolCall> changes, IReadOnlyList<ChangeResult> results,
-        IReadOnlyList<HeldPreview> earlier, IReadOnlyList<Habit[]> groups, HashSet<Guid>? checkedSplits,
-        IReadOnlyList<string> personMessages, int? named, IReadOnlyCollection<string> habitTitles)
+    private static ChangeError[] GroupErrors(IReadOnlyList<ProposedChange> proposed, IReadOnlyList<AiToolCall> changes,
+        IReadOnlyList<ChangeResult> results, IReadOnlyList<HeldPreview> earlier, IReadOnlyList<Habit[]> groups,
+        HashSet<Guid>? checkedSplits, IReadOnlyList<string> personMessages, bool countDeletes, IReadOnlyCollection<string> habitTitles)
     {
         ChangeError[] split = checkedSplits is null ? []
             : [.. SplitErrors(changes, results, earlier, groups, checkedSplits, personMessages)];
-        if (split.Length > 0 || named is null)
+        if (split.Length > 0 || !countDeletes || personMessages.Count == 0)
             return split;
-        return [.. ExcessDeleteErrors(Listed(changes, results), earlier,
-            NamedDeleteCount.Limited(personMessages, groups, habitTitles))];
-    }
-
-    /// <summary>
-    /// One error for each limited title of which the list, with the earlier previews of the turn, deletes more habits
-    /// than the person named (<see cref="NamedDeleteCount"/>), under one parent or several. The split check returns a group only once, so this limit
-    /// holds for each later list. The error names the field and the count to correct:
-    /// https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls
-    /// </summary>
-    private static IEnumerable<ChangeError> ExcessDeleteErrors(HeldRecord[] listed, IReadOnlyList<HeldPreview> earlier,
-        IReadOnlyDictionary<string, int> limits)
-    {
-        var deletes = earlier.SelectMany(preview => Records(EarlierSource, preview.Kind, preview.Preview)).Concat(listed)
-            .Where(record => record.Deletes && ChangeKinds.KindOf(record.Kind) == "bulk_delete_habits").ToArray();
-        foreach (var (title, named) in limits)
-        {
-            var titled = deletes.Where(record => record.Item.EntityName == title).ToArray();
-            var source = titled.FirstOrDefault(record => record.Source != EarlierSource);
-            var count = titled.Select(record => record.Item.EntityId).Distinct().Count();
-            if (source is not null && count > named)
-                yield return new(source.Source, "habit_ids", DeletesBeyondRequest,
-                    $"No preview is held. The number of records that the person named to delete is {named}, and this request deletes {count} of the habits titled \"{title}\". "
-                    + "Send the whole list again, and delete only the records that the person named.");
-        }
+        return DeleteCountErrors(proposed, Listed(changes, results), earlier, personMessages, habitTitles);
     }
 
     private static IEnumerable<HeldRecord> Records(string source, string kind, PendingAgentOperation preview) =>
@@ -544,10 +530,10 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
     /// <paramref name="personMessages"/> holds the messages of the person, oldest first. A split check quotes them next to its counts.
     /// <paramref name="typedMessage"/> holds what the person typed in this turn, so a card answer with no free text has none.
     /// When it only names one end of a list, it decides the records of a split (<see cref="AnsweredListEnd"/>).
-    /// <paramref name="namedDeletes"/> holds the number of records that the person named to delete. A list that deletes
-    /// more habits of one title is refused (<see cref="ExcessDeleteErrors"/>).
-    /// <paramref name="habitTitles"/> holds the titles of every habit of the person, so a counting message that names a
-    /// title with one habit left still decides which titles the count limits (<see cref="NamedDeleteCount.Limited"/>).
+    /// With <paramref name="countDeletes"/>, a delete of some of the habits of one title states their number and the words
+    /// of the person that give it, and deletes no more (<see cref="DeleteCountErrors"/>). A card answer leaves it out,
+    /// because the records that the person chose on the card are the newer choice.
+    /// <paramref name="habitTitles"/> holds the title of every habit of the person, one entry for each habit.
     /// <paramref name="storedTitles"/> holds the titles of the habits of the person. With it, a rename that the messages name is
     /// owed (<see cref="WithNamedRename"/>). A caller that asks a question in this response leaves it out.
     /// </summary>
@@ -558,7 +544,7 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
         Func<IReadOnlyList<HeldPreview>>? earlier = null, IReadOnlyList<Habit[]>? indexed = null,
         HashSet<Guid>? checkedSplits = null, IReadOnlyList<ProposedChange>? kept = null,
         IReadOnlyCollection<string>? owed = null, IReadOnlyList<string>? personMessages = null,
-        IReadOnlyCollection<string>? storedTitles = null, string? typedMessage = null, int? namedDeletes = null,
+        IReadOnlyCollection<string>? storedTitles = null, string? typedMessage = null, bool countDeletes = false,
         IReadOnlyCollection<string>? habitTitles = null)
     {
         changes = AnsweredListEnd.Apply(WithPlacedRecords(changes, indexed), indexed, typedMessage);
@@ -579,9 +565,9 @@ public sealed class ChangeListCompiler(AiToolRegistry registry)
         if (errors.Length == 0)
         {
             var listedPreviews = results.Select(result => result.Preview?.Id).ToHashSet();
-            errors = GroupErrors(check.Runnable, results,
+            errors = GroupErrors(changes, check.Runnable, results,
                 [.. (earlier?.Invoke() ?? []).Where(preview => !listedPreviews.Contains(preview.Preview.Id))],
-                indexed ?? [], check.Waiting.Count == 0 ? checkedSplits : null, personMessages ?? [], namedDeletes, habitTitles ?? []);
+                indexed ?? [], check.Waiting.Count == 0 ? checkedSplits : null, personMessages ?? [], countDeletes, habitTitles ?? []);
         }
         var outcome = new ChangeListOutcome(results, errors, check.Waiting)
         {

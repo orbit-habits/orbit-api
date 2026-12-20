@@ -15,7 +15,7 @@ namespace Orbit.Application.Tests.Commands.Chat;
 public partial class ProcessUserChatCommandHandlerTests
 {
     private static AiResponse WaterDelete(Habit[] children, bool complete, params string[] actions) => ChangeList(null, complete,
-        ("delete", "bulk_delete_habits", new { request_actions = actions, habit_ids = children[4..].Select(child => child.Id.ToString()) }));
+        ("delete", "bulk_delete_habits", new { request_actions = actions, habit_ids = children[4..].Select(child => child.Id.ToString()), delete_counts = OwnCount(children[4..]) }));
 
     private static AiResponse WaterRename(Habit[] children, bool complete, params string[] actions) => ChangeList(null, complete,
         ("rename", "bulk_update_habits", new

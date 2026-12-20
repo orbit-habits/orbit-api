@@ -220,6 +220,12 @@ public partial class ProcessUserChatCommandHandler(
                 : await HandleCoreAsync(offeredTurn.Value, recording, evalTrace, cancellationToken);
             if (response.IsSuccess)
             {
+                if (recording.DeleteClarificationRefund is { } date && recording.MessageAllowanceConsumed)
+                {
+                    var refund = await execution.PayGateService.RefundAiMessage(request.UserId, date, execution.UnitOfWork, CancellationToken.None);
+                    if (refund.IsSuccess)
+                        recording.MessageAllowanceConsumed = false;
+                }
                 var negotiated = ChatResponseNegotiation.ForAllowance(response.Value, request.ClientContext,
                     recording.MessageAllowanceConsumed);
                 response = Result.Success(negotiated with
@@ -610,6 +616,7 @@ public partial class ProcessUserChatCommandHandler(
             await executionResults.Previews.CommitAsync(cancellationToken);
             var (cards, followUps, facts) = await ComposeFinalReplyAsync(request, context, executionResults,
                 toolLoopResult, aiResponse, groundingTurn, cancellationToken);
+            recording.DeleteClarificationRefund = DeleteRefundDate(executionResults, context);
             var aiMessage = cards.AiMessage;
 
             if (GetShareableFaqAnswer(faqMatch, aiMessage, executionResults, cards) is { } faqToCache)

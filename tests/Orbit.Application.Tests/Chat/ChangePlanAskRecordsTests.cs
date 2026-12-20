@@ -104,7 +104,7 @@ public partial class ProcessUserChatCommandHandlerTests
     public async Task ChangePlanAskRecords_AnAnswerToTheLastQuestionNeedsNoQuestionAgain()
     {
         List<ChatHistoryMessage> history = [new("user", "Delete a Water habit."), new("assistant", "Which Water - 710ml do you mean?")];
-        var run = await RunShortRequestAsync("The first one.", "en", children => [DeleteCall(children[..1])],
+        var run = await RunShortRequestAsync("The first one.", "en", children => [DeleteCall(children[..1], "Delete a Water habit")],
             changePlan: true, history: history);
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
@@ -259,7 +259,7 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         Habit[] water = [.. Enumerable.Range(0, 6).Select(_ => CreateHabit("Water - 710ml"))];
         var run = await ReplayTurnAsync(message, language, water,
-            [[AboutAsk(water[from..to])], [DeleteCall(water[4..]), RenameCall(water[..4])]],
+            [[AboutAsk(water[from..to])], [DeleteCall(water[4..], "Delete two"), RenameCall(water[..4])]],
             [new("user", "Delete two of my Water habits."), new("assistant", lastQuestion)]);
 
         run.Issued.Should().BeEmpty();
@@ -509,7 +509,7 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         Habit[] water = [.. Enumerable.Range(0, 6).Select(_ => CreateHabit("Water - 710ml"))];
         var run = await ReplayTurnAsync("the first 4", "en", water,
-            [[AboutAsk(water), DeleteCall(water[4..]), RenameCall(water[..4])]],
+            [[AboutAsk(water), DeleteCall(water[4..], "Delete two"), RenameCall(water[..4])]],
             [new("user", "Delete two of my Water habits."), new("assistant", "Do I delete the last two or the first two? Which ones do you keep?")]);
 
         run.Issued.Should().BeEmpty();

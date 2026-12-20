@@ -111,7 +111,7 @@ public sealed class ChangePlanRepeatedAskTests : IDisposable
         var water = Enumerable.Range(0, 6).Select(_ => AddHabit("Water - 710ml")).ToArray();
         var yesNo = Call("ask", "ask-approval", new { form = "question", missing_input = "preference", questions = new[] { new { id = "ok", type = "yesNo", prompt = "Quer que eu exclua?" } } });
 
-        var run = await ReplayAsync("sim, os 2 últimos", "pt-BR", [[yesNo], [AboutAsk(water[4..])], [DeleteCall(water[4..])], [DeleteCall(water[4..])]],
+        var run = await ReplayAsync("sim, os 2 últimos", "pt-BR", [[yesNo], [AboutAsk(water[4..])], [DeleteCall(water[4..], "Delete two")], [DeleteCall(water[4..], "Delete two")]],
             history: [new("user", "Delete two of my Water habits."), new("assistant", "Você quer excluir os 2 últimos?")]);
 
         run.Issued.Should().BeEmpty();
@@ -149,7 +149,7 @@ public sealed class ChangePlanRepeatedAskTests : IDisposable
     {
         var waters = new[] { AddHabit("Water"), AddHabit("Water"), AddHabit("Water") };
 
-        var run = await ReplayAsync("the last one", "en", [[AboutAsk(waters)], [DeleteCall(waters[2..])]],
+        var run = await ReplayAsync("the last one", "en", [[AboutAsk(waters)], [DeleteCall(waters[2..], "Delete one")]],
             history: [new("user", "Delete one of my Water habits."), new("assistant", "Which one do you want to delete, the first or the last?")]);
 
         run.ToolResults[0].Should().ContainSingle().Which.Error.Should().Be("repeated_decision");
@@ -183,7 +183,11 @@ public sealed class ChangePlanRepeatedAskTests : IDisposable
 
     private static AiToolCall Call(string name, string id, object args) => new(name, id, JsonSerializer.SerializeToElement(args));
     private static AiToolCall AboutAsk(IEnumerable<Habit> habits) => Call("ask", "ask", new { form = "choice", missing_input = "record_selection", question = "Which one?", about = habits.Select(h => h.Id.ToString()) });
-    private static AiToolCall DeleteCall(IEnumerable<Habit> habits) => Call("bulk_delete_habits", "delete", new { habit_ids = habits.Select(h => h.Id) });
+    private static AiToolCall DeleteCall(IEnumerable<Habit> habits, string words) => Call("bulk_delete_habits", "delete", new
+    {
+        habit_ids = habits.Select(h => h.Id),
+        delete_counts = new[] { new { title = habits.First().Title, count = habits.Count(), words } }
+    });
     private static AiToolCall LogCall(IEnumerable<Habit> habits) => Call("bulk_log_habits", "log", new { habit_ids = habits.Select(h => h.Id) });
 
     private static ChangeError[] ErrorsOf(AiToolCallResult result) =>
