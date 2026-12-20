@@ -1,0 +1,90 @@
+name: CI
+
+# The only test run of a pull request. `CI` is the required check: the build, the rules that protect the database and the
+# installed phone apps, and every test. Coverage, the Docker image and the memory guards run on main.
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  rules:
+    name: Contracts and fast tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      BASE: origin/${{ github.base_ref || 'main' }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - name: Applied migrations stay as they are
+        run: |
+          changed=$(git diff --name-status --diff-filter=MDR "$BASE...HEAD" -- ':(glob)**/Migrations/**' ':(glob,exclude)**/*ModelSnapshot.cs')
+          test -z "$changed" || { echo "::error::Add a new migration instead of an edit to an applied one: $changed"; exit 1; }
+          git diff --name-only -z --diff-filter=d "$BASE...HEAD" -- ':(glob)**/Migrations/*.cs' | xargs -0 --no-run-if-empty python3 .github/scripts/check_migration_idempotency.py
+      - name: No new package has a known high risk
+        if: github.event_name == 'pull_request'
+        uses: actions/dependency-review-action@v5
+        with: { fail-on-severity: high }
+      - uses: actions/setup-dotnet@v6
+        with: { dotnet-version: "10.0.x" }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props', 'Directory.Build.props', 'global.json', '.config/dotnet-tools.json') }}
+          restore-keys: nuget-${{ runner.os }}-
+      - run: dotnet build --nologo -v q
+      - name: The published API document matches the code
+        run: python3 .github/scripts/openapi_artifacts.py freshness
+      - name: An installed phone app still reads every answer
+        env:
+          OASDIFF_VERSION: 1.36.0
+          OASDIFF_SHA256: dba65661f6d0f178a3e4884c309f19527a849388bb9df0e81545db76dbb697d6
+        run: bash .github/scripts/openapi-breaking.sh "$BASE"
+      - name: Domain, application and analyzer tests
+        run: |
+          status=0
+          for name in Domain Application Analyzers; do dotnet test "tests/Orbit.$name.Tests" --no-build --nologo -v q & done
+          for job in $(jobs -p); do wait "$job" || status=1; done
+          exit "$status"
+
+  infrastructure:
+    name: Database tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_USER: orbit_test, POSTGRES_HOST_AUTH_METHOD: trust, POSTGRES_DB: postgres }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U orbit_test -d postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      ORBIT_POSTGRES_TEST_CONNECTION: Host=localhost;Port=5432;Database=postgres;Username=orbit_test
+      ORBIT_MIGRATION_GUARD_BASE: origin/${{ github.base_ref || 'main' }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-dotnet@v6
+        with: { dotnet-version: "10.0.x" }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props', 'Directory.Build.props', 'global.json', '.config/dotnet-tools.json') }}
+          restore-keys: nuget-${{ runner.os }}-
+      - run: dotnet test tests/Orbit.Infrastructure.Tests --nologo -v q
+
+  ci:
+    name: CI
+    if: always()
+    needs: [rules, infrastructure]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: test "${{ needs.rules.result }} ${{ needs.infrastructure.result }}" = "success success"
