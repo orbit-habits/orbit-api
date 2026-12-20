@@ -44,7 +44,7 @@ dotnet test
 
 ## Documents
 
-- [CLAUDE.md](CLAUDE.md): the architecture and the rules for each change.
+- [AGENTS.md](AGENTS.md): the architecture and the rules for each change.
 - [TESTING.md](TESTING.md): the offline AI checks, the cost estimate rule and the evaluation key rules.
 - [infra/README.md](infra/README.md): the infrastructure, the release and the operation runbooks.
 - [src/Orbit.Api/OpenApi/README.md](src/Orbit.Api/OpenApi/README.md): the published OpenAPI documents and the wire contracts.
