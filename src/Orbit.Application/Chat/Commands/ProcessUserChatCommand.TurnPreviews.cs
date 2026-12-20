@@ -45,7 +45,9 @@ public partial class ProcessUserChatCommandHandler
             throw;
         }
         var mustAsk = executionResults.ChangesNotPrepared
-            && (executionResults.RefusedDeleteCount || loop.Iterations >= ChatTurnLimits.MaxToolIterations);
+            && (executionResults.RefusedDeleteCount || loop.Iterations >= ChatTurnLimits.MaxToolIterations
+                || executionResults.FailedChangeLists > ChatTurnLimits.MaxChangeListRepairs
+                && LastAssistantQuestion(request.History) is not null);
         if (await TryAskSameTitleAsync(request, context, executionResults, loop.FinalResponse.TextMessage, mustAsk, cancellationToken))
             return loop with { FinalResponse = new AiResponse(), HadToolFailure = false, ProviderError = null, TokenBudgetExceeded = false };
         WithdrawPartialPreview(request.UserId, executionResults, language, failed: false);
