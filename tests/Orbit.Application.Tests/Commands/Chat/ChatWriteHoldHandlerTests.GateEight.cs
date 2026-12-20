@@ -127,7 +127,7 @@ public sealed partial class ChatWriteHoldHandlerTests
         item.EntityName.Should().Be(title);
         item.Fields.Should().Contain(field => field.Field == "frequency_unit" && field.NewValue == "Day");
         item.Fields.Should().Contain(field => field.Field == "frequency_quantity" && field.NewValue == "1");
-        item.Fields.Should().Contain(field => field.Field == "is_bad_habit" && field.NewValue == "True");
+        item.Fields.Should().Contain(field => field.Field == "is_bad_habit" && field.NewValue == "true");
         var sent = _aiIntentService.ReceivedCalls().SelectMany(call => call.GetArguments()).OfType<AiToolRequest>().Single();
         sent.SystemPrompt.Should().Contain("An ongoing avoid habit defaults to frequency_unit=Day, frequency_quantity=1 and is_general=false");
         await _aiIntentService.DidNotReceive().ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),

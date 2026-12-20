@@ -108,6 +108,7 @@ public static class AgentArgumentPreview
     {
         JsonValueKind.Null or JsonValueKind.Undefined => null,
         JsonValueKind.String => value.GetString(),
+        JsonValueKind.True or JsonValueKind.False => Format(value.GetBoolean()),
         JsonValueKind.Object or JsonValueKind.Array => AgentOperationFingerprint.Canonicalize(value.GetRawText()),
         _ => value.ToString()
     };

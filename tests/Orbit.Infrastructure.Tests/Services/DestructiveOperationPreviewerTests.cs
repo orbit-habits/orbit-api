@@ -103,8 +103,8 @@ public sealed class DestructiveOperationPreviewerTests
         item.RemovesData.Should().BeFalse();
         var change = item.Fields.Should().ContainSingle().Which;
         change.Field.Should().Be("enabled");
-        change.OldValue.Should().Be(user.GoogleCalendarAutoSyncEnabled.ToString());
-        change.NewValue.Should().Be(bool.TrueString);
+        change.OldValue.Should().Be("false");
+        change.NewValue.Should().Be("true");
         change.ValueType.Should().Be("boolean");
         change.ProposedValue!.Value.GetBoolean().Should().BeTrue();
         change.IsEditable.Should().BeTrue();

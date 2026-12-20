@@ -59,8 +59,8 @@ public sealed partial class ChatWriteHoldHandlerTests
             {
                 arguments[index].TryGetProperty(field.Name, out var value).Should().BeTrue(field.Name);
                 JsonElement.DeepEquals(value, field.Value).Should().BeTrue(field.Name);
-                var display = field.Value.ValueKind == JsonValueKind.True ? "True"
-                    : field.Value.ValueKind == JsonValueKind.False ? "False" : field.Value.ToString();
+                var display = field.Value.ValueKind == JsonValueKind.True ? "true"
+                    : field.Value.ValueKind == JsonValueKind.False ? "false" : field.Value.ToString();
                 item.Fields.Should().Contain(change => change.Field == field.Name && change.NewValue == display);
             }
         }

@@ -82,7 +82,7 @@ public sealed partial class ChatWriteHoldHandlerTests
                 }
                 present.Should().BeTrue(field.Name);
                 JsonElement.DeepEquals(held, field.Value).Should().BeTrue(field.Name);
-                var display = field.Value.ValueKind == JsonValueKind.False ? "False" : field.Value.ToString();
+                var display = field.Value.ValueKind == JsonValueKind.False ? "false" : field.Value.ToString();
                 pending.Items![index].Fields.Should().Contain(value => value.Field == field.Name && value.NewValue == display);
             }
         written.Should().BeEmpty();

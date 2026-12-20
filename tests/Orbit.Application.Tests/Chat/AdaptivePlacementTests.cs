@@ -52,7 +52,7 @@ public sealed class AdaptivePlacementTests
         var preview = result.Value!;
         var item = preview.Items.Should().ContainSingle().Which;
         item.Fields.Should().Contain(field => field.Field == "due_time" && field.NewValue == "09:00");
-        item.Fields.Should().Contain(field => field.Field == "reminder_enabled" && field.NewValue == bool.TrueString);
+        item.Fields.Should().Contain(field => field.Field == "reminder_enabled" && field.NewValue == "true");
         var bound = preview.ExecutionArguments ?? arguments;
         var boundItem = operation == "bulk_create_habits" ? bound.GetProperty("habits")[0] : bound;
         if (supported == true)
