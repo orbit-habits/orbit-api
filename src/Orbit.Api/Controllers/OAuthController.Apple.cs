@@ -63,7 +63,7 @@ public partial class OAuthController
         if (result.Value.Login.IsFailure)
         {
             var refused = RedirectToSignInPage(context.ClientId, context.RedirectUri, context.State,
-                context.CodeChallenge, context.Nonce, DisposableEmailError, context.Scopes);
+                context.CodeChallenge, context.Nonce, GoogleSignInError.DisposableEmail, context.Scopes);
             Response.Headers.Location = refused.Url;
             return StatusCode(StatusCodes.Status303SeeOther);
         }

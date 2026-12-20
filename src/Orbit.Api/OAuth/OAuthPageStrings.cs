@@ -40,6 +40,9 @@ public sealed record OAuthPageStrings(
     string InvalidRequestBody,
     string ConsentCompletedTitle,
     string ConsentCompletedBody,
+    string GoogleCancelled,
+    string GoogleFailed,
+    string GoogleUnavailable,
     string DisposableEmail,
     OAuthConsentStrings Consent)
 {
@@ -83,6 +86,9 @@ public sealed record OAuthPageStrings(
         InvalidRequestBody: "Return to your MCP client and try again.",
         ConsentCompletedTitle: "Access allowed",
         ConsentCompletedBody: "Return to Claude or your MCP client to continue.",
+        GoogleCancelled: "Google sign-in was cancelled. Try again or use email.",
+        GoogleFailed: "Google sign-in failed. Try again or use email.",
+        GoogleUnavailable: "Google sign-in is unavailable. Use email instead.",
         DisposableEmail: ErrorCopy.Resolve(ErrorCodes.DisposableEmail, isPtBr: false),
         Consent: ConsentCopy(portuguese: false));
 
@@ -120,6 +126,9 @@ public sealed record OAuthPageStrings(
         InvalidRequestBody: "Volte ao seu cliente MCP e tente novamente.",
         ConsentCompletedTitle: "Acesso permitido",
         ConsentCompletedBody: "Volte para o Claude ou seu cliente MCP para continuar.",
+        GoogleCancelled: "O acesso com o Google foi cancelado. Tente novamente ou use seu e-mail.",
+        GoogleFailed: "Não foi possível entrar com o Google. Tente novamente ou use seu e-mail.",
+        GoogleUnavailable: "O acesso com o Google está indisponível. Use seu e-mail.",
         DisposableEmail: ErrorCopy.Resolve(ErrorCodes.DisposableEmail, isPtBr: true),
         Consent: ConsentCopy(portuguese: true));
 
@@ -151,6 +160,15 @@ public sealed record OAuthPageStrings(
     /// <summary>Picks the copy for a resolved language tag, falling back to English.</summary>
     public static OAuthPageStrings For(string language) =>
         language.StartsWith("pt", StringComparison.OrdinalIgnoreCase) ? Portuguese : English;
+
+    /// <summary>Returns the localized authorize-page alert for a <see cref="GoogleSignInError"/>.</summary>
+    public string GoogleError(GoogleSignInError error) => error switch
+    {
+        GoogleSignInError.Cancelled => GoogleCancelled,
+        GoogleSignInError.Failed => GoogleFailed,
+        GoogleSignInError.Unavailable => GoogleUnavailable,
+        GoogleSignInError.DisposableEmail => DisposableEmail
+    };
 }
 
 public sealed record OAuthConsentStrings(

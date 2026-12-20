@@ -1,39 +1,35 @@
-using System.Security.Claims;
+using System.Text.Json;
 using FluentAssertions;
-using MediatR;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Authorization;
-using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Orbit.Api.Controllers;
-using Orbit.Application.Chat.Commands;
+using Orbit.Api.Middleware;
 using Orbit.Application.Chat;
-using Orbit.Application.Chat.Queries;
+using Orbit.Application.Chat.Commands;
+using Orbit.Application.Common;
 using Orbit.Domain.Common;
+using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
+using Orbit.Domain.Models;
+using Orbit.Infrastructure.Persistence;
 
 namespace Orbit.Infrastructure.Tests.Controllers;
 
 public partial class ChatControllerTests
 {
-    private readonly IMediator _mediator = Substitute.For<IMediator>();
     private readonly IImageValidationService _imageValidation = Substitute.For<IImageValidationService>();
-    private readonly ILogger<ChatController> _logger = Substitute.For<ILogger<ChatController>>();
     private readonly ChatController _controller;
     private static readonly Guid UserId = Guid.NewGuid();
 
     public ChatControllerTests()
     {
-        _controller = new ChatController(_mediator, _imageValidation, _logger);
-        var claims = new[] { new Claim(ClaimTypes.NameIdentifier, UserId.ToString()) };
-        var identity = new ClaimsIdentity(claims, "Test");
-        var principal = new ClaimsPrincipal(identity);
-        _controller.ControllerContext = new ControllerContext
-        {
-            HttpContext = new DefaultHttpContext { User = principal }
-        };
+        _controller = Real;
     }
+
+    private OrbitDbContext Db => Real.HttpContext.RequestServices.GetRequiredService<OrbitDbContext>();
 
     [Fact]
     public async Task GetRecordListPage_AuthorizedRoute_UsesClaimAndReturnsCard()
@@ -42,56 +38,55 @@ public partial class ChatControllerTests
         typeof(ChatController).GetMethod(nameof(ChatController.GetRecordListPage))!
             .GetCustomAttributes(typeof(HttpGetAttribute), true).Cast<HttpGetAttribute>()
             .Single().Template.Should().Be("records/{kind}");
-        GetRecordListPageQuery? captured = null;
-        var card = new RecordListCard("tags", 1, [new RecordListItem(Guid.NewGuid().ToString(), "Health")]);
-        _mediator.Send(Arg.Do<GetRecordListPageQuery>(query => captured = query), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(card));
+        var names = Enumerable.Range(0, RecordListCardBuilder.PageSize + 1).Select(index => $"Tag {index:D2}").ToArray();
+        Db.Tags.AddRange(names.Select(name => Tag.Create(UserId, name, "#ffffff").Value));
+        Db.SaveChanges();
 
-        var response = await _controller.GetRecordListPage("tags", "cursor", CancellationToken.None);
+        var response = await _controller.GetRecordListPage("tags",
+            RecordListCursor.Create(UserId, "tags", RecordListCardBuilder.PageSize), CancellationToken.None);
 
-        response.Should().BeOfType<OkObjectResult>().Which.Value.Should().Be(card);
-        captured.Should().Be(new GetRecordListPageQuery(UserId, "tags", "cursor"));
+        var card = response.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeOfType<RecordListCard>().Subject;
+        card.TotalCount.Should().Be(names.Length);
+        card.Items.Should().ContainSingle().Which.Title.Should().Be(names[^1]);
     }
 
     [Fact]
     public async Task GetRecordListPage_ForeignCursor_ReturnsNotFound()
     {
-        var foreignCursor = RecordListCursor.Create(Guid.NewGuid(), "notifications", 10);
-        var handler = new GetRecordListPageQueryHandler(_mediator);
-        _mediator.Send(Arg.Any<GetRecordListPageQuery>(), Arg.Any<CancellationToken>())
-            .Returns(call => handler.Handle(call.Arg<GetRecordListPageQuery>(), CancellationToken.None));
+        Db.Notifications.AddRange(Enumerable.Range(0, RecordListCardBuilder.PageSize + 1)
+            .Select(index => Notification.Create(UserId, $"Title {index}", "Body")));
+        Db.SaveChanges();
+        var foreignCursor = RecordListCursor.Create(Guid.NewGuid(), "notifications", RecordListCardBuilder.PageSize);
 
         var response = await _controller.GetRecordListPage("notifications", foreignCursor, CancellationToken.None);
 
         response.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(404);
-        await _mediator.DidNotReceiveWithAnyArgs().Send(default(Orbit.Application.Notifications.Queries.GetNotificationsQuery)!, default);
     }
 
     [Fact]
     public async Task ProcessChatStream_CompletedKey_DoesNotDispatchAgain()
     {
-        using var turns = new ChatTurnStreamTestServices(_mediator, UserId);
-        _controller.HttpContext.RequestServices = turns.Provider;
-        _controller.HttpContext.Request.Headers["Idempotency-Key"] = "lost-final";
-        _controller.Response.Body = new MemoryStream();
-        _mediator.Send(Arg.Any<ProcessUserChatCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new ChatResponse("Reply", [])));
+        ModelReplies("Reply");
+        var first = ChatTurnStreamTests.CreateController(_turns!, UserId, "lost-final");
+        var second = ChatTurnStreamTests.CreateController(_turns!, UserId, "lost-final");
 
-        await _controller.ProcessChatStream("Hello", null, null, CancellationToken.None);
-        await _controller.ProcessChatStream("Hello", null, null, CancellationToken.None);
+        await first.ProcessChatStream("Hello", null, null, CancellationToken.None);
+        await second.ProcessChatStream("Hello", null, null, CancellationToken.None);
 
-        await _mediator.Received(1).Send(Arg.Any<ProcessUserChatCommand>(), Arg.Any<CancellationToken>());
+        ChatTurnStreamTests.Events(second).Last().GetRawText().Should()
+            .Be(ChatTurnStreamTests.Events(first).Last().GetRawText()).And.Contain("Reply");
+        await ModelCalled(1);
     }
 
     [Fact]
     public async Task ProcessChat_Success_ReturnsOk()
     {
-        _mediator.Send(Arg.Any<ProcessUserChatCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(default(ChatResponse)!));
+        ModelReplies("Reply");
 
         var result = await _controller.ProcessChat("Hello", null, null, CancellationToken.None);
 
-        result.Should().BeOfType<OkObjectResult>();
+        result.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeOfType<ChatResponse>()
+            .Which.AiMessage.Should().Be("Reply");
     }
 
     [Fact]
@@ -100,34 +95,39 @@ public partial class ChatControllerTests
         var result = await _controller.ProcessChat("", null, null, CancellationToken.None);
 
         result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(400);
+        await ModelCalled(0);
     }
 
     [Fact]
     public async Task ProcessChat_MessageTooLong_ReturnsBadRequest()
     {
         var longMessage = new string('a', 4001);
+
         var result = await _controller.ProcessChat(longMessage, null, null, CancellationToken.None);
 
         result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(400);
+        await ModelCalled(0);
     }
 
     [Fact]
     public async Task ProcessChat_PayGateFailure_Returns403()
     {
-        _mediator.Send(Arg.Any<ProcessUserChatCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.PayGateFailure<ChatResponse>("Pro required"));
+        Port<IAppConfigService>().GetAsync(AppConfigKeys.FreeAiMessagesPerDay, AppConstants.DefaultFreeAiMessages,
+            Arg.Any<CancellationToken>()).Returns(0);
+        Db.Users.Single().StartTrial(DateTime.UtcNow.AddDays(-1));
+        Db.SaveChanges();
 
         var result = await _controller.ProcessChat("Hello", null, null, CancellationToken.None);
 
-        var objectResult = result.Should().BeOfType<ObjectResult>().Subject;
-        objectResult.StatusCode.Should().Be(403);
+        result.Should().BeOfType<ObjectResult>().Which.StatusCode.Should().Be(403);
+        await ModelCalled(0);
     }
 
     [Fact]
     public async Task ProcessChat_Failure_ReturnsBadRequest()
     {
-        _mediator.Send(Arg.Any<ProcessUserChatCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<ChatResponse>("Error"));
+        Port<IAiIntentService>().SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(),
+            Arg.Any<CancellationToken>()).Returns(Result.Failure<AiResponse>("Error"));
 
         var result = await _controller.ProcessChat("Hello", null, null, CancellationToken.None);
 
@@ -140,16 +140,23 @@ public partial class ChatControllerTests
         var result = await _controller.ProcessChat("Hello", "not-valid-json{{{", null, CancellationToken.None);
 
         result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(400);
+        await ModelCalled(0);
     }
 
     [Fact]
     public async Task ProcessChat_ClientContext_MapsCapabilitiesAndEntryPointIntent()
     {
-        ProcessUserChatCommand? capturedCommand = null;
-        _mediator.Send(
-                Arg.Do<ProcessUserChatCommand>(command => capturedCommand = command),
-                Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new ChatResponse("ok", [])));
+        using var arguments = JsonDocument.Parse("{}");
+        Port<IAiIntentService>().SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(),
+            Arg.Any<CancellationToken>()).Returns(Result.Success(new AiResponse
+            {
+                ToolCalls = [new AiToolCall("query_habits", "week", arguments.RootElement.Clone())],
+                ConversationContext = new AiConversationContext()
+            }));
+        Port<IAiIntentService>().ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
+            Arg.Any<IReadOnlyList<AiToolCallResult>>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Success(new AiResponse { TextMessage = "ok" }));
+        ExecutorReturns(AgentOperationStatus.Succeeded);
 
         var result = await _controller.ProcessChat(
             "How did my week go?",
@@ -159,10 +166,8 @@ public partial class ChatControllerTests
             clientContext: """{"platform":"android","supportsMetricsCard":true,"entryPointIntent":"support"}""");
 
         result.Should().BeOfType<OkObjectResult>();
-        capturedCommand.Should().NotBeNull();
-        capturedCommand!.ClientContext!.Platform.Should().Be("android");
-        capturedCommand.ClientContext.SupportsMetricsCard.Should().BeTrue();
-        capturedCommand.ClientContext.EntryPointIntent.Should().Be("support");
+        await ExecutorReceived(1, request => request.ClientContext is
+        { Platform: "android", SupportsMetricsCard: true, EntryPointIntent: "support" });
     }
 
     [Fact]
@@ -173,6 +178,7 @@ public partial class ChatControllerTests
         var result = await _controller.ProcessChat("Hello", history, null, CancellationToken.None);
 
         result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(400);
+        await ModelCalled(0);
     }
 
     [Fact]
@@ -189,21 +195,21 @@ public partial class ChatControllerTests
         var result = await _controller.ProcessChat("Hello", null, file, CancellationToken.None);
 
         result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(400);
+        await ModelCalled(0);
     }
 
     [Fact]
     public async Task Transcribe_UsesSignedInUserId()
     {
-        TranscribeAudioCommand? capturedCommand = null;
-        _mediator.Send(Arg.Do<TranscribeAudioCommand>(command => capturedCommand = command), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new TranscribeAudioResponse("Hello")));
+        Db.Users.Single().SetLanguage("pt-BR");
+        Db.SaveChanges();
+        Port<IAudioTranscriptionService>().TranscribeAsync(Arg.Any<Stream>(), "clip.webm", "pt", Arg.Any<CancellationToken>())
+            .Returns(Result.Success("Hello"));
         var file = new FormFile(new MemoryStream([1, 2, 3]), 0, 3, "audio", "clip.webm");
 
         var result = await _controller.Transcribe(file, CancellationToken.None);
 
-        result.Should().BeOfType<OkObjectResult>();
-        capturedCommand.Should().NotBeNull();
-        capturedCommand!.UserId.Should().Be(UserId);
+        result.Should().BeOfType<OkObjectResult>().Which.Value.Should().Be(new TranscribeAudioResponse("Hello"));
     }
 
     [Theory]
@@ -219,13 +225,28 @@ public partial class ChatControllerTests
     [InlineData(true, "ASTRA_BLOCK_UNKNOWN_SELECTION", 400)]
     public async Task BlockAnswerFailure_UsesHttpStatusBeforeStreaming(bool stream, string code, int status)
     {
-        _mediator.Send(Arg.Any<ProcessUserChatCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<ChatResponse>("Rejected answer.", code));
-        var json = System.Text.Json.JsonSerializer.Serialize(new { blockId = Guid.NewGuid(), selectedIds = new[] { "a" } });
+        var block = ChoiceBlock();
+        if (code != "ASTRA_BLOCK_NOT_FOUND")
+        {
+            Db.IssuedAiBlocks.Add(block);
+            if (code == "ASTRA_BLOCK_INVALIDATED")
+                Db.Entry(block).Property(value => value.InvalidatedAtUtc).CurrentValue = DateTime.UtcNow;
+            if (code == "ASTRA_BLOCK_EXPIRED")
+                Db.Entry(block).Property(value => value.ExpiresAtUtc).CurrentValue = DateTime.UtcNow.AddMinutes(-1);
+            if (code == "ASTRA_BLOCK_ANSWERED")
+                Db.Entry(block).Property(value => value.AnsweredAtUtc).CurrentValue = DateTime.UtcNow;
+            Db.SaveChanges();
+        }
+        var selected = code == "ASTRA_BLOCK_UNKNOWN_SELECTION" ? "z" : "a";
+        var json = JsonSerializer.Serialize(new { blockId = block.Id, selectedIds = new[] { selected } });
+
         var result = stream
             ? await _controller.ProcessChatStream("Morning", null, null, default, blockAnswer: json)
             : await _controller.ProcessChat("Morning", null, null, default, blockAnswer: json);
-        result.Should().BeOfType<ObjectResult>().Which.StatusCode.Should().Be(status);
+
+        var error = result.Should().BeOfType<ObjectResult>().Subject;
+        error.StatusCode.Should().Be(status);
+        error.Value.Should().BeOfType<ErrorResponse>().Which.ErrorCode.Should().Be(code);
         _controller.Response.ContentType.Should().NotBe("text/event-stream");
         _controller.Response.HasStarted.Should().BeFalse();
     }
@@ -238,20 +259,35 @@ public partial class ChatControllerTests
         var result = stream
             ? await _controller.ProcessChatStream("Morning", null, null, default, blockAnswer: "[]")
             : await _controller.ProcessChat("Morning", null, null, default, blockAnswer: "[]");
-        result.Should().BeOfType<BadRequestObjectResult>();
-        await _mediator.DidNotReceiveWithAnyArgs().Send(default(ProcessUserChatCommand)!, default);
+
+        result.Should().BeOfType<BadRequestObjectResult>().Which.Value.Should().BeOfType<ErrorResponse>()
+            .Which.ErrorCode.Should().Be(ErrorCodes.AiBlockInvalidJson);
+        await ModelCalled(0);
     }
 
     [Fact]
     public async Task BlockAnswer_IsPassedToTheCommand()
     {
-        var id = Guid.NewGuid();
-        var json = System.Text.Json.JsonSerializer.Serialize(new { blockId = id, selectedIds = new[] { "a" }, freeText = "Later" });
-        _mediator.Send(Arg.Any<ProcessUserChatCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new ChatResponse("Next", [])));
+        var block = ChoiceBlock();
+        Db.IssuedAiBlocks.Add(block);
+        Db.SaveChanges();
+        ModelReplies("Next");
+        var json = JsonSerializer.Serialize(new { blockId = block.Id, selectedIds = new[] { "a" }, freeText = "Later" });
+
         await _controller.ProcessChat("Morning", null, null, default, blockAnswer: json);
-        await _mediator.Received(1).Send(Arg.Is<ProcessUserChatCommand>(command => command.BlockAnswer != null
-            && command.BlockAnswer.BlockId == id && command.BlockAnswer.SelectedIds.Single() == "a"
-            && command.BlockAnswer.FreeText == "Later"), Arg.Any<CancellationToken>());
+
+        var stored = Db.IssuedAiBlocks.Where(value => value.Id == block.Id).Select(value => value.AnswerJson).Single();
+        var answer = JsonSerializer.Deserialize<JsonElement>(stored!);
+        answer.EnumerateObject().Select(property => property.Value.ToString()).Should().Contain("Later");
+        await Port<IAiIntentService>().Received(1).SendWithToolsAsync(
+            Arg.Is<AiToolRequest>(request => request.UserMessage.Contains("Morning, Later")),
+            Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>());
     }
+
+    private static IssuedAiBlock ChoiceBlock() =>
+        IssuedAiBlock.Create(UserId, new("choice", "When?", [new("a", "Morning"), new("b", "Evening")], [], AllowFreeText: true));
+
+    private Task ModelCalled(int times) =>
+        Port<IAiIntentService>().Received(times).SendWithToolsAsync(Arg.Any<AiToolRequest>(),
+            Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>());
 }

@@ -3,6 +3,8 @@ using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Orbit.Api.Controllers;
 using Orbit.Application.Chat;
+using Orbit.Application.Chat.Tools;
+using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Domain.Common;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
@@ -30,10 +32,12 @@ public partial class ChatControllerTests : IDisposable
             .AddSingleton(Substitute.For<IHabitRankingReader>())
             .AddSingleton(Substitute.For<IHabitRankingTokenService>())
             .AddSingleton(Substitute.For<IHabitDraftGenerator>())
+            .AddSingleton(Substitute.For<IAudioTranscriptionService>())
             .AddScoped<ReadBlockFactory>()
             .AddScoped<HabitSuggestionService>()
-            .AddScoped<SameTitleDetailWriter>());
-        var controller = ChatTurnStreamTests.CreateController(_turns, UserId, "unused");
+            .AddScoped<SameTitleDetailWriter>()
+            .AddScoped<IAiTool, QueryHabitsTool>());
+        var controller = ChatTurnStreamTests.CreateController(_turns, UserId, "unused", images: _imageValidation);
         controller.HttpContext.Request.Headers.Remove("Idempotency-Key");
         return controller;
     }

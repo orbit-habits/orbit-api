@@ -55,7 +55,7 @@ Both environments set `BotProtection__Enabled = "true"` in `infra/configuration.
 
 Terraform generates a separate 64-character smoke bypass secret for each environment. It stores the secret at `/orbit/<environment>/api/BotProtection__SmokeBypassSecret` and gives it to the API group. Set the GitHub secret `SMOKE_BOT_BYPASS` in the environments `staging` and `production` to the value of the parameter of the same environment. The release smoke sends it as `X-Orbit-Smoke-Bypass` on both sign-in requests. 
 
-The API accepts a bypass only when two checks pass. The secret must match the configured secret in constant time, and the email must match `SMOKE_TEST_EMAIL`. Every other request verifies Turnstile. Set `/orbit/staging/api/SMOKE_TEST_EMAIL` to the same email as the staging GitHub smoke secret and its `TEST_ACCOUNTS` entry.
+The API accepts a bypass only when two checks pass. The secret must match the configured secret in constant time, and the email must be an allowed address. On production, the only allowed address is `SMOKE_TEST_EMAIL`. On staging and in Development, each `TEST_ACCOUNTS` address is also allowed, so a robot can sign in to a disposable account. Every other request verifies Turnstile. Set `/orbit/staging/api/SMOKE_TEST_EMAIL` to the same email as the staging GitHub smoke secret and its `TEST_ACCOUNTS` entry.
 
 To disable Turnstile for one environment, set its `BotProtection__Enabled` to `false` in Terraform. Apply only `render_env_group.production_api` or `render_env_group.staging_api`. Never run an untargeted production apply.
 

@@ -89,6 +89,50 @@ public class PostgresEmailChallengeStoreTests
     }
 
     [Fact]
+    public async Task FixedCode_SkipsSixtySecondCooldownWhileRandomCodeEnforcesExactBoundaryAndAttemptLockHolds()
+    {
+        using var database = new SqliteOrbitDbContextFactory();
+        var clock = new TestClock();
+        const string fixedEmail = "smoke@useorbit.org";
+        const string fixedCode = "428913";
+
+        using (var first = database.CreateContext())
+        {
+            (await Store(first, clock).IssueAsync(EmailChallengeOperation.SignIn, fixedEmail, fixedCode)).IsSuccess.Should().BeTrue();
+            (await Store(first, clock).ConfirmAsync(EmailChallengeOperation.SignIn, fixedEmail, fixedCode)).IsSuccess.Should().BeTrue();
+        }
+
+        clock.Advance(TimeSpan.FromSeconds(55));
+        using (var second = database.CreateContext())
+        {
+            (await Store(second, clock).IssueAsync(EmailChallengeOperation.SignIn, fixedEmail, fixedCode)).IsSuccess.Should().BeTrue();
+            (await Store(second, clock).ConfirmAsync(EmailChallengeOperation.SignIn, fixedEmail, fixedCode)).IsSuccess.Should().BeTrue();
+        }
+
+        using (var locked = database.CreateContext())
+        {
+            var store = Store(locked, clock);
+            (await store.IssueAsync(EmailChallengeOperation.SignIn, fixedEmail, fixedCode)).IsSuccess.Should().BeTrue();
+            for (var attempt = 0; attempt < 3; attempt++)
+                (await store.ConfirmAsync(EmailChallengeOperation.SignIn, fixedEmail, "000000")).IsFailure.Should().BeTrue();
+            (await store.IssueAsync(EmailChallengeOperation.SignIn, fixedEmail, fixedCode)).IsSuccess.Should().BeTrue();
+            (await store.ConfirmAsync(EmailChallengeOperation.SignIn, fixedEmail, fixedCode)).ErrorCode.Should().Be("TOO_MANY_ATTEMPTS");
+        }
+
+        const string emailedUser = "person@example.com";
+        using (var firstEmail = database.CreateContext())
+            (await Store(firstEmail, clock).IssueAsync(EmailChallengeOperation.SignIn, emailedUser)).IsSuccess.Should().BeTrue();
+
+        clock.Advance(TimeSpan.FromSeconds(59));
+        using (var beforeBoundary = database.CreateContext())
+            (await Store(beforeBoundary, clock).IssueAsync(EmailChallengeOperation.SignIn, emailedUser)).ErrorCode.Should().Be("CODE_REQUEST_COOLDOWN");
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        using (var atBoundary = database.CreateContext())
+            (await Store(atBoundary, clock).IssueAsync(EmailChallengeOperation.SignIn, emailedUser)).IsSuccess.Should().BeTrue();
+    }
+
+    [Fact]
     public async Task AttemptCap_AppliesAcrossFreshContexts()
     {
         using var database = new SqliteOrbitDbContextFactory();

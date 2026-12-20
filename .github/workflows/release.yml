@@ -1,4 +1,5 @@
 name: Release API
+run-name: Release API ${{ inputs.environment }}${{ inputs.sha && format(' at {0}', inputs.sha) || '' }}
 
 on:
   workflow_dispatch:

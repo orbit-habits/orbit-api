@@ -273,7 +273,7 @@ public sealed partial class ReminderDoneTests : IDisposable
         }
         if (reason == "ended")
             _dates.GetUserTodayAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(habit.EndDate!.Value.AddDays(1));
-        if (reason == "tampered") token = token[..^2] + "xx";
+        if (reason == "tampered") token = SignedTokenTamper.FlipSignatureBit(token);
         (await handler.Handle(new(token, caller), default)).IsFailure.Should().BeTrue();
         (await _factory.Context.HabitLogs.CountAsync()).Should().Be(0);
         await _mediator.DidNotReceive().Send(Arg.Any<LogHabitCommand>(), Arg.Any<CancellationToken>());

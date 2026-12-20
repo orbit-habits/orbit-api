@@ -6,19 +6,15 @@ using MediatR;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Orbit.Api.Controllers;
 using Orbit.Application.Common;
 using Orbit.Application.Goals.Services;
-using Orbit.Application.Habits.Commands;
-using Orbit.Application.Habits.Validators;
-using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
-using Orbit.Infrastructure.Configuration;
 using Orbit.Infrastructure.Persistence;
 using Orbit.Infrastructure.Tests.Persistence;
 
@@ -55,27 +51,11 @@ public class HabitParentUpdateContractTests
         db.Habits.AddRange(oldParent, target, habit);
         await db.SaveChangesAsync();
         await using var mutation = factory.CreateContext();
-        var repository = new GenericRepository<Habit>(mutation);
-        var dates = Substitute.For<IUserDateService>();
+        await using var services = new ServiceCollection().AddChatTurnPipeline().AddSingleton(mutation)
+            .AddScoped<IGoalCompletionService, GoalCompletionService>().BuildServiceProvider();
+        var dates = services.GetRequiredService<IUserDateService>();
         dates.GetUserTodayAsync(user.Id, Arg.Any<CancellationToken>()).Returns(today);
-        var config = Substitute.For<IAppConfigService>();
-        config.GetAsync(AppConfigKeys.MaxHabitDepth, AppConstants.MaxHabitDepth, Arg.Any<CancellationToken>()).Returns(5);
-        var gate = Substitute.For<IPayGateService>();
-        gate.CanCreateHabits(user.Id, 1, Arg.Any<CancellationToken>()).Returns(Result.Success());
-        using var cache = new MemoryCache(new MemoryCacheOptions());
-        var handler = new UpdateHabitCommandHandler(repository, new GenericRepository<SentReminder>(mutation),
-            new GenericRepository<Goal>(mutation), gate, Substitute.For<IGoalCompletionService>(), dates,
-            new UnitOfWork(mutation, new DatabaseConnectionSettings()), cache, new GenericRepository<Tag>(mutation), config);
-        var sender = Substitute.For<IMediator>();
-        UpdateHabitCommand? mapped = null;
-        sender.Send(Arg.Any<UpdateHabitCommand>(), Arg.Any<CancellationToken>()).Returns(async call =>
-        {
-            mapped = call.Arg<UpdateHabitCommand>();
-            var ct = call.Arg<CancellationToken>();
-            await new UpdateHabitCommandValidator(repository).ValidateAndThrowAsync(mapped, ct);
-            return await handler.Handle(mapped, ct);
-        });
-        var controller = new HabitsController(sender, NullLogger<HabitsController>.Instance, dates)
+        var controller = new HabitsController(services.GetRequiredService<IMediator>(), NullLogger<HabitsController>.Instance, dates)
         {
             ControllerContext = new()
             {
@@ -103,9 +83,6 @@ public class HabitParentUpdateContractTests
         }
         else
             (await act()).Should().BeOfType<NoContentResult>().Which.StatusCode.Should().Be(204);
-        mapped.Should().NotBeNull();
-        mapped!.ParentId.Should().Be(request.ParentId);
-        mapped.ClearParent.Should().Be(request.ClearParent);
         await using var readback = factory.CreateContext();
         var persisted = await readback.Habits.SingleAsync(h => h.Id == habit.Id);
         persisted.Title.Should().Be(refused ? "Original" : "Changed");

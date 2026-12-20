@@ -2,11 +2,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
-using NSubstitute;
 using Orbit.Api.Controllers;
-using Orbit.Application.Auth.Commands;
-using Orbit.Application.Auth.Queries;
-using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 
 namespace Orbit.Infrastructure.Tests.Controllers;
@@ -34,8 +30,6 @@ public partial class OAuthClientSecurityTests
         await _controller.Authorize(request);
         var originalCookie = _controller.Response.Headers.SetCookie.Last()!.Split(';')[0];
         _controller.Request.Headers.Cookie = originalCookie;
-        _mediator.Send(Arg.Any<VerifyCodeCommand>(), Arg.Any<CancellationToken>()).Returns(
-            Result.Success(new LoginResponse(Guid.NewGuid(), "token", "User", "user@example.com")));
         var verified = (await _controller.VerifyCode(new("user@example.com", "123456", request.State,
             request.CodeChallenge, RedirectUri, request.ClientId), default)).Should().BeOfType<OkObjectResult>().Subject;
         var url = JsonSerializer.SerializeToElement(verified.Value).GetProperty("redirectUrl").GetString()!;

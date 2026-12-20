@@ -1,24 +1,6 @@
 # Coding standards
 
-The reviewer reads this file: Pullfrog and the local review. Workers do not load it. The reviewer reads it from the base branch with `git show origin/main:CODING_STANDARDS.md`, so a pull request never changes the rules that judge it.
-
-## Contents
-
-- How review uses this file
-- Code
-- Defects that no gate catches
-- Tests
-- Tests that lie
-- Smells
-
-## How review uses this file
-
-1. Review has two axes, and each runs apart from the other. Standards asks "is it built right?" and reads this file. Spec asks "is it the right thing?" and reads the linked ticket. Report the two axes apart. Never merge or rerank them.
-2. Every finding cites one rule id of this file, one smell name with the hunk, or one line of the ticket. A finding with no citation is not a finding.
-3. Skip what an analyzer, the compiler, `dotnet format` or a test already enforces.
-4. A rule of this file wins over a smell. A smell is always a judgement call.
-5. Act on the findings that have a citation, then stop. Never review again and again until a review comes back clean.
-6. A mechanical rule gets a deterministic check: an analyzer, a type, a test or a hook. A rule here names its check when it has one. A rule that fires on good code is deleted.
+The analyzers and the tests name a rule of this file by its id. A lint rule, a type or a test already enforces most of them.
 
 ## Code
 
@@ -49,7 +31,7 @@ A green check does not prove that the code is right. These tests pass while the 
 - LIE-2 Structure-sensitive test. The test reads a `.cs` source file as text and checks its layout, order or names. It breaks on a safe refactor and passes when the behaviour is wrong. Call the handler, the endpoint or the type instead. A repository-wide guard test (a ban that scans every file) lives in a `Guards` folder of its test project. Check: `ORBIT0005`.
 - LIE-3 A test that cannot fail. A substitute replaces the code under test or hides its real failure modes. Substitute only a port that Infrastructure implements: a repository, the unit of work, a clock or date service, and an outside service (OpenAI, Stripe, Firebase, Amazon SES, VAPID). Never substitute a handler, `IMediator`, a domain type or an Application service in a test that a pull request adds or changes. When code is hard to test without that substitute, change its interface. Check for IMediator: `ORBIT0008`. Check for an analyzer condition: Stryker logical mutants, 0 survivors.
 - LIE-4 A test that passes on the code before the fix does not prove the fix. Run it red before the fix.
-- LIE-5 Real elapsed time bound. The test asserts an upper bound on a `Stopwatch` value or on the difference of two real clock reads. A loaded runner fires a real timer late, so the test fails at random. A `BeCloseTo` against a real clock read is the same bound, because its tolerance limits the gap between two reads. Drive the deadline with a fake `TimeProvider`, or assert the behaviour that bounds the time. Assert a fixed instant exactly, or bracket a timestamp with `BeOnOrAfter` and `BeOnOrBefore`. A deliberate performance measurement takes `[Trait("Category", "Performance")]`. Check: `ORBIT0007`.
+- LIE-5 Real elapsed time bound. The test asserts an upper bound on a `Stopwatch` value or on the difference of two real clock reads. A loaded runner fires a real timer late, so the test fails at random. A `BeCloseTo` against a real clock read is the same bound, because its tolerance limits the gap between two reads. Drive the deadline with a fake `TimeProvider`, or assert the behaviour that bounds the time. Assert a fixed instant exactly, or bracket a timestamp with `BeOnOrAfter` and `BeOnOrBefore`. A test may print a measured time. It never asserts a bound on it. Check: `ORBIT0007`.
 - LIE-6 Raw arguments after preparation. A test calls `PrepareIntentAsync` and then passes the same raw arguments to `ExecuteAsync`, so it skips the prepared arguments that production executes (`AgentOperationExecutor` runs `PreparedToolIntent.ExecutionArguments`). Execute `prepared.ExecutionArguments` instead. Check: `ORBIT0009`.
 
 ## Smells

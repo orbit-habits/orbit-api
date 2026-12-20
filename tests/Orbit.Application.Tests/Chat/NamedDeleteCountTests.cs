@@ -57,21 +57,18 @@ public sealed class NamedDeleteCountTests
     [InlineData("Reading", false, "show me my Reading habits")]
     public void ACountLimitsOnlyTheTitlesThatTheMessagesName(string title, bool limited, params string[] messages)
     {
-        var group = SameTitle(title);
+        var titles = NamedDeleteCount.Limited(messages, [SameTitle(title)], [title, "Water - 710ml"]);
 
-        var groups = NamedDeleteCount.Limited(messages, [group], [title, "Water - 710ml"]);
-
-        groups.Should().Equal(limited ? [group] : []);
+        titles.Should().NotBeNull();
+        titles.Contains(title).Should().Be(limited);
     }
 
     [Fact]
     public void ACountLimitsAGroupTitleThatTheTitlesDoNotHold()
     {
-        var group = SameTitle("Reading");
+        var titles = NamedDeleteCount.Limited(["delete one of my Reading habits"], [SameTitle("Reading")], []);
 
-        var groups = NamedDeleteCount.Limited(["delete one of my Reading habits"], [group], []);
-
-        groups.Should().Equal([group]);
+        titles.Should().Equal("Reading");
     }
 
     private static Habit[] SameTitle(string title)

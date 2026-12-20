@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -168,4 +168,31 @@ test("production staging admission requires smoke status and a written override 
   assert.notEqual(stagingGate(null, { force: "true", reason: " " }).status, 0)
   const selection = script(step(job("prepare"), "Validate release selection"))
   assert.notEqual(replay(selection, { ...selectionEnv, FORCE_UNSTAGED: "true", OVERRIDE_REASON: "" }).status, 0)
+})
+
+function evalRunName(template, inputs) {
+  const evalPart = expr => {
+    const t = expr.trim()
+    if (t.startsWith("'") && t.endsWith("'")) return t.slice(1, -1)
+    if (t.startsWith("inputs.")) return inputs[t.slice(7)] ?? ""
+    const fmt = /^format\('([^']*)',\s*([^)]+)\)$/.exec(t)
+    if (fmt) return fmt[1].replace("{0}", String(evalPart(fmt[2])))
+    throw new Error(`Unsupported expression: ${t}`)
+  }
+  return template.replace(/\$\{\{\s*(.*?)\s*\}\}/g, (_, raw) => {
+    const val = raw.split("||").map(branch => branch.split("&&").reduce((acc, part) => (acc ? evalPart(part) : ""), true)).find(Boolean)
+    return String(val ?? "")
+  })
+}
+
+test("release.yml keeps workflow name Release API and appends the built SHA to run-name when given", () => {
+  const yml = readFileSync(new URL("../../.github/workflows/release.yml", import.meta.url), "utf8")
+  assert.equal(yml.match(/^name:\s*(.+)$/m)?.[1], "Release API")
+  const runName = yml.match(/^run-name:\s*(.+)$/m)?.[1]
+  assert.equal(runName, "Release API ${{ inputs.environment }}${{ inputs.sha && format(' at {0}', inputs.sha) || '' }}")
+  assert.equal(evalRunName(runName, { environment: "staging", sha: healthy.commit }), `Release API staging at ${healthy.commit}`)
+  assert.equal(evalRunName(runName, { environment: "production", sha: healthy.commit }), `Release API production at ${healthy.commit}`)
+  assert.equal(/ at ([a-f0-9]{40})$/.exec(evalRunName(runName, { environment: "staging", sha: healthy.commit }))?.[1], healthy.commit)
+  assert.equal(evalRunName(runName, { environment: "production", sha: "" }), "Release API production")
+  assert.equal(/ at ([a-f0-9]{40})$/.exec(evalRunName(runName, { environment: "production" })), null)
 })

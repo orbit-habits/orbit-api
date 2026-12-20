@@ -36,7 +36,6 @@ public partial class OAuthController(
 {
     private const string InvalidRedirectUriError = "invalid_redirect_uri";
     private const string MissingStateError = "invalid_request";
-    private const string DisposableEmailError = "disposable_email";
     private static readonly string[] SupportedResponseTypes = ["code"];
     private static readonly string[] SupportedGrantTypes = ["authorization_code", "refresh_token"];
     private static readonly string[] SupportedCodeChallengeMethods = ["S256"];
@@ -156,20 +155,9 @@ public partial class OAuthController(
             return InvalidGoogleState();
         BindBrowser(request.State);
         var language = ResolveLanguage();
-        var errorMessage = request.GoogleError switch
-        {
-            "cancelled" => language == "pt-BR"
-                ? "O acesso com o Google foi cancelado. Tente novamente ou use seu e-mail."
-                : "Google sign-in was cancelled. Try again or use email.",
-            "failed" => language == "pt-BR"
-                ? "Não foi possível entrar com o Google. Tente novamente ou use seu e-mail."
-                : "Google sign-in failed. Try again or use email.",
-            "unavailable" => language == "pt-BR"
-                ? "O acesso com o Google está indisponível. Use seu e-mail."
-                : "Google sign-in is unavailable. Use email instead.",
-            DisposableEmailError => OAuthPageStrings.For(language).DisposableEmail,
-            _ => null
-        };
+        var errorMessage = GoogleSignInErrorWire.Parse(request.GoogleError) is { } googleError
+            ? OAuthPageStrings.For(language).GoogleError(googleError)
+            : null;
         var botProtection = configuration.GetSection(BotProtectionSettings.SectionName).Get<BotProtectionSettings>()
             ?? new BotProtectionSettings();
         var html = OAuthLoginPage.Render(
@@ -281,12 +269,12 @@ public partial class OAuthController(
         var googleRedirectUri = BuildGoogleRedirectUri();
         if (string.IsNullOrWhiteSpace(googleSettings.Value.ClientId)
             || !googleSettings.Value.AllowedRedirectUris.Contains(googleRedirectUri, StringComparer.Ordinal))
-            return RedirectToSignInPage(client_id, redirect_uri, state, code_challenge, nonce, "unavailable", requestedScopes);
+            return RedirectToSignInPage(client_id, redirect_uri, state, code_challenge, nonce, GoogleSignInError.Unavailable, requestedScopes);
 
         var pending = authStore.TryCreateGoogleRequest(client_id, redirect_uri, state,
             code_challenge, nonce, googleRedirectUri, ResolveLanguage(), requestedScopes, HttpContext.GetClientIpAddress() ?? "unknown", StateHash(browserSecret));
         if (pending is null)
-            return RedirectToSignInPage(client_id, redirect_uri, state, code_challenge, nonce, "unavailable", requestedScopes);
+            return RedirectToSignInPage(client_id, redirect_uri, state, code_challenge, nonce, GoogleSignInError.Unavailable, requestedScopes);
 
         var url = "https://accounts.google.com/o/oauth2/v2/auth"
             + $"?client_id={Uri.EscapeDataString(googleSettings.Value.ClientId)}"
@@ -318,17 +306,20 @@ public partial class OAuthController(
             return BadRequest(new { error = MissingStateError });
 
         if (error is not null)
-            return RedirectToSignInPage(pending, error == "access_denied" ? "cancelled" : "failed");
+        {
+            var signInError = error == "access_denied" ? GoogleSignInError.Cancelled : GoogleSignInError.Failed;
+            return RedirectToSignInPage(pending, signInError);
+        }
 
         if (string.IsNullOrEmpty(code))
-            return RedirectToSignInPage(pending, "failed");
+            return RedirectToSignInPage(pending, GoogleSignInError.Failed);
 
         var result = await mediator.Send(new GoogleCodeAuthCommand(
             code, pending.GoogleCodeVerifier, pending.GoogleRedirectUri, pending.Language,
             PersistGoogleTokens: false), ct);
         if (result.IsFailure)
             return RedirectToSignInPage(pending,
-                result.ErrorCode == ErrorCodes.DisposableEmail ? DisposableEmailError : "failed");
+                result.ErrorCode == ErrorCodes.DisposableEmail ? GoogleSignInError.DisposableEmail : GoogleSignInError.Failed);
 
         var consent = authStore.CreatePendingConsent(new ConsentEntry(result.Value.UserId, pending.CodeChallenge,
             pending.RedirectUri, pending.ClientId, pending.ClientState, pending.Nonce, pending.Language, pending.Scopes,
@@ -344,12 +335,12 @@ public partial class OAuthController(
         StatusCode = StatusCodes.Status400BadRequest
     };
 
-    private static RedirectResult RedirectToSignInPage(GoogleAuthorizationRequest pending, string googleError) =>
+    private static RedirectResult RedirectToSignInPage(GoogleAuthorizationRequest pending, GoogleSignInError googleError) =>
         RedirectToSignInPage(pending.ClientId, pending.RedirectUri, pending.ClientState,
             pending.CodeChallenge, pending.Nonce, googleError, pending.Scopes);
 
     private static RedirectResult RedirectToSignInPage(string clientId, string redirectUri, string clientState,
-        string codeChallenge, string? nonce, string googleError, IReadOnlyList<string>? scopes = null)
+        string codeChallenge, string? nonce, GoogleSignInError googleError, IReadOnlyList<string>? scopes = null)
     {
         var url = "/oauth/authorize"
             + $"?client_id={Uri.EscapeDataString(clientId)}"
@@ -358,7 +349,7 @@ public partial class OAuthController(
             + $"&state={Uri.EscapeDataString(clientState)}"
             + $"&code_challenge={Uri.EscapeDataString(codeChallenge)}"
             + "&code_challenge_method=S256"
-            + $"&google_error={Uri.EscapeDataString(googleError)}";
+            + $"&google_error={Uri.EscapeDataString(googleError.ToWireValue())}";
         if (nonce is not null)
             url += $"&nonce={Uri.EscapeDataString(nonce)}";
         if (scopes is not null)

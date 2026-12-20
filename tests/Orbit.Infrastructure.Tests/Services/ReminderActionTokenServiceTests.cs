@@ -22,7 +22,7 @@ public class ReminderActionTokenServiceTests
         var token = service.Sign(claims);
         service.TryRead(token, out var decoded).Should().BeTrue();
         decoded.Should().Be(claims);
-        service.TryRead(token[..^2] + "xx", out _).Should().BeFalse();
+        service.TryRead(SignedTokenTamper.FlipSignatureBit(token), out _).Should().BeFalse();
         service.TryRead("bad-token", out _).Should().BeFalse();
     }
 }

@@ -2847,6 +2847,9 @@ namespace Orbit.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<DateTime?>("FirstHabitNudgeSentAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("GoogleAccessToken")
                         .HasColumnType("text");
 

@@ -13,21 +13,18 @@ namespace Orbit.Analyzers;
 /// Reports a test that asserts an upper bound on real elapsed time: <c>BeLessThan</c>, <c>BeLessThanOrEqualTo</c> or
 /// <c>Assert.True(x &lt; y)</c> on a value that comes from <c>Stopwatch</c> or from the difference of two real clock reads,
 /// or <c>BeCloseTo</c> on such a value or against a real clock read, because its tolerance bounds the gap between two reads.
-/// A deliberate performance measurement opts out with <c>[Trait("Category", "Performance")]</c> on its method or its class.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class TestAssertsRealElapsedTimeAnalyzer : DiagnosticAnalyzer
 {
     public const string DiagnosticId = "ORBIT0007";
-    public const string PerformanceTraitName = "Category";
-    public const string PerformanceTraitValue = "Performance";
 
     private const int LocalDepth = 3;
 
     private static readonly DiagnosticDescriptor Rule = new(
         DiagnosticId,
         "Test asserts an upper bound on real elapsed time",
-        "This test asserts an upper bound on real elapsed time, so it fails at random on a loaded runner (CODING_STANDARDS.md LIE-5). A BeCloseTo against a real clock read bounds the gap between two reads. Drive the clock with a fake TimeProvider, assert a fixed instant exactly, or bracket the value with BeOnOrAfter and BeOnOrBefore. A deliberate performance measurement takes [Trait(\"Category\", \"Performance\")].",
+        "This test asserts an upper bound on real elapsed time, so it fails at random on a loaded runner (CODING_STANDARDS.md LIE-5). A BeCloseTo against a real clock read bounds the gap between two reads. Drive the clock with a fake TimeProvider, assert a fixed instant exactly, or bracket the value with BeOnOrAfter and BeOnOrBefore.",
         "Reliability",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
@@ -49,13 +46,8 @@ public sealed class TestAssertsRealElapsedTimeAnalyzer : DiagnosticAnalyzer
     private static void AnalyzeInvocation(SyntaxNodeAnalysisContext context)
     {
         var invocation = (InvocationExpressionSyntax)context.Node;
-        if (!BoundsRealTime(invocation, context.SemanticModel, context.CancellationToken)
-            || IsPerformanceMeasurement(context.ContainingSymbol))
-        {
-            return;
-        }
-
-        context.ReportDiagnostic(Diagnostic.Create(Rule, invocation.GetLocation()));
+        if (BoundsRealTime(invocation, context.SemanticModel, context.CancellationToken))
+            context.ReportDiagnostic(Diagnostic.Create(Rule, invocation.GetLocation()));
     }
 
     private static bool BoundsRealTime(InvocationExpressionSyntax invocation, SemanticModel model, CancellationToken cancellationToken)
@@ -126,20 +118,4 @@ public sealed class TestAssertsRealElapsedTimeAnalyzer : DiagnosticAnalyzer
             ("System.TimeProvider", "System") => true,
             _ => false,
         };
-
-    private static bool IsPerformanceMeasurement(ISymbol? symbol)
-    {
-        for (; symbol is not null; symbol = symbol.ContainingSymbol)
-        {
-            if (symbol.GetAttributes().Any(attribute => attribute.AttributeClass?.ToDisplayString() == "Xunit.TraitAttribute"
-                && attribute.ConstructorArguments.Length == 2
-                && attribute.ConstructorArguments[0].Value as string == PerformanceTraitName
-                && attribute.ConstructorArguments[1].Value as string == PerformanceTraitValue))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
 }

@@ -1,5 +1,5 @@
+using System.Linq.Expressions;
 using FluentAssertions;
-using MediatR;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
@@ -8,20 +8,48 @@ using NSubstitute;
 using Orbit.Api.Controllers;
 using Orbit.Api.Middleware;
 using Orbit.Api.OAuth;
-using Orbit.Application.Marketing.Commands;
-using Orbit.Domain.Common;
+using Orbit.Domain.Entities;
+using Orbit.Domain.Interfaces;
 
 namespace Orbit.Infrastructure.Tests.Controllers;
 
-public class MarketingControllerTests
+public sealed class MarketingControllerTests : IDisposable
 {
-    private readonly IMediator _mediator = Substitute.For<IMediator>();
+    private readonly User _user = User.Create("Alex", "marketing@example.com").Value;
+    private readonly IMarketingUnsubscribeTokenService _tokens = Substitute.For<IMarketingUnsubscribeTokenService>();
+    private readonly IGenericRepository<User> _users = Substitute.For<IGenericRepository<User>>();
+    private readonly IGenericRepository<MarketingContact> _contacts = Substitute.For<IGenericRepository<MarketingContact>>();
+    private readonly IUnitOfWork _unitOfWork = Substitute.For<IUnitOfWork>();
+    private readonly ServiceProvider _services;
     private readonly MarketingController _controller;
 
     public MarketingControllerTests()
     {
-        _controller = new MarketingController(_mediator);
+        _user.SetMarketingConsent(true);
+        _users.FindOneTrackedAsync(
+            Arg.Any<Expression<Func<User, bool>>>(),
+            Arg.Any<Func<IQueryable<User>, IQueryable<User>>?>(),
+            Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<Expression<Func<User, bool>>>().Compile()(_user) ? _user : null);
+        _unitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<Func<CancellationToken, Task>>()(call.Arg<CancellationToken>()));
+        ConfigureToken(true);
+        _services = RealMediator.Create(services => services
+            .AddSingleton(_tokens)
+            .AddSingleton(_users)
+            .AddSingleton(_contacts)
+            .AddSingleton(_unitOfWork));
+        _controller = new MarketingController(RealMediator.Of(_services));
     }
+
+    public void Dispose() => _services.Dispose();
+
+    private void ConfigureToken(bool valid) =>
+        _tokens.TryValidateToken("token", out Arg.Any<Guid>()).Returns(call =>
+        {
+            call[1] = valid ? _user.Id : Guid.Empty;
+            return valid;
+        });
 
     [Theory]
     [InlineData("en", true, "/api/marketing/unsubscribe")]
@@ -32,8 +60,7 @@ public class MarketingControllerTests
     public async Task Unsubscribe_ThroughSecurityHeaders_AllowsOnlyMessagePageResources(
         string language, bool success, string path)
     {
-        _mediator.Send(Arg.Any<UnsubscribeMarketingCommand>(), Arg.Any<CancellationToken>())
-            .Returns(success ? Result.Success() : Result.Failure("Invalid token"));
+        ConfigureToken(success);
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddControllers();
@@ -65,6 +92,7 @@ public class MarketingControllerTests
             .And.Contain("href=\"/favicon.svg\"");
         context.Response.Headers[HeaderNames.ContentSecurityPolicy].ToString().Should().Be(
             "default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; frame-ancestors 'none'");
+        _user.MarketingEmailConsent.Should().Be(!success);
     }
 
     [Theory]
@@ -75,8 +103,7 @@ public class MarketingControllerTests
     public async Task Unsubscribe_UsesSharedLocalizedMessagePage(
         string language, bool success, string title, string message)
     {
-        _mediator.Send(Arg.Any<UnsubscribeMarketingCommand>(), Arg.Any<CancellationToken>())
-            .Returns(success ? Result.Success() : Result.Failure("Invalid token"));
+        ConfigureToken(success);
 
         var result = await _controller.Unsubscribe("token", language, CancellationToken.None);
 
@@ -100,63 +127,62 @@ public class MarketingControllerTests
         decodedHtml.Should().Contain($"<title>{title}</title>")
             .And.Contain($"<h1>{title}</h1>")
             .And.Contain($"<p class=\"body-line\">{message}</p>");
+        _user.MarketingEmailConsent.Should().Be(!success);
     }
 
     [Fact]
     public async Task Unsubscribe_Success_ReturnsHtmlContent()
     {
-        _mediator.Send(Arg.Any<UnsubscribeMarketingCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
-
         var result = await _controller.Unsubscribe("token", null, CancellationToken.None);
 
         var content = result.Should().BeOfType<ContentResult>().Subject;
         content.ContentType.Should().Be("text/html");
+        _user.MarketingEmailConsent.Should().BeFalse();
+        await _contacts.Received(1).AddAsync(
+            Arg.Is<MarketingContact>(contact => contact.Email == _user.Email && contact.UnsubscribedAtUtc != null),
+            Arg.Any<CancellationToken>());
+        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task Unsubscribe_SuccessPortuguese_ReturnsHtmlContent()
     {
-        _mediator.Send(Arg.Any<UnsubscribeMarketingCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
-
         var result = await _controller.Unsubscribe("token", "pt", CancellationToken.None);
 
         var content = result.Should().BeOfType<ContentResult>().Subject;
         content.ContentType.Should().Be("text/html");
+        content.Content.Should().Contain("<html lang=\"pt-BR\">");
+        _user.MarketingEmailConsent.Should().BeFalse();
     }
 
     [Fact]
     public async Task Unsubscribe_Failure_ReturnsBadRequestHtml()
     {
-        _mediator.Send(Arg.Any<UnsubscribeMarketingCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure("Invalid token"));
-
         var result = await _controller.Unsubscribe("bad", null, CancellationToken.None);
 
         var content = result.Should().BeOfType<ContentResult>().Subject;
         content.StatusCode.Should().Be(400);
+        _user.MarketingEmailConsent.Should().BeTrue();
+        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task UnsubscribeOneClick_Success_ReturnsOk()
     {
-        _mediator.Send(Arg.Any<UnsubscribeMarketingCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success());
-
         var result = await _controller.UnsubscribeOneClick("token", CancellationToken.None);
 
         result.Should().BeOfType<OkResult>();
+        _user.MarketingEmailConsent.Should().BeFalse();
+        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task UnsubscribeOneClick_Failure_ReturnsBadRequest()
     {
-        _mediator.Send(Arg.Any<UnsubscribeMarketingCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure("Invalid token"));
-
         var result = await _controller.UnsubscribeOneClick("bad", CancellationToken.None);
 
         result.Should().BeOfType<BadRequestResult>();
+        _user.MarketingEmailConsent.Should().BeTrue();
+        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 }
