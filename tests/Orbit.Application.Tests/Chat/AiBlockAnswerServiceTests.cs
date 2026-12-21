@@ -201,6 +201,27 @@ public partial class AiBlockAnswerServiceTests
         await _executor.DidNotReceiveWithAnyArgs().ExecuteAsync(default!, default);
     }
 
+    [Fact]
+    public async Task MultipleChoice_AcceptsTypedTextWithNoCheckedOptionAndChargesOnce()
+    {
+        var block = Choice(multi: true, free: true);
+        var result = await Service.PrepareAsync(Request(block.Id, [], "After lunch"), default);
+        result.IsSuccess.Should().BeTrue();
+        result.Value.Message.Should().Be("Which time?\nAfter lunch");
+        await _quota.Received(1).TryConsumeAiMessage(UserId, _work, Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("   ")]
+    public async Task MultipleChoice_WithNoCheckedOptionAndNoTypedTextIsRefused(string? text)
+    {
+        var block = Choice(multi: true, free: true);
+        var result = await Service.PrepareAsync(Request(block.Id, [], text), default);
+        result.ErrorCode.Should().Be("ASTRA_BLOCK_EMPTY_SELECTION");
+        await _store.DidNotReceiveWithAnyArgs().MarkAnsweredAsync(default, default, default, default);
+    }
+
     [Theory]
     [InlineData("create_habits", "parts")]
     [InlineData("log_habits", "parts")]
