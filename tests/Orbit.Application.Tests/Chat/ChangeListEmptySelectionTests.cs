@@ -116,7 +116,7 @@ public partial class ProcessUserChatCommandHandlerTests
     [Theory]
     [InlineData("delete my walk and rename it", null)]
     [InlineData("delete my walk and rename it", null, "How many Water - 710ml habits do I have?")]
-    public async Task EmptySelection_ATurnWithNoOpenSameTitleSetKeepsTheNotPreparedAnswer(string? message, string? asked,
+    public async Task EmptySelection_ATurnWithNoOpenSameTitleSetSaysTheCallWasRefusedNotThatTheServerFailed(string? message, string? asked,
         string? earlier = null)
     {
         var issued = CaptureIssuedBlocks();
@@ -127,7 +127,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var run = await RunRefusedThreeTimesAsync(_ => EmptyWaterDelete(), history: history, message: message);
 
         issued.Should().BeEmpty();
-        run.Result.Value.AiMessage.Should().Be(NotPreparedFor("en"));
+        run.Result.Value.AiMessage.Should().Be(RefusedSelectionFor("en")).And.NotBe(NotPreparedFor("en"));
     }
 
     /// <summary>
@@ -153,14 +153,14 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Fact]
-    public async Task EmptySelection_AClientWithNoQuestionCardKeepsTheNotPreparedAnswer()
+    public async Task EmptySelection_AClientWithNoQuestionCardSaysTheCallWasRefusedNotThatTheServerFailed()
     {
         var issued = CaptureIssuedBlocks();
 
         var run = await RunRefusedThreeTimesAsync(_ => EmptyWaterDelete(), partKinds: ["habitList"]);
 
         issued.Should().BeEmpty();
-        run.Result.Value.AiMessage.Should().Be(NotPreparedFor("en"));
+        run.Result.Value.AiMessage.Should().Be(RefusedSelectionFor("en")).And.NotBe(NotPreparedFor("en"));
     }
 
     /// <summary>
@@ -191,6 +191,19 @@ public partial class ProcessUserChatCommandHandlerTests
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
         CodesOf(run.ToolResults[0]).Should().Equal(ChangeListCompiler.ActionMissing);
         ShouldHoldTheWholeSplit(run);
+    }
+
+    /// <summary>A refused list that names no record is the call of the model that failed, so the answer is no server error (thomasluizon/orbit-tickets#2943).</summary>
+    private static string RefusedSelectionFor(string language) => language == "en"
+        ? "I couldn't tell which habits you mean, so nothing is waiting for your approval. Tell me which habits to change."
+        : "Não consegui identificar quais hábitos você quer dizer, então nada ficou esperando a sua aprovação. Diga quais hábitos devo alterar.";
+
+    [Fact]
+    public async Task EmptySelection_ThePortugueseAnswerOfARefusedListIsNoServerError()
+    {
+        var run = await RunRefusedThreeTimesAsync(_ => EmptyWaterDelete(), "pt-BR", message: "delete my walk and rename it");
+
+        run.Result.Value.AiMessage.Should().Be(RefusedSelectionFor("pt-BR")).And.NotBe(NotPreparedFor("pt-BR"));
     }
 
     private static void ShouldAskWhichHabits(ChangeListRun run) =>

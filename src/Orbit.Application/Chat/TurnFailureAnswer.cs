@@ -41,11 +41,21 @@ internal static class TurnFailureAnswer
         var changes = codes.Select(code => code is not null && PersonLimits.TryGetValue(code, out var values)
             && ErrorCopy.TryResolve(code, isPortuguese, values, out var copy) ? EndSentence(copy) : null).Distinct().ToArray();
         var suffix = keepsEarlier ? "EarlierKept" : string.Empty;
+        if (IsRefusedSelection(codes))
+            return ErrorCopy.Resolve("chat.answer.refusedSelection" + suffix, isPortuguese);
         return changes.Length > 0 && changes.All(change => change is not null)
             ? string.Format(CultureInfo.InvariantCulture, ErrorCopy.Resolve("chat.answer.changeNeeded" + suffix, isPortuguese),
                 string.Join(' ', changes))
             : ErrorCopy.Resolve("chat.answer.serverError" + suffix, isPortuguese);
     }
+
+    /// <summary>
+    /// The lists of the model named no record, so the call was refused and the server did not fail. Only a refusal for the
+    /// missing record, with at most the missing action that comes with it, is this case.
+    /// </summary>
+    private static bool IsRefusedSelection(IReadOnlyCollection<string?> codes) =>
+        codes.Contains(ChangeListCompiler.NoRecordSelected)
+        && codes.All(code => code is ChangeListCompiler.NoRecordSelected or ChangeListCompiler.ActionMissing);
 
     /// <summary>The copy as a sentence: some validation copy has no final period, and the answer goes on after it.</summary>
     private static string EndSentence(string copy) => copy.EndsWith('.') || copy.EndsWith('!') || copy.EndsWith('?') ? copy : copy + ".";
