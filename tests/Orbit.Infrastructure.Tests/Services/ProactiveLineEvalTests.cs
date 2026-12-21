@@ -24,7 +24,7 @@ public sealed class ProactiveLineEvalTests
 
     [Theory]
     [MemberData(nameof(CaseIds))]
-    public async Task Case_NamesARealFactInOneSentenceOfAtMost140Characters(string id)
+    public async Task Case_NamesARealFactInOneSentenceThatFitsTheHojeLine(string id)
     {
         var (_, language, facts, templateFacts, modelLine, factsNamed) = Cases().Single(c => c.Id == id);
         var service = AiProactiveCheckinMessageServiceTests.Service(modelLine,
@@ -38,7 +38,7 @@ public sealed class ProactiveLineEvalTests
         accepted.Should().ContainAll(factsNamed);
         foreach (var text in new[] { template, accepted })
         {
-            text.Length.Should().BeLessThanOrEqualTo(140, "the ticket grades each line at most 140 characters");
+            text.Length.Should().BeLessThanOrEqualTo(ProactiveRules.MaxLineLength, "the Hoje line shows two lines at 360 px");
             Regex.Matches(text, @"[.!?](?:\s|$)").Should().HaveCount(1);
         }
     }

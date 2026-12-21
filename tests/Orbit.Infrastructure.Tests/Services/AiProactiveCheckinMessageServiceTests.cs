@@ -116,10 +116,10 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
     }
 
     [Theory]
-    [InlineData("en", "Between {{habit:0|Read}} and {{habit:1|Walk}}, choose your quiet finish without filling every gap.",
-        "Between \u201cRead\u201d and \u201cWalk\u201d, choose your quiet finish without filling every gap.")]
-    [InlineData("pt-BR", "Entre {{habit:0|a leitura}} e {{habit:1|a caminhada}}, escolha o que cabe nesta noite.",
-        "Entre a leitura e a caminhada, escolha o que cabe nesta noite.")]
+    [InlineData("en", "Between {{habit:0|Read}} and {{habit:1|Walk}}, pick a quiet finish.",
+        "Between \u201cRead\u201d and \u201cWalk\u201d, pick a quiet finish.")]
+    [InlineData("pt-BR", "Entre {{habit:0|a leitura}} e {{habit:1|a caminhada}}, escolha o que cabe.",
+        "Entre a leitura e a caminhada, escolha o que cabe.")]
     public async Task NaturalSentence_WithOrdinaryWords_UsesModel(string locale, string sentence, string expected)
     {
         var facts = Facts(ProactiveTrigger.EveningCheckin) with
@@ -144,8 +144,8 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
     }
 
     [Theory]
-    [InlineData("pt-BR", "Choose your next step", "Para {{goal}}, escolha um passo que caiba no seu dia.")]
-    [InlineData("en", "Escolha seu próximo passo", "For {{goal}}, choose a step that fits your day.")]
+    [InlineData("pt-BR", "Choose your next step", "Para {{goal}}, escolha um passo menor.")]
+    [InlineData("en", "Escolha seu próximo passo", "For {{goal}}, choose a smaller step.")]
     public async Task ForeignGoalTitle_RendersQuotedAsItsOwnPhrase(string locale, string title, string text)
     {
         var facts = Facts(ProactiveTrigger.GoalBehind) with { GoalTitle = title };
@@ -207,8 +207,8 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
     }
 
     [Theory]
-    [InlineData("en", "Positive data", "For {{goal}}, choose a step that fits your day.")]
-    [InlineData("pt-BR", "Dados positivos", "Para {{goal}}, escolha um passo que caiba no seu dia.")]
+    [InlineData("en", "Positive data", "For {{goal}}, choose a smaller step.")]
+    [InlineData("pt-BR", "Dados positivos", "Para {{goal}}, escolha um passo menor.")]
     public async Task InternalDataWordInGoalTitle_RendersQuotedInTheModelSentence(string locale, string title, string text)
     {
         var facts = Facts(ProactiveTrigger.GoalBehind) with { GoalTitle = title };
@@ -285,7 +285,7 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
         result.Text.Should().Contain("\u201cRead\u201d").And.Contain("4");
         result.Text.Should().Contain("12");
         result.Text.Should().NotContain("Walk").And.NotContain("Stretch").And.NotContain("Cook").And.NotContain("Write");
-        result.Text.Length.Should().BeLessThanOrEqualTo(ProactiveRules.MaxTextLength);
+        result.Text.Length.Should().BeLessThanOrEqualTo(ProactiveRules.MaxLineLength);
     }
 
     [Fact]
@@ -415,11 +415,11 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
     public async Task GoalPlaceholder_SubstitutesLiteralTitle()
     {
         var facts = Facts(ProactiveTrigger.GoalBehind);
-        const string text = "For {{goal}}, choose a smaller next step that fits your day.";
+        const string text = "For {{goal}}, choose a smaller step.";
 
         var result = await Service(text, line: Line(text, facts)).GenerateAsync(facts, "en", ["Learn"], default);
 
-        result.Text.Should().Be("For \u201cLearn\u201d, choose a smaller next step that fits your day.");
+        result.Text.Should().Be("For \u201cLearn\u201d, choose a smaller step.");
     }
 
     [Theory]
@@ -444,11 +444,11 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
         var facts = Facts(ProactiveTrigger.EveningCheckin);
         var format = CultureInfo.GetCultureInfo("en").DateTimeFormat;
         var name = month ? format.GetMonthName(10) : format.GetDayName(DayOfWeek.Monday);
-        var text = "For {{habit:0|Read}}, I can help you choose a " + name + " starting point.";
+        var text = "For {{habit:0|Read}}, I can help with a " + name + " start.";
 
         var result = await Service(text).GenerateAsync(facts, "en", ["Read"], default);
 
-        result.Text.Should().Be("For \u201cRead\u201d, I can help you choose a " + name + " starting point.");
+        result.Text.Should().Be("For \u201cRead\u201d, I can help with a " + name + " start.");
     }
 
     [Theory]
@@ -464,16 +464,16 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
     }
 
     [Theory]
-    [InlineData(65, true)]
-    [InlineData(66, false)]
+    [InlineData(22, true)]
+    [InlineData(23, false)]
     public async Task LengthLimit_AppliesAfterSubstitution(int leadLength, bool expectModelLine)
     {
         var facts = Facts(ProactiveTrigger.EveningCheckin);
-        var text = new string('a', leadLength) + " {{habit:0|" + new string('b', 60) + "}} fits tonight.";
+        var text = new string('a', leadLength) + " {{habit:0|" + new string('b', 20) + "}} fits tonight.";
 
         var result = await Service(text, line: Line(text, facts)).GenerateAsync(facts, "en", facts.HabitTitles, default);
 
-        if (expectModelLine) result.Text.Should().HaveLength(ProactiveRules.MaxTextLength);
+        if (expectModelLine) result.Text.Should().HaveLength(ProactiveRules.MaxLineLength);
         else result.Should().Be(AiProactiveCheckinMessageService.Template(facts, "en"));
     }
 
@@ -486,7 +486,7 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
 
         var result = await Service(null).GenerateAsync(facts, locale, [], default);
 
-        result.Text.Length.Should().BeLessThanOrEqualTo(ProactiveRules.MaxTextLength);
+        result.Text.Length.Should().BeLessThanOrEqualTo(ProactiveRules.MaxLineLength);
         result.Text.Should().Contain("1");
         result.Text.Should().NotContain("aaaa");
     }
@@ -533,18 +533,18 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
     public async Task OwnerHabitsInPortuguese_ReadAsOneSentenceInPortugueseWithBrandKept()
     {
         var facts = OwnerMorning();
-        const string recorded = "Para começar a manhã, comece com {{habit:0|seu litro de água}} e depois {{habit:1|alterar o email do Twitter}}.";
+        const string recorded = "Comece com {{habit:0|seu litro de água}}, depois {{habit:1|o email}}.";
 
         var result = await Service(recorded, line: Line(recorded, facts))
             .GenerateAsync(facts, "pt-BR", [OwnerWater, OwnerEmail], default);
 
-        result.Text.Should().Be("Para começar a manhã, comece com seu litro de água e depois alterar o email do Twitter.");
+        result.Text.Should().Be("Comece com seu litro de água, depois o email.");
         result.Text.Should().NotContain("Water").And.NotContain("Change");
     }
 
     [Theory]
-    [InlineData("pt-BR", "Para começar a manhã, comece com {{habit:0}} e depois {{habit:1}}.")]
-    [InlineData("pt-BR", "Para começar a manhã, comece com {{habit:0|seu litro de água}} e depois {{habit:1}}.")]
+    [InlineData("pt-BR", "Comece com {{habit:0}}, depois {{habit:1}}.")]
+    [InlineData("pt-BR", "Comece com {{habit:0|seu litro de água}}, depois {{habit:1}}.")]
     [InlineData("en", "To start the morning, begin with {{habit:0}} and then {{habit:1}}.")]
     public async Task BarePlaceholder_UsesTheFallbackBecauseItWouldRenderTheRawTitle(string locale, string text)
     {
@@ -559,36 +559,36 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
     [Fact]
     public async Task PhraseThatCopiesItsWholeTitle_RendersTheTitleQuotedAsItsOwnPhrase()
     {
-        var facts = OwnerMorning();
-        const string recorded = "Para começar a manhã, comece com {{habit:0|Water - 1.18L}} e depois {{habit:1|Change twitter founder account email}}.";
+        var facts = new ProactiveFacts(ProactiveTrigger.MorningPlan, [OwnerEmail], HabitCount: 1);
+        const string recorded = "Comece com {{habit:0|Change twitter founder account email}}.";
 
         var result = await Service(recorded, line: Line(recorded, facts))
-            .GenerateAsync(facts, "pt-BR", [OwnerWater, OwnerEmail], default);
+            .GenerateAsync(facts, "pt-BR", [OwnerEmail], default);
 
-        result.Text.Should().Be("Para começar a manhã, comece com \u201cWater - 1.18L\u201d e depois \u201cChange twitter founder account email\u201d.");
+        result.Text.Should().Be("Comece com \u201cChange twitter founder account email\u201d.");
     }
 
     [Fact]
     public async Task PhraseThatOnlySharesWordsWithItsTitle_RendersUnchanged()
     {
         var facts = new ProactiveFacts(ProactiveTrigger.MorningPlan, ["Duolingo", "Read"], HabitCount: 2);
-        const string recorded = "Para começar a manhã, abra {{habit:0|o Duolingo}} e depois {{habit:1|leia um pouco}}.";
+        const string recorded = "Abra {{habit:0|o Duolingo}} e depois {{habit:1|leia um pouco}}.";
 
         var result = await Service(recorded, line: Line(recorded, facts))
             .GenerateAsync(facts, "pt-BR", facts.HabitTitles, default);
 
-        result.Text.Should().Be("Para começar a manhã, abra o Duolingo e depois leia um pouco.");
+        result.Text.Should().Be("Abra o Duolingo e depois leia um pouco.");
     }
 
     [Fact]
     public async Task GoalPlaceholder_RendersTheGoalTitleQuotedAsItsOwnPhrase()
     {
         var facts = Facts(ProactiveTrigger.GoalBehind) with { GoalTitle = "Learn English" };
-        const string recorded = "Para {{goal}}, escolha um passo que caiba no seu dia.";
+        const string recorded = "Para {{goal}}, escolha um passo menor.";
 
         var result = await Service(recorded, line: Line(recorded, facts)).GenerateAsync(facts, "pt-BR", [facts.GoalTitle], default);
 
-        result.Text.Should().Be("Para \u201cLearn English\u201d, escolha um passo que caiba no seu dia.");
+        result.Text.Should().Be("Para \u201cLearn English\u201d, escolha um passo menor.");
     }
 
     [Theory]
@@ -598,36 +598,36 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
     public async Task AccountTitleThatIsAWordOfAnAnsweredHabit_DoesNotRefuseTheLine(string otherAccountTitle)
     {
         var facts = OwnerMorning();
-        const string recorded = "Para começar a manhã, comece com {{habit:0|seu litro de água}} e depois {{habit:1|alterar o email do Twitter}}.";
+        const string recorded = "Comece com {{habit:0|seu litro de água}}, depois {{habit:1|o email}}.";
 
         var result = await Service(recorded, line: Line(recorded, facts))
             .GenerateAsync(facts, "pt-BR", [OwnerWater, OwnerEmail, otherAccountTitle], default);
 
-        result.Text.Should().Be("Para começar a manhã, comece com seu litro de água e depois alterar o email do Twitter.");
+        result.Text.Should().Be("Comece com seu litro de água, depois o email.");
     }
 
     [Fact]
     public async Task BrandNameStaysInEnglishInsideAPortugueseLine()
     {
         var facts = new ProactiveFacts(ProactiveTrigger.MorningPlan, ["Duolingo streak"], HabitCount: 1);
-        const string recorded = "Para começar a manhã, abra {{habit:0|o Duolingo}} e faça sua prática.";
+        const string recorded = "Abra {{habit:0|o Duolingo}} e faça sua prática.";
 
         var result = await Service(recorded, line: Line(recorded, facts))
             .GenerateAsync(facts, "pt-BR", facts.HabitTitles, default);
 
-        result.Text.Should().Be("Para começar a manhã, abra o Duolingo e faça sua prática.");
+        result.Text.Should().Be("Abra o Duolingo e faça sua prática.");
     }
 
     [Fact]
     public async Task NumberOfTheNamedHabitTitle_MayAppearInItsPhraseWithEitherDecimalSeparator()
     {
         var facts = OwnerMorning();
-        const string recorded = "Para começar a manhã, tome {{habit:0|1,18 L de água}} e depois {{habit:1|troque o email}}.";
+        const string recorded = "Tome {{habit:0|1,18 L de água}} e depois {{habit:1|troque o email}}.";
 
         var result = await Service(recorded, line: Line(recorded, facts))
             .GenerateAsync(facts, "pt-BR", [OwnerWater, OwnerEmail], default);
 
-        result.Text.Should().Be("Para começar a manhã, tome 1,18 L de água e depois troque o email.");
+        result.Text.Should().Be("Tome 1,18 L de água e depois troque o email.");
     }
 
     [Theory]
@@ -697,8 +697,8 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
     }
 
     [Theory]
-    [InlineData("pt-BR", "Para começar a manhã, escolha o que cabe: \u201cWater - 1.18L\u201d e mais 1.")]
-    [InlineData("en", "This morning, choose your starting point: \u201cWater - 1.18L\u201d and 1 more.")]
+    [InlineData("pt-BR", "De manhã, escolha: \u201cWater - 1.18L\u201d e mais 1.")]
+    [InlineData("en", "This morning, choose: \u201cWater - 1.18L\u201d and 1 more.")]
     public void OwnerMorningFallback_QuotesTheTitleAsItsOwnPhraseAndCountsTheRest(string locale, string expected) =>
         AiProactiveCheckinMessageService.Template(OwnerMorning(), locale).Text.Should().Be(expected);
 
@@ -716,7 +716,7 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
 
         var text = AiProactiveCheckinMessageService.Template(facts, locale).Text;
 
-        text.Length.Should().BeLessThanOrEqualTo(ProactiveRules.MaxTextLength);
+        text.Length.Should().BeLessThanOrEqualTo(ProactiveRules.MaxLineLength);
         System.Text.RegularExpressions.Regex.Matches(text, @"[.!?](?:\s|$)").Should().HaveCount(1);
         foreach (var title in facts.HabitTitles.Append(facts.GoalTitle ?? string.Empty).Where(t => t.Length > 0))
             if (text.Contains(title, StringComparison.Ordinal))
@@ -758,10 +758,10 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
     }
 
     [Theory]
-    [InlineData("en", 1, "With 1 habit done today, choose what fits tonight: \u201cRead\u201d.")]
+    [InlineData("en", 1, "1 habit done today; choose: \u201cRead\u201d.")]
     [InlineData("en", 0, "Choose what fits tonight: \u201cRead\u201d.")]
-    [InlineData("pt-BR", 1, "Você já concluiu 1 hábito hoje; para a noite, escolha o que cabe: \u201cRead\u201d.")]
-    [InlineData("pt-BR", 0, "Hoje à noite, escolha o que cabe: \u201cRead\u201d.")]
+    [InlineData("pt-BR", 1, "1 hábito feito hoje; escolha: \u201cRead\u201d.")]
+    [InlineData("pt-BR", 0, "À noite, escolha o que cabe: \u201cRead\u201d.")]
     public void EveningTemplate_NamesOneCompletionInTheSingularAndOmitsZero(string locale, int completions, string expected)
     {
         var facts = new ProactiveFacts(ProactiveTrigger.EveningCheckin, ["Read"], HabitCount: 1, TotalCompletions: completions);
@@ -770,9 +770,9 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
     }
 
     [Theory]
-    [InlineData("en", 1, "With 1 event today, choose a gap before fitting in a habit.")]
-    [InlineData("pt-BR", 1, "Com 1 evento hoje, escolha um intervalo antes de encaixar um hábito.")]
-    [InlineData("pt-BR", 3, "Com 3 eventos hoje, escolha um intervalo antes de encaixar um hábito.")]
+    [InlineData("en", 1, "With 1 event today, find a gap for one habit.")]
+    [InlineData("pt-BR", 1, "Com 1 evento hoje, separe um intervalo para um hábito.")]
+    [InlineData("pt-BR", 3, "Com 3 eventos hoje, separe um intervalo para um hábito.")]
     public void BusyDayTemplate_AgreesWithTheEventCount(string locale, int events, string expected)
     {
         var facts = new ProactiveFacts(ProactiveTrigger.BusyCalendarDay, [], TimedEventCount: events, TimedMinutes: 60);
@@ -781,10 +781,10 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
     }
 
     [Theory]
-    [InlineData("en", "Learn", "For the goal \u201cLearn\u201d, choose a smaller next step that fits your day.", "Look at my goal \"Learn\" and help me choose the next step based on its current progress.")]
-    [InlineData("en", "Learn\tfast", "For the goal \u201cLearn fast\u201d, choose a smaller next step that fits your day.", "Look at my goal \"Learn\tfast\" and help me choose the next step based on its current progress.")]
-    [InlineData("en", " ", "For your goal, choose a smaller next step that fits your day.", "Look at my goal and help me choose the next step based on its current progress.")]
-    [InlineData("pt-BR", null, "Para sua meta, escolha um próximo passo menor que caiba no seu dia.", "Veja minha meta e me ajude a escolher o próximo passo com base no progresso atual.")]
+    [InlineData("en", "Learn", "For the goal \u201cLearn\u201d, choose a smaller step.", "Look at my goal \"Learn\" and help me choose the next step based on its current progress.")]
+    [InlineData("en", "Learn\tfast", "For the goal \u201cLearn fast\u201d, choose a smaller step.", "Look at my goal \"Learn\tfast\" and help me choose the next step based on its current progress.")]
+    [InlineData("en", " ", "For your goal, choose a smaller step.", "Look at my goal and help me choose the next step based on its current progress.")]
+    [InlineData("pt-BR", null, "Para sua meta, escolha um passo menor.", "Veja minha meta e me ajude a escolher o próximo passo com base no progresso atual.")]
     public void GoalTemplate_NamesTheGoalAndNeverItsId(string locale, string? title, string expectedText, string expectedPrompt)
     {
         var goalId = Guid.NewGuid();
@@ -801,17 +801,17 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
         TotalScheduled: scheduled, BadHabitSlips: 0, PreviousCompletions: previous);
 
     [Theory]
-    [InlineData("en", 9, 12, 20, "Last week: 12 of 20 planned completions, against 9 the week before; choose what to keep or adjust.")]
-    [InlineData("pt-BR", 9, 12, 20, "Semana passada: 12 de 20 conclusões previstas, contra 9 na anterior; escolha o que manter ou ajustar.")]
-    [InlineData("pt-BR", null, 1, 1, "Semana passada: 1 de 1 conclusão prevista; escolha o que manter ou ajustar.")]
-    [InlineData("en", null, 0, 1, "Last week: 0 of 1 planned completion; choose what to keep or adjust.")]
+    [InlineData("en", 9, 12, 20, "Last week: 12 of 20 completions; 9 the week before.")]
+    [InlineData("pt-BR", 9, 12, 20, "Semana passada: 12 de 20 conclusões; 9 na anterior.")]
+    [InlineData("pt-BR", null, 1, 1, "Semana passada: 1 de 1 conclusão.")]
+    [InlineData("en", null, 0, 1, "Last week: 0 of 1 completion.")]
     public void WeeklyTemplate_NamesTheCountsAndTheChangeFromTheWeekBefore(string locale, int? previous, int done, int scheduled, string expected) =>
         AiProactiveCheckinMessageService.Template(Weekly(previous, done, scheduled), locale).Text.Should().Be(expected);
 
     [Theory]
-    [InlineData("en", 10, 7, "From October 7 to October 13, choose what to keep or adjust.", "Show my weekly retrospective from October 7 to October 13.")]
-    [InlineData("pt-BR", 10, 7, "Reveja a semana de 7 a 13 de outubro e escolha o que manter ou ajustar.", "Mostre minha retrospectiva da semana de 7 de outubro a 13 de outubro.")]
-    [InlineData("pt-BR", 9, 30, "Reveja a semana de 30 de setembro a 6 de outubro e escolha o que manter ou ajustar.", "Mostre minha retrospectiva da semana de 30 de setembro a 6 de outubro.")]
+    [InlineData("en", 10, 7, "Review the week of October 7 to October 13.", "Show my weekly retrospective from October 7 to October 13.")]
+    [InlineData("pt-BR", 10, 7, "Reveja a semana de 7 a 13 de outubro.", "Mostre minha retrospectiva da semana de 7 de outubro a 13 de outubro.")]
+    [InlineData("pt-BR", 9, 30, "Reveja a semana de 30 de setembro a 6 de outubro.", "Mostre minha retrospectiva da semana de 30 de setembro a 6 de outubro.")]
     public void WeeklyTemplate_WithoutCountsNamesTheDays(string locale, int month, int day, string expectedText, string expectedPrompt)
     {
         var from = new DateOnly(2030, month, day);
@@ -843,22 +843,79 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
         text.Length.Should().BeLessThanOrEqualTo(twoLinesAt360);
     }
 
+    public static TheoryData<ProactiveTrigger, string> EveryTriggerAndLocale()
+    {
+        var data = new TheoryData<ProactiveTrigger, string>();
+        foreach (var trigger in Enum.GetValues<ProactiveTrigger>())
+            foreach (var locale in new[] { "en", "pt-BR" }) data.Add(trigger, locale);
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryTriggerAndLocale))]
+    public void EveryTemplate_FitsTheTwoLinesOfTheHojeLineAt360(ProactiveTrigger trigger, string locale)
+    {
+        var titles = new[] { "Read", "Water - 1.18L", new string('a', 200) };
+        var variants = new List<ProactiveFacts>();
+        foreach (var title in titles)
+            foreach (var count in new[] { 1, 2, 12, 120 })
+            {
+                var facts = Facts(trigger) with
+                {
+                    HabitTitles = [title, "Run"],
+                    HabitCount = count,
+                    GoalTitle = title,
+                    TimedEventCount = count,
+                    TotalCompletions = count,
+                    TotalScheduled = count * 2,
+                    PreviousCompletions = count,
+                    HadScheduledHabitsYesterday = true,
+                    HadPositiveLogsYesterday = false,
+                    HadRecentActivity = true,
+                    PeriodFrom = new DateOnly(2026, 9, 29),
+                    PeriodTo = new DateOnly(2026, 10, 5)
+                };
+                variants.Add(facts);
+                variants.Add(facts with { HadPositiveLogsYesterday = true, HadScheduledHabitsYesterday = false });
+                variants.Add(facts with { TotalCompletions = null, TotalScheduled = null, PreviousCompletions = null });
+                variants.Add(facts with { HabitTitles = [], TotalCompletions = 0, GoalTitle = null });
+            }
+
+        foreach (var facts in variants)
+        {
+            var text = AiProactiveCheckinMessageService.Template(facts, locale).Text;
+            text.Length.Should().BeLessThanOrEqualTo(ProactiveRules.MaxLineLength, text);
+        }
+    }
+
+    [Theory]
+    [InlineData("en", "Start now with {{habit:0|Read}} and then choose what fits you tonight.")]
+    [InlineData("pt-BR", "Comece agora com {{habit:0|Read}} e depois escolha o que cabe a você.")]
+    public async Task ModelLine_LongerThanTheHojeLineIsRefusedForTheTemplate(string locale, string text)
+    {
+        var facts = Facts(ProactiveTrigger.EveningCheckin);
+
+        var result = await Service(text, line: Line(text, facts)).GenerateAsync(facts, locale, facts.HabitTitles, default);
+
+        result.Should().Be(AiProactiveCheckinMessageService.Template(facts, locale));
+    }
+
     public static TheoryData<ProactiveFacts, string, string> EveryTemplateBranch => new()
     {
         { Restart(true), "en", "Start with 3 habits; no need to make up for yesterday." },
         { Restart(true), "pt-BR", "Comece pelo que cabe: 3 hábitos; sem compensar ontem." },
-        { Restart(false), "en", "This morning, choose a starting point: 3 habits." },
-        { Restart(false), "pt-BR", "Hoje de manhã, escolha por onde começar: 3 hábitos." },
+        { Restart(false), "en", "Choose where to start: 3 habits." },
+        { Restart(false), "pt-BR", "Escolha por onde começar: 3 hábitos." },
         { new(ProactiveTrigger.EveningCheckin, ["Read"], HabitCount: 1), "en", "Choose what fits tonight: \u201cRead\u201d." },
-        { new(ProactiveTrigger.EveningCheckin, ["Read"], HabitCount: 1), "pt-BR", "Hoje à noite, escolha o que cabe: \u201cRead\u201d." },
-        { new(ProactiveTrigger.BusyCalendarDay, [], TimedEventCount: 4), "en", "With 4 events today, choose a gap before fitting in a habit." },
-        { new(ProactiveTrigger.BusyCalendarDay, [], TimedEventCount: 4), "pt-BR", "Com 4 eventos hoje, escolha um intervalo antes de encaixar um hábito." },
-        { new(ProactiveTrigger.GoalBehind, [], GoalTitle: "Learn"), "en", "For the goal \u201cLearn\u201d, choose a smaller next step that fits your day." },
-        { new(ProactiveTrigger.GoalBehind, [], GoalTitle: "Learn"), "pt-BR", "Para a meta \u201cLearn\u201d, escolha um próximo passo menor que caiba no seu dia." },
-        { Weekly(), "en", "Last week: 12 of 20 planned completions, against 9 the week before; choose what to keep or adjust." },
-        { Weekly(), "pt-BR", "Semana passada: 12 de 20 conclusões previstas, contra 9 na anterior; escolha o que manter ou ajustar." },
-        { new(ProactiveTrigger.MorningPlan, ["Read", "Run"], HabitCount: 2), "en", "This morning, choose your starting point: \u201cRead\u201d and 1 more." },
-        { new(ProactiveTrigger.MorningPlan, ["Read", "Run"], HabitCount: 2), "pt-BR", "Para começar a manhã, escolha o que cabe: \u201cRead\u201d e mais 1." }
+        { new(ProactiveTrigger.EveningCheckin, ["Read"], HabitCount: 1), "pt-BR", "À noite, escolha o que cabe: \u201cRead\u201d." },
+        { new(ProactiveTrigger.BusyCalendarDay, [], TimedEventCount: 4), "en", "With 4 events today, find a gap for one habit." },
+        { new(ProactiveTrigger.BusyCalendarDay, [], TimedEventCount: 4), "pt-BR", "Com 4 eventos hoje, separe um intervalo para um hábito." },
+        { new(ProactiveTrigger.GoalBehind, [], GoalTitle: "Learn"), "en", "For the goal \u201cLearn\u201d, choose a smaller step." },
+        { new(ProactiveTrigger.GoalBehind, [], GoalTitle: "Learn"), "pt-BR", "Para a meta \u201cLearn\u201d, escolha um passo menor." },
+        { Weekly(), "en", "Last week: 12 of 20 completions; 9 the week before." },
+        { Weekly(), "pt-BR", "Semana passada: 12 de 20 conclusões; 9 na anterior." },
+        { new(ProactiveTrigger.MorningPlan, ["Read", "Run"], HabitCount: 2), "en", "This morning, choose: \u201cRead\u201d and 1 more." },
+        { new(ProactiveTrigger.MorningPlan, ["Read", "Run"], HabitCount: 2), "pt-BR", "De manhã, escolha: \u201cRead\u201d e mais 1." }
     };
 
     [Theory]
@@ -868,12 +925,12 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
         var text = AiProactiveCheckinMessageService.Template(facts, locale).Text;
 
         text.Should().Be(expected);
-        text.Length.Should().BeLessThanOrEqualTo(ProactiveRules.MaxTextLength);
+        text.Length.Should().BeLessThanOrEqualTo(ProactiveRules.MaxLineLength);
     }
 
     [Theory]
-    [InlineData("en", "For the goal \u201cRun every long run")]
-    [InlineData("pt-BR", "Para a meta \u201cRun every long run")]
+    [InlineData("en", "For the goal \u201cRun every")]
+    [InlineData("pt-BR", "Para a meta \u201cRun every")]
     public void GoalTemplate_ShortensALongTitleInsteadOfDroppingIt(string locale, string start)
     {
         var title = "Run every long run of the marathon training block " + new string('x', 150);
@@ -882,7 +939,7 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
         var text = AiProactiveCheckinMessageService.Template(facts, locale).Text;
 
         text.Should().StartWith(start).And.Contain("\u2026\u201d");
-        text.Length.Should().Be(ProactiveRules.MaxTextLength);
+        text.Length.Should().Be(ProactiveRules.MaxLineLength);
     }
 
     private static ProactiveFacts WeekWithHabits() => Weekly() with { WeekHabits = [new(6, 7, 3), new(2, 5, 4)] };
@@ -904,11 +961,11 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
     public async Task WeeklyModelLine_MayUseTheHabitNumbersAndTheDaysOfThePeriod()
     {
         var facts = WeekWithHabits();
-        const string text = "De 7 a 13 de outubro, {{habit:0|sua água}} fechou 6 de 7 dias, contra 3 antes.";
+        const string text = "De 7 a 13, {{habit:0|sua água}} fechou 6 de 7 dias.";
 
         var result = await Service(null, Line(text, facts)).GenerateAsync(facts, "pt-BR", [], default);
 
-        result.Text.Should().Be("De 7 a 13 de outubro, sua água fechou 6 de 7 dias, contra 3 antes.");
+        result.Text.Should().Be("De 7 a 13, sua água fechou 6 de 7 dias.");
     }
 
     [Theory]

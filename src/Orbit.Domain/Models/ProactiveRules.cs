@@ -13,6 +13,7 @@ public static class ProactiveRules
     public const int RestDays = 7;
     public const int WeekDays = 7;
     public const int MaxTextLength = 140;
+    public const int MaxLineLength = 57;
     public const int QuietStartHour = 22;
     public const int QuietEndHour = 8;
     public const double Temperature = 0.3;
