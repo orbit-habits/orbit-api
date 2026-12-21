@@ -67,7 +67,7 @@ public partial class ProcessUserChatCommandHandler
         var kinds = client.PartKinds ?? [];
         var user = await data.UserRepository.GetByIdAsync(request.UserId, ct);
         var card = AboutRecords(call.Args) is { } about
-            ? RecordsCard(call, about, request.UserId, AccountHabits.Of(results.AllHabits), kinds,
+            ? RecordsCard(call, WholeSameTitleSets(about, request, results, kinds), request.UserId, AccountHabits.Of(results.AllHabits), kinds,
                 LocaleHelper.IsPortuguese(ChatLocale.Resolve(client, user?.Language)), request.Message)
             : await ParseChangePlanAskAsync(call, request.UserId, client, ct);
         if (card.Error is { } error)
@@ -520,6 +520,28 @@ public partial class ProcessUserChatCommandHandler
 
     private static bool IsYesAndNo(IEnumerable<string> labels) =>
         labels.Select(HabitNameMatcher.Normalize).Order(StringComparer.Ordinal).ToArray() is ["no", "yes"] or ["nao", "sim"];
+
+    /// <summary>
+    /// The <c>about</c> list of a record card with each record of a same-title set that it names. A card that asks which
+    /// records of a set the person means binds one option to each record of that set, so the answer can pick any of them,
+    /// whatever the model listed. A list of fewer than 2 ids, and a set that does not fit a card, stay as listed, and an id
+    /// that names no record is kept so the card still refuses it.
+    /// </summary>
+    private static IReadOnlyList<string> WholeSameTitleSets(IReadOnlyList<string> about, ProcessUserChatCommand request,
+        ToolExecutionAccumulator results, IReadOnlyCollection<string> kinds)
+    {
+        var account = AccountHabits.Of(results.AllHabits);
+        var owned = account.Habits.Where(habit => habit.UserId == request.UserId).ToDictionary(habit => habit.Id);
+        var named = about.Select(id => Guid.TryParse(id, out var parsed) && owned.ContainsKey(parsed) ? owned[parsed] : null)
+            .OfType<Habit>().ToArray();
+        if (about.Distinct(StringComparer.OrdinalIgnoreCase).Count() < 2)
+            return about;
+        var sets = named.Select(habit => HabitAppListOrder.SameTitleGroup(habit, account, HabitNameMatcher.TitleKey)).ToArray();
+        var whole = about.Concat(sets.Where(set => set.Count > 1).SelectMany(set => set).Select(habit => habit.Id.ToString()))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var limit = kinds.Contains(AiBlockKinds.Question, StringComparer.Ordinal) ? MaxQuestionRecords : MaxChoiceRecords;
+        return whole.Length > limit ? about : whole;
+    }
 
     private sealed record RecordsCardVerdict(AiBlockDefinition? Definition, ToolCallOutcome? Error);
 

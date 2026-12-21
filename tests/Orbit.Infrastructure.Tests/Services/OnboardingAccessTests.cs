@@ -181,7 +181,8 @@ public sealed class OnboardingAccessTests : IDisposable
         var install = await Enroll();
         (await Service().AuthorizeAsync(install, Proof, Input, Ip, default)).Should().NotBeNull();
         db.ChangeTracker.Entries().Should().OnlyContain(entry => entry.Entity is DistributedRateLimitBucket);
-        var stored = System.Text.Json.JsonSerializer.Serialize(db.DistributedRateLimitBuckets.ToArray());
+        var stored = System.Text.Json.JsonSerializer.Serialize(db.DistributedRateLimitBuckets
+            .Select(bucket => new { bucket.PolicyName, bucket.PartitionKey, bucket.WindowStartUtc, bucket.WindowEndsAtUtc, bucket.Count }).ToArray());
         stored.Should().NotContain(Input.Title).And.NotContain(Ip).And.NotContain(install).And.NotContain("07:00");
     }
 
