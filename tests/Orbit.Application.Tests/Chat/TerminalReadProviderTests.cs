@@ -64,9 +64,14 @@ public partial class ProcessUserChatCommandHandlerTests
 
         result.IsSuccess.Should().BeTrue();
         transport.Requests.Should().Be(complete ? 1 : 2);
-        var schema = transport.RequestBody.GetProperty("tools").EnumerateArray()
-            .SelectMany(declaration => declaration.GetProperty("type").GetString() == "namespace" ? declaration.GetProperty("tools").EnumerateArray().ToArray() : [declaration])
-            .Single(declaration => declaration.TryGetProperty("name", out var name) && name.GetString() == tool.Name).GetProperty("parameters");
+        var tools = transport.RequestBody.GetProperty("tools").EnumerateArray().ToArray();
+        tools.Count(declaration => declaration.GetProperty("type").GetString() == "tool_search").Should().Be(1);
+        var group = tools.Single(declaration => declaration.GetProperty("type").GetString() == "namespace"
+            && declaration.GetProperty("tools").EnumerateArray().Any(member => member.GetProperty("name").GetString() == tool.Name));
+        group.GetProperty("name").GetString().Should().Be("habit_history");
+        var declared = group.GetProperty("tools").EnumerateArray().Single(member => member.GetProperty("name").GetString() == tool.Name);
+        declared.GetProperty("defer_loading").GetBoolean().Should().BeTrue();
+        var schema = declared.GetProperty("parameters");
         schema.GetProperty("properties").GetProperty("orbit_read_complete").GetProperty("type").GetString().Should().Be("boolean");
         schema.GetProperty("required").EnumerateArray().Select(item => item.GetString()).Should().Contain("orbit_read_complete");
         JsonSerializer.Serialize(tool.GetParameterSchema()).Should().NotContain("orbit_read_complete");
