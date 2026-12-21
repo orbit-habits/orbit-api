@@ -182,6 +182,75 @@ public partial class ProcessUserChatCommandHandlerTests
         ShouldAskWhichHabits(run);
     }
 
+    /// <summary>
+    /// The acceptance case of thomasluizon/orbit-tickets#2959: the six "Water - 710ml" habits sit under two parents (four
+    /// under Morning, two under Evening), so "the last 2" is the last two of all six, as the app lists them. The recorded
+    /// delete holds no id and no filter. The server never picks the last two of one parent's group: the turn asks the card
+    /// that offers all six, and nothing is held.
+    /// </summary>
+    [Theory]
+    [InlineData("en", "Which 2 do you want to delete?", "the last 2")]
+    [InlineData("en", "Which 2 do you want to delete?", "delete the last 2")]
+    [InlineData("pt-BR", "Quais 2 você quer excluir?", "os 2 últimos")]
+    public async Task EmptySelection_TheLastTwoOfSixHabitsUnderTwoParentsNeverDeletesTheLastTwoOfOneParent(string language,
+        string asked, string message)
+    {
+        var issued = CaptureIssuedBlocks();
+        List<ChatHistoryMessage> history =
+            [new(ChatHistoryMessage.UserRole, "delete two of my Water - 710ml habits"), new(ChatHistoryMessage.AssistantRole, asked)];
+
+        var run = await RunChangeListAsync(language, _ => EmptyWaterDelete(), _ => [Text(language)], history: history, message: message,
+            arrange: (_, children) =>
+            {
+                var morning = CreateHabit("Morning");
+                var evening = CreateHabit("Evening");
+                foreach (var (child, index) in children.Select((child, index) => (child, index)))
+                    child.SetParentHabitId(index < 4 ? morning.Id : evening.Id);
+                SetupSelectionHabits([morning, evening, .. children]);
+            });
+
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        run.Result.Value.AiMessage.Should().NotBe(NotPreparedFor(language)).And.NotBe(AskWhichChangeFor(language));
+        var deleted = run.Result.Value.PendingOperations?.SelectMany(preview => preview.Items ?? [])
+            .Where(item => item.Fields.Any(field => field.Field == "delete")).Select(item => item.EntityId).ToArray() ?? [];
+        if (deleted.Length > 0)
+            deleted.Should().BeEquivalentTo(run.Children[4..].Select(child => (Guid?)child.Id), "the last two of all six are the two under Evening");
+        else
+            issued.Should().ContainSingle().Subject.ReadDefinition().Questions.Should().ContainSingle();
+    }
+
+    /// <summary>
+    /// The failed attempt that thomasluizon/orbit-tickets#2959 recorded last: after the answer of a question, the delete was
+    /// refused for its missing action, then each list renamed by title, which takes in the two records that the delete holds,
+    /// so the lists were refused for one record in two changes and the model ended in text. The person already answered, so
+    /// the turn ends in the card of the six habits and never in "which habit should I change".
+    /// </summary>
+    [Theory]
+    [InlineData("en", "Which 2 of the 6 habits do you want to delete?", "I answered that already, the first 4 stay and the last 2 go")]
+    [InlineData("pt-BR", "Quais 2 dos 6 hábitos você quer excluir?", "isso eu já respondi, os 4 primeiros ficam e os 2 últimos saem")]
+    public async Task EmptySelection_ListsRefusedForOneRecordInTwoChangesAfterAnAnswerEndInACardNotInPlainText(string language,
+        string asked, string message)
+    {
+        var issued = CaptureIssuedBlocks();
+        List<ChatHistoryMessage> history =
+            [new(ChatHistoryMessage.UserRole, OwnerSplitMessageEn), new(ChatHistoryMessage.AssistantRole, asked)];
+        (string, string, object) Delete(Habit[] children) => ("delete", "bulk_delete_habits",
+            new { request_actions = new[] { "delete", "edit" }, habit_ids = children[4..].Select(child => child.Id.ToString()), delete_counts = OwnCount(children[4..]) });
+        (string, string, object) RenameByTitle() => ("rename", "bulk_update_habits",
+            new { request_actions = new[] { "delete", "edit" }, filter = new { search = "Water 710ml" }, updates = new { title = RenameTitle } });
+
+        var run = await RunChangeListAsync(language, children => ChangeList(null, true, Delete(children)),
+            children => [ChangeList(null, true, Delete(children), RenameByTitle()), ChangeList(null, true, Delete(children), RenameByTitle()), Text(language)],
+            history: history, message: message);
+
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        run.ToolResults.SelectMany(CodesOf).Should().Contain(ChangeListCompiler.RecordInTwoChanges);
+        run.Result.Value.AiMessage.Should().NotBe(NotPreparedFor(language)).And.NotBe(AskWhichChangeFor(language));
+        run.Result.Value.PendingOperations.Should().BeNullOrEmpty();
+        issued.Should().ContainSingle().Subject.ReadDefinition().Questions.Should().ContainSingle().Which.Options!.Select(option => option.Id)
+            .Should().Equal(run.Children.Select(child => child.Id.ToString()));
+    }
+
     private static string AskWhichChangeFor(string language) => language == "en"
         ? "I could not prepare that change yet. Which habit should I change, and what should it become?"
         : "Ainda não consegui preparar essa alteração. Qual hábito devo alterar, e como ele deve ficar?";
