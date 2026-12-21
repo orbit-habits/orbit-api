@@ -12,6 +12,10 @@ namespace Orbit.Application.Chat;
 /// </summary>
 internal static partial class AnsweredListEnd
 {
+    /// <summary>A number from two up, in digits or in words, of a normalized text.</summary>
+    internal const string Count =
+        @"(?:[2-9]|[1-9]\d|two|three|four|five|six|seven|eight|nine|ten|dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez)";
+
     private static readonly string[] Numbers =
         ["two|dois|duas", "three|tres", "four|quatro", "five|cinco", "six|seis", "seven|sete", "eight|oito", "nine|nove", "ten|dez"];
 
@@ -22,8 +26,7 @@ internal static partial class AnsweredListEnd
         if (!answer.Success || groups is null || Only(changes, "bulk_delete_habits") is not { } removal
             || Only(changes, "bulk_update_habits") is not { } edit)
             return changes;
-        var word = answer.Groups["count"].Value;
-        var count = int.TryParse(word, out var digits) ? digits : Array.FindIndex(Numbers, names => names.Split('|').Contains(word)) + 2;
+        var count = NumberOf(answer.Groups["count"].Value);
         var (removed, edited) = (Records(removal.Arguments), Records(edit.Arguments));
         var all = removed.Concat(edited).ToHashSet();
         var group = groups.FirstOrDefault(set => set.Length == removed.Length + edited.Length && all.SetEquals(set.Select(habit => habit.Id)));
@@ -41,10 +44,13 @@ internal static partial class AnsweredListEnd
         return [.. changes.Select(change => change == removal ? replaced : change == edit ? rewritten : change)];
     }
 
-    private static ProposedChange? Only(IReadOnlyList<ProposedChange> changes, string kind) =>
+    internal static int NumberOf(string word) =>
+        int.TryParse(word, out var digits) ? digits : Array.FindIndex(Numbers, names => names.Split('|').Contains(word)) + 2;
+
+    internal static ProposedChange? Only(IReadOnlyList<ProposedChange> changes, string kind) =>
         changes.Where(change => change.Kind == kind && change.Arguments.ValueKind == JsonValueKind.Object).ToArray() is [var only] ? only : null;
 
-    private static Guid[] Records(JsonElement arguments)
+    internal static Guid[] Records(JsonElement arguments)
     {
         var node = JsonNode.Parse(arguments.GetRawText())!.AsObject();
         var values = node[BulkItemsArgument.Name] as JsonArray ?? node["habit_ids"] as JsonArray
@@ -53,7 +59,7 @@ internal static partial class AnsweredListEnd
     }
 
     /// <summary>The change on <paramref name="records"/>, or <c>null</c> when its items give the records different values.</summary>
-    private static ProposedChange? With(ProposedChange change, Guid[] records, Guid[] group)
+    internal static ProposedChange? With(ProposedChange change, Guid[] records, Guid[] group)
     {
         var node = JsonNode.Parse(change.Arguments.GetRawText())!.AsObject();
         var ids = new JsonArray([.. records.Select(id => (JsonNode)id.ToString())]);
@@ -61,11 +67,14 @@ internal static partial class AnsweredListEnd
         {
             var values = items.Select(item => item!.DeepClone().AsObject()).ToList();
             values.ForEach(value => value.Remove("habit_id"));
-            if (values.Count != records.Length || values.Any(value => !JsonNode.DeepEquals(value, values[0])))
+            if (values.Count == 0 || values.Any(value => !JsonNode.DeepEquals(value, values[0])))
                 return null;
-            for (var index = 0; index < records.Length; index++)
-                values[index]["habit_id"] = records[index].ToString();
-            node[BulkItemsArgument.Name] = new JsonArray([.. values]);
+            node[BulkItemsArgument.Name] = new JsonArray([.. records.Select(id =>
+            {
+                var item = values[0].DeepClone().AsObject();
+                item["habit_id"] = id.ToString();
+                return (JsonNode)item;
+            })]);
         }
         else if (change.Kind == "bulk_delete_habits")
         {
@@ -85,7 +94,7 @@ internal static partial class AnsweredListEnd
     [GeneratedRegex(
         @"^(?:(?:yes|right|sim|isso) )?(?:(?<keep>keep|mantem|manter|mantenha|fica com) |(?<delete>delete|apaga|exclui|deleta) )?"
         + @"(?:(?:the|os|as) )?(?=(?:\w+ )?(?<end>first|last|primeir[oa]s|ultim[oa]s)\b)(?:(?:first|last|primeir[oa]s|ultim[oa]s) )?"
-        + @"(?<count>[2-9]|[1-9]\d|two|three|four|five|six|seven|eight|nine|ten|dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez)"
+        + @"(?<count>" + Count + @")"
         + @"(?: (?:primeir[oa]s|ultim[oa]s))?$", RegexOptions.CultureInvariant)]
     private static partial Regex Answer();
 }

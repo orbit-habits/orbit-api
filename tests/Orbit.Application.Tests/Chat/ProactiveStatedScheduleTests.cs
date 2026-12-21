@@ -252,4 +252,17 @@ public sealed class ProactiveStatedScheduleTests
 
     private static IEnumerable<string?> Suggested(JsonElement node) =>
         node.GetProperty("suggested_fields").EnumerateArray().Select(name => name.GetString());
+
+    [Theory]
+    [InlineData(true, "emoji")]
+    [InlineData(false, "emoji,due_date,due_time")]
+    public void ADateAndATimeOfTheImageAreRequested(bool hasImage, string suggested)
+    {
+        var call = ProactiveProposal.KeepRequestedSchedule(Call("bulk_create_habits",
+            """{"habits":[{"title":"Cinema","emoji":"🎬","frequency_unit":"OneTime","due_date":"2027-01-07","due_time":"21:15","suggested_fields":["emoji","due_date","due_time"]}]}"""),
+            "create this for me", hasImage: hasImage);
+
+        string.Join(',', call.Args.GetProperty("habits")[0].GetProperty("suggested_fields").EnumerateArray().Select(name => name.GetString()))
+            .Should().Be(suggested);
+    }
 }
