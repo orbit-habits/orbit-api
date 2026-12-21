@@ -826,10 +826,27 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
     private static ProactiveFacts Restart(bool miss) => new(ProactiveTrigger.RestartAfterMiss, [], HabitCount: 3,
         HadScheduledHabitsYesterday: miss, HadPositiveLogsYesterday: !miss, HadRecentActivity: miss);
 
+    [Theory]
+    [InlineData("en", 1)]
+    [InlineData("en", 12)]
+    [InlineData("en", 0)]
+    [InlineData("pt-BR", 1)]
+    [InlineData("pt-BR", 12)]
+    [InlineData("pt-BR", 0)]
+    public void RestartTemplate_AfterAMissFitsTheTwoLinesOfTheHojeLineAt360(string locale, int habitCount)
+    {
+        const int twoLinesAt360 = 56;
+        var facts = Restart(true) with { HabitCount = habitCount };
+
+        var text = AiProactiveCheckinMessageService.Template(facts, locale).Text;
+
+        text.Length.Should().BeLessThanOrEqualTo(twoLinesAt360);
+    }
+
     public static TheoryData<ProactiveFacts, string, string> EveryTemplateBranch => new()
     {
-        { Restart(true), "en", "This morning, choose a starting point: 3 habits; no need to make up for yesterday." },
-        { Restart(true), "pt-BR", "Hoje de manhã, comece pelo que cabe: 3 hábitos; sem precisar compensar ontem." },
+        { Restart(true), "en", "Start with 3 habits; no need to make up for yesterday." },
+        { Restart(true), "pt-BR", "Comece pelo que cabe: 3 hábitos; sem compensar ontem." },
         { Restart(false), "en", "This morning, choose a starting point: 3 habits." },
         { Restart(false), "pt-BR", "Hoje de manhã, escolha por onde começar: 3 hábitos." },
         { new(ProactiveTrigger.EveningCheckin, ["Read"], HabitCount: 1), "en", "Choose what fits tonight: \u201cRead\u201d." },
