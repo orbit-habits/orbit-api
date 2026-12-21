@@ -124,7 +124,7 @@ public partial class GamificationService(
         TimeZoneInfo UserTimeZone,
         int TotalLogCount,
         TimeOfDayCounts TimeOfDayCounts,
-        bool HasActivityInPriorWeek);
+        bool IsComebackEligible);
 
     private async Task<LoggedHabitsContext> LoadLoggedHabitsContext(
         User user, HashSet<string> earned, DateOnly today, CancellationToken ct)
@@ -155,9 +155,11 @@ public partial class GamificationService(
             earned, TimeZoneHelper.FindTimeZone(user.TimeZone), ct);
 
         var comebackCutoff = today.AddDays(-7);
-        var hasActivityInPriorWeek = earned.Contains(AchievementDefinitions.Comeback)
-            || await repos.HabitLogRepository.AnyAsync(
-                l => allHabitIds.Contains(l.HabitId) && l.Date >= comebackCutoff && l.Date < today, ct);
+        var isComebackEligible = !earned.Contains(AchievementDefinitions.Comeback)
+            && !await repos.HabitLogRepository.AnyAsync(
+                l => allHabitIds.Contains(l.HabitId) && l.Date >= comebackCutoff && l.Date < today, ct)
+            && await repos.HabitLogRepository.AnyAsync(
+                l => allHabitIds.Contains(l.HabitId) && l.Date < comebackCutoff, ct);
 
         return new LoggedHabitsContext(
             allUserHabits,
@@ -165,7 +167,7 @@ public partial class GamificationService(
             TimeZoneHelper.FindTimeZone(user.TimeZone),
             totalLogCount,
             timeOfDayCounts,
-            hasActivityInPriorWeek);
+            isComebackEligible);
     }
 
     private async Task<HabitLogGamificationResult> ProcessLoggedHabit(
@@ -246,7 +248,7 @@ public partial class GamificationService(
 
         AchievementChecks.CheckTimeBasedAchievements(user, earned, newAchievements, context.TimeOfDayCounts.Early, context.TimeOfDayCounts.Night);
 
-        if (!earned.Contains(AchievementDefinitions.Comeback) && !context.HasActivityInPriorWeek)
+        if (context.IsComebackEligible && !earned.Contains(AchievementDefinitions.Comeback))
             AchievementChecks.TryGrant(AchievementDefinitions.Comeback, user, earned, newAchievements);
 
         return xp;
