@@ -11,21 +11,30 @@ public static class ChatToolNamespaces
 {
     /// <summary>
     /// The tools of the requests that most turns make: read the habits and the goals, log, skip, create or change one
-    /// habit, ask, and revise a preview. A tool in this set is never loaded on demand. The <c>ai_change_plan</c> path declares
-    /// the kind of a write in place of its single form (<see cref="ChangeKinds.KindOf"/>), so the kind of each core tool is
-    /// core too: a model that does not see the create tool sends an edit of a habit that does not exist.
+    /// habit, ask, and revise a preview. A tool in this set is never loaded on demand.
     /// </summary>
     public static readonly IReadOnlySet<string> Core = new HashSet<string>(StringComparer.Ordinal)
     {
-        "ask", "create_habit", "bulk_create_habits", "delete_habit", "bulk_delete_habits", "describe_feature", "get_daily_summary",
-        "log_habit", "bulk_log_habits", "query_goals", "query_habits", "revise_pending_changes", "skip_habit", "bulk_skip_habits",
-        "suggest_habits", "update_habit", PlanToolDeclaration.Name
+        "ask", "create_habit", "delete_habit", "describe_feature", "get_daily_summary", "log_habit", "bulk_log_habits",
+        "query_goals", "query_habits", "revise_pending_changes", "skip_habit", "suggest_habits", "update_habit",
+        PlanToolDeclaration.Name
+    };
+
+    /// <summary>
+    /// The change kinds that create, delete, skip and edit habits. The <c>ai_change_plan</c> path declares the kind of a write in
+    /// place of its single form (<see cref="ChangeKinds.KindOf"/>), so there each one is core too. A model that sees only a part
+    /// of them uses that part: without the create it edits a habit that does not exist, and without the edit of many habits it
+    /// renames one of the four that the message names. A path that declares the single forms loads them on demand.
+    /// </summary>
+    public static readonly IReadOnlySet<string> CoreKinds = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "bulk_create_habits", "bulk_delete_habits", "bulk_skip_habits", "bulk_update_habits"
     };
 
     private static readonly (string Name, string Description, string[] Tools)[] Groups =
     [
-        ("habit_bulk_changes", "Update or reschedule many habits in one request.",
-            ["bulk_reschedule_habits", "bulk_update_habit_emojis", "bulk_update_habits"]),
+        ("habit_bulk_changes", "Change many habits in one request, such as their dates or their emojis.",
+            ["bulk_create_habits", "bulk_delete_habits", "bulk_reschedule_habits", "bulk_skip_habits", "bulk_update_habit_emojis", "bulk_update_habits"]),
         ("habit_organization", "Sub-habits, checklists, order, parents, copies, restoring, tags and goal links of habits.",
             ["assign_tags", "create_sub_habit", "duplicate_habit", "link_goals_to_habit", "link_habits_to_goal", "move_habit",
                 "move_habit_parent", "reorder_habits", "restore_habits", "update_checklist"]),
@@ -57,6 +66,8 @@ public static class ChatToolNamespaces
     public static IReadOnlyList<AiToolNamespace> For(IEnumerable<string> toolNames)
     {
         var declared = toolNames.ToHashSet(StringComparer.Ordinal);
+        if (!declared.Any(ChangeKinds.IsMergedSingle))
+            declared.ExceptWith(CoreKinds);
         return Groups
             .Select(group => (group.Name, group.Description, Tools: group.Tools.Where(declared.Contains).Order(StringComparer.Ordinal).ToArray()))
             .Where(group => group.Tools.Length > 0)
