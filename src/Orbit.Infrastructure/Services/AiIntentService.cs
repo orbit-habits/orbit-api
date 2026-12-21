@@ -3,6 +3,7 @@
 using System.Text;
 using System.ClientModel.Primitives;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Orbit.Application.Chat;
 using Orbit.Application.Common;
@@ -72,8 +73,7 @@ public sealed partial class AiIntentService(
             changePlanChat: request.ChangePlan && request.Purpose == "chat");
 
         var tools = BuildToolCatalog(toolDeclarations);
-        foreach (var tool in tools.OrderBy(pair => pair.Key, StringComparer.Ordinal))
-            options.Tools.Add(tool.Value);
+        AddTools(options, tools, request.ToolNamespaces);
         return await CallWithToolsAsync(messages, options, usageUserId, streamSink, cancellationToken,
             telemetry: request.Telemetry, purpose: request.Purpose, currentImages: currentImages, callerBudget: request.Timeout);
     }
@@ -362,7 +362,7 @@ public sealed partial class AiIntentService(
         finally
         {
             stopwatch.Stop();
-            var declaredNames = options.Tools.OfType<FunctionTool>().Select(tool => tool.FunctionName).ToHashSet(StringComparer.Ordinal);
+            var declaredNames = DeclaredToolNames(options);
             var toolNames = observation.Response?.OutputItems.OfType<FunctionCallResponseItem>()
                 .Select(call => call.FunctionName)
                 .Where(declaredNames.Contains)
@@ -583,6 +583,71 @@ public sealed partial class AiIntentService(
         string ResponseId,
         int? InputTokenCount,
         string IncompleteReason);
+
+    /// <summary>
+    /// Adds the tools to the request in a stable order: the loose tools by name, the provider tool search, then each
+    /// group by name. The SDK has no public type for the tool search or a group, so both are read from raw JSON.
+    /// A tool that a group names becomes a deferred function of that group, which the provider loads when the model
+    /// searches for it.
+    /// </summary>
+    private static void AddTools(CreateResponseOptions options, Dictionary<string, ResponseTool> tools,
+        IReadOnlyList<AiToolNamespace> namespaces)
+    {
+        var grouped = new HashSet<string>(StringComparer.Ordinal);
+        var groups = new List<ResponseTool>();
+        foreach (var group in namespaces.OrderBy(group => group.Name, StringComparer.Ordinal))
+        {
+            var members = group.ToolNames.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
+                .Where(name => !grouped.Contains(name) && tools.ContainsKey(name)).ToArray();
+            if (members.Length == 0) continue;
+            var functions = new JsonArray();
+            foreach (var name in members)
+            {
+                var function = JsonNode.Parse(ModelReaderWriter.Write(tools[name]).ToString())!.AsObject();
+                function["defer_loading"] = true;
+                functions.Add(function);
+                grouped.Add(name);
+            }
+            var declaration = new JsonObject
+            {
+                ["type"] = "namespace",
+                ["name"] = group.Name,
+                ["description"] = group.Description,
+                ["tools"] = functions
+            };
+            groups.Add(ModelReaderWriter.Read<ResponseTool>(BinaryData.FromString(declaration.ToJsonString()))
+                ?? throw new InvalidOperationException("The provider tool group could not be read."));
+        }
+
+        foreach (var tool in tools.Where(pair => !grouped.Contains(pair.Key)).OrderBy(pair => pair.Key, StringComparer.Ordinal))
+            options.Tools.Add(tool.Value);
+        if (groups.Count == 0) return;
+        options.Tools.Add(ModelReaderWriter.Read<ResponseTool>(BinaryData.FromString("{\"type\":\"tool_search\"}"))
+            ?? throw new InvalidOperationException("The provider tool search could not be read."));
+        foreach (var group in groups)
+            options.Tools.Add(group);
+    }
+
+    /// <summary>The names of the functions that the request declares, those loose and those inside a group.</summary>
+    internal static HashSet<string> DeclaredToolNames(CreateResponseOptions options)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var tool in options.Tools)
+        {
+            if (tool is FunctionTool function)
+            {
+                names.Add(function.FunctionName);
+                continue;
+            }
+            if (JsonNode.Parse(ModelReaderWriter.Write(tool).ToString()) is not JsonObject declaration
+                || declaration["type"]?.GetValue<string>() != "namespace" || declaration["tools"] is not JsonArray members)
+                continue;
+            foreach (var member in members)
+                if (member?["name"]?.GetValue<string>() is { } name)
+                    names.Add(name);
+        }
+        return names;
+    }
 
     private static ResponseTool? ConvertToSdkTool(object declaration)
     {

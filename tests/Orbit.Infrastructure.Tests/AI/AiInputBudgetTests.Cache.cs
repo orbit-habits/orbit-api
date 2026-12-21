@@ -270,19 +270,19 @@ public partial class AiInputBudgetTests
     private static string CostStaticPrefix(string body)
     {
         using var document = JsonDocument.Parse(body);
-        return Canonical(document.RootElement.GetProperty("tools")) + Canonical(document.RootElement.GetProperty("input")[0]);
+        return ModelVisibleTools(document.RootElement.GetProperty("tools")) + Canonical(document.RootElement.GetProperty("input")[0]);
     }
 
     private static string ModelInput(string body)
     {
         using var document = JsonDocument.Parse(body);
-        return Canonical(document.RootElement.GetProperty("tools")) + string.Concat(document.RootElement.GetProperty("input").EnumerateArray().Select(Canonical));
+        return ModelVisibleTools(document.RootElement.GetProperty("tools")) + string.Concat(document.RootElement.GetProperty("input").EnumerateArray().Select(Canonical));
     }
 
     private static IReadOnlyList<(string Prefix, bool Explicit)> LookupPrefixes(string body)
     {
         using var document = JsonDocument.Parse(body);
-        var prefix = new StringBuilder(Canonical(document.RootElement.GetProperty("tools")));
+        var prefix = new StringBuilder(ModelVisibleTools(document.RootElement.GetProperty("tools")));
         var prefixes = new List<(string, bool)>();
         foreach (var item in document.RootElement.GetProperty("input").EnumerateArray())
         {
@@ -312,7 +312,7 @@ public partial class AiInputBudgetTests
         var input = document.RootElement.GetProperty("input").EnumerateArray().ToArray();
         var sections = new int[9];
         sections[0] = Count(Canonical(input[0]));
-        sections[1] = Count(Canonical(document.RootElement.GetProperty("tools")));
+        sections[1] = Count(ModelVisibleTools(document.RootElement.GetProperty("tools")));
         foreach (var item in input.Skip(1))
         {
             var json = Canonical(item);
