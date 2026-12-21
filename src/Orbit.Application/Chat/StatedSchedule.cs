@@ -25,6 +25,25 @@ internal static partial class StatedSchedule
         ["Sunday"] = "sunday sundays sun domingo domingos dom weekend weekends"
     };
 
+    /// <summary>Each form that names one weekday and no other: a group word such as weekdays and an ambiguous word such as ter are left out.</summary>
+    private static Dictionary<string, string> UniqueWeekdays => new(StringComparer.Ordinal)
+    {
+        ["Monday"] = "monday mondays mon segunda segundas seg 2a 2as",
+        ["Tuesday"] = "tuesday tuesdays tue tues terca tercas 3a 3as",
+        ["Wednesday"] = "wednesday wednesdays wed quarta quartas qua 4a 4as",
+        ["Thursday"] = "thursday thursdays thu thurs quinta quintas qui 5a 5as",
+        ["Friday"] = "friday fridays fri sexta sextas sex 6a 6as",
+        ["Saturday"] = "saturday saturdays sat sabado sabados sab",
+        ["Sunday"] = "sunday sundays sun domingo domingos dom"
+    };
+
+    /// <summary>The weekdays that the message names one by one, in the order of the week, from Monday to Sunday.</summary>
+    internal static string[] NamedWeekdays(string message)
+    {
+        var words = Words(message).Split(' ');
+        return [.. UniqueWeekdays.Where(day => day.Value.Split(' ').Any(words.Contains)).Select(day => day.Key)];
+    }
+
     internal static HashSet<string> Fields(string message, bool creates, Func<string, JsonNode?> value)
     {
         var text = Words(message);

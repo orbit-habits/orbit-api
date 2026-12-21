@@ -134,6 +134,52 @@ public sealed class ProactiveStatedScheduleTests
         Suggested(call.Args).Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData("academia segunda quarta e sexta")]
+    [InlineData("vou na academia de 2a 4a e 6a.. marca ai")]
+    [InlineData("cria academia seg, qua e sex")]
+    [InlineData("gym on monday wednesday and friday")]
+    public void WeekdaysThatTheMessageNamesBecomeTheDaysOfANewHabit(string message)
+    {
+        var call = ProactiveProposal.KeepRequestedSchedule(Call("bulk_create_habits",
+            """{"habits":[{"title":"Academia","frequency_unit":"Week","frequency_quantity":3,"is_flexible":true,"days":null,"suggested_fields":["frequency_unit","frequency_quantity","is_flexible"]}]}"""),
+            message);
+
+        var habit = call.Args.GetProperty("habits")[0];
+        habit.GetProperty("frequency_unit").GetString().Should().Be("Day");
+        habit.GetProperty("frequency_quantity").GetInt32().Should().Be(1);
+        habit.TryGetProperty("is_flexible", out _).Should().BeFalse();
+        habit.GetProperty("days").EnumerateArray().Select(day => day.GetString())
+            .Should().Equal("Monday", "Wednesday", "Friday");
+        Suggested(habit).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("Read 3 times a week")]
+    [InlineData("academia segunda e sexta")]
+    [InlineData("quero ter 3 hábitos de academia")]
+    public void ACountForEachWeekStaysWhenTheMessageDoesNotNameThatManyWeekdays(string message)
+    {
+        var call = ProactiveProposal.KeepRequestedSchedule(Call("create_habit",
+            """{"title":"Read","frequency_unit":"Week","frequency_quantity":3,"is_flexible":true}"""), message);
+
+        call.Args.GetProperty("frequency_unit").GetString().Should().Be("Week");
+        call.Args.TryGetProperty("days", out _).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("bota meditação ai, é todo santo dia")]
+    [InlineData("medita todos os santos dias")]
+    [InlineData("meditar todo dia")]
+    public void AnEveryDayRequestKeepsItsFrequencyRequested(string message)
+    {
+        var call = ProactiveProposal.KeepRequestedSchedule(Call("bulk_create_habits",
+            """{"habits":[{"title":"Meditação","frequency_unit":"Day","frequency_quantity":1,"suggested_fields":["frequency_unit","frequency_quantity"]}]}"""),
+            message);
+
+        Suggested(call.Args.GetProperty("habits")[0]).Should().BeEmpty();
+    }
+
     private static AiToolCall Call(string name, string args) =>
         new(name, "call", JsonDocument.Parse(args).RootElement.Clone());
 

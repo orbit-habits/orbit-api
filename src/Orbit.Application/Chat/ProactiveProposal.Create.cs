@@ -76,6 +76,7 @@ public static partial class ProactiveProposal
         var creates = call.Name is not ("update_habit" or "bulk_update_habits");
         var parts = creates ? StatedTimeOfDay.Named(message) : [];
         var changed = createdHabits == 1 && FillStatedTime(root, call.Name, message, parts);
+        changed |= createdHabits == 1 && creates && FillNamedWeekdays(root, call.Name, message);
         changed |= KeepScheduleNode(root, message, creates, repeated, parts);
         return changed ? call with { Args = JsonSerializer.SerializeToElement(root) } : call;
     }
@@ -121,6 +122,28 @@ public static partial class ProactiveProposal
         if (habit is null || TimedFields.Any(field => HasValue(habit[field]))
             || UntimedFlags.Any(flag => habit[flag]?.GetValueKind() == JsonValueKind.True)) return false;
         habit["due_time"] = string.Create(CultureInfo.InvariantCulture, $"{part.Usual:HH:mm}");
+        return true;
+    }
+
+    /// <summary>
+    /// A create of one new habit whose message names weekdays one by one takes them as its days when the model sent a count
+    /// for each week of the same size and no days. The person said Monday, Wednesday and Friday, not three times a week.
+    /// </summary>
+    private static bool FillNamedWeekdays(JsonObject root, string operation, string message)
+    {
+        var habit = operation != "bulk_create_habits" ? root
+            : root["habits"] is JsonArray { Count: 1 } habits ? habits[0] as JsonObject : null;
+        var named = StatedSchedule.NamedWeekdays(message);
+        if (habit is null || named.Length < 2 || HasValue(habit["days"]) || HasValue(habit["habit_id"])
+            || habit["frequency_unit"]?.ToString() != "Week"
+            || !int.TryParse(habit["frequency_quantity"]?.ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out var count)
+            || count != named.Length) return false;
+        habit["frequency_unit"] = "Day";
+        habit["frequency_quantity"] = 1;
+        habit.Remove("is_flexible");
+        if (habit[Argument] is JsonArray offered)
+            foreach (var name in offered.Where(name => name?.ToString() == "is_flexible").ToArray()) offered.Remove(name);
+        habit["days"] = new JsonArray([.. named.Select(day => (JsonNode)JsonValue.Create(day)!)]);
         return true;
     }
 
