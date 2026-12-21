@@ -493,7 +493,7 @@ public partial class ProcessUserChatCommandHandler
         var offered = results.AllHabits.Where(habit => habit.UserId == request.UserId
             && (targetIds.Contains(habit.Id) || labels.Contains(HabitNameMatcher.TitleKey(habit.Title)))).ToArray();
         var titles = offered.Select(habit => HabitNameMatcher.TitleKey(habit.Title)).ToHashSet(StringComparer.Ordinal);
-        var asksForTheRecord = JsonArgumentParser.GetOptionalString(args, "missing_input") == "record_selection";
+        var asksForTheRecord = JsonArgumentParser.GetOptionalString(args, "missing_input") is "record_selection" or "bulk_selection";
         var eachTitleIsOneHabit = titles.Count == results.AllHabits.Count(habit => habit.UserId == request.UserId
             && titles.Contains(HabitNameMatcher.TitleKey(habit.Title)));
         if (titles.Count < 2 && !(asksForTheRecord && eachTitleIsOneHabit))
@@ -607,8 +607,8 @@ public partial class ProcessUserChatCommandHandler
     }
 
     /// <summary>
-    /// The message names several habits of one title by count, and the card offers none of them, so no answer to it can tell
-    /// which habits the change takes. A question about a missing field of a draft stays.
+    /// The message names several habits of one title by count, by that title or by the title of their one parent, and the card offers
+    /// none of them, so no answer to it can tell which habits the change takes. A question about a missing field of a draft stays.
     /// </summary>
     private static bool AskNamesNoRecordOfTheSplitSet(AiBlockDefinition definition, JsonElement args,
         ProcessUserChatCommand request, ToolExecutionAccumulator results)
@@ -617,11 +617,17 @@ public partial class ProcessUserChatCommandHandler
             || JsonArgumentParser.GetOptionalString(args, "draft_call_id") is not null)
             return false;
         var targets = AskTargets(definition).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return results.AllHabits.Where(habit => habit.UserId == request.UserId)
-            .GroupBy(habit => HabitNameMatcher.TitleKey(habit.Title))
-            .Any(group => group.Count() > 2 && HabitNameMatcher.MentionsTitle(request.Message, group.First().Title)
-                && HabitSetRequestScope.NamesSeveralMembers(request.Message, group.First().Title)
+        var owned = results.AllHabits.Where(habit => habit.UserId == request.UserId).ToArray();
+        return owned.GroupBy(habit => HabitNameMatcher.TitleKey(habit.Title))
+            .Any(group => group.Count() > 2 && CountsHabitsOf(group, request.Message, owned)
                 && !group.Any(habit => targets.Contains(habit.Id.ToString())));
+    }
+
+    private static bool CountsHabitsOf(IEnumerable<Habit> group, string message, IReadOnlyCollection<Habit> owned)
+    {
+        var parent = group.Select(habit => habit.ParentHabitId).Distinct().ToArray() is [{ } only] ? owned.FirstOrDefault(habit => habit.Id == only) : null;
+        return new[] { group.First(), parent }.OfType<Habit>().Any(habit => HabitNameMatcher.MentionsTitle(message, habit.Title)
+            && HabitSetRequestScope.NamesSeveralMembers(message, habit.Title));
     }
 
     private static bool AsksYesOrNo(AiBlockDefinition definition) => definition.Form switch

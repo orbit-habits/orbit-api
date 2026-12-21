@@ -125,6 +125,32 @@ public partial class ProcessUserChatCommandHandlerTests
         CardRecords(run.Issued.Should().ContainSingle().Subject).Should().BeEquivalentTo(family[1..].Select(habit => habit.Id.ToString()));
     }
 
+    [Fact]
+    public async Task SettledSet_ACardWithNoCountedChildIsRefused()
+    {
+        var family = WaterFamily();
+        var card = PlainAsk("""{"form":"choice","missing_input":"record_selection","question":"O hábito Water ou os sub-hábitos?","options":[{"id":"parent","label":"Hábito Water"},{"id":"children","label":"Sub-hábitos 710ml"}],"allowFreeText":true}""");
+
+        var run = await ReplayTurnAsync("Tenho 7 hábitos chamados Water, apaga dois e renomeia os outros 4 pra Water - 1.18L", "pt-BR", family,
+            [[card], [RecordsAsk("Quais 2 apagar?", Ids(family[1..]))]]);
+
+        RefusalOf(run, "ask_names_no_record");
+        CardRecords(run.Issued.Should().ContainSingle().Subject).Should().BeEquivalentTo(family[1..].Select(habit => habit.Id.ToString()));
+    }
+
+    [Theory]
+    [InlineData("record_selection")]
+    [InlineData("bulk_selection")]
+    public async Task SettledSet_ACardWithEachNamedHabitIsRefusedForEachSelectionInput(string input)
+    {
+        Habit[] habits = [CreateHabit("Water"), CreateHabit("Walk"), CreateHabit("Read")];
+        var card = PlainAsk($$"""{"form":"choice","missing_input":"{{input}}","question":"Which habits should I wipe?","about":["{{habits[0].Id}}","{{habits[1].Id}}"],"several":true,"allowFreeText":false}""");
+
+        var run = await ReplayTurnAsync("wipe water + walk", "en", habits, [[card]]);
+
+        RefusalOf(run, "record_already_named").Should().ContainAll(habits[..2].Select(habit => habit.Id.ToString()));
+    }
+
     [Theory]
     [InlineData("""{"habit_ids":IDS,"filter":{"all":true,"habit_ids":null,"tag":null,"is_completed":false}}""", true)]
     [InlineData("""{"habit_ids":null,"filter":{"all":true,"habit_ids":IDS}}""", true)]
