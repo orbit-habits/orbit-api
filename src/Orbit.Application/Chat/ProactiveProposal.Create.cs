@@ -67,6 +67,7 @@ public static partial class ProactiveProposal
     /// whose values the message states, and each message that asks for a repetition, such as daily, keeps the frequency.
     /// A create also keeps a time inside a part of the day that the message names, such as morning, and a clock time that the message writes, such as 21:00.
     /// The image of a message holds the date, the time and the frequency of a create, so with <paramref name="hasImage"/> they are requested too.
+    /// A create of one habit keeps the reminder that the message asks for, and its minutes when the message says how long before.
     /// </summary>
     internal static AiToolCall KeepRequestedSchedule(AiToolCall call, string message, int createdHabits = 1, bool hasImage = false)
     {
@@ -81,7 +82,8 @@ public static partial class ProactiveProposal
         var changed = createdHabits == 1 && FillStatedTime(root, call.Name, message, parts);
         changed |= createdHabits == 1 && creates && FillNamedWeekdays(root, call.Name, message);
         changed |= !creates && StatesOnlyATime(message) && RemoveDefaultReminder(root);
-        string[] requested = creates && hasImage ? ImageFields : repeated ? ScheduleFields : [];
+        string[] schedule = creates && hasImage ? ImageFields : repeated ? ScheduleFields : [];
+        string[] requested = creates && createdHabits == 1 ? [.. schedule, .. AskedReminder(message)] : schedule;
         changed |= KeepScheduleNode(root, message, creates, requested, parts);
         return changed ? call with { Args = JsonSerializer.SerializeToElement(root) } : call;
     }
@@ -161,6 +163,19 @@ public static partial class ProactiveProposal
         habit["days"] = Days(named);
         return true;
     }
+
+    private static string[] AskedReminder(string message)
+    {
+        var text = HabitNameMatcher.Normalize(message);
+        if (!AskForReminder().IsMatch(text)) return [];
+        return TimeBefore().IsMatch(text) ? ["reminder_enabled", "reminder_times"] : ["reminder_enabled"];
+    }
+
+    [GeneratedRegex(@"\b(?:remind\w*|notif\w*|alert\w*|alarm\w*|ping|lembr\w*|avis\w*)\b", RegexOptions.CultureInvariant)]
+    private static partial Regex AskForReminder();
+
+    [GeneratedRegex(@"\b(?:before|antes|early|earlier|ahead|prior)\b", RegexOptions.CultureInvariant)]
+    private static partial Regex TimeBefore();
 
     private static JsonArray Days(IEnumerable<string> named) => new([.. named.Select(day => (JsonNode)JsonValue.Create(day)!)]);
 

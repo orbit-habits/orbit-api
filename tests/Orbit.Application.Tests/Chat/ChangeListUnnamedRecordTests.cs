@@ -39,6 +39,19 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Fact]
+    public async Task UnnamedRecord_AReadOfASimilarHabitDoesNotNameIt()
+    {
+        Habit[] habits = [CreateHabit("Beber água"), CreateHabit("Caminhada")];
+        var read = new AiToolCall("query_habits", "read", JsonSerializer.SerializeToElement(new { search = "caminhada" }));
+
+        var run = await ReplayTurnAsync("todo dia no fim da tarde levo o cachorro pra andar, coloca ai", "pt-BR", habits,
+            [[read], [MoveTo(habits[1], "18:00")]]);
+
+        ListErrors(run).Should().ContainSingle().Which.Code.Should().Be("record_not_named");
+        HeldRecordIds(run).Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task UnnamedRecord_TheCreateAfterTheRefusalIsHeldWithOnePreview()
     {
         var create = new BulkCreateHabitsTool(_mediator);
