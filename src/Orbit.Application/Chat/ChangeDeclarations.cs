@@ -31,6 +31,7 @@ public static class ChangeDeclarations
     /// </summary>
     public const string ClearRequestRule = "A create or rename request that names what to create or rename is complete: write the change with no question. "
         + "A new habit needs only its title: each other value is the stated one or the default, and the preview is a proposal that the person can edit or reject. "
+        + "A request that holds the title and its days or its frequency goes to the preview: never ask a yes or no question that repeats what the person wrote. "
         + "An activity that no habit holds is a new habit: never ask which existing habit it means, and never change another habit for it. "
         + "Only a title that two or more records share, two or more parents that fit a new habit, or a missing_field error can still need a question.";
 
