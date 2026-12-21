@@ -169,6 +169,14 @@ public partial class ProcessUserChatCommandHandlerTests
     private static AiResponse FewerDeletes(Habit[] children, string language = "en") =>
         ChangeList(null, true, ItemRename(children[..2]), CountedDelete(children[4..], language));
 
+    /// <summary>The renames differ, so the server cannot complete the edit of the other habits.</summary>
+    private static AiResponse UnevenRename(Habit[] children, string language = "en") =>
+        ChangeList(null, true, ("rename", "bulk_update_habits", new
+        {
+            request_actions = new[] { "delete", "edit" },
+            items = children[..2].Select((habit, index) => new { habit_id = habit.Id.ToString(), updates = new { title = index == 0 ? RenameTitle : RenameTitle + "." } })
+        }), CountedDelete(children[4..], language));
+
     private static AiResponse ExchangedSplit(Habit[] children, bool complete = true, string language = "en") =>
         ChangeList(null, complete, PlacedDelete(["delete", "edit"], [1, 2, 3, 4], language), ItemRename(children[4..]));
 
@@ -178,7 +186,7 @@ public partial class ProcessUserChatCommandHandlerTests
     /// </summary>
     private Task<ChangeListRun> ReplayFirstAttemptAsync(Func<Habit[], AiResponse[]> after, string language = "en") =>
         RunChangeListAsync(language, _ => ChangeList(null, false, PlacedDelete(["delete", "edit"], [1, 2, 3, 4], language)),
-            children => [FewerDeletes(children, language), ExchangedSplit(children, language: language), .. after(children)],
+            children => [UnevenRename(children, language), ExchangedSplit(children, language: language), .. after(children)],
             history: language == "en" ? AskedTwiceAboutWater() : [.. WaterExchange(true)],
             message: language == "en" ? TypedAnswerEn : TypedAnswerPt);
 
@@ -241,6 +249,18 @@ public partial class ProcessUserChatCommandHandlerTests
         var run = await ReplayThirdAttemptAsync(children => ExchangedSplit(children));
 
         await ShouldOnlyAskAboutTheSetAsync(run, issued);
+    }
+
+    [Theory]
+    [InlineData("en")]
+    [InlineData("pt-BR")]
+    public async Task SameTitleRepair_ARenameOfSomeOfTheOtherHabitsIsCompletedAndHeld(string language)
+    {
+        var run = await RunChangeListAsync(language, children => FewerDeletes(children, language), _ => [Text(language)],
+            history: language == "en" ? AskedTwiceAboutWater() : [.. WaterExchange(true)],
+            message: language == "en" ? TypedAnswerEn : TypedAnswerPt);
+
+        ShouldHoldTheWholeSplit(run);
     }
 
     /// <summary>The answer of a card about the six habits that chose the last two.</summary>

@@ -550,7 +550,7 @@ public sealed partial class ChangeListCompiler(AiToolRegistry registry)
     {
         changes = AnsweredListEnd.Apply(WithPlacedRecords(changes, indexed), indexed, typedMessage);
         var joined = KeptChanges.LeftOutOf(changes, kept ?? []);
-        changes = WithoutDeletedRecords([.. changes, .. joined]);
+        changes = OtherMembers.Apply(WithoutDeletedRecords([.. changes, .. joined]), indexed, personMessages);
         var check = Check(changes, askRecords, refused);
         var results = await dispatch(check.Runnable, ct);
         ChangeError[] errors =

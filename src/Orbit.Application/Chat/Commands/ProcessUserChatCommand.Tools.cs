@@ -192,7 +192,8 @@ public partial class ProcessUserChatCommandHandler
     {
         LogToolCallingIteration(logger, iteration, aiResponse.ToolCalls!.Count);
 
-        var orderedCalls = OrderCallsForAsk(ProactiveProposal.PrepareRound(aiResponse.ToolCalls!, request.Message, request.ClientContext), context.UserHabits);
+        var orderedCalls = OrderCallsForAsk(ProactiveProposal.PrepareRound(aiResponse.ToolCalls!, request.Message, request.ClientContext,
+            request.ImageData is { Length: > 0 }), context.UserHabits);
         await StartPlanCallsAsync(orderedCalls, request, executionResults);
         var outcomesByCallId = correction switch
         {

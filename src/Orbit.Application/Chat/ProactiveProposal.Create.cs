@@ -60,13 +60,16 @@ public static partial class ProactiveProposal
     }
 
     private static readonly string[] ScheduleFields = ["frequency_unit", "frequency_quantity"];
+    private static readonly string[] ImageFields = [.. ScheduleFields, "due_date", "due_time"];
 
     /// <summary>
     /// The server, not the model, decides that a stated schedule is requested. A habit write keeps the schedule fields
     /// whose values the message states, and each message that asks for a repetition, such as daily, keeps the frequency.
     /// A create also keeps a time inside a part of the day that the message names, such as morning, and a clock time that the message writes, such as 21:00.
+    /// The image of a message holds the date, the time and the frequency of a create, so with <paramref name="hasImage"/> they are requested too.
+    /// A create of one habit keeps the reminder that the message asks for, and its minutes when the message says how long before.
     /// </summary>
-    internal static AiToolCall KeepRequestedSchedule(AiToolCall call, string message, int createdHabits = 1)
+    internal static AiToolCall KeepRequestedSchedule(AiToolCall call, string message, int createdHabits = 1, bool hasImage = false)
     {
         if (call.Name is not ("create_habit" or "create_sub_habit" or "bulk_create_habits" or "update_habit" or "bulk_update_habits")
             || call.Args.ValueKind != JsonValueKind.Object)
@@ -79,7 +82,9 @@ public static partial class ProactiveProposal
         var changed = createdHabits == 1 && FillStatedTime(root, call.Name, message, parts);
         changed |= createdHabits == 1 && creates && FillNamedWeekdays(root, call.Name, message);
         changed |= !creates && StatesOnlyATime(message) && RemoveDefaultReminder(root);
-        changed |= KeepScheduleNode(root, message, creates, repeated, parts);
+        string[] schedule = creates && hasImage ? ImageFields : repeated ? ScheduleFields : [];
+        string[] requested = creates && createdHabits == 1 ? [.. schedule, .. AskedReminder(message)] : schedule;
+        changed |= KeepScheduleNode(root, message, creates, requested, parts);
         return changed ? call with { Args = JsonSerializer.SerializeToElement(root) } : call;
     }
 
@@ -87,10 +92,11 @@ public static partial class ProactiveProposal
     /// Prepares the write calls of one model round before they run. The stated time comes first, so a OneTime task that
     /// takes it also takes the default reminder.
     /// </summary>
-    internal static AiToolCall[] PrepareRound(IReadOnlyCollection<AiToolCall> round, string message, AgentClientContext? client)
+    internal static AiToolCall[] PrepareRound(IReadOnlyCollection<AiToolCall> round, string message, AgentClientContext? client,
+        bool hasImage = false)
     {
         var createdHabits = CreatedHabits(round);
-        return [.. round.Select(call => CompleteCreateReminder(KeepRequestedSchedule(call, message, createdHabits), client))];
+        return [.. round.Select(call => CompleteCreateReminder(KeepRequestedSchedule(call, message, createdHabits, hasImage), client))];
     }
 
     /// <summary>The number of habits that the create calls of one model round hold.</summary>
@@ -158,6 +164,19 @@ public static partial class ProactiveProposal
         return true;
     }
 
+    private static string[] AskedReminder(string message)
+    {
+        var text = HabitNameMatcher.Normalize(message);
+        if (!AskForReminder().IsMatch(text)) return [];
+        return TimeBefore().IsMatch(text) ? ["reminder_enabled", "reminder_times"] : ["reminder_enabled"];
+    }
+
+    [GeneratedRegex(@"\b(?:remind\w*|notif\w*|alert\w*|alarm\w*|ping|lembr\w*|avis\w*)\b", RegexOptions.CultureInvariant)]
+    private static partial Regex AskForReminder();
+
+    [GeneratedRegex(@"\b(?:before|antes|early|earlier|ahead|prior)\b", RegexOptions.CultureInvariant)]
+    private static partial Regex TimeBefore();
+
     private static JsonArray Days(IEnumerable<string> named) => new([.. named.Select(day => (JsonNode)JsonValue.Create(day)!)]);
 
     private static bool StatesOnlyATime(string message) => !ReminderWord().IsMatch(HabitNameMatcher.Normalize(message))
@@ -184,19 +203,19 @@ public static partial class ProactiveProposal
     [GeneratedRegex(@"\b(?:remind\w*|notif\w*|alert\w*|alarm\w*|lembr\w*|avis\w*|minut\w*|min|before|antes)\b", RegexOptions.CultureInvariant)]
     private static partial Regex ReminderWord();
 
-    private static bool KeepScheduleNode(JsonNode? node, string message, bool creates, bool repeated,
+    private static bool KeepScheduleNode(JsonNode? node, string message, bool creates, string[] requested,
         IReadOnlyList<StatedTimeOfDay.Part> parts)
     {
         var changed = false;
         if (node is JsonArray array)
-            foreach (var item in array) changed |= KeepScheduleNode(item, message, creates, repeated, parts);
+            foreach (var item in array) changed |= KeepScheduleNode(item, message, creates, requested, parts);
         if (node is not JsonObject source) return changed;
         foreach (var property in source.ToArray())
-            if (property.Key != Argument) changed |= KeepScheduleNode(property.Value, message, creates, repeated, parts);
+            if (property.Key != Argument) changed |= KeepScheduleNode(property.Value, message, creates, requested, parts);
         var proposed = source[Argument];
         if (proposed is not (JsonArray or JsonObject)) return changed;
         var stated = StatedSchedule.Fields(message, creates, field => source[field] ?? (proposed as JsonObject)?[field]);
-        if (repeated) stated.UnionWith(ScheduleFields);
+        stated.UnionWith(requested);
         var dueTime = source["due_time"] ?? (proposed as JsonObject)?["due_time"];
         if (creates && TimeOnly.TryParseExact(dueTime?.ToString(), ["HH:mm", "HH:mm:ss"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var time)
             && (parts.Any(part => part.Holds(time)) || StatedTimeOfDay.StatesClockTime(message, time)))

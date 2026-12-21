@@ -139,4 +139,37 @@ public partial class ProcessUserChatCommandHandlerTests
         ChangeListCompiler.RecordIds(changes[0].Arguments).Should()
             .BeEquivalentTo(deleted.Split(',').Select(place => group[int.Parse(place)].Id));
     }
+
+    [Theory]
+    [InlineData("dos meus Water - 710ml, exclui 2 e muda o nome dos outros 4 pra Water - 1.18L", 6)]
+    [InlineData("tira dois e bota Water - 1.18L nos outros quatro", 6)]
+    [InlineData("remove 2 and rename the remaining 4 to Water - 1.18L", 6)]
+    [InlineData("delete two and rename the others", 6)]
+    [InlineData("apaga 2 e renomeia outros 3", 5)]
+    [InlineData("apaga 2 e renomeia 3", 5)]
+    [InlineData("delete two of them, one every other day", 5)]
+    public void WrongPreview_AnEditOfTheOtherHabitsHoldsEachOneThatStays(string message, int changed)
+    {
+        Habit[] group = [.. Enumerable.Range(0, 6).Select(_ => CreateHabit("Water - 710ml"))];
+        var removal = new ProposedChange("delete", "bulk_delete_habits", JsonSerializer.SerializeToElement(new { habit_ids = group[4..].Select(habit => habit.Id) }));
+        var edit = new ProposedChange("edit", "bulk_update_habits", JsonSerializer.SerializeToElement(
+            new { items = group[..3].Select(habit => new { habit_id = habit.Id, updates = new { title = "Water - 1.18L" } }) }));
+
+        var changes = OtherMembers.Apply([removal, edit], [group], [message]);
+
+        changes.SelectMany(change => ChangeListCompiler.RecordIds(change.Arguments)).Should().OnlyHaveUniqueItems().And.HaveCount(changed);
+        changes[1].Arguments.GetProperty("items").EnumerateArray()
+            .Should().OnlyContain(item => item.GetProperty("updates").GetProperty("title").GetString() == "Water - 1.18L");
+    }
+
+    [Fact]
+    public void WrongPreview_AnEditWithDifferentValuesStaysAsTheModelWroteIt()
+    {
+        Habit[] group = [.. Enumerable.Range(0, 4).Select(_ => CreateHabit("Water"))];
+        var removal = new ProposedChange("delete", "bulk_delete_habits", JsonSerializer.SerializeToElement(new { habit_ids = new[] { group[0].Id } }));
+        var edit = new ProposedChange("edit", "bulk_update_habits", JsonSerializer.SerializeToElement(
+            new { items = group[1..3].Select((habit, index) => new { habit_id = habit.Id, updates = new { title = $"Water {index}" } }) }));
+
+        OtherMembers.Apply([removal, edit], [group], ["delete one and number the others"])[1].Should().BeSameAs(edit);
+    }
 }

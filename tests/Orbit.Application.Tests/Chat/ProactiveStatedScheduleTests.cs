@@ -252,4 +252,32 @@ public sealed class ProactiveStatedScheduleTests
 
     private static IEnumerable<string?> Suggested(JsonElement node) =>
         node.GetProperty("suggested_fields").EnumerateArray().Select(name => name.GetString());
+
+    [Theory]
+    [InlineData(true, "emoji")]
+    [InlineData(false, "emoji,due_date,due_time")]
+    public void ADateAndATimeOfTheImageAreRequested(bool hasImage, string suggested)
+    {
+        var call = ProactiveProposal.KeepRequestedSchedule(Call("bulk_create_habits",
+            """{"habits":[{"title":"Cinema","emoji":"🎬","frequency_unit":"OneTime","due_date":"2027-01-07","due_time":"21:15","suggested_fields":["emoji","due_date","due_time"]}]}"""),
+            "create this for me", hasImage: hasImage);
+
+        string.Join(',', call.Args.GetProperty("habits")[0].GetProperty("suggested_fields").EnumerateArray().Select(name => name.GetString()))
+            .Should().Be(suggested);
+    }
+
+    [Theory]
+    [InlineData("cria estudar as 19h todos os dias.. me avisa meia hora antes", "emoji")]
+    [InlineData("study every day at 7pm, remind me 30 minutes before", "emoji")]
+    [InlineData("me lembra de estudar todo dia às 19h", "emoji,reminder_times")]
+    [InlineData("estudar todo dia às 19h", "emoji,reminder_enabled,reminder_times")]
+    public void TheReminderThatTheMessageAsksForIsRequested(string message, string suggested)
+    {
+        var call = ProactiveProposal.KeepRequestedSchedule(Call("bulk_create_habits",
+            """{"habits":[{"title":"Estudar","emoji":"📚","frequency_unit":"Day","frequency_quantity":1,"due_time":"19:00","reminder_enabled":true,"reminder_times":[30],"suggested_fields":["emoji","reminder_enabled","reminder_times"]}]}"""),
+            message);
+
+        string.Join(',', call.Args.GetProperty("habits")[0].GetProperty("suggested_fields").EnumerateArray().Select(name => name.GetString()))
+            .Should().Be(suggested);
+    }
 }
