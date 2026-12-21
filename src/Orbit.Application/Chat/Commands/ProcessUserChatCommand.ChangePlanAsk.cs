@@ -477,7 +477,8 @@ public partial class ProcessUserChatCommandHandler
     /// The card offers two or more habits of different titles, by their ids or by labels that equal their titles, and the
     /// message holds the full title of exactly one of them: that habit is the one that the person means. Returns it. A card
     /// that asks for the record and offers one habit has that answer too, when no other habit of the person has its title.
-    /// A card that takes several habits has it when the message holds the full title of each habit that the card offers.
+    /// A card has it too when the message holds the full title of each habit that the card offers, no title is a part of another one, and
+    /// the message joins no names with "or" for a card that takes one habit.
     /// </summary>
     private static Habit[] NamedRecordsOfTheCard(AiBlockDefinition definition, JsonElement args, IReadOnlyCollection<Guid> targetIds,
         ProcessUserChatCommand request, ToolExecutionAccumulator results)
@@ -498,7 +499,9 @@ public partial class ProcessUserChatCommandHandler
             return [];
         var named = offered.Where(habit => HabitNameMatcher.MentionsTitle(request.Message, habit.Title)).ToArray();
         var takesAll = asksForTheRecord && eachTitleIsOneHabit && named.Length == offered.Length
-            && JsonArgumentParser.GetOptionalBool(args, AskTool.SeveralArgument) == true;
+            && !titles.Any(title => titles.Any(other => other != title && other.Contains(title, StringComparison.Ordinal)))
+            && (JsonArgumentParser.GetOptionalBool(args, AskTool.SeveralArgument) == true
+                || !HabitNameMatcher.Normalize(request.Message).Split(' ').Any(word => word is "or" or "ou"));
         return named.Length == 1 || takesAll ? named : [];
     }
 

@@ -152,6 +152,21 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Theory]
+    [InlineData("tira o Beber água e a Caminhada também", "Beber água", "Caminhada", true)]
+    [InlineData("exclui Beber água ou Caminhada, tanto faz", "Beber água", "Caminhada", false)]
+    [InlineData("exclui Regar plantas da sala", "Regar plantas", "Regar plantas da sala", false)]
+    public async Task SettledSet_ACardForOneHabitIsRefusedWhenTheMessageTakesEachOfferedHabit(string message, string first, string second, bool refused)
+    {
+        Habit[] habits = [CreateHabit(first), CreateHabit(second), CreateHabit("Ler")];
+        var card = PlainAsk($$"""{"form":"choice","missing_input":"record_selection","question":"Qual dos hábitos você quer excluir?","about":["{{habits[0].Id}}","{{habits[1].Id}}"],"several":false,"allowFreeText":false}""");
+
+        var run = await ReplayTurnAsync(message, "pt-BR", habits, [[card]]);
+
+        run.ToolResults.SelectMany(round => round).Count(result => result.Error == "record_already_named").Should().Be(refused ? 1 : 0);
+        if (refused) RefusalOf(run, "record_already_named").Should().ContainAll(habits[..2].Select(habit => habit.Id.ToString()));
+    }
+
+    [Theory]
     [InlineData("""{"habit_ids":IDS,"filter":{"all":true,"habit_ids":null,"tag":null,"is_completed":false}}""", true)]
     [InlineData("""{"habit_ids":null,"filter":{"all":true,"habit_ids":IDS}}""", true)]
     [InlineData("""{"habit_ids":IDS,"filter":{"all":true,"search":"water"}}""", false)]
