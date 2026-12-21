@@ -4,9 +4,9 @@ using Orbit.Domain.Entities;
 namespace Orbit.Application.Chat;
 
 /// <summary>
-/// A message that deletes some habits of one title and edits "the other 4" of them names every habit that stays. When the
-/// change list edits only some of those, the code gives the edit the rest of the group, never the model: the preview shows
-/// each one before the person approves.
+/// A message that deletes some habits of one title and edits "the other 4" of them names every habit that stays. So does a
+/// message that edits "the first 4" when those are the ones that stay. When the change list edits only some of them, the code
+/// gives the edit the rest of the group, never the model: the preview shows each one before the person approves.
 /// </summary>
 internal static partial class OtherMembers
 {
@@ -25,7 +25,7 @@ internal static partial class OtherMembers
             .FirstOrDefault(group => removed.Concat(edited).All(group.Contains));
         var others = ids?.Except(removed).ToArray() ?? [];
         if (others.Length <= edited.Distinct().Count()
-            || !personMessages.TakeLast(RecentMessages).Any(message => NamesTheOthers(message, others.Length))
+            || !personMessages.TakeLast(RecentMessages).Any(message => NamesTheOthers(message, others.Length) || EditsTheEnd(message, others, ids!))
             || AnsweredListEnd.With(edit, others, ids!) is not { } completed)
             return changes;
         return [.. changes.Select(change => change == edit ? completed : change)];
@@ -40,6 +40,17 @@ internal static partial class OtherMembers
             ? counted.Any(match => AnsweredListEnd.NumberOf(match.Groups["count"].Value) == count)
             : AllOthers().IsMatch(text);
     }
+
+    /// <summary>The message edits a counted end of the group, such as "rename the first 4", and those are the habits that stay.</summary>
+    private static bool EditsTheEnd(string message, Guid[] others, Guid[] group) =>
+        CountedEnd().Matches(HabitNameMatcher.Normalize(message)).Any(match => !match.Groups["keep"].Success
+            && AnsweredListEnd.NumberOf(match.Groups["count"].Value) == others.Length
+            && others.SequenceEqual(match.Groups["last"].Success ? group[^others.Length..] : group[..others.Length]));
+
+    [GeneratedRegex(@"\b(?:(?<keep>keep|mantem|manter|mantenha|mantendo|fica com|deixa) )?(?:(?:the|os|as) )?"
+        + @"(?:(?:first|primeir[oa]s|(?<last>last|ultim[oa]s)) (?<count>" + AnsweredListEnd.Count + @")"
+        + @"|(?<count>" + AnsweredListEnd.Count + @") (?:first|primeir[oa]s|(?<last>last|ultim[oa]s)))\b", RegexOptions.CultureInvariant)]
+    internal static partial Regex CountedEnd();
 
     [GeneratedRegex(@"\b(?:outr[oa]s|demais|restantes|other|remaining) (?<count>" + AnsweredListEnd.Count + @")\b"
         + @"|\b(?<count>" + AnsweredListEnd.Count + @") (?:outr[oa]s|demais|restantes|others|remaining)\b", RegexOptions.CultureInvariant)]

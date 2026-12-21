@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Orbit.Application.Chat.References;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
@@ -146,7 +147,7 @@ public partial class ProcessUserChatCommandHandler
                 refused.Add(wrong);
                 continue;
             }
-            if (UnnamedRecordRefusal(change, owned, request, results) is { } unnamed)
+            if ((CountQuestionRefusal(change, request, results) ?? UnnamedRecordRefusal(change, owned, request, results)) is { } unnamed)
             {
                 refused.Add(unnamed);
                 continue;
@@ -172,6 +173,21 @@ public partial class ProcessUserChatCommandHandler
                 Candidates: [.. shared.Select(id => id.ToString())]));
         }
         return refused;
+    }
+
+    /// <summary>
+    /// The refusal, once for each habit of a turn, of a log or a skip when the message asks how many times the person did that habit.
+    /// "Conta quantas vezes completei Beber água" is a question, and the write answers nothing.
+    /// </summary>
+    private static ChangeError? CountQuestionRefusal(ProposedChange change, ProcessUserChatCommand request, ToolExecutionAccumulator results)
+    {
+        if (change.Kind is not ("bulk_log_habits" or "bulk_skip_habits") || request.BlockAnswer is not null || !AsksForACount().IsMatch(request.Message)
+            || results.AllHabits.FirstOrDefault(habit => habit.UserId == request.UserId && HabitNameMatcher.MentionsTitle(request.Message, habit.Title)) is not { } asked
+            || !results.OneHabitSummariesRefused.Add(asked.Id))
+            return null;
+        return new(change.Id, "arguments", ChangeListCompiler.CountAsked,
+            "The message asks how many times the person did this habit, so it is a question. Call get_habit_metrics for the habit in records with the period of the message, and answer with that count. Send this change again only when the message also asks to record a completion.",
+            Records: [NamedHabit.Of(asked)]);
     }
 
     /// <summary>
@@ -236,18 +252,8 @@ public partial class ProcessUserChatCommandHandler
             "The message names one activity, and its last word says that the activity repeats each day. That word names no second activity. Send this create again with that one habit and a daily schedule.");
     }
 
-    private static string? NewTitle(ProposedChange change)
-    {
-        if (change.Arguments.ValueKind != JsonValueKind.Object) return null;
-        var habit = change.Arguments;
-        if (change.Kind == "bulk_create_habits")
-        {
-            if (!habit.TryGetProperty("habits", out var habits) || habits.ValueKind != JsonValueKind.Array || habits.GetArrayLength() != 1
-                || habits[0].ValueKind != JsonValueKind.Object) return null;
-            habit = habits[0];
-        }
-        return JsonArgumentParser.GetOptionalString(habit, "title");
-    }
+    private static string? NewTitle(ProposedChange change) =>
+        OnlyNewHabit(change.Kind, change.Arguments) is { } habit ? JsonArgumentParser.GetOptionalString(habit, "title") : null;
 
     private static bool IsAskedInTurn(IReadOnlyList<Habit> group, IReadOnlySet<Guid> askRecords,
         ToolExecutionAccumulator results) =>
@@ -449,8 +455,29 @@ public partial class ProcessUserChatCommandHandler
         if (results.AskRefusals.TryRefuse(AskRefusalKey.Create(candidate.Code, targetIds), targetIds))
             return candidate;
         return candidate.Code == AskRefusalLedger.PreviewAsksApproval && AsksWhatTheRequestStates(definition, args, request, results)
-            && results.AskRefusals.TryRefuse(AskRefusalKey.Create(RequestIsComplete, targetIds), targetIds) ? RequestStatesTheChange : null;
+            && results.AskRefusals.TryRefuse(AskRefusalKey.Create(RequestIsComplete, targetIds), targetIds) ? RequestStatesTheChange
+            : candidate.Code == AskRefusalLedger.RepeatedDecision ? AnsweredSplit(targetIds, request, results) : null;
     }
+
+    /// <summary>
+    /// The second and last refusal of a question about one same-title set, when the message takes a counted end of the set and an
+    /// earlier message gives the other habits a new name. Both parts of the request are answered, so the refusal holds the records.
+    /// </summary>
+    private static (string Code, string Detail, IReadOnlyList<NamedHabit> Records)? AnsweredSplit(IReadOnlyCollection<Guid> targetIds,
+        ProcessUserChatCommand request, ToolExecutionAccumulator results)
+    {
+        var record = results.AllHabits.First(habit => targetIds.Contains(habit.Id));
+        var group = HabitAppListOrder.SameTitleGroup(record, AccountHabits.Of(results.AllHabits), HabitNameMatcher.TitleKey);
+        var members = HabitSetRequestScope.SettledMembers(request.Message, record.Title, group);
+        if (members.Count == 0 || !RenamedTitle.IsNamed(record.Title, PersonMessages(request), results.AllHabits.Select(habit => habit.Title))
+            || !results.AskRefusals.TryRefuse(AskRefusalKey.Create(AnswerSplitsTheSet, targetIds), targetIds))
+            return null;
+        return (AskRefusalLedger.RepeatedDecision,
+            "The person answered each part. The last message takes each habit in records. The other habits of this title get the new name that an earlier message gives. Write both changes in one response now: the preview shows each habit and asks for the approval.",
+            [.. members.Select(NamedHabit.Of)]);
+    }
+
+    private const string AnswerSplitsTheSet = "answer_splits_the_set";
 
     private static (string Code, string Detail, IReadOnlyList<NamedHabit> Records) RequestStatesTheChange => (RequestIsComplete,
         "The request states its schedule. Write the change now. When the message means a habit of the person by another form of its name, such as caminhar for Caminhada, send the update of that habit. Otherwise send the create change with the default for each other value: the preview lets the person edit it. Never offer an existing habit for a new activity. Send this question again only when the message gives no title and means no habit.",
@@ -462,14 +489,22 @@ public partial class ProcessUserChatCommandHandler
     /// <summary>
     /// A question about a value or a record although the request states its schedule and holds no word of a title of the
     /// person. Such a request creates a habit, or it means a habit by another form of its name. Either way the write is
-    /// the answer, and the preview lets the person edit it. A question about a missing field of a draft, a check-in, a
+    /// the answer, and the preview lets the person edit it. A one-time day states the schedule only for a question about the
+    /// time of the task or of its reminder. A question whose options are the weekdays that the message names has its answer too,
+    /// and so has a question about a time when the message states a clock time, also when the message names a habit. A question about a missing field of a draft, a check-in, a
     /// question after an answer or after a question of the assistant, and a turn that holds a preview stay.
     /// </summary>
     private static bool AsksWhatTheRequestStates(AiBlockDefinition definition, JsonElement args, ProcessUserChatCommand request,
         ToolExecutionAccumulator results)
     {
-        if (!AsksBeforeAnyAnswer(definition, args, request, results) || !StatedSchedule.NamesSchedule(request.Message))
+        var asksForAStatedValue = OffersOnlyStatedDays(definition, request.Message)
+            || StatedTimeOfDay.StatesClockTime(request.Message) && AsksForATime(definition);
+        var states = asksForAStatedValue || StatedSchedule.NamesSchedule(request.Message)
+            || StatedSchedule.NamesOneDay(request.Message) && AsksForATime(definition);
+        if (!states || !AsksBeforeAnyAnswer(definition, args, request, results))
             return false;
+        if (asksForAStatedValue)
+            return true;
         var words = HabitNameMatcher.Normalize(request.Message).Split(' ');
         return !results.AllHabits.Where(habit => habit.UserId == request.UserId)
             .Any(habit => HabitNameMatcher.Normalize(habit.Title).Split(' ').Any(word => word.Length > 2 && words.Contains(word)));
@@ -632,6 +667,19 @@ public partial class ProcessUserChatCommandHandler
         return new[] { group.First(), parent }.OfType<Habit>().Any(habit => HabitNameMatcher.MentionsTitle(message, habit.Title)
             && HabitSetRequestScope.NamesSeveralMembers(message, habit.Title));
     }
+
+    private static bool OffersOnlyStatedDays(AiBlockDefinition definition, string message)
+    {
+        var labels = definition.Questions is [var only] ? (only.Options ?? []).Select(option => option.Label) : definition.Options.Select(option => option.Label);
+        var days = labels.Select(StatedSchedule.NamedWeekdays).ToArray();
+        return days.Length > 0 && days.All(named => named.Length == 1) && StatedSchedule.NamesEachWeekday(message, days.Select(named => named[0]));
+    }
+
+    private static bool AsksForATime(AiBlockDefinition definition) =>
+        AskedTime().IsMatch(HabitNameMatcher.Normalize(string.Join(' ', (definition.Questions ?? []).Select(question => question.Prompt).Prepend(definition.Title))));
+
+    [GeneratedRegex(@"\b(?:remind\w*|what time|lembr\w*|que horas|(?:que|qual) (?:o )?horario)\b", RegexOptions.CultureInvariant)]
+    private static partial Regex AskedTime();
 
     private static bool AsksYesOrNo(AiBlockDefinition definition) => definition.Form switch
     {

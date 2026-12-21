@@ -45,7 +45,8 @@ public sealed record ChangeError(
     [property: JsonPropertyName("message")] string Message,
     [property: JsonPropertyName("allowed"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Allowed = null,
     [property: JsonPropertyName("candidates"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Candidates = null,
-    [property: JsonPropertyName("records"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<NamedHabit>? Records = null);
+    [property: JsonPropertyName("records"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<NamedHabit>? Records = null,
+    [property: JsonIgnore] IReadOnlyList<string>? Actions = null);
 
 /// <summary>
 /// The result of one change after its write tool ran: the preview that it prepared, or its error. A change that the turn
@@ -112,6 +113,7 @@ public sealed partial class ChangeListCompiler(AiToolRegistry registry)
     public const string InvalidArguments = "invalid_arguments";
     public const string AskNeeded = "ask_needed";
     public const string RecordNotNamed = "record_not_named";
+    public const string CountAsked = "count_asked";
     public const string TitleExists = "title_exists";
     public const string DailyWordIsSchedule = "daily_word_is_schedule";
     public const string AnsweredRecord = "answered_record";
@@ -334,6 +336,15 @@ public sealed partial class ChangeListCompiler(AiToolRegistry registry)
         return renamed ? [.. owed, "edit"] : owed;
     }
 
+    /// <summary>
+    /// <paramref name="owed"/>, with no <c>create</c> when the list gives a habit another title and no longer declares a create. The model can
+    /// declare a create for a new name and then send the rename that the person asked for, and the wrong declaration would refuse each later list.
+    /// </summary>
+    private static IReadOnlyCollection<string> WithoutRenamedCreate(IReadOnlyCollection<string> owed, IReadOnlyList<ProposedChange> changes,
+        IReadOnlyList<HeldRecord> listed) =>
+        listed.Any(record => record.Edits && record.EditedFields.Contains("title")) && !changes.Any(change => change.Actions?.Contains("create") == true)
+            ? [.. owed.Where(action => action != "create")] : owed;
+
     private static HeldRecord[] Listed(IReadOnlyList<AiToolCall> changes, IReadOnlyList<ChangeResult> results)
     {
         var kinds = changes.ToDictionary(change => change.Id, change => change.Name, StringComparer.Ordinal);
@@ -352,7 +363,7 @@ public sealed partial class ChangeListCompiler(AiToolRegistry registry)
             yield return new(changes[0].Id, ChangeDeclarations.ActionsArgument, ActionMissing,
                 $"{ChangeDeclarations.ActionsArgument} names {string.Join(", ", missing)}, and this response holds no change call of it. "
                 + (keepsList ? "The server keeps the other changes of this response. Send one change call for each missing action now."
-                    : "Send the whole change list again with one change call for each named action."));
+                    : "Send the whole change list again with one change call for each named action."), Actions: missing);
     }
 
     /// <summary>
@@ -532,7 +543,8 @@ public sealed partial class ChangeListCompiler(AiToolRegistry registry)
     /// or it is refused, so a model that drops an action from its declaration after a refusal does not get a preview of the rest.
     /// <paramref name="personMessages"/> holds the messages of the person, oldest first. A split check quotes them next to its counts.
     /// <paramref name="typedMessage"/> holds what the person typed in this turn, so a card answer with no free text has none.
-    /// When it only names one end of a list, it decides the records of a split (<see cref="AnsweredListEnd"/>).
+    /// When it names one end of a list or both, it decides the records of a split (<see cref="AnsweredListEnd"/>), also of a split
+    /// that a kept change completes.
     /// With <paramref name="countDeletes"/>, a delete of some of the habits of one title states their number and the words
     /// of the person that give it, and deletes no more (<see cref="DeleteCountErrors"/>). A card answer leaves it out,
     /// because the records that the person chose on the card are the newer choice.
@@ -550,9 +562,10 @@ public sealed partial class ChangeListCompiler(AiToolRegistry registry)
         IReadOnlyCollection<string>? storedTitles = null, string? typedMessage = null, bool countDeletes = false,
         IReadOnlyCollection<string>? habitTitles = null)
     {
-        changes = AnsweredListEnd.Apply(WithPlacedRecords(changes, indexed), indexed, typedMessage);
-        var joined = KeptChanges.LeftOutOf(changes, kept ?? []);
-        changes = OtherMembers.Apply(WithoutDeletedRecords([.. changes, .. joined]), indexed, personMessages);
+        changes = WithPlacedRecords(changes, indexed);
+        var sent = changes.Count;
+        changes = [.. changes, .. KeptChanges.LeftOutOf(changes, kept ?? [])];
+        changes = AnsweredListEnd.Apply(OtherMembers.Apply(WithoutDeletedRecords(changes), indexed, personMessages), indexed, typedMessage);
         var check = Check(changes, askRecords, refused);
         var results = await dispatch(check.Runnable, ct);
         ChangeError[] errors =
@@ -562,7 +575,9 @@ public sealed partial class ChangeListCompiler(AiToolRegistry registry)
             .. PlaceErrors(changes, results, IndexPlaces(indexed ?? []))
         ];
         var held = earlier?.Invoke() ?? [];
-        var required = WithNamedRename(owed ?? [], changes, Listed(check.Runnable, results), held, indexed, personMessages, storedTitles);
+        var listed = Listed(check.Runnable, results);
+        owed = WithoutRenamedCreate(owed ?? [], changes, listed);
+        var required = WithNamedRename(owed, changes, listed, held, indexed, personMessages, storedTitles);
         var missing = MissingActions(changes, held, required);
         errors = [.. errors, .. MissingActionErrors(changes, missing, errors.Length == 0 && KeptChanges.AllPrepared(changes, results))];
         if (errors.Length == 0)
@@ -574,7 +589,7 @@ public sealed partial class ChangeListCompiler(AiToolRegistry registry)
         }
         var outcome = new ChangeListOutcome(results, errors, check.Waiting)
         {
-            Joined = joined,
+            Joined = [.. changes.Skip(sent)],
             Kept = KeptChanges.After(changes, results, errors, kept ?? []),
             Owed = changes.Count == 0 ? [.. owed ?? []] : errors.Length == 0 ? [] : [.. (owed ?? []).Concat(MissingActions(changes, held, owed ?? [])).Distinct(StringComparer.Ordinal)]
         };

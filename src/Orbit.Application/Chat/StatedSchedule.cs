@@ -109,6 +109,9 @@ internal static partial class StatedSchedule
             || CountForEachPeriod().IsMatch(text) || Interval().IsMatch(text) || DailyWord().IsMatch(text);
     }
 
+    /// <summary>True when the message names today or tomorrow, which is the schedule of a one-time task.</summary>
+    internal static bool NamesOneDay(string message) => OneDay().IsMatch(Words(message));
+
     private static string Words(string message) => HabitNameMatcher.Normalize(message)
         .Replace('\u00aa', 'a')
         .Replace("fim de semana", "weekend", StringComparison.Ordinal)
@@ -120,6 +123,9 @@ internal static partial class StatedSchedule
     private static bool States(Regex pattern, string text, string? unit, int quantity) =>
         pattern.Matches(text).Any(match => Unit(match.Groups["unit"].Value) == unit
             && Count(match.Groups["count"].Value) == quantity);
+
+    /// <summary>True when the message names each of these weekdays.</summary>
+    internal static bool NamesEachWeekday(string message, IEnumerable<string> days) => NamesEach(Words(message), days);
 
     private static bool NamesEach(string text, IEnumerable<string> days)
     {
@@ -154,6 +160,9 @@ internal static partial class StatedSchedule
 
     [GeneratedRegex(@"\b(?:daily|every day|each day|todo dia|todos os dias|diari[ao]s?|diariamente)\b", RegexOptions.CultureInvariant)]
     private static partial Regex DailyWord();
+
+    [GeneratedRegex(@"\b(?:today|tonight|tomorrow|tmrw|tmr|hoje|amanha)\b", RegexOptions.CultureInvariant)]
+    private static partial Regex OneDay();
 
     [GeneratedRegex(@"\b(?:(?:every|cada) (?<count>other|\d{1,2}|two|three|four|dois|duas|tres|quatro) (?<unit>days?|weeks?|months?|years?|dias?|semanas?|mes|meses|anos?)|(?<unit>dia) sim (?:um )?(?<count>dia nao))\b", RegexOptions.CultureInvariant)]
     private static partial Regex Interval();

@@ -133,6 +133,25 @@ public sealed class ChangePlanRepeatedAskTests : IDisposable
         run.Issued.Should().ContainSingle();
     }
 
+    /// <summary>
+    /// The person named the habits to delete by their order, and the first message names the new title of the others. The model asked
+    /// "Qual grupo deve ser renomeado?" twice, and the person got a question that both messages answer.
+    /// </summary>
+    [Fact]
+    public async Task ChangePlanAsk_AQuestionAboutASplitThatTheConversationAnswersIsRefusedTwiceThenIssued()
+    {
+        var water = Enumerable.Range(0, 6).Select(_ => AddHabit("Water - 710ml")).ToArray();
+
+        var run = await ReplayAsync("isso, apaga os dois últimos", "pt-BR", [[AboutAsk(water[..4])], [AboutAsk(water[..4])], [AboutAsk(water[..4])]],
+            history: [new("user", "deleta dois Water - 710ml, e os outros 4 coloca Water - 1.18L"), new("assistant", "Você quer excluir os 2 últimos?")]);
+
+        run.ToolResults.Should().HaveCount(2);
+        run.ToolResults.SelectMany(round => round).Should().OnlyContain(result => result.Error == "repeated_decision");
+        var second = JsonSerializer.Serialize(run.ToolResults[1][0].Payload);
+        second.Should().Contain(water[4].Id.ToString()).And.Contain(water[5].Id.ToString()).And.NotContain(water[0].Id.ToString());
+        run.Issued.Should().ContainSingle("a third question is issued, so the turn never ends with no answer");
+    }
+
     [Fact]
     public async Task ChangePlanAsk_AnAskAboutOneRecordSetDoesNotSwitchOffAskNeededForAnotherSet()
     {

@@ -172,6 +172,52 @@ public partial class ProcessUserChatCommandHandlerTests
         run.Issued.Should().ContainSingle();
     }
 
+    [Theory]
+    [InlineData("en", "dont let me forget the light bill tomorrow..", "What time should I remind you to pay the light bill?", true)]
+    [InlineData("pt-BR", "não me deixa esquecer o boleto da luz amanha..", "Que horário você quer para eu te lembrar do boleto?", true)]
+    [InlineData("en", "what should I do tomorrow?", "Which part of the day matters most?", false)]
+    [InlineData("en", "dont let me forget the light bill", "What time should I remind you?", false)]
+    [InlineData("en", "remind me of Water tomorrow", "What time should I remind you?", false)]
+    public async Task UnneededAsk_AOneTimeTaskWithItsDayRefusesAQuestionAboutItsReminderOnce(string language, string message, string question, bool refused)
+    {
+        var card = PlainAsk($$"""{"form":"choice","missing_input":"preference","question":"{{question}}","options":[{"id":"morning","label":"Morning"},{"id":"evening","label":"Evening"}],"allowFreeText":true}""");
+
+        var run = await ReplayTurnAsync(message, language, [CreateHabit("Water"), CreateHabit("Walk")], refused ? [[card], [card]] : [[card]]);
+
+        run.ToolResults.SelectMany(round => round).Select(result => result.Error).Should().Equal(refused ? ["request_is_complete"] : Array.Empty<string>());
+        run.Issued.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData("coloca minha caminhada às 19 horas", "Que horas você quer receber o lembrete?", true)]
+    [InlineData("can you set my walk for 7pm?", "What time should I set for Walk?", true)]
+    [InlineData("muda a hora da caminhada", "Que horas você quer receber o lembrete?", false)]
+    [InlineData("coloca minha caminhada às 19 horas", "Qual caminhada você quer mudar?", false)]
+    public async Task UnneededAsk_AQuestionAboutATimeIsRefusedOnceWhenTheMessageStatesAClockTime(string message, string question, bool refused)
+    {
+        var card = PlainAsk($$"""{"form":"question","missing_input":"preference","questions":[{"type":"slider","id":"reminder_time","prompt":"{{question}}","min":0,"max":1440,"step":15,"unit":"minutos"}]}""");
+
+        var run = await ReplayTurnAsync(message, "pt-BR", [CreateHabit("Walk"), CreateHabit("Caminhada")], refused ? [[card], [card]] : [[card]]);
+
+        run.ToolResults.SelectMany(round => round).Select(result => result.Error).Should().Equal(refused ? ["request_is_complete"] : Array.Empty<string>());
+        run.Issued.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData("muda a caminhada pra ter e qui", "Terça", "Quinta", true)]
+    [InlineData("a caminhada .. agora só terça e quinta", "Terça-feira", "Quinta-feira", true)]
+    [InlineData("tira a caminhada da terça", "Segunda", "Quinta", false)]
+    [InlineData("muda os dias da caminhada", "Terça", "Quinta", false)]
+    public async Task UnneededAsk_AQuestionThatOffersTheDaysOfTheMessageIsRefusedOnce(string message, string first, string second, bool refused)
+    {
+        var card = PlainAsk($$"""{"form":"question","missing_input":"record_selection","questions":[{"type":"multipleChoice","id":"dias","prompt":"Quais dias da semana?","options":[{"id":"a","label":"{{first}}"},{"id":"b","label":"{{second}}"}],"allowFreeText":true}]}""");
+
+        var run = await ReplayTurnAsync(message, "pt-BR", [CreateHabit("Beber água"), CreateHabit("Caminhada")], refused ? [[card], [card]] : [[card]]);
+
+        run.ToolResults.SelectMany(round => round).Select(result => result.Error).Should().Equal(refused ? ["request_is_complete"] : Array.Empty<string>());
+        run.Issued.Should().ContainSingle();
+    }
+
     [Fact]
     public async Task UnneededAsk_TwoHabitsWithTheSameTitleStayAQuestion()
     {

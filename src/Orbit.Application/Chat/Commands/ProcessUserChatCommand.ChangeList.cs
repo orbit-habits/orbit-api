@@ -38,7 +38,7 @@ public partial class ProcessUserChatCommandHandler
         ChatContext context, ToolExecutionAccumulator results, int iteration, string? language,
         Func<AiStreamEvent, Task>? streamSink, CancellationToken ct)
     {
-        var calls = WithTheCountOfOneHabit(response.ToolCalls!, request, results);
+        var calls = WithTheEditOfAnExistingHabit(WithTheCountOfOneHabit(response.ToolCalls!, request, results), request, results);
         response = response with { ToolCalls = calls };
         LogToolCallingIteration(logger, iteration, calls.Count);
         var changeCalls = calls.Where(IsChangeListCall).ToArray();
@@ -197,7 +197,7 @@ public partial class ProcessUserChatCommandHandler
     /// The change, the argument and the code of each error, with no message: a message can hold a record id or a title.
     /// </summary>
     private static string ErrorCodesOf(IReadOnlyList<ChangeError> errors) =>
-        string.Join(", ", errors.Select(error => $"{error.Change}:{error.Path}:{error.Code}"));
+        string.Join(", ", errors.Select(error => $"{error.Change}:{error.Path}:{error.Code}{(error.Actions is { } actions ? $"({string.Join('+', actions)})" : string.Empty)}"));
 
     [LoggerMessage(EventId = 33, Level = LogLevel.Warning,
         Message = "Change list of round {Iteration} of request {RequestId} held nothing: {Errors}")]
