@@ -48,7 +48,8 @@ public partial class ProcessUserChatCommandHandler
             && (executionResults.RefusedDeleteCount || loop.Iterations >= ChatTurnLimits.MaxToolIterations
                 || executionResults.FailedChangeLists > ChatTurnLimits.MaxChangeListRepairs
                 && LastAssistantQuestion(request.History) is not null
-                || LastAssistantQuestion(request.History) is not null && HoldsOnlyEmptySelections(executionResults));
+                || LastAssistantQuestion(request.History) is not null
+                && (HoldsOnlyEmptySelections(executionResults) || HoldsOnlyRefusals(executionResults)));
         if (await TryAskSameTitleAsync(request, context, executionResults, loop.FinalResponse.TextMessage, mustAsk, cancellationToken))
             return loop with { FinalResponse = new AiResponse(), HadToolFailure = false, ProviderError = null, TokenBudgetExceeded = false };
         WithdrawPartialPreview(request.UserId, executionResults, language, failed: false);
@@ -68,7 +69,9 @@ public partial class ProcessUserChatCommandHandler
     /// <summary>
     /// Every refused change list of the turn named no record, so nothing selects the habits to delete or change. Plain text
     /// would ask the person for what the message already said, so a turn that follows a question of the assistant asks its
-    /// card again even when that question asked about the same habits (thomasluizon/orbit-tickets#2959).
+    /// card again even when that question asked about the same habits (thomasluizon/orbit-tickets#2959). So does a turn
+    /// whose last list the rules refused for another reason (<see cref="HoldsOnlyRefusals"/>), such as one record in two
+    /// changes: the person already answered, and "which habit should I change" would ask for it again.
     /// </summary>
     private static bool HoldsOnlyEmptySelections(ToolExecutionAccumulator results) =>
         results.ChangesNotPrepared && FailureCodesOf(results) is { Count: > 0 } codes
