@@ -39,12 +39,11 @@ public partial class ProcessUserChatCommandHandler
         if (tokenBudgetExceeded)
             LogAiRequestTokenCeilingReached(logger, totalReportedTokens, totalBudgetTokens, AppConstants.MaxAiRequestTotalTokens, iteration);
 
-        while ((aiResponse.HasToolCalls || RequiresToolFreeRound(aiResponse, request, context, executionResults, corrections)) && !aiResponse.IsTruncated
+        var unproved = await EndsWithNoAnswerAsync(aiResponse, request, context, executionResults, corrections, cancellationToken);
+        while ((aiResponse.HasToolCalls || RequiresToolFreeRound(aiResponse, request, context, executionResults, corrections, unproved)) && !aiResponse.IsTruncated
             && iteration < ChatTurnLimits.MaxToolIterations && !tokenBudgetExceeded)
         {
-            if (!aiResponse.HasToolCalls && !RequiresOwedChange(aiResponse, executionResults, corrections.OwedChange)
-                && TerminalAnswerDirective.TryRead(aiResponse.TextMessage, out var answer)
-                && !await RequiresProvedAnswerAsync(answer, request, context, executionResults, corrections, iteration, totalBudgetTokens, cancellationToken))
+            if (IsCompleteAnswer(aiResponse, executionResults, corrections, unproved, out var answer))
             {
                 aiResponse = aiResponse with { TextMessage = answer, ConversationContext = null };
                 break;
@@ -56,7 +55,7 @@ public partial class ProcessUserChatCommandHandler
             hasUnexecutedCalls = false;
             var roundResult = !aiResponse.HasToolCalls
                 ? await CorrectToolFreeAnswerAsync(aiResponse, request, context, executionResults, corrections,
-                    iteration, totalBudgetTokens, cancellationToken)
+                    iteration, totalBudgetTokens, unproved, cancellationToken)
                 : await context.Policy.ProcessRoundAsync(this, HoldToOfferedHabit(aiResponse, request, executionResults),
                     request, context, executionResults, iteration, totalBudgetTokens, correction, language, aiStreamSink, cancellationToken);
 
@@ -78,6 +77,7 @@ public partial class ProcessUserChatCommandHandler
             tokenBudgetExceeded = !unmetered && totalBudgetTokens > AppConstants.MaxAiRequestTotalTokens;
             if (tokenBudgetExceeded)
                 LogAiRequestTokenCeilingReached(logger, totalReportedTokens, totalBudgetTokens, AppConstants.MaxAiRequestTotalTokens, iteration);
+            unproved = await EndsWithNoAnswerAsync(aiResponse, request, context, executionResults, corrections, cancellationToken);
         }
 
         aiResponse = await RunLastChangeListAsync(aiResponse, request, context, executionResults, iteration, language, cancellationToken);

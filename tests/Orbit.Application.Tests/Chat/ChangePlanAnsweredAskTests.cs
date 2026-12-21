@@ -42,9 +42,11 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task AnAnswerThatOnlyNamesAnUnreadHabitGetsOneMoreRoundToWriteTheChange(bool writes)
+    [InlineData(true, """{"aiMessage":"I can delete the habit Walk.","kind":"answer"}""")]
+    [InlineData(false, """{"aiMessage":"I can delete the habit Walk.","kind":"answer"}""")]
+    [InlineData(true, "I can delete the habit Walk.")]
+    [InlineData(false, "I can delete the habit Walk.")]
+    public async Task AnAnswerThatOnlyNamesAnUnreadHabitGetsOneMoreRoundToWriteTheChange(bool writes, string reply)
     {
         _appConfig.GetAsync(AppConfigKeys.AiGroundingEnforce, false, Arg.Any<CancellationToken>()).Returns(true);
         Habit[] habits = [CreateHabit("Water"), CreateHabit("Walk")];
@@ -52,7 +54,7 @@ public partial class ProcessUserChatCommandHandlerTests
 
         var run = await ReplayTurnAsync("i dont want Walk anymore, get rid of it", "en", habits,
             writes ? [[], [DeleteCall([habits[1]])]] : [[], []], feedbacks: feedbacks,
-            firstReply: """{"aiMessage":"I can delete the habit Walk.","kind":"answer"}""");
+            firstReply: reply, blockFirst: reply.StartsWith('{'));
 
         feedbacks.Where(feedback => feedback is not null).First().Should().StartWith("The reply names a record or a number that no tool returned");
         run.Held.Select(request => request.OperationId).Should().Equal(writes ? ["bulk_delete_habits"] : Array.Empty<string>());

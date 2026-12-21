@@ -109,6 +109,20 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Theory]
+    [InlineData("wipe water + walk", true)]
+    [InlineData("wipe them", false)]
+    public async Task UnneededAsk_ACardThatAsksWhatAWordMeansIsRefusedOnceWithTheNamedHabits(string message, bool refused)
+    {
+        Habit[] habits = [CreateHabit("Water"), CreateHabit("Walk"), CreateHabit("Read")];
+        var card = PlainAsk("""{"form":"choice","missing_input":"record_selection","question":"What do you mean by wipe?","options":[{"id":"delete","label":"Delete them"},{"id":"log","label":"Mark done"},{"id":"skip","label":"Skip today"}]}""");
+
+        var run = await ReplayTurnAsync(message, "en", habits, [[card], [card]]);
+
+        if (refused) RefusalOf(run, "record_already_named").Should().ContainAll(habits[..2].Select(habit => habit.Id.ToString())).And.NotContain(habits[2].Id.ToString());
+        run.Issued.Should().ContainSingle();
+    }
+
+    [Theory]
     [InlineData("Delete permanently", "Keep it", true)]
     [InlineData("Excluir de vez", "Manter", true)]
     [InlineData("Morning", "Evening", false)]

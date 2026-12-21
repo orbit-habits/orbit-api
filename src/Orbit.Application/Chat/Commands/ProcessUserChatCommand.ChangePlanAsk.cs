@@ -381,6 +381,10 @@ public partial class ProcessUserChatCommandHandler
                 ? "The message names this habit. Write the change on it now. Send this question again only when the message means another habit."
                 : "The message names each of these habits. Write the change on all of them now. Send this question again only when the message means other habits.",
                 [.. named.Select(NamedHabit.Of)]);
+        else if (HabitsOfAnUnclearWord(definition, args, targetIds, request, results) is { Length: > 0 } meant)
+            refusal = (RecordAlreadyNamed,
+                "The message names these habits, so nothing is left to select. A word such as wipe, trash, clear, kill, limpar or zerar on a named habit means delete. Write the change of the message now: the preview shows it and asks for the approval. Send this question again only when the message holds no word for the change.",
+                [.. meant.Select(NamedHabit.Of)]);
         else if (AsksWhatTheRequestStates(definition, args, request, results))
             refusal = RequestStatesTheChange;
         if (refusal is not { } candidate)
@@ -441,6 +445,24 @@ public partial class ProcessUserChatCommandHandler
         var takesAll = asksForTheRecord && eachTitleIsOneHabit && named.Length == offered.Length
             && JsonArgumentParser.GetOptionalBool(args, AskTool.SeveralArgument) == true;
         return named.Length == 1 || takesAll ? named : [];
+    }
+
+    /// <summary>
+    /// The habits that the message names by their full titles, when a card about the record offers no habit: it asks what a
+    /// word of the message means, and the preview of the change shows that.
+    /// </summary>
+    private static Habit[] HabitsOfAnUnclearWord(AiBlockDefinition definition, JsonElement args, IReadOnlyCollection<Guid> targetIds,
+        ProcessUserChatCommand request, ToolExecutionAccumulator results)
+    {
+        if (definition.Form != AiBlockKinds.Choice || targetIds.Count > 0
+            || JsonArgumentParser.GetOptionalString(args, "missing_input") != "record_selection"
+            || !AsksBeforeAnyAnswer(definition, args, request, results))
+            return [];
+        var labels = definition.Options.Select(option => HabitNameMatcher.TitleKey(option.Label)).ToHashSet(StringComparer.Ordinal);
+        var own = results.AllHabits.Where(habit => habit.UserId == request.UserId).ToArray();
+        var named = own.Where(habit => HabitNameMatcher.MentionsTitle(request.Message, habit.Title)).ToArray();
+        return own.Any(habit => labels.Contains(HabitNameMatcher.TitleKey(habit.Title)))
+            || named.Select(habit => HabitNameMatcher.TitleKey(habit.Title)).Distinct(StringComparer.Ordinal).Count() != named.Length ? [] : named;
     }
 
     /// <summary>

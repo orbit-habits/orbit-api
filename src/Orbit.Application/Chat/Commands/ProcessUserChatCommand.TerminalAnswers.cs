@@ -23,9 +23,17 @@ public partial class ProcessUserChatCommandHandler
     /// the model one more round, once. A complete answer (<see cref="TerminalAnswerDirective"/>) does not settle that change.
     /// </summary>
     private static bool RequiresToolFreeRound(AiResponse response, ProcessUserChatCommand request, ChatContext context,
-        ToolExecutionAccumulator results, ToolFreeCorrections corrections) =>
-        RequiresTerminalAnswer(response, request, context, results)
+        ToolExecutionAccumulator results, ToolFreeCorrections corrections, bool unproved) =>
+        unproved || RequiresTerminalAnswer(response, request, context, results)
         || RequiresOwedChange(response, results, corrections.OwedChange);
+
+    private static bool IsCompleteAnswer(AiResponse response, ToolExecutionAccumulator results, ToolFreeCorrections corrections,
+        bool unproved, out string? answer)
+    {
+        answer = null;
+        return !response.HasToolCalls && !unproved && !RequiresOwedChange(response, results, corrections.OwedChange)
+            && TerminalAnswerDirective.TryRead(response.TextMessage, out answer);
+    }
 
     /// <summary>The corrections that a tool-free reply got in one turn. Each runs once.</summary>
     private sealed class ToolFreeCorrections
@@ -38,28 +46,36 @@ public partial class ProcessUserChatCommandHandler
     }
 
     /// <summary>
-    /// The complete answer of the model names a record or a number that no tool returned in the turn, so grounding removes it
-    /// and the person reads nothing. The turn gives the model one more round, once, to write the change or to read the record.
+    /// The reply holds no change, no question and no card, and its text names a record or a number that no tool returned in the
+    /// turn. Grounding removes that text, so the person reads nothing. The turn gives the model one more round, once, to write
+    /// the change or to read the record.
     /// </summary>
-    private async Task<bool> RequiresProvedAnswerAsync(string? answer, ProcessUserChatCommand request, ChatContext context,
-        ToolExecutionAccumulator results, ToolFreeCorrections corrections, int iteration, long budgetTokens, CancellationToken ct)
+    private async Task<bool> EndsWithNoAnswerAsync(AiResponse response, ProcessUserChatCommand request, ChatContext context,
+        ToolExecutionAccumulator results, ToolFreeCorrections corrections, CancellationToken ct)
     {
-        if (corrections.ProvedAnswer || !HasAnswerCorrectionAllowance(request, context, iteration, budgetTokens))
+        if (corrections.ProvedAnswer || response.HasToolCalls || response.ConversationContext is null || !results.Policy.ChangePlan
+            || request.BlockAnswer is not null || request.ConfirmationToken is not null || results.IsPreviewDiscussion
+            || results.AskBlock is not null || results.PendingSelection is not null || results.PendingOperations.Count > 0
+            || results.ActionResults.Count > 0 || results.Previews.Prepared.Any() || CanCompleteComposition(request, context, results))
+            return false;
+        var complete = TerminalAnswerDirective.TryRead(response.TextMessage, out var answer);
+        if (!complete && RequiresTerminalAnswer(response, request, context, results))
             return false;
         var turn = await LoadGroundingTurnAsync(context, ct);
-        return turn.Enforce && CheckGrounding(answer, "Message", TurnFactSet.FromToolResults(results.ToolResults), request, turn);
+        return turn.Enforce
+            && CheckGrounding(complete ? answer : response.TextMessage, "Message", TurnFactSet.FromToolResults(results.ToolResults), request, turn);
     }
 
     private async Task<ToolRoundResult> CorrectToolFreeAnswerAsync(AiResponse response, ProcessUserChatCommand request,
         ChatContext context, ToolExecutionAccumulator results, ToolFreeCorrections corrections, int iteration,
-        long budgetTokens, CancellationToken ct)
+        long budgetTokens, bool unproved, CancellationToken ct)
     {
         if (RequiresOwedChange(response, results, corrections.OwedChange))
         {
             corrections.OwedChange = true;
             return await RequireOwedChangeAsync(response, OwedChangeFeedback(results), ct);
         }
-        if (TerminalAnswerDirective.TryRead(response.TextMessage, out _))
+        if (unproved)
         {
             corrections.ProvedAnswer = true;
             return await RequireOwedChangeAsync(response, UnprovedAnswerFeedback, ct);

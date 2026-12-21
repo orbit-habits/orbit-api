@@ -534,10 +534,10 @@ public partial class ProcessUserChatCommandHandlerTests
     /// <summary>One <c>ai_change_plan</c> turn in which the model sends the recorded calls of each round, then text.</summary>
     private async Task<ReplayedTurn> ReplayTurnAsync(string message, string language, Habit[] habits, AiToolCall[][] rounds,
         List<ChatHistoryMessage>? history = null, AiBlockAnswer? blockAnswer = null, List<string?>? feedbacks = null, byte[]? image = null,
-        string[]? partKinds = null, string? firstReply = null)
+        string[]? partKinds = null, string? firstReply = null, bool blockFirst = false)
     {
-        if (firstReply is null) EnableChangePlan();
-        else EnableChangePlan(FeatureFlagKeys.AiBlockFirst);
+        if (blockFirst) EnableChangePlan(FeatureFlagKeys.AiBlockFirst);
+        else EnableChangePlan();
         var user = User.Create("Reader", "reader@example.test").Value;
         user.SetLanguage(language);
         SetupUserAndPayGate(user);
