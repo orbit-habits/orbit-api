@@ -188,6 +188,21 @@ public partial class ProcessUserChatCommandHandlerTests
         run.Issued.Should().ContainSingle();
     }
 
+    [Theory]
+    [InlineData("muda a caminhada pra ter e qui", "Terça", "Quinta", true)]
+    [InlineData("a caminhada .. agora só terça e quinta", "Terça-feira", "Quinta-feira", true)]
+    [InlineData("tira a caminhada da terça", "Segunda", "Quinta", false)]
+    [InlineData("muda os dias da caminhada", "Terça", "Quinta", false)]
+    public async Task UnneededAsk_AQuestionThatOffersTheDaysOfTheMessageIsRefusedOnce(string message, string first, string second, bool refused)
+    {
+        var card = PlainAsk($$"""{"form":"question","missing_input":"record_selection","questions":[{"type":"multipleChoice","id":"dias","prompt":"Quais dias da semana?","options":[{"id":"a","label":"{{first}}"},{"id":"b","label":"{{second}}"}],"allowFreeText":true}]}""");
+
+        var run = await ReplayTurnAsync(message, "pt-BR", [CreateHabit("Beber água"), CreateHabit("Caminhada")], refused ? [[card], [card]] : [[card]]);
+
+        run.ToolResults.SelectMany(round => round).Select(result => result.Error).Should().Equal(refused ? ["request_is_complete"] : Array.Empty<string>());
+        run.Issued.Should().ContainSingle();
+    }
+
     [Fact]
     public async Task UnneededAsk_TwoHabitsWithTheSameTitleStayAQuestion()
     {

@@ -124,6 +124,9 @@ internal static partial class StatedSchedule
         pattern.Matches(text).Any(match => Unit(match.Groups["unit"].Value) == unit
             && Count(match.Groups["count"].Value) == quantity);
 
+    /// <summary>True when the message names each of these weekdays.</summary>
+    internal static bool NamesEachWeekday(string message, IEnumerable<string> days) => NamesEach(Words(message), days);
+
     private static bool NamesEach(string text, IEnumerable<string> days)
     {
         var words = text.Split(' ');

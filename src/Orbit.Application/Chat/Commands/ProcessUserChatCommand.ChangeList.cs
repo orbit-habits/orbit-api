@@ -38,7 +38,7 @@ public partial class ProcessUserChatCommandHandler
         ChatContext context, ToolExecutionAccumulator results, int iteration, string? language,
         Func<AiStreamEvent, Task>? streamSink, CancellationToken ct)
     {
-        var calls = WithTheCountOfOneHabit(response.ToolCalls!, request, results);
+        var calls = WithTheEditOfAnExistingHabit(WithTheCountOfOneHabit(response.ToolCalls!, request, results), request, results);
         response = response with { ToolCalls = calls };
         LogToolCallingIteration(logger, iteration, calls.Count);
         var changeCalls = calls.Where(IsChangeListCall).ToArray();

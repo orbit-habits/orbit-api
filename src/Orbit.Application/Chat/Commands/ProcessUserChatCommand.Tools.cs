@@ -315,6 +315,7 @@ public partial class ProcessUserChatCommandHandler
         IReadOnlyDictionary<string, ToolCallOutcome> outcomes, IReadOnlyList<AiToolCallResult> toolResults) =>
         IsDeclaredTerminalReadRound(response, request, context, iteration)
         && results.PendingSelection is null
+        && !(iteration == 1 && results.Policy.ChangePlan && AsksToChangeANamedHabit(request, results))
         && calls.All(call => HasDeclaredReadPurpose(call, request))
         && calls.All(call => ai.ToolRegistry.GetTool(call.Name)?.IsReadOnly == true)
         && calls.Count == response.ToolCalls!.Count

@@ -252,18 +252,8 @@ public partial class ProcessUserChatCommandHandler
             "The message names one activity, and its last word says that the activity repeats each day. That word names no second activity. Send this create again with that one habit and a daily schedule.");
     }
 
-    private static string? NewTitle(ProposedChange change)
-    {
-        if (change.Arguments.ValueKind != JsonValueKind.Object) return null;
-        var habit = change.Arguments;
-        if (change.Kind == "bulk_create_habits")
-        {
-            if (!habit.TryGetProperty("habits", out var habits) || habits.ValueKind != JsonValueKind.Array || habits.GetArrayLength() != 1
-                || habits[0].ValueKind != JsonValueKind.Object) return null;
-            habit = habits[0];
-        }
-        return JsonArgumentParser.GetOptionalString(habit, "title");
-    }
+    private static string? NewTitle(ProposedChange change) =>
+        OnlyNewHabit(change.Kind, change.Arguments) is { } habit ? JsonArgumentParser.GetOptionalString(habit, "title") : null;
 
     private static bool IsAskedInTurn(IReadOnlyList<Habit> group, IReadOnlySet<Guid> askRecords,
         ToolExecutionAccumulator results) =>
@@ -500,16 +490,20 @@ public partial class ProcessUserChatCommandHandler
     /// A question about a value or a record although the request states its schedule and holds no word of a title of the
     /// person. Such a request creates a habit, or it means a habit by another form of its name. Either way the write is
     /// the answer, and the preview lets the person edit it. A one-time day states the schedule only for a question about the
-    /// time of the task or of its reminder. A question about a missing field of a draft, a check-in, a
+    /// time of the task or of its reminder. A question whose options are the weekdays that the message names has its answer too,
+    /// also when the message names a habit. A question about a missing field of a draft, a check-in, a
     /// question after an answer or after a question of the assistant, and a turn that holds a preview stay.
     /// </summary>
     private static bool AsksWhatTheRequestStates(AiBlockDefinition definition, JsonElement args, ProcessUserChatCommand request,
         ToolExecutionAccumulator results)
     {
-        var states = StatedSchedule.NamesSchedule(request.Message)
+        var offersStatedDays = OffersOnlyStatedDays(definition, request.Message);
+        var states = offersStatedDays || StatedSchedule.NamesSchedule(request.Message)
             || StatedSchedule.NamesOneDay(request.Message) && AsksForATime(definition);
         if (!states || !AsksBeforeAnyAnswer(definition, args, request, results))
             return false;
+        if (offersStatedDays)
+            return true;
         var words = HabitNameMatcher.Normalize(request.Message).Split(' ');
         return !results.AllHabits.Where(habit => habit.UserId == request.UserId)
             .Any(habit => HabitNameMatcher.Normalize(habit.Title).Split(' ').Any(word => word.Length > 2 && words.Contains(word)));
@@ -671,6 +665,13 @@ public partial class ProcessUserChatCommandHandler
         var parent = group.Select(habit => habit.ParentHabitId).Distinct().ToArray() is [{ } only] ? owned.FirstOrDefault(habit => habit.Id == only) : null;
         return new[] { group.First(), parent }.OfType<Habit>().Any(habit => HabitNameMatcher.MentionsTitle(message, habit.Title)
             && HabitSetRequestScope.NamesSeveralMembers(message, habit.Title));
+    }
+
+    private static bool OffersOnlyStatedDays(AiBlockDefinition definition, string message)
+    {
+        var labels = definition.Questions is [var only] ? (only.Options ?? []).Select(option => option.Label) : definition.Options.Select(option => option.Label);
+        var days = labels.Select(StatedSchedule.NamedWeekdays).ToArray();
+        return days.Length > 0 && days.All(named => named.Length == 1) && StatedSchedule.NamesEachWeekday(message, days.Select(named => named[0]));
     }
 
     private static bool AsksForATime(AiBlockDefinition definition) =>

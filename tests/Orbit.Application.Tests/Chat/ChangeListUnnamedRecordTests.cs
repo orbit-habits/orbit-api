@@ -167,6 +167,45 @@ public partial class ProcessUserChatCommandHandlerTests
         item.Fields.Single(field => field.Field == "due_time").Provenance.Should().Be("requested");
     }
 
+    [Theory]
+    [InlineData("en", "walk at 19:00 from now on", true)]
+    [InlineData("pt-BR", "caminhada -> 19h", true)]
+    [InlineData("en", "add another walk at 19:00", false)]
+    [InlineData("en", "walk at 20:00 from now on", false)]
+    public async Task ExistingTitle_ACreateForTheHabitThatTheMessageNamesIsHeldAsItsEdit(string language, string message, bool edited)
+    {
+        Habit[] habits = language == "en" ? [CreateHabit("Water"), CreateHabit("Walk")] : [CreateHabit("Beber água"), CreateHabit("Caminhada")];
+        var create = new AiToolCall("bulk_create_habits", "create", JsonSerializer.SerializeToElement(new
+        {
+            orbit_write_complete = true,
+            request_actions = new[] { "create" },
+            habits = new[] { new { title = habits[1].Title, frequency_unit = "Day", frequency_quantity = 1, due_time = "19:00", reminder_enabled = true, reminder_times = new[] { 15 } } }
+        }));
+
+        var run = await ReplayTurnAsync(message, language, habits, [[create]], reads: [new BulkCreateHabitsTool(_mediator)]);
+
+        ListErrors(run).Select(error => error.Code).Should().Equal(edited ? Array.Empty<string>() : ["title_exists"]);
+        if (!edited) return;
+        HeldRecordIds(run).Should().Equal(habits[1].Id.ToString());
+        var held = run.Held.Should().ContainSingle().Subject;
+        held.OperationId.Should().Be("bulk_update_habits");
+        JsonSerializer.Serialize(held.Arguments).Should().Contain("19:00").And.NotContain("reminder").And.NotContain("frequency");
+    }
+
+    [Theory]
+    [InlineData("i can only walk Tuesdays and Thursdays, update it", true)]
+    [InlineData("do I walk only on Tuesdays?", false)]
+    [InlineData("show my walk", false)]
+    public async Task NamedHabitEdit_AReadInTheFirstRoundDoesNotEndARequestForAChange(string message, bool continues)
+    {
+        Habit[] habits = [CreateHabit("Water"), CreateHabit("Walk")];
+        var read = new AiToolCall("query_habits", "read", ParseArguments("""{"for_selection":false,"search":"Walk","orbit_read_complete":true}"""));
+
+        var run = await ReplayTurnAsync(message, "en", habits, [[read], [UpdateDays(habits[1])]]);
+
+        run.Held.Should().HaveCount(continues ? 1 : 0);
+    }
+
     [Fact]
     public async Task ExistingTitle_ACreateOfAHabitThatExistsIsRefusedOnce()
     {
