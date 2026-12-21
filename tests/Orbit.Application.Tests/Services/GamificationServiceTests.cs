@@ -217,7 +217,7 @@ public class GamificationServiceTests
     {
         var user = CreateProUser();
         typeof(User).GetProperty(nameof(User.Id))!.SetValue(user, UserId);
-        user.AddXp(20);
+        user.AddXp(70);
         SetupUserLookup(user);
         SetupNoEarnedAchievements();
 
@@ -264,8 +264,8 @@ public class GamificationServiceTests
         streakState!.CurrentStreak.Should().Be(1);
         result!.XpEarned.Should().Be(11);
         result.NewAchievementIds.Should().BeEquivalentTo(extraHabitCount == 0
-            ? [AchievementDefinitions.Liftoff, AchievementDefinitions.Comeback]
-            : [AchievementDefinitions.Comeback]);
+            ? [AchievementDefinitions.Liftoff]
+            : []);
         user.TotalXp.Should().Be(extraHabitCount == 0 ? 106 : 81);
         user.Level.Should().Be(extraHabitCount == 0 ? 2 : 1);
         await _habitRepo.Received(1).ProjectAsync(
@@ -948,6 +948,37 @@ public class GamificationServiceTests
 
         result.Contains(AchievementDefinitions.BadHabitBreaker).Should().Be(granted);
         _pushJobs.Any().Should().Be(granted);
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData(-3, false)]
+    [InlineData(-7, false)]
+    [InlineData(-8, true)]
+    [InlineData(-30, true)]
+    public async Task ProcessHabitLogged_Comeback_RequiresEarlierLogAndSevenQuietDays(int? earlierLogOffset, bool granted)
+    {
+        var user = CreateProUser();
+        SetupUserLookup(user);
+        SetupNoEarnedAchievements();
+
+        var habit = CreateTestHabit();
+        if (earlierLogOffset is { } offset)
+            habit.Log(Today.AddDays(offset), advanceDueDate: false);
+        habit.Log(Today, advanceDueDate: false);
+        SetupHabitWithLogs(habit);
+        SetupUserHabits(habit);
+        _habitLogRepo.AnyAsync(
+            Arg.Any<Expression<Func<HabitLog, bool>>>(),
+            Arg.Any<CancellationToken>())
+            .Returns(call => habit.Logs.AsQueryable().Any(call.ArgAt<Expression<Func<HabitLog, bool>>>(0)));
+
+        var result = await _sut.ProcessHabitLogged(UserId, habit.Id);
+
+        if (granted)
+            result!.NewAchievementIds.Should().Contain(AchievementDefinitions.Comeback);
+        else
+            result!.NewAchievementIds.Should().NotContain(AchievementDefinitions.Comeback);
     }
 
     [Fact]
