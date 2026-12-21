@@ -243,7 +243,7 @@ public partial class ProcessUserChatCommandHandler
     /// </summary>
     private static ProposedChange[] ChangesOf(IReadOnlyList<AiToolCall> changeCalls, AiToolCall? ask) =>
         [.. changeCalls.SelectMany(ChangeDeclarations.Read)
-            .Select(change => ask is null ? change : change with { Actions = null })];
+            .Select(change => NamedRecordSelector.Narrow(ask is null ? change : change with { Actions = null }))];
 
     /// <summary>
     /// The previews that the earlier change lists of this turn hold, each with the kind of its write, so one request

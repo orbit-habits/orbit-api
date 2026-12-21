@@ -485,7 +485,7 @@ public partial class ProcessUserChatCommandHandler
         string? language,
         CancellationToken cancellationToken)
     {
-        var referenceFailures = orderedCalls.Select(call => (call.Id, Outcome: ReferenceFailureOutcome(call)))
+        var referenceFailures = orderedCalls.Select(call => (call.Id, Outcome: RefusalBeforeRun(call, request, executionResults)))
             .Where(pair => pair.Outcome is not null).ToDictionary(pair => pair.Id, pair => pair.Outcome!, StringComparer.Ordinal);
         orderedCalls = orderedCalls.Where(call => !referenceFailures.ContainsKey(call.Id)).ToList();
         var readOnlyCalls = orderedCalls
