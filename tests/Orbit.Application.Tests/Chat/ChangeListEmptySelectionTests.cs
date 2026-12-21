@@ -156,6 +156,25 @@ public partial class ProcessUserChatCommandHandlerTests
         ShouldAskWhichHabits(run);
     }
 
+    /// <summary>
+    /// "Delete my walk and rename it": the model sends three empty delete lists and no same-title set matches
+    /// (thomasluizon/orbit-tickets#2943). The turn asks which habit and what change, and holds nothing.
+    /// </summary>
+    [Theory]
+    [InlineData("en", "delete my walk and rename it", WhichHabitQuestion)]
+    [InlineData("pt-BR", "apague minha caminhada e renomeie", "Ainda não consegui preparar essa alteração. Qual hábito devo alterar, e como ele deve ficar?")]
+    public async Task EmptySelection_ThreeEmptyDeletesForAWalkAskWhichHabitAndHoldNothing(string language, string message, string question)
+    {
+        var run = await RunRefusedThreeTimesAsync(_ => EmptyWaterDelete(), language, message: message);
+
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        run.ToolResults.SelectMany(CodesOf).Distinct().Should().Contain(ChangeListCompiler.NoRecordSelected);
+        run.Result.Value.AiMessage.Should().Be(question);
+        run.Result.Value.PendingOperations.Should().BeNullOrEmpty();
+        run.Result.Value.Actions.Should().NotContain(action => action.Status == ActionStatus.Failed);
+        (await run.Store.GetAwaitingAsync(UserId)).Should().BeEmpty();
+    }
+
     [Fact]
     public async Task EmptySelection_AClientWithNoQuestionCardSaysTheCallWasRefusedNotThatTheServerFailed()
     {
