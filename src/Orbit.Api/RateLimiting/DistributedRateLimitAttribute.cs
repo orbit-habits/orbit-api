@@ -143,6 +143,9 @@ public sealed partial class DistributedRateLimitFilter(
         if (context.User.Identity?.IsAuthenticated == true)
             return [(policyName, $"user:{context.GetUserId()}")];
 
+        if (IsTestAccountSignIn(policyName, actionArguments))
+            return [];
+
         if (TryResolveEmailPartitionKey(policyName, actionArguments, out var emailPartitionKey))
             return [(policyName, emailPartitionKey), ($"{policyName.ToLowerInvariant()}-ip", $"ip:{clientIpResolver.Resolve(context).Address ?? "unknown"}")];
 
@@ -154,6 +157,13 @@ public sealed partial class DistributedRateLimitFilter(
 
         return [(policyName, $"ip:{clientIpResolver.Resolve(context).Address ?? "unknown"}")];
     }
+
+    /// <summary>
+    /// A <c>TEST_ACCOUNTS</c> address gets its fixed code and no email, so its sign-ins take no permit: a suite that
+    /// signs in for each test never reaches the per-minute ceiling. <c>TestAccounts</c> answers only in Development and Staging.
+    /// </summary>
+    private static bool IsTestAccountSignIn(string policyName, IEnumerable<object?> actionArguments) =>
+        string.Equals(policyName, "auth", StringComparison.OrdinalIgnoreCase) && SendCodeQuotaFilter.IsTestAccount(actionArguments);
 
     private static readonly HashSet<string> EmailPartitionedPolicies =
         new(StringComparer.OrdinalIgnoreCase) { "auth", "waitlist" };

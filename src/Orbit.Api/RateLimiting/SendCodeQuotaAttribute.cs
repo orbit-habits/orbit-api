@@ -61,7 +61,7 @@ public sealed class SendCodeQuotaFilter(
     /// suite that signs in again and again drains the daily bucket of its IP, which survives an API restart.
     /// <see cref="TestAccounts"/> answers only in Development and Staging.
     /// </summary>
-    private static bool IsTestAccount(IEnumerable<object?> arguments)
+    internal static bool IsTestAccount(IEnumerable<object?> arguments)
     {
         foreach (var argument in arguments)
         {
