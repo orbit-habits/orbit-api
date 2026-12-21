@@ -62,7 +62,7 @@ public partial class ProcessUserChatCommandHandler
         if (!complete && RequiresTerminalAnswer(response, request, context, results))
             return false;
         var turn = await LoadGroundingTurnAsync(context, ct);
-        return turn.Enforce
+        return (turn.Enforce || UsesComposition(request, context))
             && CheckGrounding(complete ? answer : response.TextMessage, "Message", TurnFactSet.FromToolResults(results.ToolResults), request, turn);
     }
 
