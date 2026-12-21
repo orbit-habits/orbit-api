@@ -458,10 +458,9 @@ public partial class ProcessUserChatCommandHandler
             || JsonArgumentParser.GetOptionalString(args, "missing_input") != "record_selection"
             || !AsksBeforeAnyAnswer(definition, args, request, results))
             return [];
-        var labels = definition.Options.Select(option => HabitNameMatcher.TitleKey(option.Label)).ToHashSet(StringComparer.Ordinal);
         var own = results.AllHabits.Where(habit => habit.UserId == request.UserId).ToArray();
         var named = own.Where(habit => HabitNameMatcher.MentionsTitle(request.Message, habit.Title)).ToArray();
-        return own.Any(habit => labels.Contains(HabitNameMatcher.TitleKey(habit.Title)))
+        return own.Any(habit => definition.Options.Any(option => CardLabel.Mentions(option.Label, habit.Title)))
             || named.Select(habit => HabitNameMatcher.TitleKey(habit.Title)).Distinct(StringComparer.Ordinal).Count() != named.Length ? [] : named;
     }
 
