@@ -137,7 +137,7 @@ internal static partial class StatedSchedule
         _ => int.TryParse(word, NumberStyles.None, CultureInfo.InvariantCulture, out var number) ? number : null
     };
 
-    [GeneratedRegex(@"\b(?:(?<count>once|twice)|(?<count>\d{1,2}|one|two|three|four|five|six|seven|um|uma|dois|duas|tres|quatro|cinco|seis|sete) ?(?:x|times?|vez|vezes|days?|dias?))(?: (?:a|an|per|each|every|por|na|no|ao|a cada))? (?<unit>day|daily|week|weekly|month|monthly|year|yearly|dia|semana|semanalmente|mes|mensalmente|ano)\b", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(?:(?<count>once|twice)|(?<count>\d{1,2}|one|two|three|four|five|six|seven|um|uma|dois|duas|tres|quatro|cinco|seis|sete)(?: ?(?:x|times?|vez|vezes|days?|dias?)|(?= (?:a|per|por) )))(?: (?:a|an|per|each|every|por|na|no|ao|a cada))? (?<unit>day|daily|week|weekly|month|monthly|year|yearly|dia|diarias|semana|semanais|semanalmente|mes|mensais|mensalmente|ano|anuais)\b", RegexOptions.CultureInvariant)]
     private static partial Regex CountForEachPeriod();
 
     [GeneratedRegex(@"\b(?:daily|every day|each day|todo dia|todos os dias|diari[ao]s?|diariamente)\b", RegexOptions.CultureInvariant)]

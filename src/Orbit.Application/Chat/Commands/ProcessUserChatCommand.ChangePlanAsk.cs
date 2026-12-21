@@ -410,7 +410,8 @@ public partial class ProcessUserChatCommandHandler
 
     /// <summary>
     /// The card offers two or more habits of different titles, by their ids or by labels that equal their titles, and the
-    /// message holds the full title of exactly one of them: that habit is the one that the person means. Returns it.
+    /// message holds the full title of exactly one of them: that habit is the one that the person means. Returns it. A card
+    /// that asks for the record and offers one habit has that answer too, when no other habit of the person has its title.
     /// </summary>
     private static Habit? NamedRecordOfTheCard(AiBlockDefinition definition, JsonElement args, IReadOnlyCollection<Guid> targetIds,
         ProcessUserChatCommand request, ToolExecutionAccumulator results)
@@ -423,7 +424,10 @@ public partial class ProcessUserChatCommandHandler
             .Select(HabitNameMatcher.TitleKey).ToHashSet(StringComparer.Ordinal);
         var offered = results.AllHabits.Where(habit => habit.UserId == request.UserId
             && (targetIds.Contains(habit.Id) || labels.Contains(HabitNameMatcher.TitleKey(habit.Title)))).ToArray();
-        if (offered.Select(habit => HabitNameMatcher.TitleKey(habit.Title)).Distinct(StringComparer.Ordinal).Count() < 2)
+        var asksForTheRecord = JsonArgumentParser.GetOptionalString(args, "missing_input") == "record_selection";
+        if (offered.Select(habit => HabitNameMatcher.TitleKey(habit.Title)).Distinct(StringComparer.Ordinal).Count() < 2
+            && !(asksForTheRecord && offered is [var single] && results.AllHabits.Count(habit => habit.UserId == request.UserId
+                && HabitNameMatcher.TitleKey(habit.Title) == HabitNameMatcher.TitleKey(single.Title)) == 1))
             return null;
         return offered.Where(habit => HabitNameMatcher.MentionsTitle(request.Message, habit.Title)).ToArray() is [var only] ? only : null;
     }

@@ -79,6 +79,20 @@ public partial class ProcessUserChatCommandHandlerTests
         payload.Should().Contain($"\"title\":\"{title}\"").And.Contain(habits[1].Id.ToString()).And.NotContain(habits[0].Id.ToString());
     }
 
+    [Theory]
+    [InlineData("muda a caminhada pra ter e qui", true)]
+    [InlineData("quero mudar um hábito", false)]
+    public async Task UnneededAsk_ACardWithOneHabitIsRefusedOnlyWhenTheMessageNamesIt(string message, bool refused)
+    {
+        Habit[] habits = [CreateHabit("Beber água"), CreateHabit("Caminhada")];
+        var card = PlainAsk($$"""{"form":"choice","missing_input":"record_selection","question":"Qual Caminhada você quer alterar?","options":[{"id":"{{habits[1].Id}}","label":"Caminhada"},{"id":"other","label":"Outra"}],"allowFreeText":true}""");
+
+        var run = await ReplayTurnAsync(message, "pt-BR", habits, [[card]]);
+
+        if (refused) RefusalOf(run, "record_already_named").Should().Contain(habits[1].Id.ToString());
+        else run.Issued.Should().ContainSingle();
+    }
+
     [Fact]
     public async Task UnneededAsk_ALabelCardThatNamesTheHabitByItsTitleIsRefusedWithThatHabit()
     {
