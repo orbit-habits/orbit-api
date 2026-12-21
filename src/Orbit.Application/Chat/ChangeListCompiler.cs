@@ -543,7 +543,8 @@ public sealed partial class ChangeListCompiler(AiToolRegistry registry)
     /// or it is refused, so a model that drops an action from its declaration after a refusal does not get a preview of the rest.
     /// <paramref name="personMessages"/> holds the messages of the person, oldest first. A split check quotes them next to its counts.
     /// <paramref name="typedMessage"/> holds what the person typed in this turn, so a card answer with no free text has none.
-    /// When it only names one end of a list, it decides the records of a split (<see cref="AnsweredListEnd"/>).
+    /// When it names one end of a list or both, it decides the records of a split (<see cref="AnsweredListEnd"/>), also of a split
+    /// that a kept change completes.
     /// With <paramref name="countDeletes"/>, a delete of some of the habits of one title states their number and the words
     /// of the person that give it, and deletes no more (<see cref="DeleteCountErrors"/>). A card answer leaves it out,
     /// because the records that the person chose on the card are the newer choice.
@@ -561,9 +562,10 @@ public sealed partial class ChangeListCompiler(AiToolRegistry registry)
         IReadOnlyCollection<string>? storedTitles = null, string? typedMessage = null, bool countDeletes = false,
         IReadOnlyCollection<string>? habitTitles = null)
     {
-        changes = AnsweredListEnd.Apply(WithPlacedRecords(changes, indexed), indexed, typedMessage);
-        var joined = KeptChanges.LeftOutOf(changes, kept ?? []);
-        changes = OtherMembers.Apply(WithoutDeletedRecords([.. changes, .. joined]), indexed, personMessages);
+        changes = WithPlacedRecords(changes, indexed);
+        var sent = changes.Count;
+        changes = [.. changes, .. KeptChanges.LeftOutOf(changes, kept ?? [])];
+        changes = AnsweredListEnd.Apply(OtherMembers.Apply(WithoutDeletedRecords(changes), indexed, personMessages), indexed, typedMessage);
         var check = Check(changes, askRecords, refused);
         var results = await dispatch(check.Runnable, ct);
         ChangeError[] errors =
@@ -587,7 +589,7 @@ public sealed partial class ChangeListCompiler(AiToolRegistry registry)
         }
         var outcome = new ChangeListOutcome(results, errors, check.Waiting)
         {
-            Joined = joined,
+            Joined = [.. changes.Skip(sent)],
             Kept = KeptChanges.After(changes, results, errors, kept ?? []),
             Owed = changes.Count == 0 ? [.. owed ?? []] : errors.Length == 0 ? [] : [.. (owed ?? []).Concat(MissingActions(changes, held, owed ?? [])).Distinct(StringComparer.Ordinal)]
         };

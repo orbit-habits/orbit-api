@@ -50,7 +50,7 @@ internal static partial class OtherMembers
     [GeneratedRegex(@"\b(?:(?<keep>keep|mantem|manter|mantenha|mantendo|fica com|deixa) )?(?:(?:the|os|as) )?"
         + @"(?:(?:first|primeir[oa]s|(?<last>last|ultim[oa]s)) (?<count>" + AnsweredListEnd.Count + @")"
         + @"|(?<count>" + AnsweredListEnd.Count + @") (?:first|primeir[oa]s|(?<last>last|ultim[oa]s)))\b", RegexOptions.CultureInvariant)]
-    private static partial Regex CountedEnd();
+    internal static partial Regex CountedEnd();
 
     [GeneratedRegex(@"\b(?:outr[oa]s|demais|restantes|other|remaining) (?<count>" + AnsweredListEnd.Count + @")\b"
         + @"|\b(?<count>" + AnsweredListEnd.Count + @") (?:outr[oa]s|demais|restantes|others|remaining)\b", RegexOptions.CultureInvariant)]

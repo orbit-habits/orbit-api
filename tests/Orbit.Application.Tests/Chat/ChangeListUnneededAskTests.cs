@@ -189,6 +189,21 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Theory]
+    [InlineData("coloca minha caminhada às 19 horas", "Que horas você quer receber o lembrete?", true)]
+    [InlineData("can you set my walk for 7pm?", "What time should I set for Walk?", true)]
+    [InlineData("muda a hora da caminhada", "Que horas você quer receber o lembrete?", false)]
+    [InlineData("coloca minha caminhada às 19 horas", "Qual caminhada você quer mudar?", false)]
+    public async Task UnneededAsk_AQuestionAboutATimeIsRefusedOnceWhenTheMessageStatesAClockTime(string message, string question, bool refused)
+    {
+        var card = PlainAsk($$"""{"form":"question","missing_input":"preference","questions":[{"type":"slider","id":"reminder_time","prompt":"{{question}}","min":0,"max":1440,"step":15,"unit":"minutos"}]}""");
+
+        var run = await ReplayTurnAsync(message, "pt-BR", [CreateHabit("Walk"), CreateHabit("Caminhada")], refused ? [[card], [card]] : [[card]]);
+
+        run.ToolResults.SelectMany(round => round).Select(result => result.Error).Should().Equal(refused ? ["request_is_complete"] : Array.Empty<string>());
+        run.Issued.Should().ContainSingle();
+    }
+
+    [Theory]
     [InlineData("muda a caminhada pra ter e qui", "Terça", "Quinta", true)]
     [InlineData("a caminhada .. agora só terça e quinta", "Terça-feira", "Quinta-feira", true)]
     [InlineData("tira a caminhada da terça", "Segunda", "Quinta", false)]

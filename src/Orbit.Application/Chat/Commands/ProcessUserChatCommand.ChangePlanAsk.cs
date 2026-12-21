@@ -491,18 +491,19 @@ public partial class ProcessUserChatCommandHandler
     /// person. Such a request creates a habit, or it means a habit by another form of its name. Either way the write is
     /// the answer, and the preview lets the person edit it. A one-time day states the schedule only for a question about the
     /// time of the task or of its reminder. A question whose options are the weekdays that the message names has its answer too,
-    /// also when the message names a habit. A question about a missing field of a draft, a check-in, a
+    /// and so has a question about a time when the message states a clock time, also when the message names a habit. A question about a missing field of a draft, a check-in, a
     /// question after an answer or after a question of the assistant, and a turn that holds a preview stay.
     /// </summary>
     private static bool AsksWhatTheRequestStates(AiBlockDefinition definition, JsonElement args, ProcessUserChatCommand request,
         ToolExecutionAccumulator results)
     {
-        var offersStatedDays = OffersOnlyStatedDays(definition, request.Message);
-        var states = offersStatedDays || StatedSchedule.NamesSchedule(request.Message)
+        var asksForAStatedValue = OffersOnlyStatedDays(definition, request.Message)
+            || StatedTimeOfDay.StatesClockTime(request.Message) && AsksForATime(definition);
+        var states = asksForAStatedValue || StatedSchedule.NamesSchedule(request.Message)
             || StatedSchedule.NamesOneDay(request.Message) && AsksForATime(definition);
         if (!states || !AsksBeforeAnyAnswer(definition, args, request, results))
             return false;
-        if (offersStatedDays)
+        if (asksForAStatedValue)
             return true;
         var words = HabitNameMatcher.Normalize(request.Message).Split(' ');
         return !results.AllHabits.Where(habit => habit.UserId == request.UserId)

@@ -6,9 +6,9 @@ using Orbit.Domain.Entities;
 namespace Orbit.Application.Chat;
 
 /// <summary>
-/// A message that only names one end of a list, such as "keep the first four" or "os 2 últimos". When the change list
-/// splits one same-title group into a delete and an edit of other sizes, the code gives the change of that size that end
-/// of the group and the other change the rest, never the model.
+/// A message that only names one end of a list, such as "keep the first four" or "os 2 últimos", or that names both ends, such
+/// as "keep the first 4, so delete the last 2". When the change list splits one same-title group into a delete and an edit of
+/// other sizes, the code gives the change of that size that end of the group and the other change the rest, never the model.
 /// </summary>
 internal static partial class AnsweredListEnd
 {
@@ -22,26 +22,43 @@ internal static partial class AnsweredListEnd
     public static IReadOnlyList<ProposedChange> Apply(IReadOnlyList<ProposedChange> changes, IReadOnlyList<Habit[]>? groups,
         string? message)
     {
-        var answer = Answer().Match(HabitNameMatcher.Normalize(message ?? string.Empty));
-        if (!answer.Success || groups is null || Only(changes, "bulk_delete_habits") is not { } removal
+        if (groups is null || message is null || Only(changes, "bulk_delete_habits") is not { } removal
             || Only(changes, "bulk_update_habits") is not { } edit)
             return changes;
-        var count = NumberOf(answer.Groups["count"].Value);
         var (removed, edited) = (Records(removal.Arguments), Records(edit.Arguments));
         var all = removed.Concat(edited).ToHashSet();
         var group = groups.FirstOrDefault(set => set.Length == removed.Length + edited.Length && all.SetEquals(set.Select(habit => habit.Id)));
-        var sized = answer.Groups["delete"].Success ? removed.Length : answer.Groups["keep"].Success ? edited.Length : count;
-        if (group is null || removed.Length == edited.Length || sized != count || (count != removed.Length && count != edited.Length))
+        if (group is null || removed.Length == edited.Length)
             return changes;
         var ids = group.Select(habit => habit.Id).ToArray();
-        var end = answer.Groups["end"].Value;
-        var named = end == "last" || end.StartsWith("ultim", StringComparison.Ordinal) ? ids[^count..] : ids[..count];
-        var rest = ids.Except(named).ToArray();
-        var (deleted, kept) = count == removed.Length ? (named, rest) : (rest, named);
-        if (deleted.ToHashSet().SetEquals(removed) || With(edit, kept, ids) is not { } rewritten
+        if (Deleted(HabitNameMatcher.Normalize(message), ids, removed.Length, edited.Length) is not { } deleted
+            || deleted.ToHashSet().SetEquals(removed) || With(edit, [.. ids.Except(deleted)], ids) is not { } rewritten
             || With(removal, deleted, ids) is not { } replaced)
             return changes;
         return [.. changes.Select(change => change == removal ? replaced : change == edit ? rewritten : change)];
+    }
+
+    /// <summary>
+    /// The records that the message leaves to a delete of <paramref name="removed"/> records beside an edit of
+    /// <paramref name="edited"/>, or <c>null</c> when the message names no end that fits the two sizes.
+    /// </summary>
+    private static Guid[]? Deleted(string message, Guid[] ids, int removed, int edited)
+    {
+        Guid[] End(bool last, int count) => last ? ids[^count..] : ids[..count];
+        var answer = Answer().Match(message);
+        if (answer.Success)
+        {
+            var count = NumberOf(answer.Groups["count"].Value);
+            var sized = answer.Groups["delete"].Success ? removed : answer.Groups["keep"].Success ? edited : count;
+            if (sized != count || (count != removed && count != edited))
+                return null;
+            var last = answer.Groups["end"].Value is var end && (end == "last" || end.StartsWith("ultim", StringComparison.Ordinal));
+            return count == removed ? End(last, count) : [.. ids.Except(End(last, count))];
+        }
+        var ends = OtherMembers.CountedEnd().Matches(message)
+            .Select(match => (Last: match.Groups["last"].Success, Count: NumberOf(match.Groups["count"].Value))).ToArray();
+        return ends.Length == 2 && ends[0].Last != ends[1].Last && ends.Any(end => end.Count == edited)
+            && ends.FirstOrDefault(end => end.Count == removed) is { Count: > 0 } named ? End(named.Last, removed) : null;
     }
 
     internal static int NumberOf(string word) =>

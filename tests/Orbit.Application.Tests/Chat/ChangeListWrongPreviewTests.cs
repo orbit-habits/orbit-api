@@ -82,6 +82,27 @@ public partial class ProcessUserChatCommandHandlerTests
         ShouldHoldTheWholeSplit(run);
     }
 
+    /// <summary>
+    /// The model deletes the wrong end alone, the list is refused for the missing rename, and the rename of the rest comes alone.
+    /// The kept delete joins it, and the end that the person named decides both.
+    /// </summary>
+    [Theory]
+    [InlineData("pt-BR", 2, "4 primeiros")]
+    [InlineData("en", 2, "keep the first four")]
+    [InlineData("en", 4, "I told you already: keep the first 4, so delete the last 2")]
+    [InlineData("pt-BR", 4, "isso eu ja respondi, os 4 primeiros ficam e os 2 ultimos saem")]
+    public async Task WrongPreview_TheAnsweredEndAlsoDecidesASplitThatAKeptDeleteCompletes(string language, int messages, string answer)
+    {
+        var run = await RunChangeListAsync(language,
+            children => ChangeList(null, true,
+                ("delete", "bulk_delete_habits", new { request_actions = new[] { "delete", "edit" }, same_title_places = new[] { 1, 2 }, delete_counts = OwnCount(children[..2]) })),
+            children => [ChangeList(null, true, ItemsRename(children[2..], [3, 4, 5, 6])), Text(language)],
+            history: WaterExchange(language == "pt-BR").Take(messages).ToList(), message: answer);
+
+        CodesOf(run.ToolResults[0]).Should().Equal(ChangeListCompiler.ActionMissing);
+        ShouldHoldTheWholeSplit(run);
+    }
+
     [Fact]
     public async Task WrongPreview_ACardAnswerKeepsItsRecordsAfterATypedEnd()
     {
@@ -127,6 +148,10 @@ public partial class ProcessUserChatCommandHandlerTests
     [InlineData("keep the last four", "0,1")]
     [InlineData("keep the first 2", "2,3")]
     [InlineData("i already said keep the first 4", "2,3")]
+    [InlineData("i said keep the first 4, that means delete the last 2", "4,5")]
+    [InlineData("os 2 primeiros vc apaga, os 4 ultimos vc renomeia", "0,1")]
+    [InlineData("keep the first 3 and delete the last 2", "2,3")]
+    [InlineData("keep the first 4 and rename the first 2", "2,3")]
     public void WrongPreview_OnlyAnEndWhoseSizeFitsMovesTheRecords(string answer, string deleted)
     {
         Habit[] group = [.. Enumerable.Range(0, 6).Select(_ => CreateHabit("Walk"))];
