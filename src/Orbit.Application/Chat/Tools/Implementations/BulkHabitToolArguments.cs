@@ -266,7 +266,23 @@ internal static class BulkHabitToolArguments
             HasMonthDays: updates.TryGetProperty(MonthDays, out _),
             MonthDays: updates.TryGetProperty(MonthDays, out _) ? JsonArgumentParser.ParseIntArray(updates, MonthDays) ?? [] : null);
 
-        return (changes, null);
+        return (WithCompleteCadence(changes, single: allowHabitId), null);
+    }
+
+    /// <summary>
+    /// A new frequency with no quantity repeats once in each unit, as a create does, so the preview and the save hold the same rule. Named
+    /// weekdays of a week are the days of a daily rule: https://datatracker.ietf.org/doc/html/rfc5545#section-3.3.10. An update of one habit
+    /// with no weekdays keeps the quantity of that habit.
+    /// </summary>
+    private static BulkHabitChanges WithCompleteCadence(BulkHabitChanges changes, bool single)
+    {
+        if (changes.FrequencyUnit is null)
+            return changes;
+        var namesWeekdays = changes is { Days.Count: > 0, IsFlexible: false };
+        if (changes.FrequencyQuantity is null && (namesWeekdays || !single))
+            changes = changes with { HasFrequencyQuantity = true, FrequencyQuantity = 1 };
+        return namesWeekdays && changes is { FrequencyUnit: FrequencyUnit.Week, FrequencyQuantity: 1 }
+            ? changes with { FrequencyUnit = FrequencyUnit.Day } : changes;
     }
 
     /// <summary>

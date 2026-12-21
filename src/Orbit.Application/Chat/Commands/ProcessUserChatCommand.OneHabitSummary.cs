@@ -1,5 +1,8 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Orbit.Application.Chat.Tools;
+using Orbit.Domain.Entities;
 using Orbit.Domain.Models;
 
 namespace Orbit.Application.Chat.Commands;
@@ -18,10 +21,7 @@ public partial class ProcessUserChatCommandHandler
     /// </summary>
     private static ToolCallOutcome? OneHabitSummaryRefusal(AiToolCall call, ProcessUserChatCommand request, ToolExecutionAccumulator results)
     {
-        if (call.Name != "get_daily_summary" || !results.Policy.ChangePlan || !CoversSeveralDays(call.Args))
-            return null;
-        var named = results.AllHabits.Where(habit => habit.UserId == request.UserId && HabitNameMatcher.MentionsTitle(request.Message, habit.Title)).ToArray();
-        if (named is not [var habit] || !results.OneHabitSummariesRefused.Add(habit.Id))
+        if (OnlyHabitOfSummary(call, request, results) is not { } habit || !results.OneHabitSummariesRefused.Add(habit.Id))
             return null;
         return new(TypedToolError(call, SummaryHasNoHabitCount, new Dictionary<string, object?>
         {
@@ -29,6 +29,37 @@ public partial class ProcessUserChatCommandHandler
             ["records"] = new[] { NamedHabit.Of(habit) }
         }), null, null, null, null, ChangeMeaning.IsError, FailureKey: SummaryHasNoHabitCount);
     }
+
+    /// <summary>
+    /// The calls of a round, with the metrics of the habit in place of a summary of several days when the message asks how many times
+    /// the person did that one habit. No summary of the account answers that question, so the server reads the right record itself and
+    /// spends no round on a refusal that the model can ignore.
+    /// </summary>
+    private static IReadOnlyList<AiToolCall> WithTheCountOfOneHabit(IReadOnlyList<AiToolCall> calls, ProcessUserChatCommand request, ToolExecutionAccumulator results) =>
+        !AsksForACount().IsMatch(request.Message) ? calls
+            : [.. calls.Select(call => OnlyHabitOfSummary(call, request, results) is { } habit ? MetricsOf(habit, call) : call)];
+
+    private static AiToolCall MetricsOf(Habit habit, AiToolCall summary)
+    {
+        var args = JsonNode.Parse(summary.Args.GetRawText())!.AsObject();
+        args.Remove("generate_narrative");
+        args.Remove("language");
+        args["habit_id"] = habit.Id.ToString();
+        return summary with { Name = "get_habit_metrics", Args = JsonSerializer.SerializeToElement(args) };
+    }
+
+    /// <summary>The one habit that the message names, for a call that reads a summary of several days.</summary>
+    private static Habit? OnlyHabitOfSummary(AiToolCall call, ProcessUserChatCommand request, ToolExecutionAccumulator results)
+    {
+        if (call.Name != "get_daily_summary" || !results.Policy.ChangePlan || !CoversSeveralDays(call.Args))
+            return null;
+        return results.AllHabits.Where(habit => habit.UserId == request.UserId && HabitNameMatcher.MentionsTitle(request.Message, habit.Title))
+            .Take(2).ToArray() is [var habit] ? habit : null;
+    }
+
+    [GeneratedRegex(@"\b(?:how\s+(?:many\s+(?:times|days|completions)|often)|count|number\s+of\s+(?:times|days|completions)|quantas\s+vezes|quantos\s+dias|quantas\s+conclus[õo]es|n[úu]mero\s+de\s+(?:vezes|dias|conclus[õo]es))\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex AsksForACount();
 
     private static bool CoversSeveralDays(JsonElement args) =>
         JsonArgumentParser.GetOptionalString(args, "relative_period") is { Length: > 0 } period

@@ -17,6 +17,8 @@ namespace Orbit.Application.Tests.Commands.Chat;
 /// </summary>
 public partial class ProcessUserChatCommandHandlerTests
 {
+    private const string NewHabitsCard = """{"form":"pickList","missing_input":"bulk_selection","title":"Quais atividades deseja criar diariamente?","action":"create_habits","items":[{"id":"alongar","label":"Alongar","arguments":"{\"title\":\"Alongar\"}"},{"id":"diario","label":"Escrever no diário","arguments":"{\"title\":\"Escrever no diário\"}"},{"id":"cha","label":"Tomar chá","arguments":"{\"title\":\"Tomar chá\"}"}]}""";
+    private const string ReadingCard = """{"form":"pickList","missing_input":"bulk_selection","title":"Quais hábitos de leitura?","action":"create_habits","items":[{"id":"livros","label":"Leitura de livros","arguments":"{\"title\":\"Leitura de livros\"}"},{"id":"noticias","label":"Leitura de notícias","arguments":"{\"title\":\"Leitura de notícias\"}"}]}""";
     private const string UnlogCard = """{"form":"choice","missing_input":"bulk_selection","question":"Quer desfazer a conclusão de hoje de todos eles?","options":[{"id":"all","label":"Todos os 80"},{"id":"none","label":"Cancelar"}]}""";
     private const string TagCard = """{"form":"choice","missing_input":"bulk_selection","question":"Quer apagar todas elas?","options":[{"id":"all","label":"Apagar as 80"},{"id":"cancel","label":"Cancelar"}]}""";
     private const string MoveCard = """{"form":"choice","missing_input":"bulk_selection","question":"Should I move these 32 under Projects?","options":[{"id":"move_found","label":"Move these 32"},{"id":"cancel","label":"Cancel"}]}""";
@@ -80,6 +82,8 @@ public partial class ProcessUserChatCommandHandlerTests
     [InlineData("Move all 80 of my habits that start with \"Bulk\" under my habit \"Projects\".", MoveCard)]
     [InlineData("Crie 80 metas, uma para cada um destes nomes: Meta 01, Meta 02.", GoalCard)]
     [InlineData(RenameRequest, RenameCard)]
+    [InlineData("alongar + diario + chá, diariamente", NewHabitsCard)]
+    [InlineData("todo dia: alongamento .. diario .. chá", NewHabitsCard)]
     public async Task ChangePlanAsk_ARequestThatNamesEveryItemGetsTheWriteInPlaceOfAQuestion(string message, string card)
     {
         var (issued, toolResults) = await RunBulkAskAsync(message, card);
@@ -99,6 +103,8 @@ public partial class ProcessUserChatCommandHandlerTests
     [InlineData("I have 7 tags called Old, delete two of them.", TagCard)]
     [InlineData("Delete my old tags every week.", TagCard)]
     [InlineData("Crie algumas metas para mim.", GoalCard)]
+    [InlineData("quero hábitos de leitura diariamente", ReadingCard)]
+    [InlineData("alongar e outras coisas boas, diariamente", NewHabitsCard)]
     [InlineData("Log all the habits I did today.", LogCard)]
     [InlineData("Delete 2 of my 80 tags that start with Old.", TagCard)]
     public async Task ChangePlanAsk_ARequestThatDoesNotSayWhichItemsKeepsItsQuestion(string message, string card)

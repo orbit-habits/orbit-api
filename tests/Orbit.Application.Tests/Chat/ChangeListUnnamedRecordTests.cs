@@ -38,6 +38,40 @@ public partial class ProcessUserChatCommandHandlerTests
         HeldRecordIds(run).Should().Equal(habits[0].Id.ToString());
     }
 
+    [Theory]
+    [InlineData("en", "walk the dog every day late afternoon", "17:00")]
+    [InlineData("en", "walk with my dog at 6pm", "18:00")]
+    [InlineData("pt-BR", "caminhar com o cachorro todo dia no fim da tarde", "17:00")]
+    public async Task UnnamedRecord_AnActivityWithItsOwnObjectDoesNotNameTheHabitOfItsVerb(string language, string message, string time)
+    {
+        Habit[] habits = language == "en" ? [CreateHabit("Water"), CreateHabit("Walk")] : [CreateHabit("Beber água"), CreateHabit("Caminhada")];
+
+        var run = await ReplayTurnAsync(message, language, habits, [[MoveTo(habits[1], time)]]);
+
+        ListErrors(run).Should().ContainSingle().Which.Code.Should().Be("record_not_named");
+        HeldRecordIds(run).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("walk the dog every day", "Walk", false)]
+    [InlineData("walk the dog at 6pm", "Walk the dog", true)]
+    [InlineData("walk the dog daily and move my walk to 7pm", "Walk", true)]
+    [InlineData("walk the same days at 7pm", "Walk", true)]
+    [InlineData("caminhada às 19h", "Caminhada", true)]
+    [InlineData("ler o livro todo dia", "Ler", false)]
+    [InlineData("vou na academia de 2a 4a e 6a", "Hora de dormir e ler", false)]
+    [InlineData("read every day", "Water", false)]
+    public void NamedHabitWords_FindsAHabitOnlyByAWordThatOpensNoOtherActivity(string message, string title, bool named) =>
+        NamedHabitWords.Name(message, [title]).Should().Be(named);
+
+    [Theory]
+    [InlineData("daily stretch + journal + tea", true, "Stretch", "Write in my journal", "Drink tea")]
+    [InlineData("read books and the news every day", true, "Read books", "Read the news")]
+    [InlineData("read every day", false, "Read books", "Read the news")]
+    [InlineData("daily stretch + journal", false, "Stretch", "Write in my journal", "Drink tea")]
+    public void NamedHabitWords_NameEachApart_NeedsAWordOfItsOwnForEachTitle(string message, bool named, params string[] titles) =>
+        NamedHabitWords.NameEachApart(message, titles).Should().Be(named);
+
     [Fact]
     public async Task UnnamedRecord_AReadOfASimilarHabitDoesNotNameIt()
     {

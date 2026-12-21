@@ -193,8 +193,8 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Theory]
-    [InlineData("How many times did I complete Water in the last 7 days?", "last_7_days", true)]
-    [InlineData("How many times did I complete Water in the last 7 days?", "today", false)]
+    [InlineData("How was Water in the last 7 days?", "last_7_days", true)]
+    [InlineData("How was Water in the last 7 days?", "today", false)]
     [InlineData("How were Water and Walk in the last 7 days?", "last_7_days", false)]
     [InlineData("How was my week?", "last_7_days", false)]
     public async Task SettledSet_ASummaryOfSeveralDaysForOneHabitPointsToItsMetrics(string message, string period, bool refused)
@@ -207,5 +207,33 @@ public partial class ProcessUserChatCommandHandlerTests
         var refusals = run.ToolResults.SelectMany(round => round).Where(result => result.Error == "summary_has_no_habit_count").ToArray();
         refusals.Should().HaveCount(refused ? 1 : 0);
         if (refused) JsonSerializer.Serialize(refusals[0].Payload).Should().Contain(habits[0].Id.ToString()).And.Contain("get_habit_metrics");
+    }
+
+    [Theory]
+    [InlineData("How many times did I complete Water in the last 7 days?", "Water", "last_7_days", true)]
+    [InlineData("how many days did I do Water over the past 7 days", "Water", "last_7_days", true)]
+    [InlineData("Count my Water completions for the last seven days", "Water", "last_7_days", true)]
+    [InlineData("Quantas vezes eu concluí Beber água nos últimos 7 dias?", "Beber água", "last_7_days", true)]
+    [InlineData("quantos dias eu fiz o Beber água nos últimos 7 dias", "Beber água", "last_7_days", true)]
+    [InlineData("Conta quantas vezes completei Beber água nos últimos sete dias", "Beber água", "last_7_days", true)]
+    [InlineData("How many times did I complete Water today?", "Water", "today", false)]
+    [InlineData("How many times did I do Water and Walk in the last 7 days?", "Water", "last_7_days", false)]
+    [InlineData("How many times did I complete my habits in the last 7 days?", "Water", "last_7_days", false)]
+    [InlineData("me conta como foi o Beber água na semana", "Beber água", "last_7_days", false)]
+    public async Task SettledSet_ACountOfOneHabitReadsItsMetricsInPlaceOfTheSummary(string message, string title, string period, bool counted)
+    {
+        Habit[] habits = [CreateHabit(title), CreateHabit("Walk")];
+        var read = new AiToolCall("get_daily_summary", "read", JsonSerializer.SerializeToElement(new { relative_period = period, generate_narrative = false, language = "en" }));
+
+        var run = await ReplayTurnAsync(message, "en", habits, [[read]],
+            reads: [new GetDailySummaryTool(_mediator, _userDateService), new GetHabitMetricsTool(_mediator)]);
+
+        run.ToolResults.SelectMany(round => round).Should().ContainSingle(result => result.Id == "read")
+            .Which.Name.Should().Be(counted ? "get_habit_metrics" : "get_daily_summary");
+        if (!counted) return;
+        var arguments = run.Held.Should().ContainSingle().Subject.Arguments;
+        arguments.GetProperty("habit_id").GetString().Should().Be(habits[0].Id.ToString());
+        arguments.GetProperty("relative_period").GetString().Should().Be(period);
+        arguments.TryGetProperty("generate_narrative", out _).Should().BeFalse();
     }
 }
