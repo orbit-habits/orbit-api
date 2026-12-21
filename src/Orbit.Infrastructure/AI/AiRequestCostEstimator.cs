@@ -78,12 +78,13 @@ public sealed class AiRequestCostEstimator(MemoryCache cache, IOptions<AiSetting
     /// Images use the accepted patch
     /// ceiling and the largest documented multiplier, rounded up with framing room:
     /// https://developers.openai.com/api/docs/guides/images-vision
+    /// A tool that the provider loaded on demand is an input item with its schema, where <c>type</c> can be a list.
     /// </summary>
     private static long CountVariableInput(JsonElement input, string model)
     {
         if (input.ValueKind == JsonValueKind.Object)
         {
-            if (input.TryGetProperty("type", out var type) && type.GetString() == "input_image")
+            if (input.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String && type.GetString() == "input_image")
                 return 75_000;
             return input.EnumerateObject().Sum(field => checked(CountText(field.Name, model) + 8 + CountVariableInput(field.Value, model)));
         }
