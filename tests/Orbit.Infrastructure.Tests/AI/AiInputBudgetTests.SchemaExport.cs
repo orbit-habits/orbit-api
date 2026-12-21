@@ -24,7 +24,7 @@ public partial class AiInputBudgetTests
         {
             var captures = await CaptureCacheTurnsAsync(client);
             using var request = JsonDocument.Parse(captures[0].Body);
-            foreach (var tool in request.RootElement.GetProperty("tools").EnumerateArray())
+            foreach (var tool in FunctionDeclarations(request.RootElement.GetProperty("tools")))
                 schemas.Add(client + "/" + tool.GetProperty("name").GetString(), tool.GetProperty("parameters").Clone());
         }
         return schemas;

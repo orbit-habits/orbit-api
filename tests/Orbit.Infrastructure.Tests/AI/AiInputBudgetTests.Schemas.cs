@@ -61,7 +61,7 @@ public partial class AiInputBudgetTests
         {
             var captures = await CaptureCacheTurnsAsync(client);
             using var request = JsonDocument.Parse(captures[0].Body);
-            foreach (var tool in request.RootElement.GetProperty("tools").EnumerateArray())
+            foreach (var tool in FunctionDeclarations(request.RootElement.GetProperty("tools")))
             {
                 var name = tool.GetProperty("name").GetString()!;
                 var before = JsonNode.Parse(tool.GetRawText())!.AsObject();

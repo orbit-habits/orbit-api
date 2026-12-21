@@ -147,7 +147,9 @@ public partial class ProcessUserChatCommandHandler
                 Telemetry = telemetry,
                 AccountContext = accountContext,
                 DynamicContext = dynamicContext,
-                ChangePlan = context.Policy.ChangePlan
+                ChangePlan = context.Policy.ChangePlan,
+                ToolNamespaces = ChatToolNamespaces.For(toolDeclarations.Select(declaration =>
+                    JsonSerializer.SerializeToElement(declaration).GetProperty("name").GetString()!))
             },
             aiStreamSink,
             cancellationToken);

@@ -87,11 +87,11 @@ public partial class AiInputBudgetTests(ITestOutputHelper output)
             var body = transport.Bodies[^1];
             body.IndexOf("\"tools\":", StringComparison.Ordinal).Should().BeLessThan(body.IndexOf("\"input\":", StringComparison.Ordinal));
             body.IndexOf(input[0].GetRawText(), StringComparison.Ordinal).Should().BeLessThan(body.IndexOf(input[1].GetRawText(), StringComparison.Ordinal));
-            var names = root.GetProperty("tools").EnumerateArray().Select(tool => tool.GetProperty("name").GetString()).ToList();
+            var names = FunctionDeclarations(root.GetProperty("tools")).Select(tool => tool.GetProperty("name").GetString()).ToList();
             var supportsAsk = index % 2 != 0;
             names.Should().HaveCount(tools.Count + 1 - (supportsAsk ? 0 : 1)).And.Contain("suggest_habits").And.Contain(PlanToolDeclaration.Name);
             names.Contains("ask").Should().Be(supportsAsk);
-            names.Should().Equal(tools.Select(tool => tool.Name).Where(name => name != "ask" || supportsAsk).Append(PlanToolDeclaration.Name).Order(StringComparer.Ordinal));
+            names.Order(StringComparer.Ordinal).Should().Equal(tools.Select(tool => tool.Name).Where(name => name != "ask" || supportsAsk).Append(PlanToolDeclaration.Name).Order(StringComparer.Ordinal));
             var currentPrefix = CacheablePrefix(root);
             prefixes.TryAdd(supportsAsk, currentPrefix);
             Encoding.UTF8.GetBytes(currentPrefix).Should().Equal(Encoding.UTF8.GetBytes(prefixes[supportsAsk]));
