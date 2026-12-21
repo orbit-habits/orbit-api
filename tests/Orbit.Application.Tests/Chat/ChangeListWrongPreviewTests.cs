@@ -148,6 +148,12 @@ public partial class ProcessUserChatCommandHandlerTests
     [InlineData("apaga 2 e renomeia outros 3", 5)]
     [InlineData("apaga 2 e renomeia 3", 5)]
     [InlineData("delete two of them, one every other day", 5)]
+    [InlineData("again: delete the last 2 water 710ml habits and rename the first 4 to Water - 1.18L", 6)]
+    [InlineData("os 2 ultimos vc apaga, os 4 primeiros vc renomeia pra Water - 1.18L", 6)]
+    [InlineData("delete the last 2, keep the first 4 and rename three of them", 5)]
+    [InlineData("apaga os 2 últimos, mantém os 4 primeiros", 5)]
+    [InlineData("delete the first 2 and rename the last 4", 5)]
+    [InlineData("delete the last 2 and rename the first 3", 5)]
     public void WrongPreview_AnEditOfTheOtherHabitsHoldsEachOneThatStays(string message, int changed)
     {
         Habit[] group = [.. Enumerable.Range(0, 6).Select(_ => CreateHabit("Water - 710ml"))];

@@ -146,7 +146,7 @@ public partial class ProcessUserChatCommandHandler
                 refused.Add(wrong);
                 continue;
             }
-            if (UnnamedRecordRefusal(change, owned, request, results) is { } unnamed)
+            if ((CountQuestionRefusal(change, request, results) ?? UnnamedRecordRefusal(change, owned, request, results)) is { } unnamed)
             {
                 refused.Add(unnamed);
                 continue;
@@ -172,6 +172,21 @@ public partial class ProcessUserChatCommandHandler
                 Candidates: [.. shared.Select(id => id.ToString())]));
         }
         return refused;
+    }
+
+    /// <summary>
+    /// The refusal, once for each habit of a turn, of a log or a skip when the message asks how many times the person did that habit.
+    /// "Conta quantas vezes completei Beber água" is a question, and the write answers nothing.
+    /// </summary>
+    private static ChangeError? CountQuestionRefusal(ProposedChange change, ProcessUserChatCommand request, ToolExecutionAccumulator results)
+    {
+        if (change.Kind is not ("bulk_log_habits" or "bulk_skip_habits") || request.BlockAnswer is not null || !AsksForACount().IsMatch(request.Message)
+            || results.AllHabits.FirstOrDefault(habit => habit.UserId == request.UserId && HabitNameMatcher.MentionsTitle(request.Message, habit.Title)) is not { } asked
+            || !results.OneHabitSummariesRefused.Add(asked.Id))
+            return null;
+        return new(change.Id, "arguments", ChangeListCompiler.CountAsked,
+            "The message asks how many times the person did this habit, so it is a question. Call get_habit_metrics for the habit in records with the period of the message, and answer with that count. Send this change again only when the message also asks to record a completion.",
+            Records: [NamedHabit.Of(asked)]);
     }
 
     /// <summary>
@@ -449,8 +464,29 @@ public partial class ProcessUserChatCommandHandler
         if (results.AskRefusals.TryRefuse(AskRefusalKey.Create(candidate.Code, targetIds), targetIds))
             return candidate;
         return candidate.Code == AskRefusalLedger.PreviewAsksApproval && AsksWhatTheRequestStates(definition, args, request, results)
-            && results.AskRefusals.TryRefuse(AskRefusalKey.Create(RequestIsComplete, targetIds), targetIds) ? RequestStatesTheChange : null;
+            && results.AskRefusals.TryRefuse(AskRefusalKey.Create(RequestIsComplete, targetIds), targetIds) ? RequestStatesTheChange
+            : candidate.Code == AskRefusalLedger.RepeatedDecision ? AnsweredSplit(targetIds, request, results) : null;
     }
+
+    /// <summary>
+    /// The second and last refusal of a question about one same-title set, when the message takes a counted end of the set and an
+    /// earlier message gives the other habits a new name. Both parts of the request are answered, so the refusal holds the records.
+    /// </summary>
+    private static (string Code, string Detail, IReadOnlyList<NamedHabit> Records)? AnsweredSplit(IReadOnlyCollection<Guid> targetIds,
+        ProcessUserChatCommand request, ToolExecutionAccumulator results)
+    {
+        var record = results.AllHabits.First(habit => targetIds.Contains(habit.Id));
+        var group = HabitAppListOrder.SameTitleGroup(record, AccountHabits.Of(results.AllHabits), HabitNameMatcher.TitleKey);
+        var members = HabitSetRequestScope.SettledMembers(request.Message, record.Title, group);
+        if (members.Count == 0 || !RenamedTitle.IsNamed(record.Title, PersonMessages(request), results.AllHabits.Select(habit => habit.Title))
+            || !results.AskRefusals.TryRefuse(AskRefusalKey.Create(AnswerSplitsTheSet, targetIds), targetIds))
+            return null;
+        return (AskRefusalLedger.RepeatedDecision,
+            "The person answered each part. The last message takes each habit in records. The other habits of this title get the new name that an earlier message gives. Write both changes in one response now: the preview shows each habit and asks for the approval.",
+            [.. members.Select(NamedHabit.Of)]);
+    }
+
+    private const string AnswerSplitsTheSet = "answer_splits_the_set";
 
     private static (string Code, string Detail, IReadOnlyList<NamedHabit> Records) RequestStatesTheChange => (RequestIsComplete,
         "The request states its schedule. Write the change now. When the message means a habit of the person by another form of its name, such as caminhar for Caminhada, send the update of that habit. Otherwise send the create change with the default for each other value: the preview lets the person edit it. Never offer an existing habit for a new activity. Send this question again only when the message gives no title and means no habit.",

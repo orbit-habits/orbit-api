@@ -70,6 +70,21 @@ public partial class ProcessUserChatCommandHandlerTests
         HeldRecordIds(run).Should().Equal(habits[1].Id.ToString());
     }
 
+    [Theory]
+    [InlineData("pt-BR", "Conta quantas vezes completei Beber água nos últimos sete dias", true)]
+    [InlineData("en", "how many times did I do Water this week?", true)]
+    [InlineData("pt-BR", "marca Beber água", false)]
+    [InlineData("en", "log Water for today", false)]
+    public async Task CountQuestion_ALogForAQuestionAboutACountIsRefusedOnce(string language, string message, bool refused)
+    {
+        Habit[] habits = language == "en" ? [CreateHabit("Water"), CreateHabit("Walk")] : [CreateHabit("Beber água"), CreateHabit("Caminhada")];
+        var record = new AiToolCall("bulk_log_habits", "record", JsonSerializer.SerializeToElement(new { filter = new { search = habits[0].Title } }));
+
+        var run = await ReplayTurnAsync(message, language, habits, [[record], [record]]);
+
+        ListErrors(run).Select(error => error.Code).Should().Equal(refused ? ["count_asked"] : Array.Empty<string>());
+    }
+
     [Fact]
     public async Task UnnamedRecord_ASkipOfAHabitThatTheMessageDoesNotNameIsRefused()
     {

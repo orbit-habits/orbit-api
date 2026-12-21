@@ -88,6 +88,20 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     /// <summary>
+    /// The model declares a create for the new name, sends the delete alone, and then sends the delete and the rename that the person
+    /// asked for. The rename gives the new name, so the create of the first declaration is not missing.
+    /// </summary>
+    [Fact]
+    public async Task OwnerWater_ARenameThatFollowsADeclaredCreateIsHeldWithTheDelete()
+    {
+        var run = await RunChangeListAsync("en", children => WaterDelete(children, true, "delete", "create"),
+            children => [Split(children[4..], children[..4]), Text("en")], history: WaterExchange(false), message: TypedAnswerEn);
+
+        CodesOf(run.ToolResults[0]).Should().Equal(ChangeListCompiler.ActionMissing);
+        ShouldHoldTheWholeSplit(run);
+    }
+
+    /// <summary>
     /// Attempts of the run on api 4cb839f60 (thomasluizon/orbit-tickets#2834): the model sends the delete alone, declares
     /// no edit, and sends the same delete again. The request names a new title, so no list without the rename is held.
     /// </summary>

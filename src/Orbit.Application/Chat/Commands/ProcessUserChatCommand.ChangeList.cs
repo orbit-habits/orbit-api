@@ -197,7 +197,7 @@ public partial class ProcessUserChatCommandHandler
     /// The change, the argument and the code of each error, with no message: a message can hold a record id or a title.
     /// </summary>
     private static string ErrorCodesOf(IReadOnlyList<ChangeError> errors) =>
-        string.Join(", ", errors.Select(error => $"{error.Change}:{error.Path}:{error.Code}"));
+        string.Join(", ", errors.Select(error => $"{error.Change}:{error.Path}:{error.Code}{(error.Actions is { } actions ? $"({string.Join('+', actions)})" : string.Empty)}"));
 
     [LoggerMessage(EventId = 33, Level = LogLevel.Warning,
         Message = "Change list of round {Iteration} of request {RequestId} held nothing: {Errors}")]

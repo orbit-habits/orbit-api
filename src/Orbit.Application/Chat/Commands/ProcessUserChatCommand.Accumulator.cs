@@ -65,7 +65,7 @@ public partial class ProcessUserChatCommandHandler
         /// <summary>True after the turn refused a second new habit for a word that says how often the first one repeats.</summary>
         public bool DailyWordRefused { get; set; }
 
-        /// <summary>The habits whose question got a summary of several days that the turn refused once.</summary>
+        /// <summary>The habits whose question got a summary of several days, or a write, that the turn refused once.</summary>
         public HashSet<Guid> OneHabitSummariesRefused { get; } = [];
 
         /// <summary>The refused <c>ask</c> calls of this turn, keyed by refusal code and sorted target record ids.</summary>

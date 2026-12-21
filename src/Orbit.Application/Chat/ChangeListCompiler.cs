@@ -45,7 +45,8 @@ public sealed record ChangeError(
     [property: JsonPropertyName("message")] string Message,
     [property: JsonPropertyName("allowed"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Allowed = null,
     [property: JsonPropertyName("candidates"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Candidates = null,
-    [property: JsonPropertyName("records"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<NamedHabit>? Records = null);
+    [property: JsonPropertyName("records"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<NamedHabit>? Records = null,
+    [property: JsonIgnore] IReadOnlyList<string>? Actions = null);
 
 /// <summary>
 /// The result of one change after its write tool ran: the preview that it prepared, or its error. A change that the turn
@@ -112,6 +113,7 @@ public sealed partial class ChangeListCompiler(AiToolRegistry registry)
     public const string InvalidArguments = "invalid_arguments";
     public const string AskNeeded = "ask_needed";
     public const string RecordNotNamed = "record_not_named";
+    public const string CountAsked = "count_asked";
     public const string TitleExists = "title_exists";
     public const string DailyWordIsSchedule = "daily_word_is_schedule";
     public const string AnsweredRecord = "answered_record";
@@ -334,6 +336,15 @@ public sealed partial class ChangeListCompiler(AiToolRegistry registry)
         return renamed ? [.. owed, "edit"] : owed;
     }
 
+    /// <summary>
+    /// <paramref name="owed"/>, with no <c>create</c> when the list gives a habit another title and no longer declares a create. The model can
+    /// declare a create for a new name and then send the rename that the person asked for, and the wrong declaration would refuse each later list.
+    /// </summary>
+    private static IReadOnlyCollection<string> WithoutRenamedCreate(IReadOnlyCollection<string> owed, IReadOnlyList<ProposedChange> changes,
+        IReadOnlyList<HeldRecord> listed) =>
+        listed.Any(record => record.Edits && record.EditedFields.Contains("title")) && !changes.Any(change => change.Actions?.Contains("create") == true)
+            ? [.. owed.Where(action => action != "create")] : owed;
+
     private static HeldRecord[] Listed(IReadOnlyList<AiToolCall> changes, IReadOnlyList<ChangeResult> results)
     {
         var kinds = changes.ToDictionary(change => change.Id, change => change.Name, StringComparer.Ordinal);
@@ -352,7 +363,7 @@ public sealed partial class ChangeListCompiler(AiToolRegistry registry)
             yield return new(changes[0].Id, ChangeDeclarations.ActionsArgument, ActionMissing,
                 $"{ChangeDeclarations.ActionsArgument} names {string.Join(", ", missing)}, and this response holds no change call of it. "
                 + (keepsList ? "The server keeps the other changes of this response. Send one change call for each missing action now."
-                    : "Send the whole change list again with one change call for each named action."));
+                    : "Send the whole change list again with one change call for each named action."), Actions: missing);
     }
 
     /// <summary>
@@ -562,7 +573,9 @@ public sealed partial class ChangeListCompiler(AiToolRegistry registry)
             .. PlaceErrors(changes, results, IndexPlaces(indexed ?? []))
         ];
         var held = earlier?.Invoke() ?? [];
-        var required = WithNamedRename(owed ?? [], changes, Listed(check.Runnable, results), held, indexed, personMessages, storedTitles);
+        var listed = Listed(check.Runnable, results);
+        owed = WithoutRenamedCreate(owed ?? [], changes, listed);
+        var required = WithNamedRename(owed, changes, listed, held, indexed, personMessages, storedTitles);
         var missing = MissingActions(changes, held, required);
         errors = [.. errors, .. MissingActionErrors(changes, missing, errors.Length == 0 && KeptChanges.AllPrepared(changes, results))];
         if (errors.Length == 0)
