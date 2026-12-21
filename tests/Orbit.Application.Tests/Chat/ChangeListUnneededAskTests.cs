@@ -172,6 +172,22 @@ public partial class ProcessUserChatCommandHandlerTests
         run.Issued.Should().ContainSingle();
     }
 
+    [Theory]
+    [InlineData("en", "dont let me forget the light bill tomorrow..", "habit_setup", true)]
+    [InlineData("pt-BR", "não me deixa esquecer o boleto da luz amanha..", "habit_setup", true)]
+    [InlineData("en", "dont let me forget the light bill tomorrow..", "preference", false)]
+    [InlineData("en", "dont let me forget the light bill", "habit_setup", false)]
+    [InlineData("en", "remind me of Water tomorrow", "habit_setup", false)]
+    public async Task UnneededAsk_AOneTimeTaskWithItsDayRefusesAQuestionAboutItsReminderOnce(string language, string message, string missing, bool refused)
+    {
+        var card = PlainAsk($$"""{"form":"choice","missing_input":"{{missing}}","question":"What time should I remind you?","options":[{"id":"morning","label":"Morning"},{"id":"evening","label":"Evening"}],"allowFreeText":true}""");
+
+        var run = await ReplayTurnAsync(message, language, [CreateHabit("Water"), CreateHabit("Walk")], refused ? [[card], [card]] : [[card]]);
+
+        run.ToolResults.SelectMany(round => round).Select(result => result.Error).Should().Equal(refused ? ["request_is_complete"] : Array.Empty<string>());
+        run.Issued.Should().ContainSingle();
+    }
+
     [Fact]
     public async Task UnneededAsk_TwoHabitsWithTheSameTitleStayAQuestion()
     {

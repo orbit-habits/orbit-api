@@ -498,13 +498,16 @@ public partial class ProcessUserChatCommandHandler
     /// <summary>
     /// A question about a value or a record although the request states its schedule and holds no word of a title of the
     /// person. Such a request creates a habit, or it means a habit by another form of its name. Either way the write is
-    /// the answer, and the preview lets the person edit it. A question about a missing field of a draft, a check-in, a
+    /// the answer, and the preview lets the person edit it. A one-time day is a schedule only for a question about the values
+    /// of a new habit, such as the time of its reminder. A question about a missing field of a draft, a check-in, a
     /// question after an answer or after a question of the assistant, and a turn that holds a preview stay.
     /// </summary>
     private static bool AsksWhatTheRequestStates(AiBlockDefinition definition, JsonElement args, ProcessUserChatCommand request,
         ToolExecutionAccumulator results)
     {
-        if (!AsksBeforeAnyAnswer(definition, args, request, results) || !StatedSchedule.NamesSchedule(request.Message))
+        var states = StatedSchedule.NamesSchedule(request.Message)
+            || JsonArgumentParser.GetOptionalString(args, "missing_input") == "habit_setup" && StatedSchedule.NamesOneDay(request.Message);
+        if (!states || !AsksBeforeAnyAnswer(definition, args, request, results))
             return false;
         var words = HabitNameMatcher.Normalize(request.Message).Split(' ');
         return !results.AllHabits.Where(habit => habit.UserId == request.UserId)
