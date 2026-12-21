@@ -261,6 +261,8 @@ public class QueryHabitsTool(
         var index = SiblingTitleDisambiguator.IndexGroups(account.Habits, habit => !habit.IsBadHabit && doneToday.Contains(habit.Id))
             .SelectMany(group => SiblingTitleDisambiguator.ComputeSuffixes(group)).ToDictionary(entry => entry.Key, entry => entry.Value);
         var habits = candidates.Where(habit => normalizedSearch is null || HabitNameMatcher.Matches(habit.Title, normalizedSearch)).ToList();
+        if (habits.Count == 0 && normalizedSearch is not null)
+            habits = candidates.Where(habit => HabitNearWords.Matches(habit.Title, normalizedSearch)).ToList();
         if (normalizedTag is not null && habits.Count > 0)
         {
             var ids = habits.Select(habit => habit.Id).ToArray();
