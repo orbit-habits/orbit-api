@@ -157,6 +157,36 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     /// <summary>
+    /// The recorded owner-water attempts of thomasluizon/orbit-tickets#2959: the person answered the question about the
+    /// habits, the model sent one <c>bulk_delete_habits</c> with no ids and no filter, got the refusal and ended in text.
+    /// The turn never ends in the plain "which habit" text: it asks one card that offers the six habits.
+    /// </summary>
+    [Theory]
+    [InlineData("en", "Which “Water - 710ml” habits should I delete?", "the first 4")]
+    [InlineData("pt-BR", "Quais hábitos “Water - 710ml” devo excluir?", "os 4 primeiros")]
+    public async Task EmptySelection_AnEmptyDeleteAfterTheAnswerOfAnEarlierQuestionEndsInACardNotInPlainText(string language,
+        string asked, string message)
+    {
+        var issued = CaptureIssuedBlocks();
+        List<ChatHistoryMessage> history =
+            [new(ChatHistoryMessage.UserRole, OwnerSplitMessageEn), new(ChatHistoryMessage.AssistantRole, asked)];
+
+        var run = await RunChangeListAsync(language, _ => EmptyWaterDelete(), _ => [Text(language)], history: history, message: message);
+
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        run.Result.Value.AiMessage.Should().NotBe(NotPreparedFor(language)).And.NotBe(AskWhichChangeFor(language));
+        run.Result.Value.PendingOperations.Should().BeNullOrEmpty();
+        var definition = issued.Should().ContainSingle().Subject.ReadDefinition();
+        definition.Questions.Should().ContainSingle().Which.Options!.Select(option => option.Id)
+            .Should().Equal(run.Children.Select(child => child.Id.ToString()));
+        ShouldAskWhichHabits(run);
+    }
+
+    private static string AskWhichChangeFor(string language) => language == "en"
+        ? "I could not prepare that change yet. Which habit should I change, and what should it become?"
+        : "Ainda não consegui preparar essa alteração. Qual hábito devo alterar, e como ele deve ficar?";
+
+    /// <summary>
     /// "Delete my walk and rename it": the model sends three empty delete lists and no same-title set matches
     /// (thomasluizon/orbit-tickets#2943). The turn asks which habits to change, says no server error, and holds nothing.
     /// </summary>
