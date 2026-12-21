@@ -3,6 +3,7 @@ using FluentAssertions;
 using NSubstitute;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Tools.Implementations;
+using Orbit.Application.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Models;
 
@@ -50,6 +51,36 @@ public partial class ProcessUserChatCommandHandlerTests
 
         ListErrors(run).Should().ContainSingle().Which.Code.Should().Be("record_not_named");
         HeldRecordIds(run).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("pt-BR", "vou na academia de 2a 4a e 6a.. marca ai", true)]
+    [InlineData("en", "gym on mon, wed and fri.. mark it", true)]
+    [InlineData("pt-BR", "fiz a caminhada segunda", false)]
+    [InlineData("en", "mark everything of monday, all done", false)]
+    [InlineData("en", "done, mark it", false)]
+    public async Task UnnamedRecord_ALogOfAHabitThatTheMessageDoesNotNameIsRefusedOnce(string language, string message, bool refused)
+    {
+        Habit[] habits = language == "en" ? [CreateHabit("Water"), CreateHabit("Walk")] : [CreateHabit("Beber água"), CreateHabit("Caminhada")];
+        var record = new AiToolCall("bulk_log_habits", "record", JsonSerializer.SerializeToElement(new { habit_ids = new[] { habits[1].Id } }));
+
+        var run = await ReplayTurnAsync(message, language, habits, [[record], [record]]);
+
+        ListErrors(run).Select(error => error.Code).Should().Equal(refused ? ["record_not_named"] : Array.Empty<string>());
+        HeldRecordIds(run).Should().Equal(habits[1].Id.ToString());
+    }
+
+    [Fact]
+    public async Task UnnamedRecord_ASkipOfAHabitThatTheMessageDoesNotNameIsRefused()
+    {
+        var skip = new BulkSkipHabitsTool(_mediator, _habitRepo, _userDateService,
+            new BulkHabitReplayPlanner(Substitute.For<IIdempotencyContext>(), Substitute.For<IIdempotencyStore>(), _unitOfWork));
+
+        var run = await RunChangeListAsync("en",
+            children => ChangeList(null, true, ("skip", skip.Name, new { habit_ids = new[] { children[0].Id } })),
+            _ => [Text("en")], message: "no gym on monday", tools: [skip]);
+
+        run.ToolResults[0].Where(result => !result.Success).SelectMany(ErrorsOf).Should().ContainSingle().Which.Code.Should().Be("record_not_named");
     }
 
     [Theory]
