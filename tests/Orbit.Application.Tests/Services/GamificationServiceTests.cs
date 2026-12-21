@@ -217,7 +217,7 @@ public class GamificationServiceTests
     {
         var user = CreateProUser();
         typeof(User).GetProperty(nameof(User.Id))!.SetValue(user, UserId);
-        user.AddXp(20);
+        user.AddXp(70);
         SetupUserLookup(user);
         SetupNoEarnedAchievements();
 
@@ -266,8 +266,8 @@ public class GamificationServiceTests
         result.NewAchievementIds.Should().BeEquivalentTo(extraHabitCount == 0
             ? [AchievementDefinitions.Liftoff]
             : []);
-        user.TotalXp.Should().Be(extraHabitCount == 0 ? 56 : 31);
-        user.Level.Should().Be(1);
+        user.TotalXp.Should().Be(extraHabitCount == 0 ? 106 : 81);
+        user.Level.Should().Be(extraHabitCount == 0 ? 2 : 1);
         await _habitRepo.Received(1).ProjectAsync(
             Arg.Any<Expression<Func<Habit, bool>>>(),
             Arg.Any<Func<IQueryable<Habit>, IQueryable<HabitScheduleSnapshot>>>(),
