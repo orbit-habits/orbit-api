@@ -97,7 +97,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var issued = CaptureIssuedBlocks();
 
         await RunRefusedThreeTimesAsync(_ => ChangeList(null, true,
-            ("rename", "bulk_update_habits", new { updates = new { title = RenameTitle } })));
+            ("rename", "bulk_update_habits", new { updates = new { title = RenameTitle } })), message: "rename 2 of my Water - 710ml habits to Water - 1.18L");
 
         issued.Should().ContainSingle().Which.ReadDefinition().Questions![0].Prompt.Should().Be("Which “Water - 710ml” habits should I change?");
     }
@@ -108,7 +108,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var issued = CaptureIssuedBlocks();
 
         await RunRefusedThreeTimesAsync(children => ChangeList(null, true,
-            ("log", "bulk_log_habits", new { request_actions = new[] { "log", "delete" }, habit_ids = new[] { children[0].Id } })));
+            ("log", "bulk_log_habits", new { request_actions = new[] { "log", "delete" }, habit_ids = new[] { children[0].Id } })), message: "log 2 of my Water - 710ml habits");
 
         issued.Should().ContainSingle().Which.ReadDefinition().Questions![0].Prompt.Should().Be("Which “Water - 710ml” habits do you mean?");
     }

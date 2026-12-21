@@ -64,6 +64,14 @@ internal static partial class HabitSetRequestScope
     /// </summary>
     internal static bool NamesSeveralMembers(string message, string title) => SeveralMembers().IsMatch(ScopeText(message, title));
 
+    /// <summary>The message asks to delete a count of the records, such as "delete two of them and rename the other 4".</summary>
+    internal static bool DeletesSeveralMembers(string message, string title) =>
+        NamesSeveralMembers(message, title) && DeleteWord().IsMatch(ScopeText(message, title));
+
+    /// <summary>The question asks only which records to delete or only which records to rename, so an answer has one meaning.</summary>
+    internal static bool AsksForOneAction(string question, string title) =>
+        ScopeText(question, title) is var text && DeleteWord().IsMatch(text) != RenameWord().IsMatch(text);
+
     /// <summary>
     /// The message points at more than one record: the whole set, members by order, a count, or a plural of the title or of
     /// "habit" next to it.
@@ -203,6 +211,13 @@ internal static partial class HabitSetRequestScope
     [GeneratedRegex(@"\b(?:[2-9]|[1-9]\d+|two|three|four|five|six|seven|eight|nine|ten|dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez)\b",
         RegexOptions.CultureInvariant)]
     private static partial Regex SeveralMembers();
+
+    [GeneratedRegex(@"\b(?<!\b(?:not|t|never|nao|nunca|sem)\s)(?:delet\w+|remov\w+|eras\w+|wip(?:e|ed|ing)|apag\w+|exclu\w+|elimin\w+|tir(?:a|ar|e|em))\b",
+        RegexOptions.CultureInvariant)]
+    private static partial Regex DeleteWord();
+
+    [GeneratedRegex(@"\b(?:renam\w+|renome\w+)\b", RegexOptions.CultureInvariant)]
+    private static partial Regex RenameWord();
 
     [GeneratedRegex(@"\b" + SetWord + @"\b|\b(?:habits|habitos)\s+(?:called|named|titled|chamados|chamadas|intitulados)\b",
         RegexOptions.CultureInvariant)]
