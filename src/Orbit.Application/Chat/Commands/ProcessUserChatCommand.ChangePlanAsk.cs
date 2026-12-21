@@ -175,8 +175,9 @@ public partial class ProcessUserChatCommandHandler
     }
 
     /// <summary>
-    /// The refusal, once for each record set of a turn, of an edit by id whose habits the message does not name although it states
-    /// a schedule or a clock time. Such a message asks for a new habit, and the edit changes another habit in its place. A word
+    /// The refusal, once for each record set of a turn, of an edit, a log or a skip by id whose habits the message does not name although
+    /// it states a schedule or a clock time. Such a message asks for a new habit, and the call changes another habit in its place: "vou na
+    /// academia de 2a 4a e 6a.. marca ai" logged Caminhada. A log or a skip of a whole set ("all of today") needs no name. A word
     /// of a title counts when it is equal to a word of the message, or when both have five letters or more and the same first
     /// five letters, so "caminhar" names Caminhada. A word that opens an activity with its own object names no habit, so "walk the dog"
     /// does not name Walk. A turn that answers a card or follows an earlier message
@@ -185,7 +186,8 @@ public partial class ProcessUserChatCommandHandler
     private static ChangeError? UnnamedRecordRefusal(ProposedChange change, IReadOnlyDictionary<Guid, Habit> owned,
         ProcessUserChatCommand request, ToolExecutionAccumulator results)
     {
-        if (change.Kind is not ("update_habit" or "bulk_update_habits")
+        var records = change.Kind is "bulk_log_habits" or "bulk_skip_habits" && !HabitSetRequestScope.NamesEveryItem(request.Message);
+        if (!records && change.Kind is not ("update_habit" or "bulk_update_habits")
             || request.BlockAnswer is not null || request.History is { Count: > 0 })
             return null;
         var habits = ChangeListCompiler.RecordIds(change.Arguments).Where(owned.ContainsKey).ToHashSet();
