@@ -20,7 +20,7 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         var issued = CaptureIssuedBlocks();
 
-        var run = await RunRefusedThreeTimesAsync(_ => EmptyWaterDelete(), language, message: message);
+        var run = await RunRefusedThreeTimesAsync(_ => UnknownRename(), language, message: message);
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
         var answer = run.Result.Value.AiMessage!;
