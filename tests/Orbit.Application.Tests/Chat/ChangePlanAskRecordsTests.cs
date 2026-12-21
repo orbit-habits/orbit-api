@@ -534,9 +534,10 @@ public partial class ProcessUserChatCommandHandlerTests
     /// <summary>One <c>ai_change_plan</c> turn in which the model sends the recorded calls of each round, then text.</summary>
     private async Task<ReplayedTurn> ReplayTurnAsync(string message, string language, Habit[] habits, AiToolCall[][] rounds,
         List<ChatHistoryMessage>? history = null, AiBlockAnswer? blockAnswer = null, List<string?>? feedbacks = null, byte[]? image = null,
-        string[]? partKinds = null)
+        string[]? partKinds = null, string? firstReply = null)
     {
-        EnableChangePlan();
+        if (firstReply is null) EnableChangePlan();
+        else EnableChangePlan(FeatureFlagKeys.AiBlockFirst);
         var user = User.Create("Reader", "reader@example.test").Value;
         user.SetLanguage(language);
         SetupUserAndPayGate(user);
@@ -552,6 +553,7 @@ public partial class ProcessUserChatCommandHandlerTests
         _blockStore.AddAsync(Arg.Do<IssuedAiBlock>(issued.Add), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
         var replies = rounds.Select(calls => new AiResponse { ConversationContext = TestConversationContext, ToolCalls = calls })
             .Append(new AiResponse { TextMessage = "Ready." }).ToArray();
+        if (firstReply is not null) replies[0] = replies[0] with { TextMessage = firstReply };
         SetupAiResponse(replies[0]);
         var toolResults = new List<IReadOnlyList<AiToolCallResult>>();
         var next = 1;

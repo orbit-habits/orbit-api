@@ -1,5 +1,6 @@
 using Orbit.Domain.Common;
 using Orbit.Domain.Models;
+using Orbit.Application.Chat.Grounding;
 using Orbit.Application.Common;
 
 namespace Orbit.Application.Chat.Commands;
@@ -32,6 +33,21 @@ public partial class ProcessUserChatCommandHandler
         public bool Terminal { get; set; }
 
         public bool OwedChange { get; set; }
+
+        public bool ProvedAnswer { get; set; }
+    }
+
+    /// <summary>
+    /// The complete answer of the model names a record or a number that no tool returned in the turn, so grounding removes it
+    /// and the person reads nothing. The turn gives the model one more round, once, to write the change or to read the record.
+    /// </summary>
+    private async Task<bool> RequiresProvedAnswerAsync(string? answer, ProcessUserChatCommand request, ChatContext context,
+        ToolExecutionAccumulator results, ToolFreeCorrections corrections, int iteration, long budgetTokens, CancellationToken ct)
+    {
+        if (corrections.ProvedAnswer || !HasAnswerCorrectionAllowance(request, context, iteration, budgetTokens))
+            return false;
+        var turn = await LoadGroundingTurnAsync(context, ct);
+        return turn.Enforce && CheckGrounding(answer, "Message", TurnFactSet.FromToolResults(results.ToolResults), request, turn);
     }
 
     private async Task<ToolRoundResult> CorrectToolFreeAnswerAsync(AiResponse response, ProcessUserChatCommand request,
@@ -42,6 +58,11 @@ public partial class ProcessUserChatCommandHandler
         {
             corrections.OwedChange = true;
             return await RequireOwedChangeAsync(response, OwedChangeFeedback(results), ct);
+        }
+        if (TerminalAnswerDirective.TryRead(response.TextMessage, out _))
+        {
+            corrections.ProvedAnswer = true;
+            return await RequireOwedChangeAsync(response, UnprovedAnswerFeedback, ct);
         }
         var attempted = corrections.Terminal;
         corrections.Terminal = true;
@@ -67,6 +88,9 @@ public partial class ProcessUserChatCommandHandler
         results.AskRefusals.HasAnsweredRefusal ? AnsweredAskFeedback
         : results.FailedChangeLists > 0 || results.MissingActionReturned ? FailedListFeedback
         : CheckedSplitFeedback;
+
+    private const string UnprovedAnswerFeedback =
+        "The reply names a record or a number that no tool returned in this turn, so the person does not see it. When the person asked for a change, send the change now: the preview asks for the approval. Otherwise read the record with its tool and answer from the result.";
 
     private const string FailedListFeedback =
         "The change list returned errors and was not held, and the reply holds no change. Correct each error and send the whole change list now, with the change of every action that the person asked for and with the complete ID of each record. When only the person can settle a value, ask one question with ask. The person does not see these errors, and a text reply saves nothing.";

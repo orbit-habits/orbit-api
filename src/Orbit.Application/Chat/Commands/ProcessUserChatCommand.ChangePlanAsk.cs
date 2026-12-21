@@ -375,10 +375,11 @@ public partial class ProcessUserChatCommandHandler
         else if (AskNamesNoRecordOfTheSplitSet(definition, args, request, results))
             refusal = ("ask_names_no_record",
                 "The message splits the habits of one title into groups, and no option of this card selects one of those habits. When the message or the conversation tells which habits each action takes, write the change of each action now. Otherwise ask with form choice and about set to the IDs of those habits, and name the action in the question.", []);
-        else if (NamedRecordOfTheCard(definition, args, targetIds, request, results) is { } named)
-            refusal = (RecordAlreadyNamed,
-                "The message names this habit. Write the change on it now. Send this question again only when the message means another habit.",
-                [NamedHabit.Of(named)]);
+        else if (NamedRecordsOfTheCard(definition, args, targetIds, request, results) is { Length: > 0 } named)
+            refusal = (RecordAlreadyNamed, named.Length == 1
+                ? "The message names this habit. Write the change on it now. Send this question again only when the message means another habit."
+                : "The message names each of these habits. Write the change on all of them now. Send this question again only when the message means other habits.",
+                [.. named.Select(NamedHabit.Of)]);
         else if (AsksWhatTheRequestStates(definition, args, request, results))
             refusal = (RequestIsComplete,
                 "The request states its schedule. Write the change now. When the message means a habit of the person by another form of its name, such as caminhar for Caminhada, send the update of that habit. Otherwise send the create change with the default for each other value: the preview lets the person edit it. Never offer an existing habit for a new activity. Send this question again only when the message gives no title and means no habit.",
@@ -412,24 +413,29 @@ public partial class ProcessUserChatCommandHandler
     /// The card offers two or more habits of different titles, by their ids or by labels that equal their titles, and the
     /// message holds the full title of exactly one of them: that habit is the one that the person means. Returns it. A card
     /// that asks for the record and offers one habit has that answer too, when no other habit of the person has its title.
+    /// A card that takes several habits has it when the message holds the full title of each habit that the card offers.
     /// </summary>
-    private static Habit? NamedRecordOfTheCard(AiBlockDefinition definition, JsonElement args, IReadOnlyCollection<Guid> targetIds,
+    private static Habit[] NamedRecordsOfTheCard(AiBlockDefinition definition, JsonElement args, IReadOnlyCollection<Guid> targetIds,
         ProcessUserChatCommand request, ToolExecutionAccumulator results)
     {
         if (!AsksBeforeAnyAnswer(definition, args, request, results))
-            return null;
+            return [];
         var labels = (definition.Form == AiBlockKinds.Choice
                 ? definition.Options.Select(option => option.Label)
                 : (definition.Questions ?? []).SelectMany(question => question.Options ?? []).Select(option => option.Label))
             .Select(HabitNameMatcher.TitleKey).ToHashSet(StringComparer.Ordinal);
         var offered = results.AllHabits.Where(habit => habit.UserId == request.UserId
             && (targetIds.Contains(habit.Id) || labels.Contains(HabitNameMatcher.TitleKey(habit.Title)))).ToArray();
+        var titles = offered.Select(habit => HabitNameMatcher.TitleKey(habit.Title)).ToHashSet(StringComparer.Ordinal);
         var asksForTheRecord = JsonArgumentParser.GetOptionalString(args, "missing_input") == "record_selection";
-        if (offered.Select(habit => HabitNameMatcher.TitleKey(habit.Title)).Distinct(StringComparer.Ordinal).Count() < 2
-            && !(asksForTheRecord && offered is [var single] && results.AllHabits.Count(habit => habit.UserId == request.UserId
-                && HabitNameMatcher.TitleKey(habit.Title) == HabitNameMatcher.TitleKey(single.Title)) == 1))
-            return null;
-        return offered.Where(habit => HabitNameMatcher.MentionsTitle(request.Message, habit.Title)).ToArray() is [var only] ? only : null;
+        var eachTitleIsOneHabit = titles.Count == results.AllHabits.Count(habit => habit.UserId == request.UserId
+            && titles.Contains(HabitNameMatcher.TitleKey(habit.Title)));
+        if (titles.Count < 2 && !(asksForTheRecord && eachTitleIsOneHabit))
+            return [];
+        var named = offered.Where(habit => HabitNameMatcher.MentionsTitle(request.Message, habit.Title)).ToArray();
+        var takesAll = asksForTheRecord && eachTitleIsOneHabit && named.Length == offered.Length
+            && JsonArgumentParser.GetOptionalBool(args, AskTool.SeveralArgument) == true;
+        return named.Length == 1 || takesAll ? named : [];
     }
 
     /// <summary>
@@ -516,11 +522,17 @@ public partial class ProcessUserChatCommandHandler
 
     private static bool AsksYesOrNo(AiBlockDefinition definition) => definition.Form switch
     {
-        AiBlockKinds.Choice => IsYesAndNo(definition.Options.Select(option => option.Label)),
+        AiBlockKinds.Choice => IsYesAndNo(definition.Options.Select(option => option.Label)) || OffersToKeepTheRecord(definition),
         AiBlockKinds.Question => definition.Questions is [var only]
             && (only.Type == "yesNo" || IsYesAndNo((only.Options ?? []).Select(option => option.Label))),
         _ => false
     };
+
+    /// <summary>A card with two answers, to do the change or to keep the record, asks for the approval of that change.</summary>
+    private static bool OffersToKeepTheRecord(AiBlockDefinition definition) =>
+        definition.Options.Count() == 2 && AskTargetIds(definition).Length == 0
+        && definition.Options.Any(option => HabitNameMatcher.Normalize(option.Label).Split(' ')[0]
+            is "keep" or "cancel" or "manter" or "mantem" or "cancelar" or "deixar");
 
     private static bool IsYesAndNo(IEnumerable<string> labels) =>
         labels.Select(HabitNameMatcher.Normalize).Order(StringComparer.Ordinal).ToArray() is ["no", "yes"] or ["nao", "sim"];

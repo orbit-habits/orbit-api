@@ -43,7 +43,8 @@ public partial class ProcessUserChatCommandHandler
             && iteration < ChatTurnLimits.MaxToolIterations && !tokenBudgetExceeded)
         {
             if (!aiResponse.HasToolCalls && !RequiresOwedChange(aiResponse, executionResults, corrections.OwedChange)
-                && TerminalAnswerDirective.TryRead(aiResponse.TextMessage, out var answer))
+                && TerminalAnswerDirective.TryRead(aiResponse.TextMessage, out var answer)
+                && !await RequiresProvedAnswerAsync(answer, request, context, executionResults, corrections, iteration, totalBudgetTokens, cancellationToken))
             {
                 aiResponse = aiResponse with { TextMessage = answer, ConversationContext = null };
                 break;

@@ -93,6 +93,35 @@ public partial class ProcessUserChatCommandHandlerTests
         else run.Issued.Should().ContainSingle();
     }
 
+    [Theory]
+    [InlineData("tira o Beber água e a Caminhada também", true, true)]
+    [InlineData("tira o Beber água e a Caminhada também", false, false)]
+    [InlineData("tira os hábitos que não uso", true, false)]
+    public async Task UnneededAsk_ACardThatTakesSeveralIsRefusedWhenTheMessageNamesEachHabit(string message, bool several, bool refused)
+    {
+        Habit[] habits = [CreateHabit("Beber água"), CreateHabit("Caminhada")];
+        var card = PlainAsk($$"""{"form":"choice","missing_input":"record_selection","question":"Quais hábitos você quer excluir?","about":["{{habits[0].Id}}","{{habits[1].Id}}"],"several":{{(several ? "true" : "false")}},"allowFreeText":false}""");
+
+        var run = await ReplayTurnAsync(message, "pt-BR", habits, [[card]]);
+
+        if (refused) RefusalOf(run, "record_already_named").Should().ContainAll(habits.Select(habit => habit.Id.ToString()));
+        else run.Issued.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData("Delete permanently", "Keep it", true)]
+    [InlineData("Excluir de vez", "Manter", true)]
+    [InlineData("Morning", "Evening", false)]
+    public async Task UnneededAsk_ACardThatAsksToApproveADeleteIsRefused(string first, string second, bool refused)
+    {
+        var card = PlainAsk($$"""{"form":"choice","missing_input":"check_in","question":"Permanently delete the “Walk” habit?","options":[{"id":"a","label":"{{first}}"},{"id":"b","label":"{{second}}"}]}""");
+
+        var run = await ReplayTurnAsync("please take walking off my list for good", "en", [CreateHabit("Water"), CreateHabit("Walk")], [[card]]);
+
+        if (refused) RefusalOf(run, "preview_asks_approval");
+        else run.Issued.Should().ContainSingle();
+    }
+
     [Fact]
     public async Task UnneededAsk_ALabelCardThatNamesTheHabitByItsTitleIsRefusedWithThatHabit()
     {

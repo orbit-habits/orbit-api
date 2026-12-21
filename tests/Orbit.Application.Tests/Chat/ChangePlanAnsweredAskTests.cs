@@ -4,6 +4,7 @@ using NSubstitute;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Models;
 using Orbit.Application.Chat.Tools.Implementations;
+using Orbit.Application.Common;
 using Orbit.Application.Tests.Common;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
@@ -38,6 +39,23 @@ public partial class ProcessUserChatCommandHandlerTests
         run.ToolResults[0].Should().ContainSingle().Which.Error.Should().Be("repeated_decision");
         feedbacks.Where(feedback => feedback is not null).Should().ContainSingle().Which.Should().StartWith(AnsweredAskFeedbackStart);
         run.Held.Select(request => request.OperationId).Should().BeEquivalentTo("bulk_delete_habits", "bulk_update_habits");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnAnswerThatOnlyNamesAnUnreadHabitGetsOneMoreRoundToWriteTheChange(bool writes)
+    {
+        _appConfig.GetAsync(AppConfigKeys.AiGroundingEnforce, false, Arg.Any<CancellationToken>()).Returns(true);
+        Habit[] habits = [CreateHabit("Water"), CreateHabit("Walk")];
+        List<string?> feedbacks = [];
+
+        var run = await ReplayTurnAsync("i dont want Walk anymore, get rid of it", "en", habits,
+            writes ? [[], [DeleteCall([habits[1]])]] : [[], []], feedbacks: feedbacks,
+            firstReply: """{"aiMessage":"I can delete the habit Walk.","kind":"answer"}""");
+
+        feedbacks.Where(feedback => feedback is not null).First().Should().StartWith("The reply names a record or a number that no tool returned");
+        run.Held.Select(request => request.OperationId).Should().Equal(writes ? ["bulk_delete_habits"] : Array.Empty<string>());
     }
 
     [Fact]
