@@ -33,7 +33,7 @@ public partial class BulkCreateHabitsTool(
             {
                 type = JsonSchemaTypes.Array,
                 maxItems = AppConstants.MaxBulkOperationSize,
-                description = "The complete set of habits to create: one entry for each activity that the message lists. Leave none out, and never add one twice under another name. A listed diario, diário or journal is an activity, writing in a journal, even next to a word such as todo dia or daily.",
+                description = "The complete set of habits to create: one separate habit for each activity that the message lists. Leave none out, and never add one twice under another name. Put them inside one habit only when the person asks for a routine, a checklist or sub-habits. A listed diario, diário or journal is an activity, writing in a journal, even next to a word such as todo dia or daily.",
                 items = HabitItemSchema(Orbit.Application.Common.AppConstants.MaxHabitDepth)
             },
             same_settings = SameSettingsEntries.Schema(Name)
