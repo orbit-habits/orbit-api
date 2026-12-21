@@ -111,11 +111,11 @@ public sealed class StatedClockTimeTests
     }
 
     [Fact]
-    public void AnUpdateChangesNoSuggestionOfTheTime()
+    public void AnUpdateTakesTheClockTimeOfTheMessageAsRequested()
     {
         var call = ProactiveProposal.KeepRequestedSchedule(Call("update_habit", Habit("21:00")), "walk at 21:00");
 
-        Suggested(call.Args).Should().Equal("due_time", "emoji");
+        Suggested(call.Args).Should().Equal("emoji");
     }
 
     private static string Habit(string time) =>

@@ -4,6 +4,7 @@ using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Entities;
 using Orbit.Application.Habits.Commands;
+using Orbit.Application.Habits.Validators;
 using Orbit.Application.Chat.Tools;
 
 namespace Orbit.Application.Tests.Chat.Tools;
@@ -43,6 +44,42 @@ public sealed class BulkHabitToolArgumentsTests
         var explicitNull = BulkHabitToolArguments.ParseRequiredFilter(Parse(withNull));
         explicitNull.Error.Should().BeNull();
         explicitNull.Filter.Should().BeEquivalentTo(absent.Filter);
+    }
+
+    [Theory]
+    [InlineData("""{"frequency_unit":"Day","days":["Tuesday","Thursday"]}""", FrequencyUnit.Day, 1, 2)]
+    [InlineData("""{"frequency_unit":"Week","days":["Tuesday","Thursday"]}""", FrequencyUnit.Day, 1, 2)]
+    [InlineData("""{"frequency_unit":"Week","frequency_quantity":1,"days":["Tuesday"]}""", FrequencyUnit.Day, 1, 1)]
+    [InlineData("""{"days":["Tuesday","Thursday"]}""", FrequencyUnit.Day, 1, 2)]
+    [InlineData("""{"frequency_unit":"Month"}""", FrequencyUnit.Month, 1, 0)]
+    [InlineData("""{"frequency_unit":"Week","frequency_quantity":3,"is_flexible":true}""", FrequencyUnit.Week, 3, 0)]
+    public void ParseChanges_ANewFrequencySavesTheRuleThatThePreviewShows(string updates, FrequencyUnit unit, int quantity, int days)
+    {
+        var today = new DateOnly(2027, 1, 1);
+        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, Guid.NewGuid(), "Walk", FrequencyUnit.Day, 1, DueDate: today)).Value;
+
+        var (changes, error) = BulkHabitToolArguments.ParseChanges(Parse($$"""{"updates":{{updates}}}"""));
+
+        error.Should().BeNull();
+        new BulkUpdateHabitsCommandValidator().Validate(new BulkUpdateHabitsCommand(habit.UserId,
+            new BulkHabitFilter(false, [habit.Id]), changes!)).Errors.Should().BeEmpty();
+        habit.Update(HabitUpdateValidation.ResolveUpdate(habit, changes!, today).Value).IsSuccess.Should().BeTrue();
+        habit.FrequencyUnit.Should().Be(unit);
+        habit.FrequencyQuantity.Should().Be(quantity);
+        habit.Days.Should().HaveCount(days);
+    }
+
+    [Theory]
+    [InlineData("""{"frequency_unit":"Month"}""", FrequencyUnit.Month, null)]
+    [InlineData("""{"frequency_unit":"Week","days":["Tuesday"]}""", FrequencyUnit.Day, 1)]
+    public void ParseUpdateFields_AnUpdateOfOneHabitKeepsItsQuantityUnlessItNamesWeekdays(string fields, FrequencyUnit unit, int? quantity)
+    {
+        var (changes, error) = BulkHabitToolArguments.ParseUpdateFields(Parse(fields), allowHabitId: true);
+
+        error.Should().BeNull();
+        changes!.FrequencyUnit.Should().Be(unit);
+        changes.FrequencyQuantity.Should().Be(quantity);
+        changes.HasFrequencyQuantity.Should().Be(quantity is not null);
     }
 
     [Fact]

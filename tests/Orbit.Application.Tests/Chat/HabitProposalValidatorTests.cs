@@ -294,6 +294,20 @@ public class HabitProposalValidatorTests
             .Should().Contain("emoji").And.NotContain(["frequency_unit", "frequency_quantity"]);
     }
 
+    [Theory]
+    [InlineData("can you set my walk for seven in the evening?", "19:00", true)]
+    [InlineData("coloca minha caminhada às 19 horas", "19:00", true)]
+    [InlineData("move my walk to the evening", "19:00", false)]
+    [InlineData("can you set my walk for seven in the evening?", "20:00", false)]
+    public void KeepRequestedSchedule_AnUpdateTakesTheClockTimeOfTheMessageAsRequested(string message, string time, bool requested)
+    {
+        var recorded = JsonSerializer.SerializeToElement(new { habit_id = Guid.NewGuid(), due_time = time, suggested_fields = new[] { "due_time" } });
+
+        var call = ProactiveProposal.KeepRequestedSchedule(new("update_habit", "human-update-time-en-4", recorded), message);
+
+        call.Args.GetProperty("suggested_fields").GetArrayLength().Should().Be(requested ? 0 : 1);
+    }
+
     [Fact]
     public void ToolSchemas_KeepScheduleContractWithoutRepeatingPromptGuidance()
     {

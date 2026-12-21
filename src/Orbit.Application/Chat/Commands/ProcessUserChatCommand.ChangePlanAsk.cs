@@ -178,7 +178,8 @@ public partial class ProcessUserChatCommandHandler
     /// The refusal, once for each record set of a turn, of an edit by id whose habits the message does not name although it states
     /// a schedule or a clock time. Such a message asks for a new habit, and the edit changes another habit in its place. A word
     /// of a title counts when it is equal to a word of the message, or when both have five letters or more and the same first
-    /// five letters, so "caminhar" names Caminhada. A turn that answers a card or follows an earlier message
+    /// five letters, so "caminhar" names Caminhada. A word that opens an activity with its own object names no habit, so "walk the dog"
+    /// does not name Walk. A turn that answers a card or follows an earlier message
     /// holds no such refusal. A read before the edit does not name the habit: the model chose the words of the search.
     /// </summary>
     private static ChangeError? UnnamedRecordRefusal(ProposedChange change, IReadOnlyDictionary<Guid, Habit> owned,
@@ -191,10 +192,7 @@ public partial class ProcessUserChatCommandHandler
         if (habits.Count == 0 || habits.All(results.UnnamedRecordsRefused.Contains)
             || !StatedSchedule.NamesSchedule(request.Message) && !StatedTimeOfDay.StatesClockTime(request.Message))
             return null;
-        var words = HabitNameMatcher.Normalize(request.Message).Split(' ');
-        var titles = habits.SelectMany(id => HabitNameMatcher.Normalize(owned[id].Title).Split(' ', StringSplitOptions.RemoveEmptyEntries));
-        if (titles.Any(title => words.Any(word => word == title
-            || word.Length >= 5 && title.Length >= 5 && string.CompareOrdinal(word, 0, title, 0, 5) == 0)))
+        if (NamedHabitWords.Name(request.Message, habits.Select(id => owned[id].Title)))
             return null;
         results.UnnamedRecordsRefused.UnionWith(habits);
         return new(change.Id, "arguments", ChangeListCompiler.RecordNotNamed,
@@ -479,7 +477,8 @@ public partial class ProcessUserChatCommandHandler
     /// The card offers two or more habits of different titles, by their ids or by labels that equal their titles, and the
     /// message holds the full title of exactly one of them: that habit is the one that the person means. Returns it. A card
     /// that asks for the record and offers one habit has that answer too, when no other habit of the person has its title.
-    /// A card that takes several habits has it when the message holds the full title of each habit that the card offers.
+    /// A card has it too when the message holds the full title of each habit that the card offers, no title is a part of another one, and
+    /// the message joins no names with "or" for a card that takes one habit.
     /// </summary>
     private static Habit[] NamedRecordsOfTheCard(AiBlockDefinition definition, JsonElement args, IReadOnlyCollection<Guid> targetIds,
         ProcessUserChatCommand request, ToolExecutionAccumulator results)
@@ -500,7 +499,9 @@ public partial class ProcessUserChatCommandHandler
             return [];
         var named = offered.Where(habit => HabitNameMatcher.MentionsTitle(request.Message, habit.Title)).ToArray();
         var takesAll = asksForTheRecord && eachTitleIsOneHabit && named.Length == offered.Length
-            && JsonArgumentParser.GetOptionalBool(args, AskTool.SeveralArgument) == true;
+            && !titles.Any(title => titles.Any(other => other != title && other.Contains(title, StringComparison.Ordinal)))
+            && (JsonArgumentParser.GetOptionalBool(args, AskTool.SeveralArgument) == true
+                || !HabitNameMatcher.Normalize(request.Message).Split(' ').Any(word => word is "or" or "ou"));
         return named.Length == 1 || takesAll ? named : [];
     }
 
@@ -569,7 +570,7 @@ public partial class ProcessUserChatCommandHandler
 
     /// <summary>
     /// A bulk selection question although nothing is left to select: the message names the whole set, or it holds the name
-    /// of every new habit that the pickList offers to create. The preview is the one confirmation. A pickList to log or skip
+    /// of every new habit that the pickList offers to create, or a word of its own for each of them. The preview is the one confirmation. A pickList to log or skip
     /// habits stays, because its items are the choice itself.
     /// </summary>
     private static bool AsksWhichOfTheNamedItems(AiBlockDefinition definition, JsonElement args, ProcessUserChatCommand request)
@@ -580,7 +581,7 @@ public partial class ProcessUserChatCommandHandler
         var created = definition.Action == "create_habits" ? definition.Items.Select(item => item.Label).ToArray() : [];
         return HabitSetRequestScope.NamesEveryItem(request.Message)
             || created.Length > 1 && created.Distinct(StringComparer.OrdinalIgnoreCase).Count() == created.Length
-                && created.All(label => HabitNameMatcher.MentionsTitle(request.Message, label));
+                && (created.All(label => HabitNameMatcher.MentionsTitle(request.Message, label)) || NamedHabitWords.NameEachApart(request.Message, created));
     }
 
     /// <summary>

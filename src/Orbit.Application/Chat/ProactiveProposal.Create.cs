@@ -65,7 +65,7 @@ public static partial class ProactiveProposal
     /// <summary>
     /// The server, not the model, decides that a stated schedule is requested. A habit write keeps the schedule fields
     /// whose values the message states, and each message that asks for a repetition, such as daily, keeps the frequency.
-    /// A create also keeps a time inside a part of the day that the message names, such as morning, and a clock time that the message writes, such as 21:00.
+    /// It also keeps a clock time that the message writes, such as 21:00, and a create keeps a time inside a part of the day that the message names, such as morning.
     /// The image of a message holds the date, the time and the frequency of a create, so with <paramref name="hasImage"/> they are requested too.
     /// A create of one habit keeps the reminder that the message asks for, and its minutes when the message says how long before.
     /// </summary>
@@ -217,7 +217,7 @@ public static partial class ProactiveProposal
         var stated = StatedSchedule.Fields(message, creates, field => source[field] ?? (proposed as JsonObject)?[field]);
         stated.UnionWith(requested);
         var dueTime = source["due_time"] ?? (proposed as JsonObject)?["due_time"];
-        if (creates && TimeOnly.TryParseExact(dueTime?.ToString(), ["HH:mm", "HH:mm:ss"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var time)
+        if (TimeOnly.TryParseExact(dueTime?.ToString(), ["HH:mm", "HH:mm:ss"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var time)
             && (parts.Any(part => part.Holds(time)) || StatedTimeOfDay.StatesClockTime(message, time)))
             stated.Add("due_time");
         if (proposed is JsonArray names)

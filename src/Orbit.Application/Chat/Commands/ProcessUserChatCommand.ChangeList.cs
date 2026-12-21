@@ -38,11 +38,13 @@ public partial class ProcessUserChatCommandHandler
         ChatContext context, ToolExecutionAccumulator results, int iteration, string? language,
         Func<AiStreamEvent, Task>? streamSink, CancellationToken ct)
     {
-        var calls = response.ToolCalls!;
+        var calls = WithTheCountOfOneHabit(response.ToolCalls!, request, results);
+        response = response with { ToolCalls = calls };
         LogToolCallingIteration(logger, iteration, calls.Count);
         var changeCalls = calls.Where(IsChangeListCall).ToArray();
         var ask = calls.FirstOrDefault(call => call.Name == "ask");
-        var proposed = ChangesOf(changeCalls, ask);
+        var newOnly = LogsOnlyNewHabits(changeCalls, request, results);
+        var proposed = ChangesOf(changeCalls, ask, newOnly);
         var emptyEdits = proposed.Where(EmptyEdits.IsEmpty).ToArray();
         var changes = proposed.Except(emptyEdits).ToArray();
         var askDecision = await DecideRoundAskAsync(ask, request, results, ct);
@@ -76,7 +78,7 @@ public partial class ProcessUserChatCommandHandler
             indexed: SiblingTitleDisambiguator.IndexGroups(context.PromptHabits, habit => context.TodayFacts.DoneTodayIds.Contains(habit.Id)),
             checkedSplits: results.CheckedSplits,
             kept: ask is null ? results.KeptChanges : [],
-            owed: OwedBeside(ask, results),
+            owed: newOnly ? WithoutLogs(OwedBeside(ask, results)) : OwedBeside(ask, results),
             personMessages: messages,
             storedTitles: askDecision is { WillIssue: true } ? null : habitTitles,
             typedMessage: TypedThisTurn(request).LastOrDefault(),
@@ -239,11 +241,26 @@ public partial class ProcessUserChatCommandHandler
     }
 
     /// <summary>
-    /// The changes of one response. Beside an <c>ask</c>, an action can wait for the answer, so the changes declare none.
+    /// The changes of one response. Beside an <c>ask</c>, an action can wait for the answer, so the changes declare none. A list
+    /// that can log only the habit that it creates (<see cref="LogsOnlyNewHabits"/>) declares no log and no skip.
     /// </summary>
-    private static ProposedChange[] ChangesOf(IReadOnlyList<AiToolCall> changeCalls, AiToolCall? ask) =>
+    private static ProposedChange[] ChangesOf(IReadOnlyList<AiToolCall> changeCalls, AiToolCall? ask, bool newOnly) =>
         [.. changeCalls.SelectMany(ChangeDeclarations.Read)
-            .Select(change => NamedRecordSelector.Narrow(ask is null ? change : change with { Actions = null }))];
+            .Select(change => NamedRecordSelector.Narrow(ask is not null ? change with { Actions = null }
+                : newOnly ? change with { Actions = WithoutLogs(change.Actions ?? []) } : change))];
+
+    private static IReadOnlyList<string> WithoutLogs(IReadOnlyList<string> actions) => [.. actions.Where(action => action is not ("log" or "skip"))];
+
+    /// <summary>
+    /// True when the response only creates habits and the message names no stored habit and no set of them. "vou na academia de 2a 4a e 6a..
+    /// marca ai" asks to write the habit down, and the model can also declare a log for it. A habit that waits for its confirmation has no
+    /// record to log, so that action is not missing. After an earlier message the words can point at a habit of that message.
+    /// </summary>
+    private static bool LogsOnlyNewHabits(IReadOnlyList<AiToolCall> changeCalls, ProcessUserChatCommand request, ToolExecutionAccumulator results) =>
+        changeCalls.Count > 0 && changeCalls.All(call => ChangeDeclarations.HoldsAction(call.Name, "create"))
+        && request.BlockAnswer is null && request.History is not { Count: > 0 }
+        && !HabitSetRequestScope.NamesEveryItem(request.Message)
+        && !NamedHabitWords.Name(request.Message, results.AllHabits.Select(habit => habit.Title));
 
     /// <summary>
     /// The previews that the earlier change lists of this turn hold, each with the kind of its write, so one request
