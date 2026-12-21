@@ -355,10 +355,10 @@ public sealed partial class AiProactiveCheckinMessageService(
         return (facts.Trigger, pt) switch
         {
             (ProactiveTrigger.RestartAfterMiss, true) => HasRealMiss(facts)
-                ? $"Hoje de manhã, comece pelo que cabe: {habits}; sem precisar compensar ontem."
+                ? $"Comece pelo que cabe: {habits}; sem compensar ontem."
                 : $"Hoje de manhã, escolha por onde começar: {habits}.",
             (ProactiveTrigger.RestartAfterMiss, false) => HasRealMiss(facts)
-                ? $"This morning, choose a starting point: {habits}; no need to make up for yesterday."
+                ? $"Start with {habits}; no need to make up for yesterday."
                 : $"This morning, choose a starting point: {habits}.",
             (ProactiveTrigger.EveningCheckin, true) => facts.TotalCompletions is > 0
                 ? string.Create(CultureInfo.InvariantCulture, $"Você já concluiu {facts.TotalCompletions} {(facts.TotalCompletions == 1 ? "hábito" : "hábitos")} hoje; para a noite, escolha o que cabe: {habits}.")
