@@ -128,13 +128,22 @@ public static partial class ProactiveProposal
     /// <summary>
     /// A create of one new habit whose message names weekdays one by one takes them as its days when the model sent a count
     /// for each week of the same size and no days. The person said Monday, Wednesday and Friday, not three times a week.
+    /// Weekdays that the message names by number, such as 5a for Thursday, also replace as many other days that the model sent.
     /// </summary>
     private static bool FillNamedWeekdays(JsonObject root, string operation, string message)
     {
         var habit = operation != "bulk_create_habits" ? root
             : root["habits"] is JsonArray { Count: 1 } habits ? habits[0] as JsonObject : null;
         var named = StatedSchedule.NamedWeekdays(message);
-        if (habit is null || named.Length < 2 || HasValue(habit["days"]) || HasValue(habit["habit_id"])
+        if (habit is null || named.Length == 0 || HasValue(habit["habit_id"])) return false;
+        if (habit["days"] is JsonArray { Count: > 0 } sent)
+        {
+            if (sent.Count != named.Length || !StatedSchedule.NumbersEachWeekday(message, named)
+                || named.All(day => sent.Any(value => value?.ToString() == day))) return false;
+            habit["days"] = Days(named);
+            return true;
+        }
+        if (named.Length == 1 && StatedSchedule.StatesCount(message)
             || habit["frequency_unit"]?.ToString() != "Week"
             || !int.TryParse(habit["frequency_quantity"]?.ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out var count)
             || count != named.Length) return false;
@@ -143,9 +152,11 @@ public static partial class ProactiveProposal
         habit.Remove("is_flexible");
         if (habit[Argument] is JsonArray offered)
             foreach (var name in offered.Where(name => name?.ToString() == "is_flexible").ToArray()) offered.Remove(name);
-        habit["days"] = new JsonArray([.. named.Select(day => (JsonNode)JsonValue.Create(day)!)]);
+        habit["days"] = Days(named);
         return true;
     }
+
+    private static JsonArray Days(IEnumerable<string> named) => new([.. named.Select(day => (JsonNode)JsonValue.Create(day)!)]);
 
     private static bool KeepScheduleNode(JsonNode? node, string message, bool creates, bool repeated,
         IReadOnlyList<StatedTimeOfDay.Part> parts)

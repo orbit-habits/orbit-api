@@ -44,6 +44,16 @@ internal static partial class StatedSchedule
         return [.. UniqueWeekdays.Where(day => day.Value.Split(' ').Any(words.Contains)).Select(day => day.Key)];
     }
 
+    /// <summary>True when the message writes each of these weekdays by its Portuguese number, from 2a for Monday to 6a for Friday.</summary>
+    internal static bool NumbersEachWeekday(string message, IEnumerable<string> days)
+    {
+        var words = Words(message).Split(' ');
+        return days.All(day => UniqueWeekdays[day].Split(' ').Any(form => char.IsAsciiDigit(form[0]) && words.Contains(form)));
+    }
+
+    /// <summary>True when the message states a count for each period, such as once a week.</summary>
+    internal static bool StatesCount(string message) => CountForEachPeriod().IsMatch(Words(message));
+
     internal static HashSet<string> Fields(string message, bool creates, Func<string, JsonNode?> value)
     {
         var text = Words(message);

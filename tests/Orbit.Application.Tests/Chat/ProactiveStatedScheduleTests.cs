@@ -155,6 +155,35 @@ public sealed class ProactiveStatedScheduleTests
     }
 
     [Theory]
+    [InlineData("toda 5a tenho que botar o reciclavel pra fora", "Week", "null")]
+    [InlineData("toda 5a tenho que botar o reciclavel pra fora", "Week", "[]")]
+    [InlineData("toda 5a tenho que botar o reciclavel pra fora", "Day", """["Friday"]""")]
+    [InlineData("take the recycling out every thursday", "Week", "null")]
+    public void OneWeekdayThatTheMessageNamesBecomesTheDayOfANewHabit(string message, string unit, string days)
+    {
+        var call = ProactiveProposal.KeepRequestedSchedule(Call("bulk_create_habits",
+            $$"""{"habits":[{"title":"Reciclável","frequency_unit":"{{unit}}","frequency_quantity":1,"is_flexible":{{(unit == "Week" ? "true" : "false")}},"days":{{days}},"suggested_fields":["emoji"]}]}"""),
+            message);
+
+        var habit = call.Args.GetProperty("habits")[0];
+        habit.GetProperty("frequency_unit").GetString().Should().Be("Day");
+        habit.GetProperty("days").EnumerateArray().Select(day => day.GetString()).Should().Equal("Thursday");
+    }
+
+    [Theory]
+    [InlineData("correr uma vez por semana, a partir de segunda", "Week", "null")]
+    [InlineData("separar o lixo na véspera de quinta", "Day", """["Wednesday"]""")]
+    [InlineData("estudar com a 5a série toda sexta", "Day", """["Friday"]""")]
+    public void ADayThatOnlySurroundsTheScheduleChangesNothing(string message, string unit, string days)
+    {
+        var sent = $$"""{"habits":[{"title":"Correr","frequency_unit":"{{unit}}","frequency_quantity":1,"is_flexible":true,"days":{{days}}}]}""";
+
+        var call = ProactiveProposal.KeepRequestedSchedule(Call("bulk_create_habits", sent), message);
+
+        call.Args.GetRawText().Should().Be(sent);
+    }
+
+    [Theory]
     [InlineData("Read 3 times a week")]
     [InlineData("academia segunda e sexta")]
     [InlineData("quero ter 3 hábitos de academia")]

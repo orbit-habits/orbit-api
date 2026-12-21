@@ -15,7 +15,7 @@ public static class HabitModelInstructions
 
     public const string MonthDays = "Days 1 to 31 for Month: dia 8 e 15 de cada mês or the 8th and 15th of every month is [8, 15]. A short month uses its last day.";
 
-    public const string WeekdayShape = "Chosen weekdays: frequency_unit=Day, frequency_quantity=1, days; never Week. Weekdays that the person names, such as segunda quarta e sexta or 2a 4a e 6a, are days, never a count for each week with is_flexible.";
+    public const string WeekdayShape = "Chosen weekdays: frequency_unit=Day, frequency_quantity=1, days; never Week. Weekdays that the person names, such as segunda quarta e sexta or 2a 4a e 6a (Monday, Wednesday, Friday; 5a is Thursday), are days, never a count for each week with is_flexible.";
 
     public static readonly string ScheduleShape = WeekdayShape
         + $" Flexible: needs frequency_unit, no days. month_days: no days or interval_weeks. interval_weeks<={DomainConstants.MaxIntervalWeeks}; end_date>=due_date and start_date; due_end_time>due_time; one emoji."
