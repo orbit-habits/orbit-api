@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Orbit.Application.Chat.References;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
@@ -498,15 +499,15 @@ public partial class ProcessUserChatCommandHandler
     /// <summary>
     /// A question about a value or a record although the request states its schedule and holds no word of a title of the
     /// person. Such a request creates a habit, or it means a habit by another form of its name. Either way the write is
-    /// the answer, and the preview lets the person edit it. A one-time day is a schedule only for a question about the values
-    /// of a new habit, such as the time of its reminder. A question about a missing field of a draft, a check-in, a
+    /// the answer, and the preview lets the person edit it. A one-time day states the schedule only for a question about the
+    /// time of the task or of its reminder. A question about a missing field of a draft, a check-in, a
     /// question after an answer or after a question of the assistant, and a turn that holds a preview stay.
     /// </summary>
     private static bool AsksWhatTheRequestStates(AiBlockDefinition definition, JsonElement args, ProcessUserChatCommand request,
         ToolExecutionAccumulator results)
     {
         var states = StatedSchedule.NamesSchedule(request.Message)
-            || JsonArgumentParser.GetOptionalString(args, "missing_input") == "habit_setup" && StatedSchedule.NamesOneDay(request.Message);
+            || StatedSchedule.NamesOneDay(request.Message) && AsksForATime(definition);
         if (!states || !AsksBeforeAnyAnswer(definition, args, request, results))
             return false;
         var words = HabitNameMatcher.Normalize(request.Message).Split(' ');
@@ -671,6 +672,12 @@ public partial class ProcessUserChatCommandHandler
         return new[] { group.First(), parent }.OfType<Habit>().Any(habit => HabitNameMatcher.MentionsTitle(message, habit.Title)
             && HabitSetRequestScope.NamesSeveralMembers(message, habit.Title));
     }
+
+    private static bool AsksForATime(AiBlockDefinition definition) =>
+        AskedTime().IsMatch(HabitNameMatcher.Normalize(string.Join(' ', (definition.Questions ?? []).Select(question => question.Prompt).Prepend(definition.Title))));
+
+    [GeneratedRegex(@"\b(?:remind\w*|what time|lembr\w*|que horas|(?:que|qual) (?:o )?horario)\b", RegexOptions.CultureInvariant)]
+    private static partial Regex AskedTime();
 
     private static bool AsksYesOrNo(AiBlockDefinition definition) => definition.Form switch
     {

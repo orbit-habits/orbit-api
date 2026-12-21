@@ -173,14 +173,14 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Theory]
-    [InlineData("en", "dont let me forget the light bill tomorrow..", "habit_setup", true)]
-    [InlineData("pt-BR", "não me deixa esquecer o boleto da luz amanha..", "habit_setup", true)]
-    [InlineData("en", "dont let me forget the light bill tomorrow..", "preference", false)]
-    [InlineData("en", "dont let me forget the light bill", "habit_setup", false)]
-    [InlineData("en", "remind me of Water tomorrow", "habit_setup", false)]
-    public async Task UnneededAsk_AOneTimeTaskWithItsDayRefusesAQuestionAboutItsReminderOnce(string language, string message, string missing, bool refused)
+    [InlineData("en", "dont let me forget the light bill tomorrow..", "What time should I remind you to pay the light bill?", true)]
+    [InlineData("pt-BR", "não me deixa esquecer o boleto da luz amanha..", "Que horário você quer para eu te lembrar do boleto?", true)]
+    [InlineData("en", "what should I do tomorrow?", "Which part of the day matters most?", false)]
+    [InlineData("en", "dont let me forget the light bill", "What time should I remind you?", false)]
+    [InlineData("en", "remind me of Water tomorrow", "What time should I remind you?", false)]
+    public async Task UnneededAsk_AOneTimeTaskWithItsDayRefusesAQuestionAboutItsReminderOnce(string language, string message, string question, bool refused)
     {
-        var card = PlainAsk($$"""{"form":"choice","missing_input":"{{missing}}","question":"What time should I remind you?","options":[{"id":"morning","label":"Morning"},{"id":"evening","label":"Evening"}],"allowFreeText":true}""");
+        var card = PlainAsk($$"""{"form":"choice","missing_input":"preference","question":"{{question}}","options":[{"id":"morning","label":"Morning"},{"id":"evening","label":"Evening"}],"allowFreeText":true}""");
 
         var run = await ReplayTurnAsync(message, language, [CreateHabit("Water"), CreateHabit("Walk")], refused ? [[card], [card]] : [[card]]);
 
