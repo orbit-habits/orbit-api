@@ -75,6 +75,29 @@ public sealed class AiRequestCostEstimatorTests(ITestOutputHelper output)
         estimator.EstimateInputTokens(request.RootElement).Should().BeInRange(tokens, tokens * 3L / 2 + 2048);
     }
 
+    /// <summary>
+    /// The provider returns the declarations of the tools that the model loaded on demand, and the next round sends them back
+    /// as input. A strict schema gives a nullable field a list of types, and a tool can have a field named type.
+    /// </summary>
+    [Fact]
+    public async Task ToolsLoadedOnDemand_CountTheirSchemas()
+    {
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var estimator = new AiRequestCostEstimator(cache, Options.Create(Settings));
+        const string request = """
+            {"model":"gpt-6-luna","max_output_tokens":1,"input":[
+              {"role":"user","content":"Delete two of them"},
+              {"type":"tool_search_output","tools":[{"type":"namespace","name":"habit_bulk_changes","tools":[
+                {"type":"function","name":"bulk_delete_habits","parameters":{"type":"object","properties":{
+                  "filter":{"type":["string","null"]},"type":{"type":"string"}}}}]}]}]}
+            """;
+        using var document = JsonDocument.Parse(request);
+
+        estimator.EstimateInputTokens(document.RootElement).Should()
+            .BeGreaterThan(TiktokenTokenizer.CreateForEncoding("o200k_base").CountTokens(document.RootElement.GetProperty("input").GetRawText()));
+        (await estimator.EstimateMicroDollarsAsync(request, default)).Should().BePositive();
+    }
+
     [Theory]
     [InlineData(128)]
     [InlineData(2048)]
