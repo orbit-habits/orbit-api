@@ -22,6 +22,7 @@ Review checks each of these defects.
 ## Tests
 
 - TEST-1 A handler test uses the real Application and Domain code. It mocks only the Infrastructure ports with NSubstitute.
+- TEST-2 **No stale round ask flag** (class `stale-round-ask-flag`): A guard of the `ai_change_plan` ask path is state keyed by the ask it refused (`AskRefusalLedger`, `AskedRecords`, `AskNeededRefused`), never a plain bool of `ToolExecutionAccumulator` that one round sets and a later round reads. Check: `AskRoundFlagGuardTests` reflects over the accumulator and fails on a settable bool that is not in its allowlist of whole-turn facts.
 
 ## Tests that lie
 

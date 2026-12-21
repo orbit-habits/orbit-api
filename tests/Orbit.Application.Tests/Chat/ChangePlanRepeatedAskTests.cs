@@ -145,6 +145,20 @@ public sealed class ChangePlanRepeatedAskTests : IDisposable
     }
 
     [Fact]
+    public async Task ChangePlanAsk_AnAskRefusedAsAnsweredForOneSetStillLetsAskNeededRefuseTheChangeOnAnotherSetOnce()
+    {
+        var water = Enumerable.Range(0, 6).Select(_ => AddHabit("Water - 710ml")).ToArray();
+        var walks = new[] { AddHabit("Walk"), AddHabit("Walk") };
+
+        var run = await ReplayAsync("sim, os 2 últimos", "pt-BR", [[AboutAsk(water[4..])], [LogCall(walks[..1])], [LogCall(walks[..1])]],
+            history: [new("user", "Delete two of my Water habits."), new("assistant", "Você quer excluir os 2 últimos?")], partKinds: ["habitList", "choice"]);
+
+        run.ToolResults[0].Should().ContainSingle().Which.Error.Should().Be("repeated_decision");
+        run.ToolResults[1].SelectMany(ErrorsOf).Should().NotBeEmpty().And.OnlyContain(error => error.Code == ChangeListCompiler.AskNeeded);
+        run.ToolResults[2].SelectMany(ErrorsOf).Should().NotContain(error => error.Code == ChangeListCompiler.AskNeeded, "ask_needed refuses a record set once");
+    }
+
+    [Fact]
     public async Task ChangePlanAsk_ARepeatedDecisionRefusalLetsTheChangeOnTheChosenRecordRun()
     {
         var waters = new[] { AddHabit("Water"), AddHabit("Water"), AddHabit("Water") };
