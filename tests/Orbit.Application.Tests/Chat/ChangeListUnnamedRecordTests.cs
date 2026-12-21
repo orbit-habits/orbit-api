@@ -201,7 +201,7 @@ public partial class ProcessUserChatCommandHandlerTests
         Habit[] habits = [CreateHabit("Water"), CreateHabit("Walk")];
         var read = new AiToolCall("query_habits", "read", ParseArguments("""{"for_selection":false,"search":"Walk","orbit_read_complete":true}"""));
 
-        var run = await ReplayTurnAsync(message, "en", habits, [[read], [UpdateDays(habits[1])]]);
+        var run = await ReplayTurnAsync(message, "en", habits, [[read], [UpdateDays(habits[1])]], blockFirst: true);
 
         run.Held.Should().HaveCount(continues ? 1 : 0);
     }
