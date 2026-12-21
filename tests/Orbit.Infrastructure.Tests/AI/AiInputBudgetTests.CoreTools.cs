@@ -108,4 +108,12 @@ public partial class AiInputBudgetTests
         ChatToolNamespaces.Core.Where(name => name != PlanToolDeclaration.Name).Should().BeSubsetOf(names);
         ChatToolNamespaces.For(names).SelectMany(group => group.ToolNames).Should().OnlyHaveUniqueItems();
     }
+
+    /// <summary>
+    /// The <c>ai_change_plan</c> path declares <c>bulk_create_habits</c> in place of <c>create_habit</c>. When that kind loaded
+    /// on demand, the model sent "Add a dentist appointment tomorrow" as an edit of a habit that does not exist.
+    /// </summary>
+    [Fact]
+    public void TheChangeKindOfEachCoreToolIsCore() =>
+        ChatToolNamespaces.Core.Select(ChangeKinds.KindOf).Should().BeSubsetOf(ChatToolNamespaces.Core);
 }
