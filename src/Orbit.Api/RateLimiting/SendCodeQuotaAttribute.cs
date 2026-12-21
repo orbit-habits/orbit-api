@@ -1,7 +1,9 @@
 using System.Globalization;
+using System.Reflection;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Orbit.Api.Extensions;
+using Orbit.Application.Auth.Services;
 using Orbit.Application.Common;
 using Orbit.Domain.Interfaces;
 
@@ -30,6 +32,11 @@ public sealed class SendCodeQuotaFilter(
 {
     public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
     {
+        if (IsTestAccount(context.ActionArguments.Values))
+        {
+            await next();
+            return;
+        }
         var ct = context.HttpContext.RequestAborted;
         var ipLimit = await config.GetAsync(AppConfigKeys.SendCodeEmailsPerIpPerDay, 100, ct);
         var globalLimit = await config.GetAsync(AppConfigKeys.SendCodeEmailsPerDay, 10_000, ct);
@@ -47,6 +54,22 @@ public sealed class SendCodeQuotaFilter(
             return;
         }
         await next();
+    }
+
+    /// <summary>
+    /// A <c>TEST_ACCOUNTS</c> address gets its fixed code and no email, so it spends no mail budget. Without this a
+    /// suite that signs in again and again drains the daily bucket of its IP, which survives an API restart.
+    /// <see cref="TestAccounts"/> answers only in Development and Staging.
+    /// </summary>
+    private static bool IsTestAccount(IEnumerable<object?> arguments)
+    {
+        foreach (var argument in arguments)
+        {
+            var property = argument?.GetType().GetProperty("Email", BindingFlags.Public | BindingFlags.Instance);
+            if (property?.PropertyType == typeof(string) && property.GetValue(argument) is string email)
+                return TestAccounts.CodeFor(email) is not null;
+        }
+        return false;
     }
 
     private void Reject(ActionExecutingContext context)

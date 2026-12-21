@@ -21,6 +21,7 @@ using Orbit.Infrastructure.Services;
 
 namespace Orbit.Infrastructure.Tests.RateLimiting;
 
+[Collection("ProcessEnvironment")]
 public sealed class SendCodeQuotaTests : IDisposable
 {
     private readonly OrbitDbContext db = new(new DbContextOptionsBuilder<OrbitDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
@@ -73,6 +74,52 @@ public sealed class SendCodeQuotaTests : IDisposable
         db.DistributedRateLimitBuckets.Single(b => b.PolicyName == "send-code-global-day").Count.Should().Be(3);
         clock.Now = clock.Now.AddDays(1);
         await Request("198.51.100.1", true);
+    }
+
+    [Theory]
+    [InlineData("Development", "web0@orbit.test", true)]
+    [InlineData("Staging", "WEB0@orbit.test", true)]
+    [InlineData("Development", "someone@example.com", false)]
+    [InlineData("Production", "web0@orbit.test", false)]
+    public async Task TestAccount_SkipsDailyQuotaOnlyWhereTestAccountsAreRead(string environment, string email, bool skipsQuota)
+    {
+        var previousEnvironment = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT");
+        var previousAccounts = Environment.GetEnvironmentVariable("TEST_ACCOUNTS");
+        try
+        {
+            Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", environment);
+            Environment.SetEnvironmentVariable("TEST_ACCOUNTS", "web0@orbit.test:424242");
+            config.GetAsync(AppConfigKeys.SendCodeEmailsPerIpPerDay, 100, Arg.Any<CancellationToken>()).Returns(1);
+            config.GetAsync(AppConfigKeys.SendCodeEmailsPerDay, 10000, Arg.Any<CancellationToken>()).Returns(1);
+            var attribute = typeof(AuthController).GetMethod(nameof(AuthController.SendCode))!.GetCustomAttribute<SendCodeQuotaAttribute>()!;
+            using var provider = new ServiceCollection().AddSingleton<IDistributedQuotaService>(new DistributedRateLimitService(db, clock))
+                .AddSingleton(config).AddSingleton(new BffClientIpResolver(Options.Create(new BffForwardingSettings { BffForwardingSecret = "forwarding-secret" })))
+                .AddSingleton<TimeProvider>(clock).AddSingleton(logger).BuildServiceProvider();
+            var filter = (IAsyncActionFilter)attribute.CreateInstance(provider);
+            var results = new List<bool>();
+            for (var attempt = 0; attempt < 5; attempt++)
+            {
+                var http = new DefaultHttpContext();
+                var arguments = new Dictionary<string, object?> { ["request"] = new AuthController.SendCodeRequest(email) };
+                var context = new ActionExecutingContext(new ActionContext(http, new RouteData(), new ControllerActionDescriptor()), [], arguments, new object());
+                var ran = false;
+                await filter.OnActionExecutionAsync(context, () =>
+                {
+                    ran = true;
+                    return Task.FromResult(new ActionExecutedContext(context, [], context.Controller));
+                });
+                results.Add(ran);
+            }
+            if (skipsQuota)
+                results.Should().AllBeEquivalentTo(true);
+            else
+                results.Should().Equal(true, false, false, false, false);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", previousEnvironment);
+            Environment.SetEnvironmentVariable("TEST_ACCOUNTS", previousAccounts);
+        }
     }
 
     public void Dispose() => db.Dispose();
