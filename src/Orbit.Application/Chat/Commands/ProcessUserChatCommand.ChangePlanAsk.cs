@@ -151,6 +151,11 @@ public partial class ProcessUserChatCommandHandler
                 refused.Add(unnamed);
                 continue;
             }
+            if (ExistingTitleRefusal(change, owned, request, results) is { } existing)
+            {
+                refused.Add(existing);
+                continue;
+            }
             if (request.BlockAnswer is not null)
                 continue;
             var shared = named.Select(id => HabitAppListOrder.SameTitleGroup(owned[id], account, HabitNameMatcher.TitleKey))
@@ -194,6 +199,39 @@ public partial class ProcessUserChatCommandHandler
         results.UnnamedRecordsRefused.UnionWith(habits);
         return new(change.Id, "arguments", ChangeListCompiler.RecordNotNamed,
             "The message does not name this habit. When the message describes an activity that no habit holds, send a create change for it. Send this change again only when the message means this habit by another name.");
+    }
+
+    /// <summary>
+    /// The refusal, once for each habit of a turn, of a create of one habit whose title an open habit of the account already
+    /// holds. "walk at 19:00 from now on" moves the habit Walk, and a create adds a second Walk in its place.
+    /// </summary>
+    private static ChangeError? ExistingTitleRefusal(ProposedChange change, IReadOnlyDictionary<Guid, Habit> owned,
+        ProcessUserChatCommand request, ToolExecutionAccumulator results)
+    {
+        if (change.Kind is not ("create_habit" or "bulk_create_habits") || request.BlockAnswer is not null || request.History is { Count: > 0 }
+            || NewTitle(change) is not { Length: > 0 } title)
+            return null;
+        var key = HabitNameMatcher.TitleKey(title);
+        var existing = owned.Values.Where(habit => !habit.IsCompleted && HabitNameMatcher.TitleKey(habit.Title) == key).ToArray();
+        if (existing.Length == 0 || existing.All(habit => results.ExistingTitlesRefused.Contains(habit.Id)))
+            return null;
+        results.ExistingTitlesRefused.UnionWith(existing.Select(habit => habit.Id));
+        return new(change.Id, "arguments", ChangeListCompiler.TitleExists,
+            "The account already holds a habit with this title. When the message gives that habit a new time, schedule or other value, send an update change for it. Send this create again only when the message asks for one more habit.",
+            Candidates: [.. existing.Select(habit => habit.Id.ToString())]);
+    }
+
+    private static string? NewTitle(ProposedChange change)
+    {
+        if (change.Arguments.ValueKind != JsonValueKind.Object) return null;
+        var habit = change.Arguments;
+        if (change.Kind == "bulk_create_habits")
+        {
+            if (!habit.TryGetProperty("habits", out var habits) || habits.ValueKind != JsonValueKind.Array || habits.GetArrayLength() != 1
+                || habits[0].ValueKind != JsonValueKind.Object) return null;
+            habit = habits[0];
+        }
+        return JsonArgumentParser.GetOptionalString(habit, "title");
     }
 
     private static bool IsAskedInTurn(IReadOnlyList<Habit> group, IReadOnlySet<Guid> askRecords,

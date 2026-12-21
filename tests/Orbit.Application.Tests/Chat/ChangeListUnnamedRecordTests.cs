@@ -87,6 +87,23 @@ public partial class ProcessUserChatCommandHandlerTests
         item.Fields.Single(field => field.Field == "due_time").Provenance.Should().Be("requested");
     }
 
+    [Fact]
+    public async Task ExistingTitle_ACreateOfAHabitThatExistsIsRefusedOnce()
+    {
+        var create = new BulkCreateHabitsTool(_mediator);
+        AiResponse Again(Habit[] children) => ChangeList(null, true, ("create", create.Name, new
+        {
+            request_actions = new[] { "create" },
+            habits = new[] { new { title = children[0].Title, frequency_unit = "Day", frequency_quantity = 1, due_time = "19:00" } }
+        }));
+
+        var run = await RunChangeListAsync("en", Again, children => [Again(children), Text("en")],
+            message: "walk at 19:00 from now on", tools: [create]);
+
+        run.ToolResults[0].Where(result => !result.Success).SelectMany(ErrorsOf).Should().ContainSingle().Which.Code.Should().Be("title_exists");
+        run.ToolResults[1].Where(result => !result.Success).SelectMany(ErrorsOf).Should().NotContain(error => error.Code == "title_exists");
+    }
+
     [Theory]
     [InlineData("en", "walk only on tuesdays and thursdays", false)]
     [InlineData("en", "move my walk to 7pm", true)]
