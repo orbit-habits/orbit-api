@@ -123,6 +123,9 @@ public class ApplyOnboardingCommandHandler(
         if (prefsResult.IsFailure)
             return prefsResult.PropagateError<ApplyOnboardingResponse>();
 
+        if (createdHabits.Count > 0)
+            user.MarkFirstHabitCreated();
+
         user.CompleteOnboarding();
 
         await unitOfWork.SaveChangesAsync(ct);

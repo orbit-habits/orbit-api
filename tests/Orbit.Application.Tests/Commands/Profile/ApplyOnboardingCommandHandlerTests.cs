@@ -119,6 +119,7 @@ public class ApplyOnboardingCommandHandlerTests
         result.Value.CreatedGoal.Should().BeTrue();
         result.Value.LoggedFirstHabit.Should().BeTrue();
         user.HasCompletedOnboarding.Should().BeTrue();
+        user.HasCreatedFirstHabit.Should().BeTrue();
         user.WeekStartDay.Should().Be(0);
         user.ColorScheme.Should().BeNull();
         await _habitRepo.Received(2).AddAsync(Arg.Any<Habit>(), Arg.Any<CancellationToken>());
@@ -127,6 +128,20 @@ public class ApplyOnboardingCommandHandlerTests
         await _unitOfWork.Received(1).AcquireAdvisoryLockAsync(
             HabitCeilingLock.ForUser(UserId),
             Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Apply_WithoutHabits_LeavesFirstHabitOpen()
+    {
+        var user = CreateProUser();
+        SetupUser(user);
+
+        var result = await CreateHandler().Handle(
+            new ApplyOnboardingCommand(UserId, [], null, null, null), CancellationToken.None);
+
+        result.Value.Applied.Should().BeTrue();
+        user.HasCompletedOnboarding.Should().BeTrue();
+        user.HasCreatedFirstHabit.Should().BeFalse();
     }
 
     [Fact]
