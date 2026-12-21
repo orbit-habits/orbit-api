@@ -349,7 +349,8 @@ public partial class ProcessUserChatCommandHandler
     /// The refusal, once for each distinct question, of a question that the turn already answers. A yes or no question asks
     /// for the approval that the preview asks for. A question about records after the person answered the last question by
     /// the order of those records asks that decision again. A card that offers no habit of a set that the message splits
-    /// settles nothing. The same question sent again is issued. Both replies are recorded in
+    /// settles nothing. The same question sent again is issued, except a yes or no question of a request that states its
+    /// schedule, which gets that rule first. Both replies are recorded in
     /// https://github.com/thomasluizon/orbit-tickets/issues/2668
     /// </summary>
     private static (string Code, string Detail, IReadOnlyList<NamedHabit> Records)? SettledAskRefusal(AiBlockDefinition definition, JsonElement args,
@@ -381,14 +382,18 @@ public partial class ProcessUserChatCommandHandler
                 : "The message names each of these habits. Write the change on all of them now. Send this question again only when the message means other habits.",
                 [.. named.Select(NamedHabit.Of)]);
         else if (AsksWhatTheRequestStates(definition, args, request, results))
-            refusal = (RequestIsComplete,
-                "The request states its schedule. Write the change now. When the message means a habit of the person by another form of its name, such as caminhar for Caminhada, send the update of that habit. Otherwise send the create change with the default for each other value: the preview lets the person edit it. Never offer an existing habit for a new activity. Send this question again only when the message gives no title and means no habit.",
-                []);
+            refusal = RequestStatesTheChange;
         if (refusal is not { } candidate)
             return null;
-        var key = AskRefusalKey.Create(candidate.Code, targetIds);
-        return results.AskRefusals.TryRefuse(key, targetIds) ? candidate : null;
+        if (results.AskRefusals.TryRefuse(AskRefusalKey.Create(candidate.Code, targetIds), targetIds))
+            return candidate;
+        return candidate.Code == AskRefusalLedger.PreviewAsksApproval && AsksWhatTheRequestStates(definition, args, request, results)
+            && results.AskRefusals.TryRefuse(AskRefusalKey.Create(RequestIsComplete, targetIds), targetIds) ? RequestStatesTheChange : null;
     }
+
+    private static (string Code, string Detail, IReadOnlyList<NamedHabit> Records) RequestStatesTheChange => (RequestIsComplete,
+        "The request states its schedule. Write the change now. When the message means a habit of the person by another form of its name, such as caminhar for Caminhada, send the update of that habit. Otherwise send the create change with the default for each other value: the preview lets the person edit it. Never offer an existing habit for a new activity. Send this question again only when the message gives no title and means no habit.",
+        []);
 
     private const string RequestIsComplete = "request_is_complete";
     private const string RecordAlreadyNamed = "record_already_named";

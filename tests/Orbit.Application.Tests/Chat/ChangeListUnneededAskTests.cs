@@ -148,6 +148,17 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Fact]
+    public async Task UnneededAsk_AYesOrNoQuestionSentAgainGetsTheRuleOfAStatedScheduleOnce()
+    {
+        var ask = PlainAsk("""{"form":"question","missing_input":"preference","questions":[{"type":"yesNo","id":"time","prompt":"What time would you like the reminder on Thursdays?","allowFreeText":true}]}""");
+
+        var run = await ReplayTurnAsync("can u remind my list about recycling on Thursdays each week", "en", [CreateHabit("Water")], [[ask], [ask], [ask]]);
+
+        run.ToolResults.SelectMany(round => round).Select(result => result.Error).Should().Equal("preview_asks_approval", "request_is_complete");
+        run.Issued.Should().ContainSingle();
+    }
+
+    [Fact]
     public async Task UnneededAsk_TwoHabitsWithTheSameTitleStayAQuestion()
     {
         Habit[] walks = [CreateHabit("Walk"), CreateHabit("Walk")];
