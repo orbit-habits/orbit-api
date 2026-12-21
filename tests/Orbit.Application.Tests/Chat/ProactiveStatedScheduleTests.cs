@@ -155,6 +155,35 @@ public sealed class ProactiveStatedScheduleTests
     }
 
     [Theory]
+    [InlineData("toda 5a tenho que botar o reciclavel pra fora", "Week", "null")]
+    [InlineData("toda 5a tenho que botar o reciclavel pra fora", "Week", "[]")]
+    [InlineData("toda 5a tenho que botar o reciclavel pra fora", "Day", """["Friday"]""")]
+    [InlineData("take the recycling out every thursday", "Week", "null")]
+    public void OneWeekdayThatTheMessageNamesBecomesTheDayOfANewHabit(string message, string unit, string days)
+    {
+        var call = ProactiveProposal.KeepRequestedSchedule(Call("bulk_create_habits",
+            $$"""{"habits":[{"title":"Reciclável","frequency_unit":"{{unit}}","frequency_quantity":1,"is_flexible":{{(unit == "Week" ? "true" : "false")}},"days":{{days}},"suggested_fields":["emoji"]}]}"""),
+            message);
+
+        var habit = call.Args.GetProperty("habits")[0];
+        habit.GetProperty("frequency_unit").GetString().Should().Be("Day");
+        habit.GetProperty("days").EnumerateArray().Select(day => day.GetString()).Should().Equal("Thursday");
+    }
+
+    [Theory]
+    [InlineData("correr uma vez por semana, a partir de segunda", "Week", "null")]
+    [InlineData("separar o lixo na véspera de quinta", "Day", """["Wednesday"]""")]
+    [InlineData("estudar com a 5a série toda sexta", "Day", """["Friday"]""")]
+    public void ADayThatOnlySurroundsTheScheduleChangesNothing(string message, string unit, string days)
+    {
+        var sent = $$"""{"habits":[{"title":"Correr","frequency_unit":"{{unit}}","frequency_quantity":1,"is_flexible":true,"days":{{days}}}]}""";
+
+        var call = ProactiveProposal.KeepRequestedSchedule(Call("bulk_create_habits", sent), message);
+
+        call.Args.GetRawText().Should().Be(sent);
+    }
+
+    [Theory]
     [InlineData("Read 3 times a week")]
     [InlineData("academia segunda e sexta")]
     [InlineData("quero ter 3 hábitos de academia")]
@@ -178,6 +207,44 @@ public sealed class ProactiveStatedScheduleTests
             message);
 
         Suggested(call.Args.GetProperty("habits")[0]).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("adiciona corrida, duas por semana ta bom")]
+    [InlineData("bota correr ai, 2 vezes semanais")]
+    [InlineData("running, two a week is enough")]
+    [InlineData("correr 2 x semana sem dia fixo")]
+    public void ACountForEachWeekStaysRequestedInEachFormOfTheMessage(string message)
+    {
+        var call = ProactiveProposal.KeepRequestedSchedule(Call("bulk_create_habits",
+            """{"habits":[{"title":"Corrida","frequency_unit":"Week","frequency_quantity":2,"is_flexible":true,"suggested_fields":["frequency_unit","frequency_quantity","is_flexible"]}]}"""),
+            message);
+
+        Suggested(call.Args.GetProperty("habits")[0]).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("update_habit", "move my walk to 7pm", """{"habit_id":"w","due_time":"19:00","reminder_enabled":true,"reminder_times":[15]}""")]
+    [InlineData("update_habit", "can you set my walk for seven in the evening?", """{"habit_id":"w","due_time":"19:00","reminder_enabled":true,"reminder_times":[15]}""")]
+    [InlineData("bulk_update_habits", "caminhada -> 19h", """{"items":[{"habit_id":"w","updates":{"due_time":"19:00","reminder_enabled":true,"reminder_times":[15]}}]}""")]
+    public void AnUpdateToAnotherTimeAddsNoReminder(string name, string message, string args)
+    {
+        var call = ProactiveProposal.KeepRequestedSchedule(Call(name, args), message);
+
+        call.Args.GetRawText().Should().Contain("due_time").And.NotContain("reminder");
+    }
+
+    [Theory]
+    [InlineData("move my walk to 7pm and remind me", """{"habit_id":"w","due_time":"19:00","reminder_enabled":true,"reminder_times":[15]}""")]
+    [InlineData("caminhada às 19h, me avisa antes", """{"habit_id":"w","due_time":"19:00","reminder_enabled":true,"reminder_times":[15]}""")]
+    [InlineData("sim", """{"habit_id":"w","due_time":"19:00","reminder_enabled":true,"reminder_times":[15]}""")]
+    [InlineData("move my walk to 7pm", """{"habit_id":"w","due_time":"19:00","reminder_enabled":true,"reminder_times":[30]}""")]
+    [InlineData("move my walk to 7pm", """{"habit_id":"w","due_time":"19:00","reminder_enabled":true,"reminder_times":[15],"suggested_fields":["reminder_enabled","reminder_times"]}""")]
+    public void AnUpdateKeepsAReminderThatIsRequestedOrSuggested(string message, string args)
+    {
+        var call = ProactiveProposal.KeepRequestedSchedule(Call("update_habit", args), message);
+
+        call.Args.GetRawText().Should().Contain("reminder_times");
     }
 
     private static AiToolCall Call(string name, string args) =>

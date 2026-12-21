@@ -79,6 +79,63 @@ public partial class ProcessUserChatCommandHandlerTests
         payload.Should().Contain($"\"title\":\"{title}\"").And.Contain(habits[1].Id.ToString()).And.NotContain(habits[0].Id.ToString());
     }
 
+    [Theory]
+    [InlineData("muda a caminhada pra ter e qui", true)]
+    [InlineData("quero mudar um hábito", false)]
+    public async Task UnneededAsk_ACardWithOneHabitIsRefusedOnlyWhenTheMessageNamesIt(string message, bool refused)
+    {
+        Habit[] habits = [CreateHabit("Beber água"), CreateHabit("Caminhada")];
+        var card = PlainAsk($$"""{"form":"choice","missing_input":"record_selection","question":"Qual Caminhada você quer alterar?","options":[{"id":"{{habits[1].Id}}","label":"Caminhada"},{"id":"other","label":"Outra"}],"allowFreeText":true}""");
+
+        var run = await ReplayTurnAsync(message, "pt-BR", habits, [[card]]);
+
+        if (refused) RefusalOf(run, "record_already_named").Should().Contain(habits[1].Id.ToString());
+        else run.Issued.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData("tira o Beber água e a Caminhada também", true, true)]
+    [InlineData("tira o Beber água e a Caminhada também", false, false)]
+    [InlineData("tira os hábitos que não uso", true, false)]
+    public async Task UnneededAsk_ACardThatTakesSeveralIsRefusedWhenTheMessageNamesEachHabit(string message, bool several, bool refused)
+    {
+        Habit[] habits = [CreateHabit("Beber água"), CreateHabit("Caminhada")];
+        var card = PlainAsk($$"""{"form":"choice","missing_input":"record_selection","question":"Quais hábitos você quer excluir?","about":["{{habits[0].Id}}","{{habits[1].Id}}"],"several":{{(several ? "true" : "false")}},"allowFreeText":false}""");
+
+        var run = await ReplayTurnAsync(message, "pt-BR", habits, [[card]]);
+
+        if (refused) RefusalOf(run, "record_already_named").Should().ContainAll(habits.Select(habit => habit.Id.ToString()));
+        else run.Issued.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData("wipe water + walk", true)]
+    [InlineData("wipe them", false)]
+    public async Task UnneededAsk_ACardThatAsksWhatAWordMeansIsRefusedOnceWithTheNamedHabits(string message, bool refused)
+    {
+        Habit[] habits = [CreateHabit("Water"), CreateHabit("Walk"), CreateHabit("Read")];
+        var card = PlainAsk("""{"form":"choice","missing_input":"record_selection","question":"What do you mean by wipe?","options":[{"id":"delete","label":"Delete them"},{"id":"log","label":"Mark done"},{"id":"skip","label":"Skip today"}]}""");
+
+        var run = await ReplayTurnAsync(message, "en", habits, [[card], [card]]);
+
+        if (refused) RefusalOf(run, "record_already_named").Should().ContainAll(habits[..2].Select(habit => habit.Id.ToString())).And.NotContain(habits[2].Id.ToString());
+        run.Issued.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData("Delete permanently", "Keep it", true)]
+    [InlineData("Excluir de vez", "Manter", true)]
+    [InlineData("Morning", "Evening", false)]
+    public async Task UnneededAsk_ACardThatAsksToApproveADeleteIsRefused(string first, string second, bool refused)
+    {
+        var card = PlainAsk($$"""{"form":"choice","missing_input":"check_in","question":"Permanently delete the “Walk” habit?","options":[{"id":"a","label":"{{first}}"},{"id":"b","label":"{{second}}"}]}""");
+
+        var run = await ReplayTurnAsync("please take walking off my list for good", "en", [CreateHabit("Water"), CreateHabit("Walk")], [[card]]);
+
+        if (refused) RefusalOf(run, "preview_asks_approval");
+        else run.Issued.Should().ContainSingle();
+    }
+
     [Fact]
     public async Task UnneededAsk_ALabelCardThatNamesTheHabitByItsTitleIsRefusedWithThatHabit()
     {
@@ -101,6 +158,17 @@ public partial class ProcessUserChatCommandHandlerTests
         var run = await ReplayTurnAsync(message, "en", habits, [[ask], [ask]]);
 
         run.ToolResults.SelectMany(round => round).Count(item => item.Name == "ask" && !item.Success).Should().Be(1);
+        run.Issued.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task UnneededAsk_AYesOrNoQuestionSentAgainGetsTheRuleOfAStatedScheduleOnce()
+    {
+        var ask = PlainAsk("""{"form":"question","missing_input":"preference","questions":[{"type":"yesNo","id":"time","prompt":"What time would you like the reminder on Thursdays?","allowFreeText":true}]}""");
+
+        var run = await ReplayTurnAsync("can u remind my list about recycling on Thursdays each week", "en", [CreateHabit("Water")], [[ask], [ask], [ask]]);
+
+        run.ToolResults.SelectMany(round => round).Select(result => result.Error).Should().Equal("preview_asks_approval", "request_is_complete");
         run.Issued.Should().ContainSingle();
     }
 

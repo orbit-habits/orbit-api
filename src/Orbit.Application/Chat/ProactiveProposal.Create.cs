@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Orbit.Domain.Models;
 using Orbit.Application.Common;
 
@@ -77,6 +78,7 @@ public static partial class ProactiveProposal
         var parts = creates ? StatedTimeOfDay.Named(message) : [];
         var changed = createdHabits == 1 && FillStatedTime(root, call.Name, message, parts);
         changed |= createdHabits == 1 && creates && FillNamedWeekdays(root, call.Name, message);
+        changed |= !creates && StatesOnlyATime(message) && RemoveDefaultReminder(root);
         changed |= KeepScheduleNode(root, message, creates, repeated, parts);
         return changed ? call with { Args = JsonSerializer.SerializeToElement(root) } : call;
     }
@@ -128,13 +130,22 @@ public static partial class ProactiveProposal
     /// <summary>
     /// A create of one new habit whose message names weekdays one by one takes them as its days when the model sent a count
     /// for each week of the same size and no days. The person said Monday, Wednesday and Friday, not three times a week.
+    /// Weekdays that the message names by number, such as 5a for Thursday, also replace as many other days that the model sent.
     /// </summary>
     private static bool FillNamedWeekdays(JsonObject root, string operation, string message)
     {
         var habit = operation != "bulk_create_habits" ? root
             : root["habits"] is JsonArray { Count: 1 } habits ? habits[0] as JsonObject : null;
         var named = StatedSchedule.NamedWeekdays(message);
-        if (habit is null || named.Length < 2 || HasValue(habit["days"]) || HasValue(habit["habit_id"])
+        if (habit is null || named.Length == 0 || HasValue(habit["habit_id"])) return false;
+        if (habit["days"] is JsonArray { Count: > 0 } sent)
+        {
+            if (sent.Count != named.Length || !StatedSchedule.NumbersEachWeekday(message, named)
+                || named.All(day => sent.Any(value => value?.ToString() == day))) return false;
+            habit["days"] = Days(named);
+            return true;
+        }
+        if (named.Length == 1 && StatedSchedule.StatesCount(message)
             || habit["frequency_unit"]?.ToString() != "Week"
             || !int.TryParse(habit["frequency_quantity"]?.ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out var count)
             || count != named.Length) return false;
@@ -143,9 +154,35 @@ public static partial class ProactiveProposal
         habit.Remove("is_flexible");
         if (habit[Argument] is JsonArray offered)
             foreach (var name in offered.Where(name => name?.ToString() == "is_flexible").ToArray()) offered.Remove(name);
-        habit["days"] = new JsonArray([.. named.Select(day => (JsonNode)JsonValue.Create(day)!)]);
+        habit["days"] = Days(named);
         return true;
     }
+
+    private static JsonArray Days(IEnumerable<string> named) => new([.. named.Select(day => (JsonNode)JsonValue.Create(day)!)]);
+
+    private static bool StatesOnlyATime(string message) => !ReminderWord().IsMatch(HabitNameMatcher.Normalize(message))
+        && (StatedTimeOfDay.StatesTimeNumber(message) || StatedTimeOfDay.Named(message).Count > 0);
+
+    /// <summary>
+    /// An update that moves a habit to another time keeps the reminders of the habit. The default reminder is for a new item, so
+    /// an update beside a new time holds it only as a suggestion, or when the message is about reminders.
+    /// </summary>
+    private static bool RemoveDefaultReminder(JsonNode? node)
+    {
+        if (node is JsonArray items) return items.Aggregate(false, (changed, item) => RemoveDefaultReminder(item) || changed);
+        if (node is not JsonObject source) return false;
+        var changed = source.ToArray().Aggregate(false, (any, property) => RemoveDefaultReminder(property.Value) || any);
+        if (!HasValue(source["due_time"]) || source["reminder_enabled"]?.GetValueKind() != JsonValueKind.True
+            || source["reminder_times"] is not JsonArray { Count: 1 } times || times[0]?.ToString() != $"{AppConstants.DefaultReminderMinutes}"
+            || source[Argument] is JsonArray offered && offered.Any(name => name?.ToString() is "reminder_enabled" or "reminder_times"))
+            return changed;
+        source.Remove("reminder_enabled");
+        source.Remove("reminder_times");
+        return true;
+    }
+
+    [GeneratedRegex(@"\b(?:remind\w*|notif\w*|alert\w*|alarm\w*|lembr\w*|avis\w*|minut\w*|min|before|antes)\b", RegexOptions.CultureInvariant)]
+    private static partial Regex ReminderWord();
 
     private static bool KeepScheduleNode(JsonNode? node, string message, bool creates, bool repeated,
         IReadOnlyList<StatedTimeOfDay.Part> parts)

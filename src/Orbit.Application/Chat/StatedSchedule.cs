@@ -44,6 +44,16 @@ internal static partial class StatedSchedule
         return [.. UniqueWeekdays.Where(day => day.Value.Split(' ').Any(words.Contains)).Select(day => day.Key)];
     }
 
+    /// <summary>True when the message writes each of these weekdays by its Portuguese number, from 2a for Monday to 6a for Friday.</summary>
+    internal static bool NumbersEachWeekday(string message, IEnumerable<string> days)
+    {
+        var words = Words(message).Split(' ');
+        return days.All(day => UniqueWeekdays[day].Split(' ').Any(form => char.IsAsciiDigit(form[0]) && words.Contains(form)));
+    }
+
+    /// <summary>True when the message states a count for each period, such as once a week.</summary>
+    internal static bool StatesCount(string message) => CountForEachPeriod().IsMatch(Words(message));
+
     internal static HashSet<string> Fields(string message, bool creates, Func<string, JsonNode?> value)
     {
         var text = Words(message);
@@ -127,7 +137,7 @@ internal static partial class StatedSchedule
         _ => int.TryParse(word, NumberStyles.None, CultureInfo.InvariantCulture, out var number) ? number : null
     };
 
-    [GeneratedRegex(@"\b(?:(?<count>once|twice)|(?<count>\d{1,2}|one|two|three|four|five|six|seven|um|uma|dois|duas|tres|quatro|cinco|seis|sete) ?(?:x|times?|vez|vezes|days?|dias?))(?: (?:a|an|per|each|every|por|na|no|ao|a cada))? (?<unit>day|daily|week|weekly|month|monthly|year|yearly|dia|semana|semanalmente|mes|mensalmente|ano)\b", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(?:(?<count>once|twice)|(?<count>\d{1,2}|one|two|three|four|five|six|seven|um|uma|dois|duas|tres|quatro|cinco|seis|sete)(?: ?(?:x|times?|vez|vezes|days?|dias?)|(?= (?:a|per|por) )))(?: (?:a|an|per|each|every|por|na|no|ao|a cada))? (?<unit>day|daily|week|weekly|month|monthly|year|yearly|dia|diarias|semana|semanais|semanalmente|mes|mensais|mensalmente|ano|anuais)\b", RegexOptions.CultureInvariant)]
     private static partial Regex CountForEachPeriod();
 
     [GeneratedRegex(@"\b(?:daily|every day|each day|todo dia|todos os dias|diari[ao]s?|diariamente)\b", RegexOptions.CultureInvariant)]

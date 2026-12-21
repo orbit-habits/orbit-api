@@ -2,6 +2,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Commands;
+using Orbit.Application.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Models;
@@ -13,14 +14,14 @@ namespace Orbit.Infrastructure.Tests.AI;
 public partial class AiInputBudgetTests
 {
     /// <summary>The request of one real chat turn of an account with two habits, built through the handler.</summary>
-    private async Task<JsonDocument> ChatRequestAsync(bool ask = false)
+    private async Task<JsonDocument> ChatRequestAsync(bool ask = false, params string[] flags)
     {
         var transport = new SequenceHandler(ResponsesTestData.Text("done"));
         var user = User.Create("Writer", "core@example.com").Value;
         var date = new DateOnly(2026, 1, 1);
         var habits = new[] { "Run", "Read" }.Select(title =>
             Habit.Create(new HabitCreateParams(HabitSchedule.OneTime, user.Id, title, null, null, DueDate: date)).Value).ToArray();
-        var handler = BuildHandler(BuildService(transport), RegisteredTools(), user, habits, date);
+        var handler = BuildHandler(BuildService(transport), RegisteredTools(), user, habits, date, enabledFlags: flags);
         var command = new ProcessUserChatCommand(user.Id, "log my run today",
             ClientContext: ask ? new AgentClientContext(SupportsParts: true, PartKinds: ["choice", "pickList"]) : null);
 
@@ -111,9 +112,21 @@ public partial class AiInputBudgetTests
 
     /// <summary>
     /// The <c>ai_change_plan</c> path declares <c>bulk_create_habits</c> in place of <c>create_habit</c>. When that kind loaded
-    /// on demand, the model sent "Add a dentist appointment tomorrow" as an edit of a habit that does not exist.
+    /// on demand, the model sent "Add a dentist appointment tomorrow" as an edit of a habit that does not exist. When only the
+    /// edit of many habits loaded on demand, "delete two of them and rename the other 4" renamed one habit.
     /// </summary>
     [Fact]
-    public void TheChangeKindOfEachCoreToolIsCore() =>
-        ChatToolNamespaces.Core.Select(ChangeKinds.KindOf).Should().BeSubsetOf(ChatToolNamespaces.Core);
+    public async Task ChangePlanRequest_DeclaresEachChangeOfHabitsInFullUnder20000Tokens()
+    {
+        using var request = await ChatRequestAsync(ask: true, FeatureFlagKeys.AiChangePlan);
+        var tools = request.RootElement.GetProperty("tools");
+
+        var loose = tools.EnumerateArray().Where(tool => tool.GetProperty("type").GetString() == "function")
+            .Select(tool => tool.GetProperty("name").GetString()!).ToArray();
+        loose.Should().BeEquivalentTo(ChatToolNamespaces.Core.Where(name => name != PlanToolDeclaration.Name)
+            .Select(ChangeKinds.KindOf).Concat(ChatToolNamespaces.CoreKinds).Distinct());
+        var tokens = O200kTokenCounter.Shared.CountTokens(ModelVisibleTools(tools));
+        output.WriteLine($"change plan tools array: {tokens} tokens");
+        tokens.Should().BeLessThan(20_000);
+    }
 }

@@ -15,7 +15,7 @@ public static class HabitModelInstructions
 
     public const string MonthDays = "Days 1 to 31 for Month: dia 8 e 15 de cada mês or the 8th and 15th of every month is [8, 15]. A short month uses its last day.";
 
-    public const string WeekdayShape = "Chosen weekdays: frequency_unit=Day, frequency_quantity=1, days; never Week. Weekdays that the person names, such as segunda quarta e sexta or 2a 4a e 6a, are days, never a count for each week with is_flexible.";
+    public const string WeekdayShape = "Chosen weekdays: frequency_unit=Day, frequency_quantity=1, days; never Week. Weekdays that the person names, such as segunda quarta e sexta or 2a 4a e 6a (5a is Thursday), are days, never a count for each week with is_flexible.";
 
     public static readonly string ScheduleShape = WeekdayShape
         + $" Flexible: needs frequency_unit, no days. month_days: no days or interval_weeks. interval_weeks<={DomainConstants.MaxIntervalWeeks}; end_date>=due_date and start_date; due_end_time>due_time; one emoji."
@@ -23,7 +23,7 @@ public static class HabitModelInstructions
 
     public static readonly string TimesAndReminders =
         "Time-of-day words, not routine names, set due_time: manhã 08:00, meio-dia 12:00, tarde 15:00, final da tarde 17:00, noite 20:00, same in English."
-        + $" A new item with a time gets reminder_enabled=true and reminder_times=[{AppConstants.DefaultReminderMinutes}] unless declined. A reminder with no readable time: ask the time.";
+        + $" A new item with a time gets reminder_enabled=true and reminder_times=[{AppConstants.DefaultReminderMinutes}] unless declined. An existing item keeps its reminders. A reminder with no readable time: ask the time.";
 
     public const string Schedule = "A Task is one-time: frequency_unit=OneTime in create tools, stored as null, with due_date and requested due_time. A dated event or single dated instruction is a Task unless repetition was requested. A Habit has Day, Week, Month or Year and a positive frequency_quantity. Daily weekdays require Day/1; is_flexible tracks a quantity within a window and cannot have weekdays. General is a one-time task with no date (is_general=true). Log completes; unlog reopens. No recurrence or avoid type. end_date is inclusive and only recurring items use it. A preparation that starts N days or hours before an event and continues until it is a Day/1 Habit: set due_date to the first local date and inclusive end_date to the event date. start_date is only the recurrence anchor and never replaces due_date. Keep a single dated action as a Task. For an activity lasting until a collection or other deadline, put its ending clock time in due_end_time, not due_time; omit due_time when its start was not specified. Never leave temporary preparation recurring indefinitely. " + EventPreparation;
 

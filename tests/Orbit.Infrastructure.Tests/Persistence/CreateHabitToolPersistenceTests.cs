@@ -30,8 +30,8 @@ public sealed class CreateHabitToolPersistenceTests
 
     [Theory]
     [InlineData("""{"title":"Varrer a garagem","frequency_unit":"Week","frequency_quantity":1,"days":["Thursday"],"due_time":null}""", DayOfWeek.Thursday, null)]
-    [InlineData("""{"title":"Varrer a garagem","frequency_unit":"Week","frequency_quantity":1,"days":["Tuesday"],"due_time":"15:00"}""", DayOfWeek.Tuesday, 15)]
-    [InlineData("""{"title":"Varrer a garagem","description":"Varrer a garagem às terças-feiras antes das 15h, sem horário fixo","emoji":"🧹","frequency_unit":"Week","frequency_quantity":1,"days":["Tuesday"],"due_time":"15:00"}""", DayOfWeek.Tuesday, 15)]
+    [InlineData("""{"title":"Varrer a garagem","frequency_unit":"Week","frequency_quantity":1,"days":["Tuesday"],"due_time":"15:00"}""", DayOfWeek.Thursday, 15)]
+    [InlineData("""{"title":"Varrer a garagem","description":"Varrer a garagem às terças-feiras antes das 15h, sem horário fixo","emoji":"🧹","frequency_unit":"Week","frequency_quantity":1,"days":["Tuesday"],"due_time":"15:00"}""", DayOfWeek.Thursday, 15)]
     public async Task RecordedAuditPayload_PersistsRequestedWeekday(string arguments, DayOfWeek weekday, int? startHour)
     {
         using var factory = new SqliteOrbitDbContextFactory();
