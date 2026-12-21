@@ -128,18 +128,74 @@ public partial class LogHabitCommandHandler(
         var habit = matches.FirstOrDefault();
         if (habit is null)
             return Result.Failure(ErrorMessages.HabitNotFound);
-        if (habit.Schedule == HabitSchedule.General && habit.IsCompleted && !request.ToggleExisting)
+        var precheck = CheckLoadedHabitBeforeSchedule(habit, request.Date ?? today, today, request.ToggleExisting,
+            out var alreadyResolved);
+        if (precheck.IsFailure || alreadyResolved)
+            return precheck;
+        var weekStart = await dates.GetUserWeekStartDayAsync(request.UserId, ct);
+        var resolution = await HabitDueDateResolutionLoader.LoadAsync(request.UserId, logs, [habit], today.AddDays(-AppConstants.MaxReadRangeDays), ct);
+        return CheckLoadedHabitSchedule(habit, request.Date ?? today, today, weekStart, resolution.Contains(habit.Id));
+    }
+
+    internal static async Task<Result> CheckBatchArgumentsAsync(BulkLogHabitsCommand request,
+        IGenericRepository<Habit> habits, IGenericRepository<HabitLog> logs, IUserDateService dates, CancellationToken ct)
+    {
+        if (request.Items.Count == 0)
+            return Result.Success();
+        var today = await dates.GetUserTodayAsync(request.UserId, ct);
+        var ids = request.Items.Select(item => item.HabitId).Distinct().ToList();
+        var loaded = await habits.FindAsync(h => h.UserId == request.UserId && ids.Contains(h.Id),
+            q => q.Include(h => h.Logs), ct);
+        var byId = loaded.ToDictionary(h => h.Id);
+        var needsSchedule = new List<(Habit Habit, DateOnly Target)>(request.Items.Count);
+        foreach (var item in request.Items)
+        {
+            if (!byId.TryGetValue(item.HabitId, out var habit))
+                return Result.Failure(ErrorMessages.HabitNotFound);
+            var target = item.Date ?? today;
+            var precheck = CheckLoadedHabitBeforeSchedule(habit, target, today, toggleExisting: false, out var alreadyResolved);
+            if (precheck.IsFailure)
+                return precheck;
+            if (!alreadyResolved)
+                needsSchedule.Add((habit, target));
+        }
+        if (needsSchedule.Count == 0)
+            return Result.Success();
+        var weekStart = await dates.GetUserWeekStartDayAsync(request.UserId, ct);
+        var resolution = await HabitDueDateResolutionLoader.LoadAsync(request.UserId, logs,
+            needsSchedule.Select(entry => entry.Habit).DistinctBy(h => h.Id),
+            today.AddDays(-AppConstants.MaxReadRangeDays), ct);
+        foreach (var (habit, target) in needsSchedule)
+        {
+            var schedule = CheckLoadedHabitSchedule(habit, target, today, weekStart, resolution.Contains(habit.Id));
+            if (schedule.IsFailure)
+                return schedule;
+        }
+        return Result.Success();
+    }
+
+    private static Result CheckLoadedHabitBeforeSchedule(Habit habit, DateOnly target, DateOnly today,
+        bool toggleExisting, out bool alreadyResolved)
+    {
+        alreadyResolved = false;
+        if (habit.Schedule == HabitSchedule.General && habit.IsCompleted && !toggleExisting)
             return Result.Failure(DomainErrors.CannotLogCompletedHabit);
-        var target = request.Date ?? today;
         var window = ValidateDateWindow(habit, target, today);
         if (window.IsFailure)
             return window;
         if (HabitCompletionLogResolver.Resolve(habit, target) is not null && habit.Schedule != HabitSchedule.Flexible
             && (habit.Schedule != HabitSchedule.General || habit.IsCompleted))
-            return request.ToggleExisting ? Result.Success() : Result.Failure(DomainErrors.AlreadyLoggedForDate);
-        var weekStart = await dates.GetUserWeekStartDayAsync(request.UserId, ct);
-        var resolution = await HabitDueDateResolutionLoader.LoadAsync(request.UserId, logs, [habit], today.AddDays(-AppConstants.MaxReadRangeDays), ct);
-        var schedule = ValidateTargetDate(habit, target, today, weekStart, resolution.Contains(habit.Id));
+        {
+            alreadyResolved = true;
+            return toggleExisting ? Result.Success() : Result.Failure(DomainErrors.AlreadyLoggedForDate);
+        }
+        return Result.Success();
+    }
+
+    private static Result CheckLoadedHabitSchedule(Habit habit, DateOnly target, DateOnly today,
+        int weekStart, bool dueDateResolved)
+    {
+        var schedule = ValidateTargetDate(habit, target, today, weekStart, dueDateResolved);
         return schedule.IsFailure ? schedule : habit.CheckLog(target, weekStart);
     }
 

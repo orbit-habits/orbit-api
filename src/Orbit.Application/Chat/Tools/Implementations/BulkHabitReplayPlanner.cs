@@ -45,7 +45,7 @@ public sealed class BulkHabitReplayPlanner(
             var date = !args.TryGetProperty("date", out var selectedDate) || selectedDate.ValueKind == JsonValueKind.Null
                 ? await userDateService.GetUserTodayAsync(userId, token)
                 : DateOnly.ParseExact(selectedDate.GetString()!, "yyyy-MM-dd", CultureInfo.InvariantCulture);
-            var habits = await BulkHabitSelection.LoadAsync(habitRepository, userId, filter!, token);
+            var habits = await BulkHabitSelection.LoadAsync(habitRepository, userId, filter!, token, includeTags: false);
             return new BulkHabitReplayPlan(date, habits.Select(habit => habit.Id).ToArray());
         }, cancellationToken);
         if (plan.HabitIds.Count == 0)

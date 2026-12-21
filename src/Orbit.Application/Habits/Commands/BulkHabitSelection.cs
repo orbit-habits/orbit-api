@@ -30,14 +30,19 @@ internal static class BulkHabitSelection
         IGenericRepository<Habit> habitRepository,
         Guid userId,
         BulkHabitFilter filter,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool includeTags = true)
     {
+        var filterByIds = !filter.All && filter.HabitIds.Count > 0;
+        var ids = filterByIds ? filter.HabitIds : [];
+        var loadTags = includeTags || !string.IsNullOrWhiteSpace(filter.Tag);
         var habits = await habitRepository.FindAsync(
             habit => habit.UserId == userId
+                && (!filterByIds || ids.Contains(habit.Id))
                 && (filter.IsCompleted.HasValue
                     ? habit.IsCompleted == filter.IsCompleted.Value
                     : filter.IncludeCompleted || !habit.IsCompleted),
-            query => query.Include(habit => habit.Tags),
+            loadTags ? query => query.Include(habit => habit.Tags) : null,
             cancellationToken);
 
         return Select(habits, filter);

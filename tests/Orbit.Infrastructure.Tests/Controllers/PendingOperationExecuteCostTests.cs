@@ -1,6 +1,8 @@
 using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
+using Hangfire;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -11,12 +13,15 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Configuration;
 using NSubstitute;
 using Orbit.Api.Controllers;
+using Orbit.Api.Extensions;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Validators;
+using Orbit.Application.Common;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
+using Orbit.Domain.Events;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
 using Orbit.Infrastructure.Persistence;
@@ -26,7 +31,9 @@ namespace Orbit.Infrastructure.Tests.Controllers;
 
 public class PendingOperationExecuteCostTests
 {
-    private const int CommandCeiling = 67;
+    private const int CommandCeiling = 52;
+    private const int SqliteChangeSetCeiling = 62;
+    private const int SqliteBulkLogReadCeiling = 44;
 
     [Theory]
     [InlineData(true)]
@@ -111,6 +118,93 @@ public class PendingOperationExecuteCostTests
         factory.CreateLogger<AiController>().IsEnabled(LogLevel.Debug).Should().Be(written);
     }
 
+    [Fact]
+    public async Task ExecuteAccountChanges_WithOffersAndRecording_PreviewsOnceAndStaysUnderCommandBudget()
+    {
+        var counter = new CountingDbCommandInterceptor();
+        var previews = new List<string>();
+        using var database = new SqliteOrbitDbContextFactory(counter);
+        await using var provider = BuildSqliteServices(database, previews);
+        var clientContext = new AgentClientContext("web", "en", ConversationId: Guid.NewGuid(), SupportsParts: true,
+            SupportsPendingOperationChanges: true, SupportsProactiveOffers: true,
+            SupportsPendingOperationPlacement: true, SupportsPendingOperationEntityDetail: true);
+        ApprovedSet approval;
+        await using (var setup = provider.CreateAsyncScope())
+        {
+            var db = setup.ServiceProvider.GetRequiredService<OrbitDbContext>();
+            (await db.AppFeatureFlags.SingleAsync(item => item.Key == FeatureFlagKeys.AiConversationRecording)).SetEnabled(true);
+            await db.SaveChangesAsync();
+            approval = await ApproveTwoDeletesAndFourRenamesAsync(setup.ServiceProvider, clientContext);
+        }
+
+        await using var scope = provider.CreateAsyncScope();
+        var controller = ActivatorUtilities.CreateInstance<AiController>(scope.ServiceProvider);
+        controller.ControllerContext = SignedIn(approval.UserId);
+        counter.Reset();
+        previews.Clear();
+
+        var result = await controller.ExecutePendingOperation(approval.PendingOperationId,
+            new(approval.Token, clientContext), default);
+
+        var response = result.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeOfType<AgentExecuteOperationResponse>().Subject;
+        response.Operation.Status.Should().Be(AgentOperationStatus.Succeeded, response.Operation.PolicyReason);
+        previews.Should().Equal([AccountChangeSet.OperationName, "bulk_delete_habits", "bulk_update_habits"]);
+        counter.CommandCount.Should().BeLessThanOrEqualTo(SqliteChangeSetCeiling);
+        var remaining = await database.CreateContext().Habits.AsNoTracking().Where(habit => habit.UserId == approval.UserId).ToListAsync();
+        remaining.Select(habit => habit.Title).Should().BeEquivalentTo(
+            ["Water", "Water - 1.18L", "Water - 1.18L", "Water - 1.18L", "Water - 1.18L"]);
+    }
+
+    [Fact]
+    public async Task ExecuteBulkLog_EightyNewHabits_PreviewsOnceAndStaysUnderCommandBudget()
+    {
+        var counter = new CountingDbCommandInterceptor();
+        var previews = new List<string>();
+        using var database = new SqliteOrbitDbContextFactory(counter);
+        await using var provider = BuildSqliteServices(database, previews);
+        var clientContext = new AgentClientContext("web", "en", ConversationId: Guid.NewGuid(), SupportsParts: true,
+            SupportsPendingOperationChanges: true, SupportsProactiveOffers: true);
+        Guid userId;
+        Guid pendingId;
+        string token;
+        await using (var setup = provider.CreateAsyncScope())
+        {
+            var services = setup.ServiceProvider;
+            var db = services.GetRequiredService<OrbitDbContext>();
+            (await db.AppFeatureFlags.SingleAsync(item => item.Key == FeatureFlagKeys.AiConversationRecording)).SetEnabled(true);
+            var user = User.Create("Eval", "eval@example.com").Value;
+            user.StartTrial(DateTime.UtcNow.AddDays(7));
+            var today = await services.GetRequiredService<IUserDateService>().GetUserTodayAsync(user.Id, default);
+            var habits = Enumerable.Range(0, 80).Select(index => Habit.Create(new HabitCreateParams(
+                HabitSchedule.Recurring, user.Id, $"Habit {index}", FrequencyUnit.Day, 1, today)).Value).ToArray();
+            db.Users.Add(user);
+            db.Habits.AddRange(habits);
+            await db.SaveChangesAsync();
+            userId = user.Id;
+            var held = await services.GetRequiredService<IAgentOperationExecutor>().ExecuteAsync(new(userId,
+                "bulk_log_habits", JsonSerializer.SerializeToElement(new { habit_ids = habits.Select(habit => habit.Id) }),
+                AgentExecutionSurface.Chat, AgentAuthMethod.Jwt, ClientContext: clientContext));
+            pendingId = held.PendingOperation!.Id;
+            token = services.GetRequiredService<IPendingAgentOperationStore>().Confirm(userId, pendingId)!.ConfirmationToken;
+        }
+
+        await using var scope = provider.CreateAsyncScope();
+        var controller = ActivatorUtilities.CreateInstance<AiController>(scope.ServiceProvider);
+        controller.ControllerContext = SignedIn(userId);
+        counter.Reset();
+        previews.Clear();
+
+        var result = await controller.ExecutePendingOperation(pendingId, new(token, clientContext), default);
+
+        var response = result.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeOfType<AgentExecuteOperationResponse>().Subject;
+        response.Operation.Status.Should().Be(AgentOperationStatus.Succeeded, response.Operation.PolicyReason);
+        previews.Should().Equal(["bulk_log_habits"]);
+        var readCommands = counter.Commands.Count(command =>
+            command.Sql.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase));
+        readCommands.Should().BeLessThanOrEqualTo(SqliteBulkLogReadCeiling);
+        (await database.CreateContext().HabitLogs.CountAsync()).Should().Be(80);
+    }
+
     [PostgresFact]
     public async Task ExecuteAccountChanges_WithTheRealExecutor_PreviewsTheSetAndEachMemberOnce()
     {
@@ -165,7 +259,12 @@ public class PendingOperationExecuteCostTests
     private static async Task<ApprovedSet> ApproveTwoDeletesAndFourRenamesAsync(PostgresOrbitApp app)
     {
         await using var scope = app.CreateScope();
-        var services = scope.ServiceProvider;
+        return await ApproveTwoDeletesAndFourRenamesAsync(scope.ServiceProvider, null);
+    }
+
+    private static async Task<ApprovedSet> ApproveTwoDeletesAndFourRenamesAsync(IServiceProvider services,
+        AgentClientContext? clientContext)
+    {
         var user = User.Create("Eval", "eval@example.com").Value;
         user.StartTrial(DateTime.UtcNow.AddDays(7));
         var parent = Water(user.Id, "Water", null);
@@ -175,6 +274,9 @@ public class PendingOperationExecuteCostTests
         db.Habits.AddRange([parent, .. children]);
         await db.SaveChangesAsync();
         var ids = children.Select(child => child.Id).ToArray();
+        var conversation = clientContext?.ConversationId is { } conversationId
+            ? new PendingOperationConversation(conversationId, DateTime.UtcNow)
+            : null;
 
         var executor = services.GetRequiredService<IAgentOperationExecutor>();
         var held = new List<PendingAgentOperation>
@@ -184,14 +286,53 @@ public class PendingOperationExecuteCostTests
                 new { items = ids.Skip(2).Select(id => new { habit_id = id, updates = new { title = "Water - 1.18L" } }) })
         };
         var combined = await ActivatorUtilities.CreateInstance<AccountChangeSetService>(services)
-            .CombineAsync(user.Id, held, default);
+            .CombineAsync(user.Id, held, default, clientContext, conversation: conversation);
         var pendingId = combined!.PendingOperation.Id;
         var token = services.GetRequiredService<IPendingAgentOperationStore>().Confirm(user.Id, pendingId)!.ConfirmationToken;
         return new(user.Id, ids, pendingId, token);
 
         async Task<PendingAgentOperation> HoldAsync(string operationId, object values) =>
             (await executor.ExecuteAsync(new(user.Id, operationId, JsonSerializer.SerializeToElement(values),
-                AgentExecutionSurface.Chat, AgentAuthMethod.Jwt))).PendingOperation!;
+                AgentExecutionSurface.Chat, AgentAuthMethod.Jwt, ClientContext: clientContext)
+            { PendingOperationConversation = conversation })).PendingOperation!;
+    }
+
+    private static ServiceProvider BuildSqliteServices(SqliteOrbitDbContextFactory database, List<string> previews)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Configuration.Sources.Clear();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:DefaultConnection"] = "Host=localhost;Database=unused;Username=unused",
+            ["AI:ApiKey"] = "unused-test-key",
+            ["AI:BaseUrl"] = "http://127.0.0.1:9/v1",
+            ["Storage:S3:Bucket"] = "orbit-test",
+            ["Storage:S3:Region"] = "us-east-2",
+            ["Storage:S3:PublicBaseUrl"] = "https://example.test",
+            ["Storage:S3:AccessKeyId"] = "test-key",
+            ["Storage:S3:SecretAccessKey"] = "test-secret",
+            ["Ses:AccessKeyId"] = "key",
+            ["Ses:SecretAccessKey"] = "secret",
+            ["Ses:Region"] = "us-east-2",
+            ["Ses:FromEmail"] = "Orbit <test@example.test>",
+            ["Ses:SupportEmail"] = "test@example.test",
+            ["Ses:MarketingFromEmail"] = "Orbit <news@example.test>",
+            ["Ses:TransactionalConfigurationSet"] = "orbit-transactional",
+            ["Ses:MarketingConfigurationSet"] = "orbit-marketing",
+            ["Ses:TopicArn"] = "arn:aws:sns:us-east-2:000000000000:orbit-test"
+        });
+        builder.AddOrbitDatabase().AddOrbitAiServices().AddOrbitInfrastructure().AddOrbitRateLimiting()
+            .AddOrbitProductAnalytics();
+        builder.Services.RemoveAll<DbContextOptions<OrbitDbContext>>();
+        builder.Services.RemoveAll<OrbitDbContext>();
+        builder.Services.AddScoped(_ => database.CreateContext());
+        builder.Services.Replace(ServiceDescriptor.Singleton<IHttpContextAccessor>(
+            new HttpContextAccessor { HttpContext = new DefaultHttpContext() }));
+        builder.Services.Replace(ServiceDescriptor.Singleton(Substitute.For<IAccountEventBus>()));
+        builder.Services.Replace(ServiceDescriptor.Singleton<IBackgroundJobClient>(new PostgresOrbitApp.RecordingJobClient()));
+        builder.Services.Replace(ServiceDescriptor.Scoped<IPendingOperationChangePreviewer>(provider => new PreviewRecorder(
+            ActivatorUtilities.CreateInstance<PendingOperationChangePreviewer>(provider), previews)));
+        return builder.Services.BuildServiceProvider();
     }
 
     private static Habit Water(Guid userId, string title, Guid? parentId) => Habit.Create(new HabitCreateParams(

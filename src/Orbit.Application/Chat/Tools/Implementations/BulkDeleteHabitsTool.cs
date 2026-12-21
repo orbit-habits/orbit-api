@@ -36,7 +36,7 @@ public sealed class BulkDeleteHabitsTool(
         var (filter, error) = BulkHabitToolArguments.ParseActionFilter(args);
         if (error is not null)
             return Orbit.Domain.Common.Result.Failure(error);
-        var habits = await BulkHabitSelection.LoadAsync(habitRepository, userId, filter!, ct);
+        var habits = await BulkHabitSelection.LoadAsync(habitRepository, userId, filter!, ct, includeTags: false);
         return habits.Count == 0 ? Orbit.Domain.Common.Result.Failure("No matching habits found.")
             : Orbit.Application.Common.OwnershipValidation.AllResolved(filter!.HabitIds, habits, h => h.Id,
                 Orbit.Application.Common.ErrorMessages.HabitNotFound);
@@ -48,7 +48,7 @@ public sealed class BulkDeleteHabitsTool(
         if (filterError is not null)
             return new ToolResult(false, Error: filterError);
 
-        var habits = await BulkHabitSelection.LoadAsync(habitRepository, userId, filter!, ct);
+        var habits = await BulkHabitSelection.LoadAsync(habitRepository, userId, filter!, ct, includeTags: false);
         if (habits.Count == 0)
             return new ToolResult(false, Error: "No matching habits found to delete.");
 

@@ -174,7 +174,7 @@ public sealed partial class PendingOperationChangePreviewer
             inherited = ExistingOfferValues(new JsonObject { [HabitId] = parent.DeepClone() }, null, preparation.Records);
         if (!ApplyOfferSuggestions(source, schema, preparation, node, existing, inherited)) return false;
         if (!RefreshOfferNode(source, node.TargetId, preparation)) return false;
-        return PrepareNestedOfferNodes(source, schema, preparation,
+        return source[SubHabits] is not JsonArray || PrepareNestedOfferNodes(source, schema, preparation,
             node with { Inherited = OfferSchedule(source, new JsonObject(), existing, inherited) });
     }
 
@@ -186,6 +186,17 @@ public sealed partial class PendingOperationChangePreviewer
         var suggestions = proposed as JsonObject ?? new JsonObject();
         var requested = new JsonArray(source.Where(field => ProactiveProposal.HasValue(field.Value))
             .Select(field => (JsonNode?)JsonValue.Create(field.Key)).ToArray());
+        if (suggestions.Count == 0)
+        {
+            source[ProactiveProposal.Metadata] = new JsonObject
+            {
+                ["requested_fields"] = requested,
+                ["fields"] = new JsonObject(),
+                ["values"] = new JsonObject(),
+                ["conversation_id"] = preparation.Client.ConversationId!.Value.ToString()
+            };
+            return true;
+        }
         var requestedValues = (JsonObject)source.DeepClone();
         if (ProactiveProposal.HasValue(suggestions["repeat_reminder"])
             && FixedReminderFields.Any(field => ProactiveProposal.HasValue(suggestions[field])))
@@ -196,7 +207,7 @@ public sealed partial class PendingOperationChangePreviewer
         var schedule = OfferSchedule(source, suggestions, existing, inherited);
         var accepted = new JsonObject();
         var values = new JsonObject();
-        var proposalSchema = JsonSerializer.SerializeToElement(ProactiveProposal.PreviewSchema(schema));
+        JsonElement? proposalSchema = null;
         var keySource = (JsonObject)source.DeepClone();
         if (node.TargetId is not null) keySource[HabitId] = node.TargetId;
         foreach (var suggestion in suggestions)
@@ -204,7 +215,8 @@ public sealed partial class PendingOperationChangePreviewer
             if (suggestion.Value is null || ExcludedSuggestion(suggestion.Key, requestedValues, suggestions, schedule)) continue;
             var key = ProactiveProposal.Key(preparation.Operation, keySource, node.Path + suggestion.Key);
             if (IgnoreOfferSuggestion(source, preparation.Client, suggestion.Key, key)) continue;
-            if (!ProactiveProposal.Eligible(suggestion.Key) || !AgentArgumentSchema.Accepts(proposalSchema, suggestion.Key,
+            proposalSchema ??= JsonSerializer.SerializeToElement(ProactiveProposal.PreviewSchema(schema));
+            if (!ProactiveProposal.Eligible(suggestion.Key) || !AgentArgumentSchema.Accepts(proposalSchema.Value, suggestion.Key,
                 JsonSerializer.SerializeToElement(suggestion.Value)))
             {
                 preparation.InvalidField = suggestion.Key;
@@ -325,6 +337,9 @@ public sealed partial class PendingOperationChangePreviewer
     /// <summary>One query for each kind of record that any node names, so a preview reads as often for 80 records as for one.</summary>
     private async Task<OfferRecords> LoadOfferRecordsAsync(JsonObject root, Guid userId, CancellationToken ct)
     {
+        if (!HasActiveOfferValues(root))
+            return new OfferRecords(new Dictionary<Guid, Habit>(), new Dictionary<Guid, Goal>(),
+                new Dictionary<Guid, ChecklistTemplate>());
         var habitIds = new HashSet<Guid>();
         var goalIds = new HashSet<Guid>();
         var templateIds = new HashSet<Guid>();
@@ -339,6 +354,16 @@ public sealed partial class PendingOperationChangePreviewer
         return new OfferRecords(habits.ToDictionary(habit => habit.Id), goals.ToDictionary(goal => goal.Id),
             templates.ToDictionary(template => template.Id));
     }
+
+    private static bool HasActiveOfferValues(JsonNode? node) => node switch
+    {
+        JsonObject obj => (obj.TryGetPropertyValue(ProactiveProposal.Argument, out var proposed)
+                && proposed is JsonObject { Count: > 0 } or JsonArray { Count: > 0 })
+            || (obj[ProactiveProposal.Metadata]?["fields"] is JsonObject fields && fields.Count > 0)
+            || obj.Any(pair => pair.Key != ProactiveProposal.Metadata && HasActiveOfferValues(pair.Value)),
+        JsonArray array => array.Any(HasActiveOfferValues),
+        _ => false
+    };
 
     private static void CollectOfferRecordIds(JsonNode? node, HashSet<Guid> habits, HashSet<Guid> goals, HashSet<Guid> templates)
     {

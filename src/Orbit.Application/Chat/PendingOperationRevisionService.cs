@@ -209,17 +209,37 @@ public sealed partial class PendingOperationRevisionService(
     public async Task<(string? ApprovalError, bool IsCurrent)> CheckExecutionAsync(Guid userId,
         PendingAgentOperationExecution execution, CancellationToken cancellationToken, AgentClientContext? clientContext = null)
     {
-        var preview = PreviewOnce(userId, execution, cancellationToken, clientContext);
+        var (error, isCurrent, _) = await CheckExecutionWithPreviewAsync(userId, execution, cancellationToken, clientContext);
+        return (error, isCurrent);
+    }
+
+    public async Task<(string? ApprovalError, bool IsCurrent, PendingOperationChangePreview? Preview)> CheckExecutionWithPreviewAsync(
+        Guid userId, PendingAgentOperationExecution execution, CancellationToken cancellationToken,
+        AgentClientContext? clientContext = null)
+    {
+        Result<PendingOperationChangePreview?>? built = null;
+        var preview = PreviewOnce(userId, execution, cancellationToken, clientContext, value => built = value);
         var error = await ApprovalErrorAsync(execution, clientContext, preview);
-        return error is not null ? (error, false) : (null, await IsCurrentAsync(execution, preview));
+        if (error is not null)
+            return (error, false, null);
+        var isCurrent = await IsCurrentAsync(execution, preview);
+        return (null, isCurrent, isCurrent && built is { IsSuccess: true } ? built.Value : null);
     }
 
     private Func<Task<Result<PendingOperationChangePreview?>>> PreviewOnce(Guid userId,
-        PendingAgentOperationExecution execution, CancellationToken cancellationToken, AgentClientContext? clientContext)
+        PendingAgentOperationExecution execution, CancellationToken cancellationToken, AgentClientContext? clientContext,
+        Action<Result<PendingOperationChangePreview?>>? onBuilt = null)
     {
         Task<Result<PendingOperationChangePreview?>>? preview = null;
-        return () => preview ??= previewer.PreviewAsync(userId, execution.OperationId,
-            execution.Arguments, cancellationToken, clientContext);
+        return () => preview ??= BuildAsync();
+
+        async Task<Result<PendingOperationChangePreview?>> BuildAsync()
+        {
+            var result = await previewer.PreviewAsync(userId, execution.OperationId, execution.Arguments,
+                cancellationToken, clientContext);
+            onBuilt?.Invoke(result);
+            return result;
+        }
     }
 
     private async Task<bool> IsCurrentAsync(PendingAgentOperationExecution execution,

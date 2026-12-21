@@ -146,21 +146,36 @@ public class PendingAgentOperationStore(
             .AsNoTracking()
             .FirstOrDefault(item => item.Id == pendingOperationId && item.UserId == userId);
 
-        if (entity is null || entity.IsExpired(DateTime.UtcNow) || entity.ConsumedAtUtc.HasValue)
-            return null;
-
-        var parsedArguments = ParseArguments(entity.ArgumentsJson);
-
-        return new PendingAgentOperationExecution(
-            entity.Id,
-            entity.CapabilityId,
-            entity.OperationId,
-            parsedArguments,
-            entity.Surface,
-            entity.ConfirmationRequirement,
-            entity.PreviewFingerprint,
-            entity.ArgumentSchemaVersion, entity.ExpiresAtUtc, PendingOperationActionKeys.GetRequired(entity.OperationId, entity.ArgumentsJson));
+        return entity is null || entity.IsExpired(DateTime.UtcNow) || entity.ConsumedAtUtc.HasValue
+            ? null : MapExecution(entity);
     }
+
+    public IReadOnlyDictionary<Guid, PendingAgentOperationExecution> GetExecutions(
+        Guid userId, IReadOnlyCollection<Guid> pendingOperationIds)
+    {
+        if (pendingOperationIds.Count == 0)
+            return new Dictionary<Guid, PendingAgentOperationExecution>();
+        var ids = pendingOperationIds.Distinct().ToArray();
+        var checkedAtUtc = DateTime.UtcNow;
+        return dbContext.PendingAgentOperations
+            .AsNoTracking()
+            .Where(item => item.UserId == userId && ids.Contains(item.Id) && item.ConsumedAtUtc == null)
+            .ToList()
+            .Where(item => !item.IsExpired(checkedAtUtc))
+            .ToDictionary(item => item.Id, MapExecution);
+    }
+
+    private static PendingAgentOperationExecution MapExecution(PendingAgentOperationState entity) => new(
+        entity.Id,
+        entity.CapabilityId,
+        entity.OperationId,
+        ParseArguments(entity.ArgumentsJson),
+        entity.Surface,
+        entity.ConfirmationRequirement,
+        entity.PreviewFingerprint,
+        entity.ArgumentSchemaVersion,
+        entity.ExpiresAtUtc,
+        PendingOperationActionKeys.GetRequired(entity.OperationId, entity.ArgumentsJson));
 
     public IReadOnlyList<PendingAgentOperationExecution> GetAwaiting(Guid userId)
     {
@@ -329,6 +344,49 @@ public class PendingAgentOperationStore(
     public bool Cancel(Guid userId, Guid pendingOperationId, string expectedFingerprint) =>
         Close(userId, pendingOperationId, expectedFingerprint, (entity, cancelledAtUtc) => entity.Cancel(cancelledAtUtc), []);
 
+    public bool CancelAll(Guid userId, IReadOnlyList<(Guid PendingOperationId, string ExpectedFingerprint)> operations)
+    {
+        if (operations.Count == 0)
+            return true;
+        if (operations.Count == 1)
+            return Cancel(userId, operations[0].PendingOperationId, operations[0].ExpectedFingerprint);
+        var expected = operations.GroupBy(item => item.PendingOperationId)
+            .ToDictionary(group => group.Key, group => group.Last().ExpectedFingerprint);
+        if (expected.Count != operations.Count || HasAnyChangeSetOwner(userId, expected.Keys))
+            return false;
+        var ids = expected.Keys.ToArray();
+        var entities = dbContext.PendingAgentOperations
+            .Where(item => item.UserId == userId && ids.Contains(item.Id))
+            .ToList();
+        if (entities.Count != expected.Count)
+            return false;
+        var cancelledAtUtc = DateTime.UtcNow;
+        var closed = new List<PendingAgentOperationState>(entities.Count);
+        foreach (var entity in entities)
+        {
+            if (entity.OperationFingerprint != expected[entity.Id] || !entity.Cancel(cancelledAtUtc))
+            {
+                foreach (var previous in closed)
+                    ResetFailedOutcomeChanges(previous);
+                return false;
+            }
+            closed.Add(entity);
+            if (entity.OperationId == AccountChangeSet.OperationName)
+                closed.AddRange(CloseChangeSetMembers(entity, cancelledAtUtc, (member, at) => member.Cancel(at), []));
+        }
+        try
+        {
+            SaveChangesWithConversationOutcomes();
+            return true;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            foreach (var entity in closed)
+                ResetFailedOutcomeChanges(entity);
+            return false;
+        }
+    }
+
     public bool Withdraw(Guid userId, Guid pendingOperationId, string expectedFingerprint,
         IReadOnlyCollection<Guid>? releasedMemberIds = null) =>
         Close(userId, pendingOperationId, expectedFingerprint, (entity, cancelledAtUtc) => entity.Withdraw(cancelledAtUtc),
@@ -360,13 +418,17 @@ public class PendingAgentOperationStore(
         }
     }
 
-    private bool HasChangeSetOwner(Guid userId, Guid pendingOperationId)
+    private bool HasChangeSetOwner(Guid userId, Guid pendingOperationId) =>
+        HasAnyChangeSetOwner(userId, [pendingOperationId]);
+
+    private bool HasAnyChangeSetOwner(Guid userId, IReadOnlyCollection<Guid> pendingOperationIds)
     {
         var checkedAtUtc = TimeProvider.System.GetUtcNow().UtcDateTime;
         return dbContext.PendingAgentOperations.AsNoTracking().Where(item => item.UserId == userId
                 && item.OperationId == AccountChangeSet.OperationName && item.ConsumedAtUtc == null && item.ExpiresAtUtc > checkedAtUtc)
             .Select(item => item.ArgumentsJson).AsEnumerable()
-            .Any(json => AccountChangeSet.Reservations(ParseArguments(json)).Any(member => member.PendingOperationId == pendingOperationId));
+            .Any(json => AccountChangeSet.Reservations(ParseArguments(json))
+                .Any(member => pendingOperationIds.Contains(member.PendingOperationId)));
     }
 
     /// <summary>
@@ -419,7 +481,9 @@ public class PendingAgentOperationStore(
             .OrderByDescending(item => item.CreatedAtUtc)
             .FirstOrDefault();
 
-        if (entity is null || HasChangeSetOwner(userId, entity.Id) || !entity.IsUsable(capabilityId, operationFingerprint, requireStepUp, DateTime.UtcNow))
+        if (entity is null
+            || (entity.OperationId != AccountChangeSet.OperationName && HasChangeSetOwner(userId, entity.Id))
+            || !entity.IsUsable(capabilityId, operationFingerprint, requireStepUp, DateTime.UtcNow))
             return false;
 
         entity.MarkConsumed();
@@ -438,7 +502,8 @@ public class PendingAgentOperationStore(
 
     public bool RecordExecution(Guid userId, Guid pendingOperationId, AgentOperationResult operation)
     {
-        var entity = dbContext.PendingAgentOperations.FirstOrDefault(item => item.Id == pendingOperationId && item.UserId == userId);
+        var entity = dbContext.PendingAgentOperations.Local.FirstOrDefault(item => item.Id == pendingOperationId && item.UserId == userId)
+            ?? dbContext.PendingAgentOperations.FirstOrDefault(item => item.Id == pendingOperationId && item.UserId == userId);
         if (entity is null || !entity.RecordExecution(PendingOperationExecutionJson.Serialize(operation)))
             return false;
         try

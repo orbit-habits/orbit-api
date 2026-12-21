@@ -107,12 +107,17 @@ public partial class GamificationService(
         var context = await LoadLoggedHabitsContext(user, earned, today, ct);
 
         var results = new List<HabitLogGamificationResult>();
+        var evaluateBatchContext = true;
         foreach (var habitId in habitIds)
         {
             var habit = loggedHabits.FirstOrDefault(h => h.Id == habitId);
             if (habit is null) continue;
 
-            results.Add(await ProcessLoggedHabit(user, habit, logsByHabit[habitId].ToList(), earned, context, today, pushes, ct));
+            var checkContext = evaluateBatchContext && !habit.IsBadHabit;
+            if (checkContext)
+                evaluateBatchContext = false;
+            results.Add(await ProcessLoggedHabit(user, habit, logsByHabit[habitId].ToList(), earned, context, today,
+                pushes, checkContext, ct));
         }
 
         return new HabitsLoggedOutcome(results, ShouldSave: true);
@@ -172,7 +177,7 @@ public partial class GamificationService(
 
     private async Task<HabitLogGamificationResult> ProcessLoggedHabit(
         User user, Habit habit, IReadOnlyList<LoggedHabitLog> logs, HashSet<string> earned, LoggedHabitsContext context, DateOnly today,
-        List<PendingPush> pushes, CancellationToken ct)
+        List<PendingPush> pushes, bool checkBatchContext, CancellationToken ct)
     {
         var previousLevel = user.Level;
         var newAchievements = new List<(UserAchievement Entity, AchievementDefinition Definition)>();
@@ -185,7 +190,8 @@ public partial class GamificationService(
         var xpEarned = habit.IsBadHabit
             ? 0
             : await AwardLoggedHabitXpAndAchievementsAsync(
-                user, habit, logs, new AchievementAccumulator(earned, newAchievements), context, today, metrics.CurrentStreak, ct);
+                user, habit, logs, new AchievementAccumulator(earned, newAchievements), context, today,
+                metrics.CurrentStreak, checkBatchContext, ct);
 
         if (habit.IsBadHabit
             && HabitCleanDays.Count(habit.StartDate, logs.Where(l => l.Value > 0 && l.Date <= today).Max(l => (DateOnly?)l.Date),
@@ -218,7 +224,7 @@ public partial class GamificationService(
 
     private async Task<int> AwardLoggedHabitXpAndAchievementsAsync(
         User user, Habit habit, IReadOnlyList<LoggedHabitLog> logs, AchievementAccumulator accumulator, LoggedHabitsContext context, DateOnly today,
-        int currentStreak, CancellationToken ct)
+        int currentStreak, bool checkBatchContext, CancellationToken ct)
     {
         var (earned, newAchievements) = accumulator;
         var xp = 10 + currentStreak;
@@ -228,12 +234,15 @@ public partial class GamificationService(
             .FirstOrDefault();
         await AwardXpAsync(user, xp, XpAwardSource.HabitLog, habitLogId, awardedAtUtc: DateTime.UtcNow, ct);
 
-        if (!earned.Contains(AchievementDefinitions.Liftoff) && context.TotalLogCount == 1)
-            AchievementChecks.TryGrant(AchievementDefinitions.Liftoff, user, earned, newAchievements);
-
         AchievementChecks.CheckConsistencyAchievements(currentStreak, earned, user, newAchievements);
         if (habit.LongestRecordedStreak >= AchievementChecks.TargetFor(AchievementDefinitions.StreakImmortal))
             AchievementChecks.TryGrant(AchievementDefinitions.StreakImmortal, user, earned, newAchievements);
+
+        if (!checkBatchContext)
+            return xp;
+
+        if (!earned.Contains(AchievementDefinitions.Liftoff) && context.TotalLogCount == 1)
+            AchievementChecks.TryGrant(AchievementDefinitions.Liftoff, user, earned, newAchievements);
 
         if (!earned.Contains(AchievementDefinitions.Unstoppable))
             AchievementChecks.CheckVolumeAchievements(context.TotalLogCount, earned, user, newAchievements);

@@ -388,16 +388,9 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
         BulkUpdateHabitsCommandHandler.CheckArgumentsAsync(command, Repository<Habit>(), services.GetRequiredService<IUserDateService>(),
             new BulkUpdateLinkPorts(Repository<Tag>(), Repository<Goal>(), services.GetRequiredService<IAppConfigService>()), ct);
 
-    private async Task<Result> CheckBulkLogsAsync(BulkLogHabitsCommand command, CancellationToken ct)
-    {
-        foreach (var item in command.Items)
-        {
-            var result = await CheckLogAsync(new LogHabitCommand(command.UserId, item.HabitId, item.Date), ct);
-            if (result.IsFailure)
-                return result;
-        }
-        return Result.Success();
-    }
+    private Task<Result> CheckBulkLogsAsync(BulkLogHabitsCommand command, CancellationToken ct) =>
+        LogHabitCommandHandler.CheckBatchArgumentsAsync(command, Repository<Habit>(), Repository<HabitLog>(),
+            services.GetRequiredService<IUserDateService>(), ct);
 
     private Task<Result> CheckBulkSkipsAsync(BulkSkipHabitsCommand command, CancellationToken ct) =>
         BulkSkipHabitsCommandHandler.CheckArgumentsAsync(command, Repository<Habit>(), Repository<HabitLog>(),

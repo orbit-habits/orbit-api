@@ -350,8 +350,8 @@ public class AiController(
             return Conflict(new { error = "pending_operation_schema_changed", message = "This approval uses an older tool schema. Ask for the change again." });
         }
 
-        var (approvalError, isCurrent) = await revisionService.CheckExecutionAsync(userId, pendingExecution,
-            cancellationToken, request.ClientContext);
+        var (approvalError, isCurrent, checkedPreview) = await revisionService.CheckExecutionWithPreviewAsync(userId,
+            pendingExecution, cancellationToken, request.ClientContext);
         if (approvalError is not null)
         {
             LogPendingRejection(id, pendingExecution.OperationId, approvalError);
@@ -376,7 +376,8 @@ public class AiController(
             request.ConfirmationToken,
             HttpContext.TraceIdentifier, ClientContext: request.ClientContext)
         {
-            RequiresConfirmedOperation = true
+            RequiresConfirmedOperation = true,
+            CheckedPreview = checkedPreview
         }, cancellationToken);
 
         if (AgentPolicyReasons.IsStalePreview(result.Operation))
