@@ -109,13 +109,13 @@ public static partial class ProactiveProposal
     private static string[] UntimedFlags => ["is_general", "reminder_enabled"];
 
     /// <summary>
-    /// A create of one new habit whose message names one part of the day and no number takes the usual time of that
+    /// A create of one new habit whose message names one part of the day and states no clock time takes the usual time of that
     /// part when the model sent no time.
     /// </summary>
     private static bool FillStatedTime(JsonObject root, string operation, string message,
         IReadOnlyList<StatedTimeOfDay.Part> parts)
     {
-        if (parts is not [var part] || message.Any(char.IsDigit)) return false;
+        if (parts is not [var part] || StatedTimeOfDay.StatesTimeNumber(message)) return false;
         var habit = operation != "bulk_create_habits" ? root
             : root["habits"] is JsonArray { Count: 1 } habits ? habits[0] as JsonObject : null;
         if (habit is null || TimedFields.Any(field => HasValue(habit[field]))

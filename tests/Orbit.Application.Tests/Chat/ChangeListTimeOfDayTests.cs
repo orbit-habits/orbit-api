@@ -93,7 +93,9 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Theory]
-    [InlineData("take 2 pills every morning")]
+    [InlineData("take 9 pills at 9 every morning")]
+    [InlineData("meet at 9 every morning")]
+    [InlineData("tomar remedio as 9 todo dia de manha")]
     [InlineData("stretch in the morning and read at night")]
     [InlineData("finish the report until tomorrow morning")]
     [InlineData("dormir todo dia cedo")]
@@ -103,6 +105,9 @@ public partial class ProcessUserChatCommandHandlerTests
 
     [Theory]
     [InlineData("stretch every morning", "08:00")]
+    [InlineData("take 2 pills every morning", "08:00")]
+    [InlineData("walk 30 minutes every morning", "08:00")]
+    [InlineData("tomar 2 comprimidos todo dia de manha", "08:00")]
     [InlineData("lunch walk at noon every day", "12:00")]
     [InlineData("walk the dog every afternoon", "15:00")]
     [InlineData("walk the dog every day late afternoon", "17:00")]

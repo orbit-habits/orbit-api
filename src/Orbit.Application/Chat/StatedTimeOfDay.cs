@@ -45,6 +45,13 @@ internal static partial class StatedTimeOfDay
     /// <summary>True when the message states any clock time.</summary>
     internal static bool StatesClockTime(string message) => ClockTimes(message).Count > 0;
 
+    /// <summary>
+    /// True when the message holds a number that can be a time: a clock time, or a number after a word such as "at" or
+    /// "around". A count or an amount, such as "2 pills", "30 minutes" or "3x", is no time.
+    /// </summary>
+    internal static bool StatesTimeNumber(string message) =>
+        StatesClockTime(message) || TimeNumber().IsMatch(Fold(message));
+
     private static HashSet<TimeOnly> ClockTimes(string message)
     {
         var times = new HashSet<TimeOnly>();
@@ -95,6 +102,9 @@ internal static partial class StatedTimeOfDay
 
     [GeneratedRegex(@"(?<![\w.:,])(?<hour>\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|um|dois|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze)(?!\d)(?:(?::(?<colon>[0-5]\d)(?!\d))|\s*(?<h>h)(?<minutes>[0-5]\d)?(?![a-z\d])|\s*(?<clock>horas?|hrs?)(?![a-z]))?(?:\s*(?<meridiem>[ap])\.?m\.?(?![a-z])|\s+(?:in the|at|of the|da|de|na|pela|a)\s+(?<part>morning|afternoon|evening|night|manha|tarde|noite|madrugada)(?![a-z]))?", RegexOptions.CultureInvariant)]
     private static partial Regex ClockReading();
+
+    [GeneratedRegex(@"(?:(?<![\w.:,])(?:at|around|about|by|before|after|until|till|as|das|ate|pelas|umas|antes das|depois das|por volta das|@)\s*\d|\d\s*o'?clock)", RegexOptions.CultureInvariant)]
+    private static partial Regex TimeNumber();
 
     [GeneratedRegex(@"\b(?:(?<late>late (?:in the )?afternoons?|end of (?:the )?afternoon|(?:fim|final|finzinho|finalzinho) d[aeo] tarde|(?:de|a|na|pela) tardinha|tardezinha)|(?<morning>mornings?|manhas?|manhazinha|(?<!(?:dormir|deitar) )(?:todo dia|todos os dias) cedo(?! (?:dormir|deitar)))|(?<noon>noon|midday|ao meio dia)|(?<afternoon>afternoons?|(?:de|a|da|as|na|pela|toda|cada) tardes?)|(?<evening>evenings?|tonight|nightly|at night|(?:every|each) night|(?:de|a|da|as|na|pela|toda|cada) noites?))\b", RegexOptions.CultureInvariant)]
     private static partial Regex PartOfDay();
