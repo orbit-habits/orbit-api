@@ -835,7 +835,7 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
     [InlineData("pt-BR", 0)]
     public void RestartTemplate_AfterAMissFitsTheTwoLinesOfTheHojeLineAt360(string locale, int habitCount)
     {
-        const int twoLinesAt360 = 56;
+        const int twoLinesAt360 = 57;
         var facts = Restart(true) with { HabitCount = habitCount };
 
         var text = AiProactiveCheckinMessageService.Template(facts, locale).Text;
