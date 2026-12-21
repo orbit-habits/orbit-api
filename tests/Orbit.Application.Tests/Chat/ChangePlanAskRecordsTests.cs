@@ -5,6 +5,7 @@ using Orbit.Application.Chat;
 using Orbit.Application.Chat.Commands;
 using Orbit.Application.Chat.Models;
 using Orbit.Application.Chat.References;
+using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Common;
 using Orbit.Application.Tests.Common;
@@ -534,7 +535,7 @@ public partial class ProcessUserChatCommandHandlerTests
     /// <summary>One <c>ai_change_plan</c> turn in which the model sends the recorded calls of each round, then text.</summary>
     private async Task<ReplayedTurn> ReplayTurnAsync(string message, string language, Habit[] habits, AiToolCall[][] rounds,
         List<ChatHistoryMessage>? history = null, AiBlockAnswer? blockAnswer = null, List<string?>? feedbacks = null, byte[]? image = null,
-        string[]? partKinds = null, string? firstReply = null, bool blockFirst = false)
+        string[]? partKinds = null, string? firstReply = null, bool blockFirst = false, IAiTool[]? reads = null)
     {
         if (blockFirst) EnableChangePlan(FeatureFlagKeys.AiBlockFirst);
         else EnableChangePlan();
@@ -547,7 +548,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var update = new BulkUpdateHabitsTool(_mediator);
         var log = new BulkLogHabitsTool(_mediator, _habitRepo, _userDateService,
             new BulkHabitReplayPlanner(Substitute.For<IIdempotencyContext>(), Substitute.For<IIdempotencyStore>(), _unitOfWork));
-        var handler = CreateHandler(query, delete, update, log, RealAskTool());
+        var handler = CreateHandler([query, delete, update, log, RealAskTool(), .. reads ?? []]);
         var held = HoldSelectionReplayWrites(query, delete, update, log);
         var issued = new List<IssuedAiBlock>();
         _blockStore.AddAsync(Arg.Do<IssuedAiBlock>(issued.Add), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);

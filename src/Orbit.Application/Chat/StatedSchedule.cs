@@ -54,6 +54,18 @@ internal static partial class StatedSchedule
     /// <summary>True when the message states a count for each period, such as once a week.</summary>
     internal static bool StatesCount(string message) => CountForEachPeriod().IsMatch(Words(message));
 
+    /// <summary>
+    /// True when the message is one activity, a comma and a word that says daily, such as "vitaminas de manha, diario". With two
+    /// activities before it, diario can name a journal, so the message keeps both readings.
+    /// </summary>
+    internal static bool ClosesOneActivityWithDaily(string message)
+    {
+        var parts = message.Split(ActivitySeparators, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length == 2 && HabitNameMatcher.Normalize(parts[1]) is "diario" or "diaria" or "diariamente" or "daily" or "todo dia" or "todos os dias" or "every day";
+    }
+
+    private static string[] ActivitySeparators => [",", ";", "\n", "+", "/", " and ", " e "];
+
     internal static HashSet<string> Fields(string message, bool creates, Func<string, JsonNode?> value)
     {
         var text = Words(message);

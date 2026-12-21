@@ -20,6 +20,8 @@ public sealed class AskRoundFlagGuardTests
             "set by a change list that lacks an action, never by an ask; a fact about the whole turn, never read as a guard of a later ask",
         [nameof(ProcessUserChatCommandHandler.ToolExecutionAccumulator.MissingRecordsRefused)] =
             "set by the check of a change list against the habits that the message names, never by an ask; the named set comes from the message of the turn",
+        [nameof(ProcessUserChatCommandHandler.ToolExecutionAccumulator.DailyWordRefused)] =
+            "set by the check of a create against the closing word of the message, never by an ask; the message is a fact of the whole turn",
         [nameof(ProcessUserChatCommandHandler.ToolExecutionAccumulator.ChangesNotPrepared)] =
             "rewritten by each change list (the next list resets it), never set by an ask; a fact about the last list",
         [nameof(ProcessUserChatCommandHandler.ToolExecutionAccumulator.ServerFailedWrite)] =

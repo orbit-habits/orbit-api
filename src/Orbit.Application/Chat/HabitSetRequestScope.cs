@@ -12,7 +12,48 @@ namespace Orbit.Application.Chat;
 /// </summary>
 internal static partial class HabitSetRequestScope
 {
-    internal static bool NamesWholeSet(string message, string title) => WholeSet().IsMatch(ScopeText(message, title));
+    internal static bool NamesWholeSet(string message, string title) =>
+        ScopeText(message, title) is var text && (WholeSet().IsMatch(text) || WantsNone().IsMatch(text));
+
+    /// <summary>
+    /// The records of <paramref name="group"/>, a set of one title in the app list order, that the message settles: the whole set
+    /// ("every Water", "my 8 Water habits"), or a counted end of it ("the last 2 Water"). The set is empty when the message
+    /// leaves some records out by another word, or when it counts fewer records than the set holds.
+    /// </summary>
+    internal static IReadOnlyList<Habit> SettledMembers(string message, string title, IReadOnlyList<Habit> group)
+    {
+        var text = ScopeText(message, title);
+        if (LeavesSomeOut().IsMatch(text) || PartialCount().IsMatch(text))
+            return [];
+        var counts = SeveralMembers().Matches(text).Select(match => CountOf(match.Value)).ToArray();
+        if (CountedEnd(text) is { } last)
+            return counts is [var only] && only < group.Count ? [.. last ? group.TakeLast(only) : group.Take(only)] : [];
+        return counts.All(count => count >= group.Count)
+            && (EverySetWord().IsMatch(text) || WantsNone().IsMatch(text) || counts.Length > 0 && OwnedCount().IsMatch(text)) ? group : [];
+    }
+
+    /// <summary>True for the last records of a set, false for the first ones, and <c>null</c> when the message counts no end of it.</summary>
+    private static bool? CountedEnd(string text)
+    {
+        var end = OrderedMembers().Match(text) is { Success: true } ordered ? ordered.Value
+            : CountAtListEnd().Match(text) is { Success: true } placed ? placed.Value : null;
+        return end is null ? null : LastOnes().IsMatch(end);
+    }
+
+    private static int CountOf(string word) =>
+        int.TryParse(word, NumberStyles.None, CultureInfo.InvariantCulture, out var number) ? number
+        : word switch
+        {
+            "two" or "dois" or "duas" => 2,
+            "three" or "tres" => 3,
+            "four" or "quatro" => 4,
+            "five" or "cinco" => 5,
+            "six" or "seis" => 6,
+            "seven" or "sete" => 7,
+            "eight" or "oito" => 8,
+            "nine" or "nove" => 9,
+            _ => 10
+        };
 
     internal static bool NamesMembersByOrder(string message, string title) =>
         OrderedMembers().IsMatch(ScopeText(message, title));
@@ -144,17 +185,18 @@ internal static partial class HabitSetRequestScope
 
     private const string Break = " | ";
     private const string StartsWith = "(?:start(?:s|ing)? with|comecam com|comecando com)";
-    private const string SetWord = @"(?:all|every|each|both|todos|todas|ambos|ambas|tudo)";
+    private const string SetWord = @"(?:all|every|each|both|todo|toda|todos|todas|ambos|ambas|tudo)";
     private const string Quantity = @"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|um|uma|dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez)";
     private const string SomeWord = @"(?:some|few|several|half|couple|alguns|algumas|varios|varias|metade|poucos|poucas)";
     private const string Order = @"(?:first|last|top|bottom|primeir[oa]s?|ultim[oa]s?)";
     private const string Joiner = @"(?:the|of|other|single|and|o|a|os|as|de|do|da|dos|das|no|na|nos|nas|e)";
     private const string TimeOrFillerNoun = @"(?:minutes?|hours?|days?|daily|weeks?|weekdays?|weekends?|months?|years?|mornings?|afternoons?|evenings?|nights?|times?|mondays?|tuesdays?|wednesdays?|thursdays?|fridays?|saturdays?|sundays?|things?|ways?"
-        + @"|minutos?|horas?|dias?|semanas?|fim|fins|mes|meses|anos?|manhas?|tardes?|noites?|madrugadas?|vez|vezes|segundas?|tercas?|quartas?|quintas?|sextas?|sabados?|domingos?|feiras?|coisas?|formas?|maneiras?|jeitos?)";
+        + @"|minutos?|horas?|dias?|semanas?|fim(?!\s+da\s+lista)|fins|mes|meses|anos?|manhas?|tardes?|noites?|madrugadas?|vez|vezes|segundas?|tercas?|quartas?|quintas?|sextas?|sabados?|domingos?|feiras?|coisas?|formas?|maneiras?|jeitos?)";
+    private const string WholePeriod = TimeOrFillerNoun + @"\s+(?:todo|toda|todos|todas)";
     private const string FillerPhrase = @"(?:(?:is|s)\s+all|all\s+(?:right|good|in\s+all)|(?:first\s+of|at|after|above)\s+all|each\s+other"
         + @"|e\s+tudo|tudo\s+(?:bem|bom|certo|ok)|(?:acima|antes|apesar)\s+de\s+tudo)";
 
-    [GeneratedRegex(@"\b(?:(?:" + SetWord + "|" + Quantity + "|" + Order + "|" + Joiner + @")\s+)+" + TimeOrFillerNoun + @"\b|\b" + FillerPhrase + @"\b",
+    [GeneratedRegex(@"\b(?:(?:" + SetWord + "|" + Quantity + "|" + Order + "|" + Joiner + @")\s+)+" + TimeOrFillerNoun + @"\b|\b" + WholePeriod + @"\b|\b" + FillerPhrase + @"\b",
         RegexOptions.CultureInvariant)]
     private static partial Regex NotAboutTheSet();
 
@@ -168,6 +210,25 @@ internal static partial class HabitSetRequestScope
 
     [GeneratedRegex(@"\b" + SetWord + @"\b", RegexOptions.CultureInvariant)]
     private static partial Regex EverySetWord();
+
+    [GeneratedRegex(@"\b(?:not|t|never)\s+(?:want|need|use|do)\s+(?:\w+\s+)?any\b|\bnao\s+(?:quero|preciso|uso|faco)\s+(?:\w+\s+){0,2}nenhuma?\b",
+        RegexOptions.CultureInvariant)]
+    private static partial Regex WantsNone();
+
+    [GeneratedRegex(@"\b(?:others?|outr[oa]s?|rest|resto|restantes?|remaining|demais|except|but|menos|exceto|fora|one|um|uma"
+        + @"|second|third|fourth|fifth|sixth|segund[oa]|terceir[oa]|quart[oa]|quint[oa]|sext[oa])\b", RegexOptions.CultureInvariant)]
+    private static partial Regex LeavesSomeOut();
+
+    [GeneratedRegex(@"\b(?:my|the|these|those|meus|minhas|os|as|estes|estas|esses|essas)\s+" + Quantity + @"\s+(?:(?:habits|habitos)\s+)?\|",
+        RegexOptions.CultureInvariant)]
+    private static partial Regex OwnedCount();
+
+    [GeneratedRegex(@"\b" + Quantity + @"\s+(?:(?:habits|habitos)\s+)?\|\s+(?:(?:habits|habitos)\s+)?(?:at|from|on|do|no|da|na)\s+(?:the\s+)?"
+        + @"(?:end|bottom|top|start|beginning|fim|final|topo|comeco|inicio)\b", RegexOptions.CultureInvariant)]
+    private static partial Regex CountAtListEnd();
+
+    [GeneratedRegex(@"\b(?:last|bottom|ultim[oa]s?|end|fim|final)\b", RegexOptions.CultureInvariant)]
+    private static partial Regex LastOnes();
 
     [GeneratedRegex(@"\b(?:[2-9]|[1-9]\d+)\b.*\b" + StartsWith + @"\b", RegexOptions.CultureInvariant)]
     private static partial Regex CountedPrefixSet();

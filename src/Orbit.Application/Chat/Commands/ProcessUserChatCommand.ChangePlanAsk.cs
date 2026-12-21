@@ -151,9 +151,9 @@ public partial class ProcessUserChatCommandHandler
                 refused.Add(unnamed);
                 continue;
             }
-            if (ExistingTitleRefusal(change, owned, request, results) is { } existing)
+            if ((ExistingTitleRefusal(change, owned, request, results) ?? DailyWordRefusal(change, request, results)) is { } create)
             {
-                refused.Add(existing);
+                refused.Add(create);
                 continue;
             }
             if (request.BlockAnswer is not null)
@@ -219,6 +219,21 @@ public partial class ProcessUserChatCommandHandler
         return new(change.Id, "arguments", ChangeListCompiler.TitleExists,
             "The account already holds a habit with this title. When the message gives that habit a new time, schedule or other value, send an update change for it. Send this create again only when the message asks for one more habit.",
             Candidates: [.. existing.Select(habit => habit.Id.ToString())]);
+    }
+
+    /// <summary>
+    /// The refusal, once for each turn, of a create of two or more habits for a message of one activity and a closing word that
+    /// says how often, such as "vitaminas de manha, diario". The word is the schedule, and the model also makes a journal of it.
+    /// </summary>
+    private static ChangeError? DailyWordRefusal(ProposedChange change, ProcessUserChatCommand request, ToolExecutionAccumulator results)
+    {
+        if (change.Kind != "bulk_create_habits" || results.DailyWordRefused || request.BlockAnswer is not null || request.History is { Count: > 0 }
+            || change.Arguments.ValueKind != JsonValueKind.Object || !change.Arguments.TryGetProperty("habits", out var habits)
+            || habits.ValueKind != JsonValueKind.Array || habits.GetArrayLength() < 2 || !StatedSchedule.ClosesOneActivityWithDaily(request.Message))
+            return null;
+        results.DailyWordRefused = true;
+        return new(change.Id, "arguments", ChangeListCompiler.DailyWordIsSchedule,
+            "The message names one activity, and its last word says that the activity repeats each day. That word names no second activity. Send this create again with that one habit and a daily schedule.");
     }
 
     private static string? NewTitle(ProposedChange change)
@@ -414,6 +429,10 @@ public partial class ProcessUserChatCommandHandler
         else if (AskNamesNoRecordOfTheSplitSet(definition, args, request, results))
             refusal = ("ask_names_no_record",
                 "The message splits the habits of one title into groups, and no option of this card selects one of those habits. When the message or the conversation tells which habits each action takes, write the change of each action now. Otherwise ask with form choice and about set to the IDs of those habits, and name the action in the question.", []);
+        else if (SettledSameTitleRecords(definition, args, targetIds, request, results) is { Count: > 0 } members)
+            refusal = (RecordAlreadyNamed,
+                "The message tells which habits of this title it takes: each habit in records, and no other one. Write the change of the message on all of them now. The preview shows them and asks the person to approve, also when the message counts more habits than the account holds. Send this question again only when the message means other habits.",
+                [.. members.Select(NamedHabit.Of)]);
         else if (NamedRecordsOfTheCard(definition, args, targetIds, request, results) is { Length: > 0 } named)
             refusal = (RecordAlreadyNamed, named.Length == 1
                 ? "The message names this habit. Write the change on it now. Send this question again only when the message means another habit."
@@ -474,7 +493,7 @@ public partial class ProcessUserChatCommandHandler
         var offered = results.AllHabits.Where(habit => habit.UserId == request.UserId
             && (targetIds.Contains(habit.Id) || labels.Contains(HabitNameMatcher.TitleKey(habit.Title)))).ToArray();
         var titles = offered.Select(habit => HabitNameMatcher.TitleKey(habit.Title)).ToHashSet(StringComparer.Ordinal);
-        var asksForTheRecord = JsonArgumentParser.GetOptionalString(args, "missing_input") == "record_selection";
+        var asksForTheRecord = JsonArgumentParser.GetOptionalString(args, "missing_input") is "record_selection" or "bulk_selection";
         var eachTitleIsOneHabit = titles.Count == results.AllHabits.Count(habit => habit.UserId == request.UserId
             && titles.Contains(HabitNameMatcher.TitleKey(habit.Title)));
         if (titles.Count < 2 && !(asksForTheRecord && eachTitleIsOneHabit))
@@ -483,6 +502,27 @@ public partial class ProcessUserChatCommandHandler
         var takesAll = asksForTheRecord && eachTitleIsOneHabit && named.Length == offered.Length
             && JsonArgumentParser.GetOptionalBool(args, AskTool.SeveralArgument) == true;
         return named.Length == 1 || takesAll ? named : [];
+    }
+
+    /// <summary>
+    /// The habits of one repeated title that the message settles (<see cref="HabitSetRequestScope.SettledMembers"/>), when a card
+    /// asks which of them to take. The title is the longest one that the message holds, so "Water - 710ml" wins over its parent Water.
+    /// A message that also names a habit of a separate title keeps its question.
+    /// </summary>
+    private static IReadOnlyList<Habit> SettledSameTitleRecords(AiBlockDefinition definition, JsonElement args, IReadOnlyCollection<Guid> targetIds,
+        ProcessUserChatCommand request, ToolExecutionAccumulator results)
+    {
+        if (!AsksBeforeAnyAnswer(definition, args, request, results)
+            || JsonArgumentParser.GetOptionalString(args, "missing_input") is not ("record_selection" or "bulk_selection"))
+            return [];
+        var account = AccountHabits.Of(results.AllHabits);
+        var named = account.Habits.Where(habit => habit.UserId == request.UserId && HabitNameMatcher.MentionsTitle(request.Message, habit.Title))
+            .OrderByDescending(habit => HabitNameMatcher.TitleKey(habit.Title).Length).ToArray();
+        if (named.Length < 2 || named.Any(habit => !HabitNameMatcher.TitleKey(named[0].Title).Contains(HabitNameMatcher.TitleKey(habit.Title), StringComparison.Ordinal)))
+            return [];
+        var group = HabitAppListOrder.SameTitleGroup(named[0], account, HabitNameMatcher.TitleKey);
+        return group.Count < 2 || targetIds.Count > 0 && !group.Any(habit => targetIds.Contains(habit.Id))
+            ? [] : HabitSetRequestScope.SettledMembers(request.Message, group[0].Title, group);
     }
 
     /// <summary>
@@ -567,8 +607,8 @@ public partial class ProcessUserChatCommandHandler
     }
 
     /// <summary>
-    /// The message names several habits of one title by count, and the card offers none of them, so no answer to it can tell
-    /// which habits the change takes. A question about a missing field of a draft stays.
+    /// The message names several habits of one title by count, by that title or by the title of their one parent, and the card offers
+    /// none of them, so no answer to it can tell which habits the change takes. A question about a missing field of a draft stays.
     /// </summary>
     private static bool AskNamesNoRecordOfTheSplitSet(AiBlockDefinition definition, JsonElement args,
         ProcessUserChatCommand request, ToolExecutionAccumulator results)
@@ -577,11 +617,17 @@ public partial class ProcessUserChatCommandHandler
             || JsonArgumentParser.GetOptionalString(args, "draft_call_id") is not null)
             return false;
         var targets = AskTargets(definition).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return results.AllHabits.Where(habit => habit.UserId == request.UserId)
-            .GroupBy(habit => HabitNameMatcher.TitleKey(habit.Title))
-            .Any(group => group.Count() > 2 && HabitNameMatcher.MentionsTitle(request.Message, group.First().Title)
-                && HabitSetRequestScope.NamesSeveralMembers(request.Message, group.First().Title)
+        var owned = results.AllHabits.Where(habit => habit.UserId == request.UserId).ToArray();
+        return owned.GroupBy(habit => HabitNameMatcher.TitleKey(habit.Title))
+            .Any(group => group.Count() > 2 && CountsHabitsOf(group, request.Message, owned)
                 && !group.Any(habit => targets.Contains(habit.Id.ToString())));
+    }
+
+    private static bool CountsHabitsOf(IEnumerable<Habit> group, string message, IReadOnlyCollection<Habit> owned)
+    {
+        var parent = group.Select(habit => habit.ParentHabitId).Distinct().ToArray() is [{ } only] ? owned.FirstOrDefault(habit => habit.Id == only) : null;
+        return new[] { group.First(), parent }.OfType<Habit>().Any(habit => HabitNameMatcher.MentionsTitle(message, habit.Title)
+            && HabitSetRequestScope.NamesSeveralMembers(message, habit.Title));
     }
 
     private static bool AsksYesOrNo(AiBlockDefinition definition) => definition.Form switch
@@ -605,7 +651,8 @@ public partial class ProcessUserChatCommandHandler
     /// The <c>about</c> list of a record card with each record of a same-title set that it names. A card that asks which
     /// records of a set the person means binds one option to each record of that set, so the answer can pick any of them,
     /// whatever the model listed. A list of fewer than 2 ids, and a set that does not fit a card, stay as listed, and an id
-    /// that names no record is kept so the card still refuses it.
+    /// that names no record is kept so the card still refuses it. A parent leaves the card when the message counts habits by the
+    /// name of the parent and every other record is its child of one title: the count is about the children.
     /// </summary>
     private static IReadOnlyList<string> WholeSameTitleSets(IReadOnlyList<string> about, ProcessUserChatCommand request,
         ToolExecutionAccumulator results, IReadOnlyCollection<string> kinds)
@@ -620,7 +667,12 @@ public partial class ProcessUserChatCommandHandler
         var whole = about.Concat(sets.Where(set => set.Count > 1).SelectMany(set => set).Select(habit => habit.Id.ToString()))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var limit = kinds.Contains(AiBlockKinds.Question, StringComparer.Ordinal) ? MaxQuestionRecords : MaxChoiceRecords;
-        return whole.Length > limit ? about : whole;
+        if (whole.Length > limit)
+            return about;
+        var parent = named.FirstOrDefault(habit => HabitNameMatcher.MentionsTitle(request.Message, habit.Title)
+            && HabitSetRequestScope.NamesSeveralMembers(request.Message, habit.Title)
+            && sets.Any(set => set.Count > 2 && set.Count == whole.Length - 1 && set.All(child => child.ParentHabitId == habit.Id)));
+        return parent is null ? whole : [.. whole.Where(id => !string.Equals(id, parent.Id.ToString(), StringComparison.OrdinalIgnoreCase))];
     }
 
     private sealed record RecordsCardVerdict(AiBlockDefinition? Definition, ToolCallOutcome? Error);

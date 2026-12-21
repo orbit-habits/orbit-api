@@ -113,6 +113,7 @@ public sealed partial class ChangeListCompiler(AiToolRegistry registry)
     public const string AskNeeded = "ask_needed";
     public const string RecordNotNamed = "record_not_named";
     public const string TitleExists = "title_exists";
+    public const string DailyWordIsSchedule = "daily_word_is_schedule";
     public const string AnsweredRecord = "answered_record";
     public const string RecordInTwoChanges = "record_in_two_changes";
     public const string ActionMissing = "action_missing";
