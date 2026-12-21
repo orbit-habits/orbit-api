@@ -14,6 +14,17 @@ public sealed class IdempotentAgentOperationExecutor(ISender sender, AgentOperat
             ? sender.Send(new ExecuteAgentMutationCommand(request, CallsProvider(request)), cancellationToken)
             : executor.ExecuteAsync(request, cancellationToken);
 
-    private bool CallsProvider(AgentExecuteOperationRequest request) =>
-        toolRegistry.GetTool(request.OperationId) is IProviderCallTool provider && provider.CallsProvider(request.Arguments);
+    /// <summary>
+    /// True when the call leaves the database: a provider-call shape, or a tool or shape that never joins the executor's
+    /// unit of work (an external-effect tool such as a payment, an account, a key or a calendar provider). The replay
+    /// transaction would hold its connection and row locks for the whole outside call, and a rollback could not undo
+    /// the outside effect.
+    /// </summary>
+    private bool CallsProvider(AgentExecuteOperationRequest request)
+    {
+        var tool = toolRegistry.GetTool(request.OperationId);
+        return tool is not null
+            && (tool is IProviderCallTool provider && provider.CallsProvider(request.Arguments)
+                || !AiToolAtomicity.Supports(tool, request.Arguments));
+    }
 }
