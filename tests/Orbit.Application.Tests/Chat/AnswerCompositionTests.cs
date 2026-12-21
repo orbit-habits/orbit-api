@@ -59,7 +59,7 @@ public partial class ProcessUserChatCommandHandlerTests
     private static AiResponse[] Repaired(Habit[] children) => [Split(children[4..], children[..4]), Text("en")];
 
     /// <summary>
-    /// Each dead-end path of a turn writes one record for a named account and none for another one
+    /// Each dead-end path of a turn (a refused list ends with a question, not the server error) writes one record for a named account and none for another one
     /// (thomasluizon/orbit-tickets#2880). <c>repaired</c> logs "held nothing" and then ends with a preview.
     /// <c>oldFlow</c> answers that nothing was prepared with no change list at all.
     /// </summary>
@@ -86,9 +86,11 @@ public partial class ProcessUserChatCommandHandlerTests
         answer.IsSuccess.Should().BeTrue(answer.Error);
         if (path == "repaired")
             answer.Value.PendingOperations.Should().ContainSingle();
+        else if (path == "oldFlow")
+            answer.Value.AiMessage.Should().StartWith("We hit an error on our side").And.Contain("nothing is waiting");
         else
-            answer.Value.AiMessage.Should().StartWith("We hit an error on our side")
-                .And.Contain(path == "earlierKept" ? "Your earlier changes" : "nothing is waiting");
+            answer.Value.AiMessage.Should().StartWith("I could not prepare that change yet.").And.EndWith("what should it become?")
+                .And.NotContain("error on our side").And.Contain(path == "earlierKept" ? "Your earlier changes" : "Which habit");
         if (!named)
         {
             written.Should().BeEmpty();

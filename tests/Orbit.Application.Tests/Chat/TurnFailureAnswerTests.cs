@@ -25,11 +25,26 @@ public partial class ProcessUserChatCommandHandlerTests
     [InlineData("en", null, "We hit an error on our side, so nothing is waiting for your approval. Please try again later.")]
     [InlineData("pt-BR", null, "Tivemos um erro do nosso lado, então nada ficou esperando a sua aprovação. Tente de novo mais tarde.")]
     [InlineData("en", "INTERNAL_SERVER_ERROR", "We hit an error on our side, so nothing is waiting for your approval. Please try again later.")]
-    [InlineData("en", "DAYS_REQUIRE_QUANTITY_ONE", "We hit an error on our side, so nothing is waiting for your approval. Please try again later.")]
     public async Task TurnFailure_AServerFailureIsAnErrorOnOurSide(string language, string? code, string expected)
     {
         var run = await RunChangeListAsync(language, _ => RefusedList("first"), _ => [RefusedList("second")],
             (_, _) => RefuseExternalChange(code));
+
+        run.Result.Value.AiMessage.Should().Be(expected);
+        (await run.Store.GetAwaitingAsync(UserId)).Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// A write that the rules refuse is a refused call of the model, not a failure of the server, so the person reads one
+    /// question that moves the request on (thomasluizon/orbit-tickets#2933).
+    /// </summary>
+    [Theory]
+    [InlineData("en", "I could not prepare that change yet. Which habit should I change, and what should it become?")]
+    [InlineData("pt-BR", "Ainda não consegui preparar essa alteração. Qual hábito devo alterar, e como ele deve ficar?")]
+    public async Task TurnFailure_ARefusedCallEndsWithOneQuestionAndNoServerError(string language, string expected)
+    {
+        var run = await RunChangeListAsync(language, _ => RefusedList("first"), _ => [RefusedList("second")],
+            (_, _) => RefuseExternalChange(DomainErrors.DaysRequireQuantityOne.Code));
 
         run.Result.Value.AiMessage.Should().Be(expected);
         (await run.Store.GetAwaitingAsync(UserId)).Should().BeEmpty();

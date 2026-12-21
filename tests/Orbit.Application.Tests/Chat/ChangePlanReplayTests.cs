@@ -156,14 +156,16 @@ public partial class ProcessUserChatCommandHandlerTests
     [Theory]
     [InlineData("en")]
     [InlineData("pt-BR")]
-    public async Task ChangePlan_Run4FailedCorrectionLeavesNoPreviewAndSaysSo(string language)
+    public async Task ChangePlan_Run4FailedCorrectionLeavesNoPreviewAndAsksWhichHabit(string language)
     {
         var run = await RunDeniedAnswerTurnAsync(language, _ => [Text(language), Text(language)],
             arrange: _ => EnableChangePlan(FeatureFlagKeys.AiBlockFirst, FeatureFlagKeys.AiConversationRecording));
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
         run.Result.Value.PendingOperations.Should().BeNullOrEmpty("the rename half of the request was not prepared");
-        run.Result.Value.AiMessage.Should().Be(NotPreparedFor(language));
+        run.Result.Value.AiMessage.Should().Be(language == "en"
+            ? "I could not prepare that change yet. Which habit should I change, and what should it become?"
+            : "Ainda não consegui preparar essa alteração. Qual hábito devo alterar, e como ele deve ficar?");
     }
 
     /// <summary>

@@ -102,6 +102,7 @@ public partial class ProcessUserChatCommandHandler
         else if (changes.Length > 0)
         {
             results.ChangesNotPrepared = false;
+            results.ServerFailedWrite = false;
             results.ListErrorCodes = [];
             await BuildChangePlanAsync(request, results, changeCalls, changes, compiled.Results);
         }
@@ -316,6 +317,8 @@ public partial class ProcessUserChatCommandHandler
         if (lacksAction ? results.MissingActionReturned : errors.Any(error => error.Code != ChangeListCompiler.CheckSplit))
             results.FailedChangeLists++;
         results.MissingActionReturned |= lacksAction;
+        results.ServerFailedWrite |= writes.Any(call => outcomes.TryGetValue(call.Id, out var failed)
+            && failed.OperationResult is { Status: AgentOperationStatus.Failed, ErrorCode: null or ErrorCodes.InternalServerError });
         results.ChangesNotPrepared = !errors.All(error => writes.Any(call => call.Id == error.Change
             && outcomes.TryGetValue(call.Id, out var outcome) && IsRefusal(outcome.OperationResult)));
         foreach (var call in writes)

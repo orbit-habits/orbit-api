@@ -113,6 +113,10 @@ public partial class ProcessUserChatCommandHandlerTests
         issued.Should().ContainSingle().Which.ReadDefinition().Questions![0].Prompt.Should().Be("Which “Water - 710ml” habits do you mean?");
     }
 
+    /// <summary>
+    /// No same-title set fits the request. The lists named no record, so the call of the model was refused and the server
+    /// did not fail (thomasluizon/orbit-tickets#2933, #2943).
+    /// </summary>
     [Theory]
     [InlineData("delete my walk and rename it", null)]
     [InlineData("delete my walk and rename it", null, "How many Water - 710ml habits do I have?")]
@@ -150,6 +154,25 @@ public partial class ProcessUserChatCommandHandlerTests
         run.Result.Value.PendingOperations.Should().BeNullOrEmpty();
         issued.Should().ContainSingle().Which.ReadDefinition().Questions!.Should().ContainSingle().Which.Prompt.Should().Be(question);
         ShouldAskWhichHabits(run);
+    }
+
+    /// <summary>
+    /// "Delete my walk and rename it": the model sends three empty delete lists and no same-title set matches
+    /// (thomasluizon/orbit-tickets#2943). The turn asks which habits to change, says no server error, and holds nothing.
+    /// </summary>
+    [Theory]
+    [InlineData("en", "delete my walk and rename it")]
+    [InlineData("pt-BR", "apague minha caminhada e renomeie")]
+    public async Task EmptySelection_ThreeEmptyDeletesForAWalkAskWhichHabitAndHoldNothing(string language, string message)
+    {
+        var run = await RunRefusedThreeTimesAsync(_ => EmptyWaterDelete(), language, message: message);
+
+        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
+        run.ToolResults.SelectMany(CodesOf).Distinct().Should().Contain(ChangeListCompiler.NoRecordSelected);
+        run.Result.Value.AiMessage.Should().Be(RefusedSelectionFor(language)).And.NotBe(NotPreparedFor(language));
+        run.Result.Value.PendingOperations.Should().BeNullOrEmpty();
+        run.Result.Value.Actions.Should().NotContain(action => action.Status == ActionStatus.Failed);
+        (await run.Store.GetAwaitingAsync(UserId)).Should().BeEmpty();
     }
 
     [Fact]
