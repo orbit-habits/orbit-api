@@ -125,6 +125,25 @@ public partial class ProcessUserChatCommandHandlerTests
         CardRecords(run.Issued.Should().ContainSingle().Subject).Should().BeEquivalentTo(family[1..].Select(habit => habit.Id.ToString()));
     }
 
+    [Theory]
+    [InlineData("en", "I have 7 habits called Water, delete two of them and rename the other 4 to Water - 1.18L",
+        "Which six Water records should be changed, with two deleted and the other four renamed?", "Which “Water - 710ml” habits should I delete?")]
+    [InlineData("pt-BR", "dos meus 7 hábitos Water, exclui 2 e renomeia os outros 4 pra Water - 1.18L",
+        "Há 7 hábitos relacionados à água, mas você especificou 6 ações. Qual deve ficar sem alteração?", "Quais hábitos “Water - 710ml” devo excluir?")]
+    [InlineData("en", "I have 7 habits called Water, delete two of them and rename the other 4 to Water - 1.18L",
+        "Which four should I rename?", "Which four should I rename?")]
+    [InlineData("en", "never delete Water - 710ml, rename 2 of them to Water - 1.18L", "Which ones?", "Which ones?")]
+    [InlineData("en", "delete Read and rename 2 of my Water - 710ml to Water - 1.18L", "Which ones?", "Which ones?")]
+    public async Task SettledSet_ACardAboutACountedDeleteAsksWhichOnesToDelete(string language, string message, string asked, string shown)
+    {
+        Habit[] habits = [.. WaterFamily(), CreateHabit("Read")];
+
+        var run = await ReplayTurnAsync(message, language, habits, [[RecordsAsk(asked, Ids(habits[1..7]))]]);
+
+        var card = run.Issued.Should().ContainSingle().Subject.ReadDefinition();
+        (card.Questions is [var question, ..] ? question.Prompt : card.Title).Should().Be(shown);
+    }
+
     [Fact]
     public async Task SettledSet_ACardWithNoCountedChildIsRefused()
     {

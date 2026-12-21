@@ -681,8 +681,8 @@ public partial class ProcessUserChatCommandHandler
     private static RecordsCardVerdict RecordsCard(AiToolCall call, IReadOnlyList<string> about, Guid userId,
         AccountHabits account, IReadOnlyCollection<string> kinds, bool portuguese, string message)
     {
-        var question = JsonArgumentParser.GetOptionalString(call.Args, "question");
         var ids = about.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var question = WhichToDelete(call, ids, account, portuguese, message) ?? JsonArgumentParser.GetOptionalString(call.Args, "question");
         if (string.IsNullOrWhiteSpace(question) || question.Length > 120 || ids.Length < 2)
             return new(null, TypedAskError(call, "ask_invalid_arguments",
                 new Dictionary<string, object?> { ["detail"] = "A choice about records needs a question of 1 to 120 characters and at least 2 distinct records." }));
@@ -716,6 +716,26 @@ public partial class ProcessUserChatCommandHandler
                 Questions: [new AiQuestion(RecordQuestionId, several ? "multipleChoice" : "singleChoice", question,
                     [.. records.Select(record => new AiQuestionOption(record.Id.ToString(),
                         RecordDetail(record, account, owned, portuguese, 37) is { } detail ? $"{CardLabel.Shorten(record.Title, CardLabel.QuestionTitleWithDetailMax)} ({detail})" : CardLabel.Shorten(record.Title, CardLabel.QuestionLabelMax)))], freeText)]), null);
+    }
+
+    /// <summary>
+    /// The question of the server for a card about one same-title set, when the message deletes a count of that set and the
+    /// question of the model names no action or two actions, so an answer could mean either. The question of the model stays
+    /// when the message names a habit outside the set and its parent, because the delete can be about that habit.
+    /// </summary>
+    private static string? WhichToDelete(AiToolCall call, IReadOnlyCollection<string> ids, AccountHabits account, bool portuguese, string message)
+    {
+        var records = account.Habits.Where(habit => ids.Contains(habit.Id.ToString(), StringComparer.OrdinalIgnoreCase)).ToArray();
+        if (records.Length < 2 || records.Select(record => HabitNameMatcher.TitleKey(record.Title)).Distinct().Count() > 1)
+            return null;
+        var title = records[0].Title;
+        if (!HabitSetRequestScope.DeletesSeveralMembers(message, title)
+            || HabitSetRequestScope.AsksForOneAction(JsonArgumentParser.GetOptionalString(call.Args, "question") ?? string.Empty, title)
+            || account.Habits.Any(habit => !records.Contains(habit) && records.All(record => record.ParentHabitId != habit.Id)
+                && HabitNameMatcher.MentionsTitle(message, habit.Title)))
+            return null;
+        return string.Format(CultureInfo.InvariantCulture, ErrorCopy.Resolve("chat.answer.askSameTitleDelete", portuguese),
+            CardLabel.Shorten(title, MaxAskedTitle));
     }
 
     /// <summary>The form of an id that names no habit of the person: <c>guid</c>, <c>reference</c> (a short reference) or <c>text</c>. It holds no value of the id.</summary>

@@ -293,7 +293,7 @@ public partial class ProcessUserChatCommandHandlerTests
         {
             form = "choice",
             missing_input = "record_selection",
-            question = "Which ones go?",
+            question = "Which two should I delete?",
             about = new[] { children[0].Id, children[0].Id },
             several = true,
             allowFreeText = false
@@ -448,7 +448,7 @@ public partial class ProcessUserChatCommandHandlerTests
             {
                 form = "choice",
                 missing_input = "record_selection",
-                question = "Which ones go?",
+                question = "Which two should I delete?",
                 about = children.Select(child => child.Id),
                 several = true,
                 allowFreeText = false
@@ -460,7 +460,7 @@ public partial class ProcessUserChatCommandHandlerTests
         await ShouldHoldNothingAsync(run);
         run.Result.Value.AiMessage.Should().NotBe(NotPreparedFor("en"))
             .And.NotBe(ErrorCopy.Resolve("chat.answer.serverError", false));
-        issued.Should().ContainSingle().Which.ReadDefinition().Questions!.Single().Prompt.Should().Be("Which ones go?");
+        issued.Should().ContainSingle().Which.ReadDefinition().Questions!.Single().Prompt.Should().Be("Which two should I delete?");
         run.ToolResults.Should().HaveCount(5);
     }
 

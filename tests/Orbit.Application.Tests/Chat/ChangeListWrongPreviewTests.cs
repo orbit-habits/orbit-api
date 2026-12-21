@@ -32,7 +32,7 @@ public partial class ProcessUserChatCommandHandlerTests
 
     [Theory]
     [InlineData("pt-BR", "Quais 2 você quer excluir?", "Quais 2 você quer excluir?")]
-    [InlineData("en", "", "Which “Water - 710ml” habits do you mean?")]
+    [InlineData("en", "", "Which “Water - 710ml” habits should I delete?")]
     public async Task WrongPreview_RefusedAsksThatEndTheTurnGetOneRecordsCard(string language, string asked, string shown)
     {
         var run = await RunChangeListAsync(language, children => RefusedRecordsAsk(children, asked),
