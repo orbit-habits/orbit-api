@@ -46,7 +46,7 @@ public partial class ProcessUserChatCommandHandlerTests
     [InlineData("get_profile", "accountRows", "profile", "profile",
         "Name: Reader\nEmail: reader@example.test\nLanguage: Not set\nTime zone: Not set\nWeek starts on: Sunday\nTheme: Not set\nAI summaries: No")]
     [InlineData("get_subscription_overview", "accountRows", "subscription", "profile",
-        "Plan: Pro\nTrial ends on: Not set\nPlan expires on: Not set\nBilling interval: Not set\nSubscription provider: Not set\nLifetime access: No\nAI messages used / limit: 0/10")]
+        "Plan: Free\nTrial ends on: Not set\nPlan expires on: Not set\nBilling interval: Not set\nSubscription provider: Not set\nLifetime access: No\nAI messages used / limit: 0/10")]
     [InlineData("get_referral_overview", "accountRows", "referrals", "profile",
         "Successful referrals: 1\nPending referrals: 0\nReferral limit: 10\nReferral reward: Discount\nDiscount (%): 20")]
     public async Task Composition_ContextAndReplayStayBoundToEveryProducedRead(string toolName, string kind,
