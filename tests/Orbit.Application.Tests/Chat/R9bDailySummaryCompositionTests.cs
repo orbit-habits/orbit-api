@@ -23,6 +23,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var facts = AiSummaryService.BuildSummaryPrompt([], new(Today, Today, Today, language,
             new TimeOnly(11, 0), 0, 0, new Dictionary<Guid, DateOnly>()));
         facts.Should().Contain(language == "en" ? "English" : "Brazilian Portuguese");
+        prompt.Should().Contain("at most 57 characters");
         prompt.Should().Contain("Name only the server-selected next step in the sentence.");
         prompt.Should().Contain("Do not recap routine states or repeat completion facts already shown in the daySummary block.");
         prompt.Should().Contain("Digits are allowed only inside an exact supplied stored title");
