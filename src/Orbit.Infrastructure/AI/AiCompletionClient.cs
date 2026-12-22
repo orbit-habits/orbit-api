@@ -32,6 +32,7 @@ public sealed partial class AiCompletionClient
     private readonly string _primaryModel;
     private readonly string _subTaskModel;
     private readonly ResponseReasoningEffortLevel _changePlanChatEffort;
+    private static readonly ResponseReasoningEffortLevel NoReasoning = new("none");
     private readonly ILogger<AiCompletionClient> _logger;
     private readonly IAiUsageRecorder _usageRecorder;
     private readonly TimeProvider _timeProvider;
@@ -186,9 +187,9 @@ public sealed partial class AiCompletionClient
     }
 
     internal string SerializeTextRequest(string systemPrompt, string userPrompt, double temperature, int maxOutputTokens,
-        AiModelTier tier, Guid? userId = null, bool json = false)
+        AiModelTier tier, Guid? userId = null, bool json = false, bool noReasoning = false)
     {
-        var options = CreateOptions(tier, temperature, maxOutputTokens, userId);
+        var options = CreateOptions(tier, temperature, maxOutputTokens, userId, noReasoning: noReasoning);
         options.InputItems.Add(ResponseItem.CreateSystemMessageItem(systemPrompt));
         options.InputItems.Add(ResponseItem.CreateUserMessageItem(userPrompt));
         if (json)
@@ -199,14 +200,17 @@ public sealed partial class AiCompletionClient
     /// <summary>
     /// Builds the provider options of one call. <paramref name="changePlanChat"/> marks the chat purpose on the
     /// <c>ai_change_plan</c> path: it takes the configured chat effort and its own prompt cache key, so the old and the
-    /// new prefix never share one cache route. Every other call keeps low effort and the key <c>orbit:&lt;model&gt;</c>.
+    /// new prefix never share one cache route. <paramref name="noReasoning"/> skips reasoning tokens for short schedule
+    /// classification calls. Every other call keeps low effort and the key <c>orbit:&lt;model&gt;</c>.
+    /// WHY: https://developers.openai.com/api/docs/guides/latency-optimization
     /// </summary>
     internal CreateResponseOptions CreateOptions(
         AiModelTier tier = AiModelTier.Primary,
         double temperature = 0.1,
         int? maxOutputTokens = null,
         Guid? userId = null,
-        bool changePlanChat = false)
+        bool changePlanChat = false,
+        bool noReasoning = false)
     {
         userId ??= AiCallContext.Current?.UserId;
         var model = tier == AiModelTier.SubTask ? _subTaskModel : _primaryModel;
@@ -218,6 +222,11 @@ public sealed partial class AiCompletionClient
         };
         if (ShouldApplyTemperature(tier, _primaryModel, _subTaskModel))
             options.Temperature = (float)temperature;
+        else if (noReasoning)
+        {
+            options.Temperature = (float)temperature;
+            options.ReasoningOptions = new ResponseReasoningOptions { ReasoningEffortLevel = NoReasoning };
+        }
         else
         {
             options.ReasoningOptions = new ResponseReasoningOptions
@@ -272,11 +281,13 @@ public sealed partial class AiCompletionClient
         Guid? userId = null,
         CancellationToken cancellationToken = default,
         bool requireComplete = false,
-        bool stream = false)
+        bool stream = false,
+        bool noReasoning = false)
     {
         using var completionCancellation = CreateCompletionCancellation(cancellationToken, stream);
         cancellationToken = completionCancellation.Token;
-        var options = CreateOptions(tier, temperature, AiOutputTokenLimits.Resolve(purpose, maxOutputTokens), userId);
+        var options = CreateOptions(tier, temperature, AiOutputTokenLimits.Resolve(purpose, maxOutputTokens), userId,
+            noReasoning: noReasoning);
         options.InputItems.Add(ResponseItem.CreateSystemMessageItem(systemPrompt));
         options.InputItems.Add(ResponseItem.CreateUserMessageItem(userPrompt));
         options.TextOptions = new ResponseTextOptions
