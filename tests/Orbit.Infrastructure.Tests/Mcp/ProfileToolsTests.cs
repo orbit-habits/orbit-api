@@ -80,7 +80,7 @@ public class ProfileToolsTests
         var profile = new ProfileResponse(
             Guid.NewGuid(),
             "Alex", "alex@example.com", "America/Sao_Paulo",
-            false, true, true, true, true, true, true, true, "pt-BR", "Pro", true, false, null, null,
+            false, true, true, true, true, true, true, true, "pt-BR", "pro", true, false, null, null,
             5, 100, false, false, false, null, null, false, 1, 500, 5, "Achiever",
             0, 10, 12, 2, null, null,
             false, GoogleCalendarAutoSyncStatus.Idle, null, true, null, false);
@@ -92,9 +92,30 @@ public class ProfileToolsTests
 
         result.Should().Contain("Alex");
         result.Should().Contain("alex@example.com");
-        result.Should().Contain("Pro");
+        result.Should().Contain("Plan: Pro\n");
+        result.Should().NotContain("(Pro)");
         result.Should().Contain("Monday");
         result.Should().Contain("Clock: 24-hour");
+    }
+
+    [Fact]
+    public async Task GetProfile_FreeUser_RendersFreePlanWithoutProSuffix()
+    {
+        var profile = new ProfileResponse(
+            Guid.NewGuid(),
+            "Alex", "alex@example.com", "America/Sao_Paulo",
+            false, true, true, true, true, true, true, true, "pt-BR", "free", false, false, null, null,
+            5, 100, false, false, false, null, null, false, 1, 500, 5, "Achiever",
+            0, 10, 12, 2, null, null,
+            false, GoogleCalendarAutoSyncStatus.Idle, null, true, null, false);
+
+        _mediator.Send(Arg.Any<GetProfileQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Success(profile));
+
+        var result = (await _tools.GetProfile(_user)).AsText();
+
+        result.Should().Contain("Plan: Free\n");
+        result.Should().NotContain("Pro");
     }
 
     [Fact]
