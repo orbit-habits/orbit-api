@@ -33,7 +33,7 @@ public class PendingOperationExecuteCostTests
 {
     private const int CommandCeiling = 52;
     private const int SqliteChangeSetCeiling = 62;
-    private const int SqliteBulkLogReadCeiling = 44;
+    private const int SqliteBulkLogReadCeiling = 47;
 
     [Theory]
     [InlineData(true)]
@@ -156,7 +156,7 @@ public class PendingOperationExecuteCostTests
     }
 
     [Fact]
-    public async Task ExecuteBulkLog_EightyNewHabits_PreviewsOnceAndStaysUnderCommandBudget()
+    public async Task ExecuteBulkLog_EightyNewHabits_StaysUnderReadCommandBudget()
     {
         var counter = new CountingDbCommandInterceptor();
         var previews = new List<string>();
@@ -198,7 +198,8 @@ public class PendingOperationExecuteCostTests
 
         var response = result.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeOfType<AgentExecuteOperationResponse>().Subject;
         response.Operation.Status.Should().Be(AgentOperationStatus.Succeeded, response.Operation.PolicyReason);
-        previews.Should().Equal(["bulk_log_habits"]);
+        previews.Should().Equal(["bulk_log_habits", "bulk_log_habits"],
+            "the route checks the preview once and the executor rechecks it once against races");
         var readCommands = counter.Commands.Count(command =>
             command.Sql.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase));
         readCommands.Should().BeLessThanOrEqualTo(SqliteBulkLogReadCeiling);

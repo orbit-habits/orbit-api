@@ -56,7 +56,7 @@ public partial class AgentOperationExecutor
         if (ownership is not null) return (null, ownership);
         var error = await ValidateChangeSetMemberAsync(execution.Request.UserId, member, ct, execution.Request.ClientContext);
         if (error is not null) return (null, error);
-        var request = execution.Request with { OperationId = operation.Id, Arguments = member.Arguments, ConfirmationToken = null, CheckedPreview = null };
+        var request = execution.Request with { OperationId = operation.Id, Arguments = member.Arguments, ConfirmationToken = null };
         var context = new OperationExecutionContext(request, operation, capability, member.Arguments,
             $"{operation.DisplayName} approved in account changes", AgentConfirmationRequirement.None);
         var access = await EvaluatePolicyAsync(context);

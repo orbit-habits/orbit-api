@@ -266,13 +266,6 @@ public record AgentExecuteOperationRequest(
     /// </summary>
     [JsonIgnore]
     public bool RequiresConfirmedOperation { get; init; }
-
-    /// <summary>
-    /// The preview that the execute route checked right before dispatching this confirmed operation, so the executor
-    /// checks the stored fingerprint and offer arguments without building the same preview a second time.
-    /// </summary>
-    [JsonIgnore]
-    public PendingOperationChangePreview? CheckedPreview { get; init; }
 }
 
 public record AgentOperationResult(

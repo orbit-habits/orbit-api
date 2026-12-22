@@ -155,7 +155,7 @@ public partial class AgentOperationExecutor(
                 AgentPolicyDecisionStatus.Denied, capability, "placement_not_supported"));
 
         if (operation.IsMutation && request.ConfirmationToken is not null
-            && await ConfirmationDenialAsync(execution, confirmedExecution, preparedPreview ?? request.CheckedPreview,
+            && await ConfirmationDenialAsync(execution, confirmedExecution, preparedPreview,
                 offerChangedStoredArguments, cancellationToken) is { } denial)
             return await DenyByPolicyAsync(execution, new AgentPolicyDecision(AgentPolicyDecisionStatus.Denied, capability, denial));
         return await ExecuteWithPolicyAsync(execution, recordInTransaction, clearRecordedInTransaction, cancellationToken);
@@ -205,9 +205,7 @@ public partial class AgentOperationExecutor(
         var captureRequestedFields = createsDraft && !confirmsStoredOperation && ProactiveProposal.Enabled(request.ClientContext);
         if (!operation.IsMutation || (!ProactiveProposal.Contains(arguments) && !captureRequestedFields))
             return (Result.Success(arguments), null);
-        var offered = confirmsStoredOperation && request.CheckedPreview is not null
-            ? Result.Success<PendingOperationChangePreview?>(request.CheckedPreview)
-            : await changePreviewer.PreviewAsync(request.UserId, operation.Id, arguments, ct, request.ClientContext);
+        var offered = await changePreviewer.PreviewAsync(request.UserId, operation.Id, arguments, ct, request.ClientContext);
         if (offered.IsFailure)
             return (Result.Failure<JsonElement>(offered.Error, offered.ErrorCode ?? "invalid_offer"), null);
         if (offered.Value?.ExecutionArguments is not { } effective)
