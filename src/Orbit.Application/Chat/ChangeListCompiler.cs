@@ -345,6 +345,21 @@ public sealed partial class ChangeListCompiler(AiToolRegistry registry)
         listed.Any(record => record.Edits && record.EditedFields.Contains("title")) && !changes.Any(change => change.Actions?.Contains("create") == true)
             ? [.. owed.Where(action => action != "create")] : owed;
 
+    /// <summary>
+    /// True when the list gives habits of one title a title that a message of the person states as their new name (<see cref="RenamedTitle"/>).
+    /// A model that sends this rename can also declare a create for the same new name, so no change call of that create follows.
+    /// </summary>
+    private static bool RenameGivesTheNewName(IReadOnlyList<HeldRecord> listed, IReadOnlyList<Habit[]>? groups,
+        IReadOnlyList<string>? personMessages, IReadOnlyCollection<string>? storedTitles) =>
+        groups is not null && personMessages is not null && storedTitles is not null
+        && listed.Any(record => record.Edits && record.EditedFields.Contains("title")
+            && groups.FirstOrDefault(group => group.Any(habit => habit.Id == record.Item.EntityId)) is { Length: > 0 } group
+            && RenamedTitle.IsNamed(group[0].Title, Recent(personMessages), storedTitles));
+
+    /// <summary>The missing actions of a list, with no <c>create</c> when the rename of the list is the new name that the create declares (<see cref="RenameGivesTheNewName"/>).</summary>
+    private static string[] WithoutMetCreate(string[] missing, bool newNameGiven) =>
+        newNameGiven ? [.. missing.Where(action => action != "create")] : missing;
+
     private static HeldRecord[] Listed(IReadOnlyList<AiToolCall> changes, IReadOnlyList<ChangeResult> results)
     {
         var kinds = changes.ToDictionary(change => change.Id, change => change.Name, StringComparer.Ordinal);
@@ -578,7 +593,8 @@ public sealed partial class ChangeListCompiler(AiToolRegistry registry)
         var listed = Listed(check.Runnable, results);
         owed = WithoutRenamedCreate(owed ?? [], changes, listed);
         var required = WithNamedRename(owed, changes, listed, held, indexed, personMessages, storedTitles);
-        var missing = MissingActions(changes, held, required);
+        var newNameGiven = RenameGivesTheNewName(listed, indexed, personMessages, storedTitles);
+        var missing = WithoutMetCreate(MissingActions(changes, held, required), newNameGiven);
         errors = [.. errors, .. MissingActionErrors(changes, missing, errors.Length == 0 && KeptChanges.AllPrepared(changes, results))];
         if (errors.Length == 0)
         {
@@ -591,7 +607,7 @@ public sealed partial class ChangeListCompiler(AiToolRegistry registry)
         {
             Joined = [.. changes.Skip(sent)],
             Kept = KeptChanges.After(changes, results, errors, kept ?? []),
-            Owed = changes.Count == 0 ? [.. owed ?? []] : errors.Length == 0 ? [] : [.. (owed ?? []).Concat(MissingActions(changes, held, owed ?? [])).Distinct(StringComparer.Ordinal)]
+            Owed = changes.Count == 0 ? [.. owed ?? []] : errors.Length == 0 ? [] : [.. (owed ?? []).Concat(WithoutMetCreate(MissingActions(changes, held, owed ?? []), newNameGiven)).Distinct(StringComparer.Ordinal)]
         };
         if (errors.Length == 0)
             return outcome;

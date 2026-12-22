@@ -130,13 +130,13 @@ public partial class ProcessUserChatCommandHandler
     /// each record set: it asks, or it sends the change again when the message already tells the records apart.
     /// </summary>
     private static IReadOnlyList<ChangeError> UnaskedDuplicates(ProcessUserChatCommand request,
-        IReadOnlyList<ProposedChange> changes, IReadOnlySet<Guid> askRecords, ToolExecutionAccumulator results)
+        IReadOnlyList<ProposedChange> changes, IReadOnlySet<Guid> askRecords, ToolExecutionAccumulator results, bool complete)
     {
         var question = LastAssistantQuestion(request.History);
         var cardIds = LastAssistantOptionIds(request.History);
         var account = AccountHabits.Of(results.AllHabits);
         var owned = account.Habits.Where(habit => habit.UserId == request.UserId).ToDictionary(habit => habit.Id);
-        var refused = new List<ChangeError>(MissingNamedRecords(request, changes, owned, results));
+        var refused = new List<ChangeError>(MissingNamedRecords(request, changes, owned, results, complete));
         if (refused.Count > 0)
             return refused;
         foreach (var change in changes)
@@ -261,17 +261,24 @@ public partial class ProcessUserChatCommandHandler
 
     /// <summary>
     /// The refusal, once for each turn, of a list that holds only some of the habits that the message counts and names. The
-    /// habit index shows part of a large account, so a model that writes from it leaves the other habits out.
+    /// habit index shows part of a large account, so a model that writes from it leaves the other habits out. A list that declares
+    /// itself complete (<paramref name="complete"/>) and deletes, logs or skips some habits has the same fault when the message names another habit by
+    /// a word of its own title (<see cref="NamedHabitWords.NamedEachApart"/>): "apaga agua e caminhada" asks for both, and a search
+    /// for one word holds only one. These changes take no value for each habit, so a habit that the message names has its place in them.
     /// </summary>
     private static IReadOnlyList<ChangeError> MissingNamedRecords(ProcessUserChatCommand request,
-        IReadOnlyList<ProposedChange> changes, IReadOnlyDictionary<Guid, Habit> owned, ToolExecutionAccumulator results)
+        IReadOnlyList<ProposedChange> changes, IReadOnlyDictionary<Guid, Habit> owned, ToolExecutionAccumulator results, bool complete)
     {
         if (results.MissingRecordsRefused || request.BlockAnswer is not null)
             return [];
         var named = HabitSetRequestScope.CountedSet(request.Message, [.. owned.Values]);
+        var byWords = named.Count == 0 && complete;
+        if (byWords)
+            named = NamedHabitWords.NamedEachApart(request.Message, [.. owned.Values.Where(habit => !habit.IsCompleted)]);
         var set = named.Select(habit => habit.Id).ToHashSet();
-        var partial = changes.Where(change => NamedRecords(change.Arguments, owned).Overlaps(set)).ToArray();
-        var held = partial.Concat(results.KeptChanges).SelectMany(change => NamedRecords(change.Arguments, owned)).ToHashSet();
+        var overlapping = changes.Where(change => NamedRecords(change.Arguments, owned).Overlaps(set)).ToArray();
+        var partial = overlapping.Where(change => !byWords || SetsOneOperationForTheSet(change)).ToArray();
+        var held = overlapping.Concat(results.KeptChanges).SelectMany(change => NamedRecords(change.Arguments, owned)).ToHashSet();
         var missing = named.Where(habit => !held.Contains(habit.Id)).Select(NamedHabit.Of).ToArray();
         if (partial.Length == 0 || missing.Length == 0)
             return [];
@@ -280,6 +287,9 @@ public partial class ProcessUserChatCommandHandler
             $"The message names {set.Count} habits and this response leaves out {missing.Length} of them, listed in records. Send one change that holds all {set.Count}. Send this change again only when the message excludes those records.",
             Records: missing))];
     }
+
+    private static bool SetsOneOperationForTheSet(ProposedChange change) =>
+        ChangeKinds.KindOf(change.Kind) is "bulk_delete_habits" or "bulk_log_habits" or "bulk_skip_habits";
 
     /// <summary>
     /// The records that a change names: each habit id of its arguments, and, when it names none but the shared destination,
@@ -448,6 +458,10 @@ public partial class ProcessUserChatCommandHandler
             refusal = (RecordAlreadyNamed,
                 "The message names these habits, so nothing is left to select. A word such as wipe, trash, clear, kill, limpar or zerar on a named habit means delete. Write the change of the message now: the preview shows it and asks for the approval. Send this question again only when the message holds no word for the change.",
                 [.. meant.Select(NamedHabit.Of)]);
+        else if (HabitOfAStatedNewName(definition, args, targetIds, request, results) is { Length: > 0 } renamed)
+            refusal = (ValueAlreadyStated,
+                "The message names this habit and gives the new name that a label of this card offers. Send the update of this habit now with that name as its title: the preview asks the person to approve. Send this question again only when the message means another name.",
+                [.. renamed.Select(NamedHabit.Of)]);
         else if (AsksWhatTheRequestStates(definition, args, request, results))
             refusal = RequestStatesTheChange;
         if (refusal is not { } candidate)
@@ -484,6 +498,7 @@ public partial class ProcessUserChatCommandHandler
         []);
 
     private const string RequestIsComplete = "request_is_complete";
+    private const string ValueAlreadyStated = "value_already_stated";
     private const string RecordAlreadyNamed = "record_already_named";
 
     /// <summary>
@@ -579,6 +594,30 @@ public partial class ProcessUserChatCommandHandler
         return own.Any(habit => definition.Options.Any(option => CardLabel.Mentions(option.Label, habit.Title)))
             || named.Select(habit => HabitNameMatcher.TitleKey(habit.Title)).Distinct(StringComparer.Ordinal).Count() != named.Length ? [] : named;
     }
+
+    /// <summary>
+    /// The habit that a message renames when a card that offers no habit asks for the new name and one of its labels is words of the
+    /// message, such as "walk is now run.. change the name" with the label Run. The message names exactly one open habit and holds a word
+    /// for a new name, so the card asks what the message states. A label that is the title of a habit is no new name.
+    /// </summary>
+    private static Habit[] HabitOfAStatedNewName(AiBlockDefinition definition, JsonElement args, IReadOnlyCollection<Guid> targetIds,
+        ProcessUserChatCommand request, ToolExecutionAccumulator results)
+    {
+        var message = HabitNameMatcher.Normalize(request.Message);
+        if (targetIds.Count > 0 || !NewNameWord().IsMatch(message) || !AsksBeforeAnyAnswer(definition, args, request, results))
+            return [];
+        var own = results.AllHabits.Where(habit => habit.UserId == request.UserId && !habit.IsCompleted).ToArray();
+        var named = own.Where(habit => HabitNameMatcher.MentionsTitle(request.Message, habit.Title)).ToArray();
+        var titles = own.Select(habit => HabitNameMatcher.TitleKey(habit.Title)).ToHashSet(StringComparer.Ordinal);
+        var labels = definition.Form == AiBlockKinds.Choice
+            ? definition.Options.Select(option => option.Label)
+            : (definition.Questions ?? []).SelectMany(question => question.Options ?? []).Select(option => option.Label);
+        return named.Length == 1 && labels.Select(HabitNameMatcher.Normalize)
+            .Any(label => label.Length > 0 && !titles.Contains(label) && $" {message} ".Contains($" {label} ", StringComparison.Ordinal)) ? named : [];
+    }
+
+    [GeneratedRegex(@"\b(?:renam\w+|renome\w+|names?|nomes?|call|chama\w*|titles?|titulos?)\b", RegexOptions.CultureInvariant)]
+    private static partial Regex NewNameWord();
 
     /// <summary>
     /// A question of the form <c>choice</c> or <c>question</c> that no answer, no earlier question, no draft, no check-in and

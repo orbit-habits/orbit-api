@@ -519,7 +519,7 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     private sealed record ReplayedTurn(List<AgentExecuteOperationRequest> Held, List<IssuedAiBlock> Issued,
-        List<IReadOnlyList<AiToolCallResult>> ToolResults);
+        List<IReadOnlyList<AiToolCallResult>> ToolResults, Result<ChatResponse> Result);
 
     private static AiToolCall LogCall(IEnumerable<Habit> habits) => new("bulk_log_habits", "log",
         JsonSerializer.SerializeToElement(new { habit_ids = habits.Select(habit => habit.Id) }));
@@ -575,6 +575,6 @@ public partial class ProcessUserChatCommandHandlerTests
                 SupportsHabitListCard: true, SupportsDatedHabitListCard: true)), default);
 
         result.IsSuccess.Should().BeTrue(result.Error);
-        return new(held, issued, toolResults);
+        return new(held, issued, toolResults, result);
     }
 }

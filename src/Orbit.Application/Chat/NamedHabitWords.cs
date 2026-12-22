@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Orbit.Domain.Entities;
 
 namespace Orbit.Application.Chat;
 
@@ -21,6 +22,21 @@ internal static partial class NamedHabitWords
         var words = HabitNameMatcher.Normalize(message).Split(' ');
         var named = titles.Select(title => NamedIn(words, [title])).ToArray();
         return named.Select((own, index) => own.Except(named.Where((_, other) => other != index).SelectMany(word => word))).All(own => own.Any());
+    }
+
+    /// <summary>
+    /// The habits that the message names, each by a word of its own title that no habit of another title has, so "apaga agua e caminhada"
+    /// names Beber água and Caminhada. A habit that shares its title with another one, and a habit that shares each named word with a habit
+    /// of another title, is left out: such a word does not tell which habit the person means.
+    /// </summary>
+    internal static IReadOnlyList<Habit> NamedEachApart(string message, IReadOnlyCollection<Habit> habits)
+    {
+        var words = HabitNameMatcher.Normalize(message).Split(' ');
+        var groups = habits.GroupBy(habit => HabitNameMatcher.TitleKey(habit.Title)).ToArray();
+        var named = groups.Select(group => NamedIn(words, [group.First().Title])).ToArray();
+        return [.. groups.Where((group, index) => group.Count() == 1
+                && named[index].Except(named.Where((_, other) => other != index).SelectMany(word => word)).Any())
+            .Select(group => group.Single())];
     }
 
     private static HashSet<string> NamedIn(string[] words, IEnumerable<string> titles)

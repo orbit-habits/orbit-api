@@ -49,6 +49,45 @@ public partial class ProcessUserChatCommandHandlerTests
         fields.Single(field => field.Field == "emoji").Provenance.Should().Be("suggested");
     }
 
+    /// <summary>
+    /// Attempt human-create-morning-en-5-r1 of the must-pass run on api 2ba40c9d6 (thomasluizon/orbit-tickets#3045): the model sent no
+    /// time and offered the default reminder in suggested_fields, so the preview held a reminder with no time.
+    /// </summary>
+    [Fact]
+    public async Task ChangeList_TheRecordedCreateThatOffersTheDefaultReminderPreviewsTheUsualTimeAsRequested()
+    {
+        var create = new BulkCreateHabitsTool(_mediator);
+        var single = new CreateHabitTool(_userDateService, _mediator);
+        var recorded = new
+        {
+            request_actions = new[] { "create" },
+            habits = new[]
+            {
+                new
+                {
+                    suggested_fields = new[] { "emoji", "reminder_enabled", "reminder_times" }, title = "Take morning vitamins", emoji = "💊",
+                    frequency_unit = "Day", frequency_quantity = 1, due_time = (string?)null, is_bad_habit = false,
+                    is_general = false, is_flexible = false, reminder_enabled = (bool?)true,
+                    reminder_times = new[] { 15 }
+                }
+            }
+        };
+        var offers = new AgentClientContext(SupportsParts: true, SupportsPendingOperationChanges: true,
+            SupportsProactiveOffers: true, ConversationId: Guid.NewGuid());
+        _userDateService.GetUserTimeZoneAsync(UserId, Arg.Any<CancellationToken>()).Returns(TimeZoneInfo.Utc);
+
+        var run = await RunChangeListAsync("en", _ => ChangeList(null, true, ("create", create.Name, recorded)),
+            _ => [Text("en")], arrange: (store, _) => HoldWritesIn(store, offers, create, single),
+            message: "morning vitamins, every day", tools: [create, single]);
+
+        var fields = run.Result.Value.PendingOperations.Should().ContainSingle().Subject
+            .Items.Should().ContainSingle().Subject.Fields;
+        var time = fields.Should().ContainSingle(field => field.Field == "due_time").Subject;
+        time.NewValue.Should().Be("08:00");
+        time.Provenance.Should().Be("requested");
+        fields.Single(field => field.Field == "reminder_enabled").Provenance.Should().Be("suggested");
+    }
+
     [Fact]
     public async Task ChangeList_TwoOneHabitCreatesOfOneRoundTakeNoUsualTime()
     {
@@ -132,6 +171,19 @@ public partial class ProcessUserChatCommandHandlerTests
 
         ProactiveProposal.KeepRequestedSchedule(call, "stretch every morning").Should().BeSameAs(call);
     }
+
+    [Theory]
+    [InlineData("""{"reminder_enabled":true,"reminder_times":[15],"suggested_fields":["emoji","reminder_enabled","reminder_times"]}""")]
+    [InlineData("""{"reminder_enabled":true,"reminder_times":[15],"suggested_fields":["reminder_enabled","reminder_times"]}""")]
+    public void ACreateWhoseOnlyReminderIsOfferedBySuggestionTakesTheUsualTime(string arguments) =>
+        Keep("create_habit", arguments, "morning vitamins, every day").GetProperty("due_time").GetString().Should().Be("08:00");
+
+    [Theory]
+    [InlineData("""{"reminder_enabled":true,"reminder_times":[15],"suggested_fields":["emoji"]}""")]
+    [InlineData("""{"reminder_enabled":true,"reminder_times":[15],"suggested_fields":["reminder_enabled"]}""")]
+    [InlineData("""{"reminder_enabled":true,"reminder_times":[15],"scheduled_reminders":[{"when":"same_day","time":"07:00"}],"suggested_fields":["reminder_enabled","reminder_times"]}""")]
+    public void ACreateWhoseReminderThePersonOwnsKeepsItsOwnTime(string arguments) =>
+        Keep("create_habit", arguments, "morning vitamins, every day").TryGetProperty("due_time", out _).Should().BeFalse();
 
     [Fact]
     public void ACreateThatSaysNoReminderTakesTheUsualTime() =>
