@@ -162,9 +162,9 @@ public partial class GamificationService(
         var comebackCutoff = today.AddDays(-7);
         var isComebackEligible = !earned.Contains(AchievementDefinitions.Comeback)
             && !await repos.HabitLogRepository.AnyAsync(
-                l => allHabitIds.Contains(l.HabitId) && l.Date >= comebackCutoff && l.Date < today, ct)
+                l => allHabitIds.Contains(l.HabitId) && l.Value > 0 && l.Date >= comebackCutoff && l.Date < today, ct)
             && await repos.HabitLogRepository.AnyAsync(
-                l => allHabitIds.Contains(l.HabitId) && l.Date < comebackCutoff, ct);
+                l => allHabitIds.Contains(l.HabitId) && l.Value > 0 && l.Date < comebackCutoff, ct);
 
         return new LoggedHabitsContext(
             allUserHabits,

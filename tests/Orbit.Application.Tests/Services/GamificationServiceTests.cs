@@ -981,6 +981,40 @@ public class GamificationServiceTests
             result!.NewAchievementIds.Should().NotContain(AchievementDefinitions.Comeback);
     }
 
+    [Theory]
+    [InlineData(null, -10, false)]
+    [InlineData(-10, -2, true)]
+    public async Task ProcessHabitLogged_Comeback_IgnoresSkippedFlexibleHabitRows(
+        int? earlierLogOffset, int skipOffset, bool granted)
+    {
+        var user = CreateProUser();
+        SetupUserLookup(user);
+        SetupNoEarnedAchievements();
+
+        var startDate = Today.AddDays(-30);
+        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Flexible,
+            UserId, "Read", FrequencyUnit.Week, 3, DueDate: startDate)).Value;
+        typeof(Habit).GetProperty("CreatedAtUtc")!.SetValue(habit, startDate.ToDateTime(TimeOnly.MinValue));
+        if (earlierLogOffset is { } logOffset)
+            habit.Log(Today.AddDays(logOffset), advanceDueDate: false).IsSuccess.Should().BeTrue();
+        habit.SkipFlexible(Today.AddDays(skipOffset)).IsSuccess.Should().BeTrue();
+        habit.Log(Today, advanceDueDate: false).IsSuccess.Should().BeTrue();
+
+        SetupHabitWithLogs(habit);
+        SetupUserHabits(habit);
+        _habitLogRepo.AnyAsync(
+            Arg.Any<Expression<Func<HabitLog, bool>>>(),
+            Arg.Any<CancellationToken>())
+            .Returns(call => habit.Logs.AsQueryable().Any(call.ArgAt<Expression<Func<HabitLog, bool>>>(0)));
+
+        var result = await _sut.ProcessHabitLogged(UserId, habit.Id);
+
+        if (granted)
+            result!.NewAchievementIds.Should().Contain(AchievementDefinitions.Comeback);
+        else
+            result!.NewAchievementIds.Should().NotContain(AchievementDefinitions.Comeback);
+    }
+
     [Fact]
     public async Task ProcessHabitsLogged_ThreeHabits_LoadsSharedContextOnceAndGrantsXpPerHabit()
     {
