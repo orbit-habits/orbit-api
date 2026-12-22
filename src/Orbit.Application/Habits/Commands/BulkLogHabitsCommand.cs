@@ -5,6 +5,7 @@ using Orbit.Application.Common;
 using Orbit.Application.Goals.Services;
 using Orbit.Application.Habits.Services;
 using Orbit.Application.Notifications;
+using Orbit.Application.Referrals.Commands;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
@@ -41,7 +42,8 @@ public record BulkLogServices(
     IUserDateService UserDateService,
     IUserStreakService UserStreakService,
     IGamificationService GamificationService,
-    IGenericRepository<Notification> Notifications);
+    IGenericRepository<Notification> Notifications,
+    IMediator? Mediator = null);
 
 public partial class BulkLogHabitsCommandHandler(
     IGenericRepository<Habit> habitRepository,
@@ -139,6 +141,9 @@ public partial class BulkLogHabitsCommandHandler(
         if (attempt.FirstItemError is { } error) LogBulkLogItemError(logger, error, attempt.ItemErrorCount);
         await CacheInvalidationHelper.InvalidateUserAiCachesAsync(cache, request.UserId, today, preserveDailyNarrative: true);
 
+        if (attempt.Result.Results.Any(r => r.Status == BulkItemStatus.Success && r.LogId is not null))
+            await CheckReferralCompletionSafeAsync(request.UserId, cancellationToken);
+
         return Result.Success(attempt.Result);
     }
 
@@ -199,6 +204,13 @@ public partial class BulkLogHabitsCommandHandler(
             LogId: logResult.Value.Id);
     }
 
+    private Task CheckReferralCompletionSafeAsync(Guid userId, CancellationToken cancellationToken) =>
+        services.Mediator is null
+            ? Task.CompletedTask
+            : BestEffortEffect.RunAsync(unitOfWork,
+                ct => services.Mediator.Send(new CheckReferralCompletionCommand(userId), ct),
+                exception => LogReferralCompletionCheckFailed(logger, exception, userId), cancellationToken);
+
     [LoggerMessage(EventId = 1, Level = LogLevel.Error, Message = "Bulk logging failed for {FailureCount} items")]
     private static partial void LogBulkLogItemError(ILogger logger, Exception ex, int failureCount);
 
@@ -207,5 +219,8 @@ public partial class BulkLogHabitsCommandHandler(
 
     [LoggerMessage(EventId = 3, Level = LogLevel.Warning, Message = "Onboarding checklist processing failed for user {UserId}")]
     private static partial void LogOnboardingChecklistFailed(ILogger logger, Exception ex, Guid userId);
+
+    [LoggerMessage(EventId = 4, Level = LogLevel.Error, Message = "Referral completion check failed for user {UserId}")]
+    private static partial void LogReferralCompletionCheckFailed(ILogger logger, Exception ex, Guid userId);
 
 }

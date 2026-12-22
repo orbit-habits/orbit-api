@@ -180,7 +180,8 @@ public static partial class ServiceCollectionExtensions
                 sp.GetRequiredService<IUserDateService>(),
                 sp.GetRequiredService<IUserStreakService>(),
                 sp.GetRequiredService<IGamificationService>(),
-                sp.GetRequiredService<IGenericRepository<Orbit.Domain.Entities.Notification>>()));
+                sp.GetRequiredService<IGenericRepository<Orbit.Domain.Entities.Notification>>(),
+                sp.GetRequiredService<MediatR.IMediator>()));
 
         builder.Services.AddScoped<Orbit.Application.Habits.Commands.CreateHabitRepositories>(sp =>
             new Orbit.Application.Habits.Commands.CreateHabitRepositories(
