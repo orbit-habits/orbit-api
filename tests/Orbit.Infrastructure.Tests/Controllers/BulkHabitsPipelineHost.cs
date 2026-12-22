@@ -71,6 +71,7 @@ internal sealed class BulkHabitsPipelineHost : IAsyncDisposable
         builder.Services.AddSingleton(Substitute.For<Hangfire.IBackgroundJobClient>());
         builder.Services.AddSingleton(Substitute.For<IFeatureFlagService>());
         builder.Services.AddScoped<IGoalCompletionService, GoalCompletionService>();
+        builder.Services.AddScoped<Orbit.Application.Referrals.Commands.ReferralRepositories>();
         builder.Services.AddScoped<BulkLogServices>();
         builder.Services.AddSingleton<MemoryCache>(_ => new(new MemoryCacheOptions()));
         builder.Services.AddScoped<IMemoryCache>(sp => new VersionedMemoryCache(sp.GetRequiredService<MemoryCache>(),
