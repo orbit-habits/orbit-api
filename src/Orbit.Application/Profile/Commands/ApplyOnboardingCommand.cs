@@ -126,6 +126,9 @@ public class ApplyOnboardingCommandHandler(
         if (createdHabits.Count > 0)
             user.MarkFirstHabitCreated();
 
+        if (loggedFirstHabit)
+            user.MarkFirstHabitLogged();
+
         user.CompleteOnboarding();
 
         await unitOfWork.SaveChangesAsync(ct);
