@@ -34,11 +34,15 @@ public partial class SendMarketingBroadcastCommandHandler(
     {
         if (!string.IsNullOrWhiteSpace(request.TestEmail))
         {
-            var url = $"{_settings.ApiBaseUrl.TrimEnd('/')}/api/marketing/unsubscribe?token={Uri.EscapeDataString(unsubscribeTokenService.CreateToken(Guid.Empty))}&lang=en";
+            var url = $"{_settings.ApiBaseUrl.TrimEnd('/')}/api/marketing/unsubscribe?token={Uri.EscapeDataString(unsubscribeTokenService.CreateToken(Guid.Empty))}";
+            var englishUrl = $"{url}&lang=en";
+            var portugueseUrl = $"{url}&lang=pt";
             backgroundJobClient.Enqueue<SendMarketingEmailJob>(job => job.ExecuteAsync(request.TestEmail,
-                request.SubjectEn, request.BodyHtmlEn, "en", url));
+                request.SubjectEn, request.BodyHtmlEn, MarketingRecipientLanguage.English, englishUrl));
+            backgroundJobClient.Enqueue<SendMarketingEmailJob>(job => job.ExecuteAsync(request.TestEmail,
+                request.SubjectPt, request.BodyHtmlPt, MarketingRecipientLanguage.Portuguese, portugueseUrl));
             LogPreviewSent(logger, request.SubjectEn);
-            return Result.Success(new MarketingBroadcastResult(1, true));
+            return Result.Success(new MarketingBroadcastResult(2, true));
         }
 
         var pageSize = Math.Clamp(_settings.BroadcastPageSize, 1, 500);
@@ -76,7 +80,7 @@ public partial class SendMarketingBroadcastCommandHandler(
                 && (contact.UnsubscribedAtUtc != null || contact.SuppressedAtUtc != null), cancellationToken))
                 .Select(contact => contact.Email).ToHashSet(StringComparer.Ordinal);
             foreach (var user in users.Where(user => !blocked.Contains(user.Email.Trim().ToLowerInvariant())))
-                await Add(user.Id, user.Email, user.Language ?? "en");
+                await Add(user.Id, user.Email, MarketingRecipientLanguage.Resolve(user.Language, user.TimeZone));
             if (users.Count < pageSize) break;
         }
         cursor = null;

@@ -40,7 +40,7 @@ public abstract class EmailServiceBase(string frontendBaseUrl, string supportEma
         string toEmail, string subject, string bodyHtml, string language, string unsubscribeUrl, CancellationToken cancellationToken = default)
     {
         var message = _composer.ComposeMarketing(subject, bodyHtml, language, unsubscribeUrl);
-        return SendMarketingAsync(toEmail, message.Subject, message.Html, unsubscribeUrl, cancellationToken);
+        return SendMarketingAsync(toEmail, message.Subject, message.Html, message.Text, unsubscribeUrl, cancellationToken);
     }
 
     public Task SendSupportEmailAsync(string fromName, string fromEmail, string subject, string message, CancellationToken cancellationToken = default)
@@ -53,5 +53,5 @@ public abstract class EmailServiceBase(string frontendBaseUrl, string supportEma
         string to, string subject, string html, string? text, CancellationToken cancellationToken, string? replyTo = null);
 
     protected abstract Task SendMarketingAsync(
-        string to, string subject, string html, string unsubscribeUrl, CancellationToken cancellationToken);
+        string to, string subject, string html, string? text, string unsubscribeUrl, CancellationToken cancellationToken);
 }

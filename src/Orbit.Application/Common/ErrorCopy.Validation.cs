@@ -111,6 +111,7 @@ public static partial class ErrorCopy
         (ValidationErrorCodes.UploadSizePositive, "File size must be greater than zero.", "O tamanho do arquivo deve ser maior que zero."),
         (ValidationErrorCodes.UploadSizeLimit, $"File size must be {UploadContentTypes.MaxSizeBytes} bytes or less.", $"O arquivo deve ter no máximo {UploadContentTypes.MaxSizeBytes} bytes."),
         (ValidationErrorCodes.WaitlistLanguageSupported, "Language must be one of: en, pt-BR.", "O idioma deve ser um destes: en, pt-BR."),
+        (ValidationErrorCodes.MarketingUnsubscribePlaceholder, "A complete HTML document must contain {{unsubscribe}} where the unsubscribe link goes.", "Um documento HTML completo deve conter {{unsubscribe}} no lugar do link para cancelar a inscrição."),
         (ValidationErrorCodes.BulkLogLimit, $"Bulk log cannot exceed {AppConstants.MaxBulkOperationSize} items", $"Não é possível registrar mais de {AppConstants.MaxBulkOperationSize} itens de uma vez"),
         (ValidationErrorCodes.BulkMoveParentLimit, $"Cannot move more than {AppConstants.MaxBulkOperationSize} habits at once", $"Não é possível mover mais de {AppConstants.MaxBulkOperationSize} hábitos de uma vez"),
         (ValidationErrorCodes.BulkRestoreHabitLimit, $"Cannot restore more than {AppConstants.MaxBulkOperationSize} habits at once", $"Não é possível restaurar mais de {AppConstants.MaxBulkOperationSize} hábitos de uma vez"),

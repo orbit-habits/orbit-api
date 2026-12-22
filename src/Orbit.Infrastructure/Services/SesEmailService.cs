@@ -17,10 +17,10 @@ public partial class SesEmailService(
     private readonly SesSettings _settings = options.Value;
 
     protected override Task SendMarketingAsync(
-        string to, string subject, string html, string unsubscribeUrl, CancellationToken cancellationToken) =>
-        SendMarketingWithBackoffAsync(to, subject, html, unsubscribeUrl, cancellationToken);
+        string to, string subject, string html, string? text, string unsubscribeUrl, CancellationToken cancellationToken) =>
+        SendMarketingWithBackoffAsync(to, subject, html, text, unsubscribeUrl, cancellationToken);
 
-    private async Task SendMarketingWithBackoffAsync(string to, string subject, string html, string unsubscribeUrl, CancellationToken cancellationToken)
+    private async Task SendMarketingWithBackoffAsync(string to, string subject, string html, string? text, string unsubscribeUrl, CancellationToken cancellationToken)
     {
         if (EmailMessageComposer.IsTestAccount(to))
         {
@@ -29,7 +29,7 @@ public partial class SesEmailService(
             return;
         }
 
-        var request = CreateRequest(to, subject, html, null, _settings.MarketingFromEmail, _settings.MarketingConfigurationSet);
+        var request = CreateRequest(to, subject, html, text, _settings.MarketingFromEmail, _settings.MarketingConfigurationSet);
         request.ReplyToAddresses = [_settings.SupportEmail];
         request.Content.Simple.Headers =
         [

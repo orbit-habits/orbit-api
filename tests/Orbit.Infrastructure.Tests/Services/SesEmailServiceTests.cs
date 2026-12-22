@@ -144,6 +144,7 @@ public sealed class SesEmailServiceTests
         request.ConfigurationSetName.Should().Be("orbit-marketing");
         request.Content.Simple.Subject.Data.Should().Be("News");
         request.Content.Simple.Body.Html.Data.Should().Contain(url);
+        request.Content.Simple.Body.Text.Data.Should().Contain("Update").And.Contain(url);
         request.Content.Simple.Headers.Should().ContainEquivalentOf(new MessageHeader
         {
             Name = "List-Unsubscribe",
