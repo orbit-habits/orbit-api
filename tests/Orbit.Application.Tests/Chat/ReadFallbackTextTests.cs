@@ -98,6 +98,30 @@ public class ReadFallbackTextTests
             .Should().Contain(from).And.Contain(to);
     }
 
+    private static readonly Dictionary<string, string[]> ExpectedPeriodTexts = new()
+    {
+        ["en"] =
+        [
+            "{0}: Completed / scheduled: 6/10",
+            "Habits completed: 6 ({0})",
+            "Habits completed: 6 ({0})\nHabits completed: 3 ({0})\nDifference: 3 Habits",
+            "Completions: 6 ({0})\nLifetime completions: 9",
+            "{0}: Completed / scheduled: 6/10; 60%",
+            "{0}\nNo habits logged in this period.",
+            "Habit history: 0 ({0})"
+        ],
+        ["pt-BR"] =
+        [
+            "{0}: Concluídos / agendados: 6/10",
+            "Hábitos concluídos: 6 ({0})",
+            "Hábitos concluídos: 6 ({0})\nHábitos concluídos: 3 ({0})\nDiferença: 3 Hábitos",
+            "Conclusões: 6 ({0})\nConclusões desde o início: 9",
+            "{0}: Concluídos / agendados: 6/10; 60%",
+            "{0}\nNenhum hábito registrado neste período.",
+            "Histórico do hábito: 0 ({0})"
+        ]
+    };
+
     [Theory]
     [InlineData("en", 26, 26, "Today")]
     [InlineData("pt-BR", 26, 26, "Hoje")]
@@ -124,9 +148,12 @@ public class ReadFallbackTextTests
             new HabitMonthCard(from, to, To, 1, new([], [])),
             new RecordListCard("habitHistory", 0, [], Read: history)
         ];
-        foreach (var block in blocks)
+        for (var index = 0; index < blocks.Length; index++)
         {
+            var block = blocks[index];
+            var expected = string.Format(ExpectedPeriodTexts[language][index], label);
             var text = ProcessUserChatCommandHandler.ReadFallback(block, language, "America/Sao_Paulo", To);
+            text.Should().Be(expected, "{0} must keep its fallback text", block.GetType().Name);
             text.Split('\n')[0].Should().Contain(label, "{0} must use the shared period label", block.GetType().Name);
             if (start == end)
                 text.Should().NotContain(" to ").And.NotContain(" a ");
@@ -136,7 +163,7 @@ public class ReadFallbackTextTests
                 ChatStreamEvent.SerializerOptions)!;
             var replay = ChatResponseNegotiation.ForClient(stored, new(SupportsParts: true, PartKinds: []), [],
                 language, "America/Sao_Paulo", To);
-            replay.AiMessage.Should().Be(text);
+            replay.AiMessage.Should().Be(expected);
         }
         if (start == end)
             ProcessUserChatCommandHandler.ReadFallback(new DaySummaryCard(from, 10, 6, 60, 0, 2), language,

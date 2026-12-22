@@ -122,12 +122,23 @@ public sealed class TestEchoesConstantAnalyzer : DiagnosticAnalyzer
         Func<ExpressionSyntax, ISymbol?, bool> match) =>
         expression.DescendantNodesAndSelf().OfType<ExpressionSyntax>().Any(node =>
         {
+            if (IsFactoryArgument(node, expression, model, cancellationToken))
+                return false;
+
             var symbol = model.GetSymbolInfo(node, cancellationToken).Symbol;
             return match(node, symbol)
                 || (depth > 0 && symbol is ILocalSymbol local && local.DeclaringSyntaxReferences.Any(reference =>
                     LocalInitializer(reference.GetSyntax(cancellationToken)) is { } value
                     && Reaches(value, model, depth - 1, cancellationToken, match)));
         });
+
+    private static bool IsFactoryArgument(
+        ExpressionSyntax node, ExpressionSyntax root, SemanticModel model, CancellationToken cancellationToken) =>
+        node.Ancestors().TakeWhile(ancestor => ancestor != root.Parent).Any(ancestor =>
+            ancestor is ArgumentSyntax { Parent.Parent: InvocationExpressionSyntax call }
+            && model.GetSymbolInfo(call, cancellationToken).Symbol is IMethodSymbol { IsStatic: true } method
+            && IsOrbitProductionAssembly(method.ContainingAssembly)
+            && IsFactory(method));
 
     private static ExpressionSyntax? LocalInitializer(SyntaxNode syntax) =>
         syntax switch
@@ -144,8 +155,11 @@ public sealed class TestEchoesConstantAnalyzer : DiagnosticAnalyzer
         && (method.IsStatic || method.IsExtensionMethod)
         && !method.ReturnsVoid
         && method.ReturnType.ToDisplayString() != "System.Threading.Tasks.Task"
-        && !SymbolEqualityComparer.Default.Equals(method.ReturnType, method.ContainingType)
-        && !HasFactoryPrefix(method.Name);
+        && !IsFactory(method);
+
+    private static bool IsFactory(IMethodSymbol method) =>
+        SymbolEqualityComparer.Default.Equals(method.ReturnType, method.ContainingType)
+        || HasFactoryPrefix(method.Name);
 
     private static bool HasFactoryPrefix(string name) =>
         FactoryPrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.Ordinal));

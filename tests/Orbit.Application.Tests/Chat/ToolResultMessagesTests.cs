@@ -64,13 +64,15 @@ public class ToolResultMessagesTests
             var partial = applied != 185;
             var result = BulkUpdateHabitsTool.BuildResult(new BulkHabitMutationResult(applied, 185, 185 - applied, partial),
                 verb, includeUpdatedCount: tool == "bulk_update_habit_emojis");
-            var legacy = new ActionResult("LegacyType", ActionStatus.Success, EntityName: result.EntityName);
+            var expectedText = $"{verb} {applied} of 185 matching habit(s). Skipped {185 - applied}. {(partial ? "Partial" : "Complete")} result.";
+            result.EntityName.Should().Be(expectedText);
+            var legacy = new ActionResult("LegacyType", ActionStatus.Success, EntityName: expectedText);
 
             var card = legacy.WithToolResultMessage(Call(tool), result.Payload);
 
             card.MessageKey.Should().Be("chat.toolResult." + key + (partial ? "Partial" : ""));
             card.Params.Should().Be(new ToolResultMessageParams(Count: applied, TotalCount: 185, SkippedCount: 185 - applied, Partial: partial));
-            card.EntityName.Should().Be($"{verb} {applied} of 185 matching habit(s). Skipped {185 - applied}. {(partial ? "Partial" : "Complete")} result.");
+            card.EntityName.Should().Be(expectedText);
             WithoutMetadata(card).Should().Be(WithoutMetadata(legacy));
         }
     }

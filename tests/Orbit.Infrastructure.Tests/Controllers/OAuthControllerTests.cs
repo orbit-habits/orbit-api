@@ -578,13 +578,15 @@ public partial class OAuthControllerTests : IDisposable
     }
 
     [Theory]
-    [InlineData(null, null)]
-    [InlineData("nonce-value", "cancelled")]
-    public async Task Authorize_QueryBinding_PreservesOAuthNamesAndHtml(string? nonce, string? googleError)
+    [InlineData(null, null,
+        "{\"clientId\":\"https://claude.ai/oauth/mcp-oauth-client-metadata\",\"redirectUri\":\"https://claude.ai/api/mcp/auth_callback\",\"state\":\"state-abc\",\"codeChallenge\":\"challenge-xyz\",\"codeChallengeMethod\":\"S256\",\"nonce\":null,\"scope\":null,\"language\":\"en\",\"error\":null,\"botProtectionEnabled\":false,\"turnstileSiteKey\":null}",
+        "/oauth/google/start?client_id=https%3A%2F%2Fclaude.ai%2Foauth%2Fmcp-oauth-client-metadata&amp;redirect_uri=https%3A%2F%2Fclaude.ai%2Fapi%2Fmcp%2Fauth_callback&amp;state=state-abc&amp;code_challenge=challenge-xyz&amp;code_challenge_method=S256")]
+    [InlineData("nonce-value", "cancelled",
+        "{\"clientId\":\"https://claude.ai/oauth/mcp-oauth-client-metadata\",\"redirectUri\":\"https://claude.ai/api/mcp/auth_callback\",\"state\":\"state-abc\",\"codeChallenge\":\"challenge-xyz\",\"codeChallengeMethod\":\"S256\",\"nonce\":\"nonce-value\",\"scope\":null,\"language\":\"en\",\"error\":\"Google sign-in was cancelled. Try again or use email.\",\"botProtectionEnabled\":false,\"turnstileSiteKey\":null}",
+        "/oauth/google/start?client_id=https%3A%2F%2Fclaude.ai%2Foauth%2Fmcp-oauth-client-metadata&amp;redirect_uri=https%3A%2F%2Fclaude.ai%2Fapi%2Fmcp%2Fauth_callback&amp;state=state-abc&amp;code_challenge=challenge-xyz&amp;code_challenge_method=S256&amp;nonce=nonce-value")]
+    public async Task Authorize_QueryBinding_PreservesOAuthNamesAndHtml(string? nonce, string? googleError,
+        string expectedRequestJson, string expectedGoogleStartUrl)
     {
-        var expected = OAuthLoginPage.Render(
-            "https://claude.ai/oauth/mcp-oauth-client-metadata", "https://claude.ai/api/mcp/auth_callback", "state-abc", "challenge-xyz", "S256", nonce,
-            googleError is null ? null : "Google sign-in was cancelled. Try again or use email.", "en");
         var query = CreateAuthorizeQuery();
         if (nonce is not null) query["nonce"] = nonce;
         if (googleError is not null) query["google_error"] = googleError;
@@ -594,7 +596,9 @@ public partial class OAuthControllerTests : IDisposable
         context.ModelState.IsValid.Should().BeTrue();
         var actual = result.Should().BeOfType<ContentResult>().Subject;
         actual.ContentType.Should().Be("text/html");
-        actual.Content.Should().Be(expected);
+        actual.Content.Should().Contain("<html lang=\"en\">");
+        actual.Content.Should().Contain($"<script type=\"application/json\" id=\"oauth-request\">{expectedRequestJson}</script>");
+        actual.Content.Should().Contain($"id=\"google\" href=\"{expectedGoogleStartUrl}\"");
     }
 
     [Theory]

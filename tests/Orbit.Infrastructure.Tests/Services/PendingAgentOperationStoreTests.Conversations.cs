@@ -262,7 +262,8 @@ public partial class PendingAgentOperationStoreTests
         _store.Revise(_userId, combined.Id, fingerprint, arguments.GetRawText(), fingerprint, "combined-preview").Should().BeTrue();
 
         var shown = (await _store.GetLastConversationPreviewsAsync(_userId, batch.Id)).Should().ContainSingle().Which;
-        shown.Proposal.Id.Should().Be(combined.Id);
+        var storedChangeSet = await _dbContext.PendingAgentOperations.AsNoTracking().SingleAsync(item => item.Summary == "Review changes");
+        shown.Proposal.Id.Should().Be(storedChangeSet.Id);
         shown.CurrentArguments.GetRawText().Should().ContainAll("Reservation", "Travel", "2026-12-31", "20:30");
     }
 }

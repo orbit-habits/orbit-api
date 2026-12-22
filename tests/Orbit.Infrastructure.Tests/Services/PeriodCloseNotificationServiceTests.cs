@@ -30,13 +30,13 @@ public class PeriodCloseNotificationServiceTests
 
         await service.CheckAndSendNotificationsAsync(CancellationToken.None);
 
-        var expectedUrl = NotificationUrls.WrappedClosedMonth(2026, 1);
+        const string expectedUrl = "/progress?wrapped=month&year=2026&month=1";
         var notification = await dbContext.Notifications.SingleAsync();
         notification.UserId.Should().Be(user.Id);
         notification.Title.Should().Be("Your Wrapped is ready");
         notification.Body.Should().Be("January is over. See how your month went.");
         notification.Url.Should().Be(expectedUrl);
-        notification.DedupeKey.Should().Be(PeriodCloseNotificationService.BuildDedupeKey(user.Id, 2026, 1));
+        notification.DedupeKey.Should().Be($"wrapped-{user.Id}-2026-01");
         await pushService.Received(1).TrySendToUserAsync(
             user.Id,
             notification.Title,

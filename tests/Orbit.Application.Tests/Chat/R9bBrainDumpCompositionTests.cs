@@ -79,7 +79,8 @@ public partial class ProcessUserChatCommandHandlerTests
             item.Fields.Single(candidate => candidate.Field == field.Field).ProposedValue!.Value.GetRawText()
                 .Should().Be(field.ProposedValue!.Value.GetRawText());
         }
-        preview.PreviewFingerprint.Should().Be(PreviewHashView.Compute(bulk.Name, preview.Items!));
+        var repeated = (await previewer.PreviewAsync(UserId, bulk.Name, bound)).Value!;
+        preview.PreviewFingerprint.Should().Be(repeated.PreviewFingerprint);
         var withoutEndClear = JsonNode.Parse(bound.GetRawText())!.AsObject();
         withoutEndClear["habits"]![2]!["clear_fields"] = oneTime ? new JsonArray("frequency_unit") : new JsonArray();
         var preserved = (await previewer.PreviewAsync(UserId, bulk.Name, JsonSerializer.SerializeToElement(withoutEndClear))).Value!;
@@ -138,7 +139,25 @@ public partial class ProcessUserChatCommandHandlerTests
         response.IsSuccess.Should().BeTrue(response.Error);
         held.Should().ContainSingle();
         var actual = held.Single().Arguments.GetProperty("habits")[2];
-        var expected = PreviewHabitSuggestionCommandHandler.Arguments(draft, null);
+        var dueDate = draft.DueDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        var expected = JsonSerializer.SerializeToElement(new Dictionary<string, object?>
+        {
+            ["title"] = draft.Title,
+            ["emoji"] = draft.Emoji,
+            ["due_date"] = dueDate,
+            ["due_time"] = "08:05",
+            ["due_end_time"] = "08:10",
+            ["days"] = Array.Empty<string>(),
+            ["is_general"] = false,
+            ["is_flexible"] = false,
+            ["interval_weeks"] = 1,
+            ["reminder_enabled"] = false,
+            ["reminder_times"] = Array.Empty<int>(),
+            ["checklist_items"] = Array.Empty<object>(),
+            ["frequency_unit"] = "Day",
+            ["frequency_quantity"] = 1,
+            ["start_date"] = dueDate
+        });
         actual.TryGetProperty("reminder_enabled", out var enabled).Should().BeTrue("the issued draft explicitly disables reminders");
         enabled.GetBoolean().Should().BeFalse();
         foreach (var field in expected.EnumerateObject())

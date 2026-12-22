@@ -178,7 +178,7 @@ public sealed class PeriodAnalyticsTests
         metrics.DistinctLoggedDates.Should().Be(2);
         metrics.ScheduledDates.Should().Be(1);
         metrics.MetScheduledDates.Should().Be(1);
-        series.Points.Sum(p => p.Completed).Should().Be(metrics.MetScheduledDates);
+        series.Points.Sum(p => p.Completed).Should().Be(1);
         metrics.CurrentStreak.Should().Be(2);
     }
 
@@ -188,8 +188,8 @@ public sealed class PeriodAnalyticsTests
         var (metrics, series) = PeriodAnalyticsCalculator.Calculate([], new(new(2026, 1, 1), new(2026, 3, 31)), TimeZoneInfo.Utc, 1);
         metrics.CompletionRate.Should().BeNull();
         series.Granularity.Should().Be("week");
-        series.Points.First().StartDate.Should().Be(metrics.Window.From);
-        series.Points.Last().EndDate.Should().Be(metrics.Window.To);
+        series.Points.First().StartDate.Should().Be(new DateOnly(2026, 1, 1));
+        series.Points.Last().EndDate.Should().Be(new DateOnly(2026, 3, 31));
         series.Points.Should().OnlyContain(p => p.CompletionRate == null);
     }
 

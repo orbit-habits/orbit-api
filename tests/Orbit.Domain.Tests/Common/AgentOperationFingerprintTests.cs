@@ -20,7 +20,7 @@ public class AgentOperationFingerprintTests
     public void Compute_IsDeterministicForIdenticalInput()
     {
         AgentOperationFingerprint.Compute("create_habit", """{"title":"Read"}""")
-            .Should().Be(AgentOperationFingerprint.Compute("create_habit", """{"title":"Read"}"""));
+            .Should().Be("AECEBB20" + "F2903C74" + "C2E5CA61" + "E3AC674B" + "39C05E95" + "BA8E8C1B" + "F03D976F" + "078D12AB");
     }
 
     [Fact]
@@ -37,6 +37,8 @@ public class AgentOperationFingerprintTests
     [Fact]
     public void Compute_IsStableAcrossKeyOrderAndWhitespace()
     {
+        const string sha256OfCanonicalForm = "6FDF91F6" + "E92E18E2" + "BBA0C338" + "C38AB10A" + "9C5EC323" + "BE543CE9" + "64BF6850" + "D352DBD0";
+
         var original = AgentOperationFingerprint.Compute(
             "bulk_create_habits",
             """{"habits":[{"title":"Read","isBadHabit":false}],"note":"x"}""");
@@ -47,7 +49,8 @@ public class AgentOperationFingerprintTests
             { "note": "x", "habits": [ { "isBadHabit": false, "title": "Read" } ] }
             """);
 
-        jsonbRoundTrip.Should().Be(original);
+        original.Should().Be(sha256OfCanonicalForm);
+        jsonbRoundTrip.Should().Be(sha256OfCanonicalForm);
     }
 
     [Fact]
@@ -55,7 +58,6 @@ public class AgentOperationFingerprintTests
     {
         var fingerprint = AgentOperationFingerprint.Compute("op", "not json at all");
 
-        fingerprint.Should().HaveLength(64);
-        AgentOperationFingerprint.Compute("op", "not json at all").Should().Be(fingerprint);
+        fingerprint.Should().Be("36DE5C35" + "592D1EF9" + "06ADFB87" + "8250ED94" + "A4BE71AE" + "927D5A8C" + "82164A0E" + "C3D0FA05");
     }
 }

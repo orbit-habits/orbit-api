@@ -32,7 +32,7 @@ public partial class HabitSuggestionTests
 
         result.Success.Should().BeFalse();
         result.ErrorCode.Should().Be("HABIT_SUGGESTION_INVALID");
-        result.Error.Should().Be(ErrorCopy.Resolve("HABIT_SUGGESTION_INVALID", false));
+        result.Error.Should().Be("Review the suggestion's title, schedule and time.");
         await _generator.DidNotReceive().GenerateAsync(Arg.Any<HabitSuggestionRequest>(), Arg.Any<CancellationToken>());
     }
 

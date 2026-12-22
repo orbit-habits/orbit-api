@@ -30,7 +30,7 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         _shortReferences = true;
         var run = await RunAboutAskAsync(3, "en", ["choice", "question"],
-            (children, _) => children.Select(child => ReferenceCodes.Hex(child.Id)[..length]));
+            (children, _) => children.Select(child => child.Id.ToString("N")[..length]));
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
         var definition = run.Issued.Should().ContainSingle().Subject.ReadDefinition();
@@ -43,7 +43,7 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         _shortReferences = true;
         var run = await RunAboutAskAsync(3, "en", ["choice", "question"],
-            (children, _) => [children[0], ReferenceCodes.Hex(children[1].Id)[..8], children[2]]);
+            (children, _) => [children[0], children[1].Id.ToString("N")[..8], children[2]]);
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
         run.Issued.Should().ContainSingle().Subject.ReadDefinition().Options.Select(option => option.Id)

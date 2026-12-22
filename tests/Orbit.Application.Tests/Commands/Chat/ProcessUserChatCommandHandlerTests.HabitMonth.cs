@@ -123,7 +123,7 @@ public partial class ProcessUserChatCommandHandlerTests
         else
         {
             response.Parts!.OfType<ChatTextPart>().Should().ContainSingle().Which.Text
-                .Should().Be(HabitMonthCardBuilder.Introduction(month));
+                .Should().Be(language == "pt-BR" ? "Aqui está seu calendário de hábitos." : "Here is your habit calendar.");
             response.AiMessage.Should().NotMatchRegex("[0-9]").And.NotContain("unavailable");
         }
         response.Calendar.Should().BeNull();

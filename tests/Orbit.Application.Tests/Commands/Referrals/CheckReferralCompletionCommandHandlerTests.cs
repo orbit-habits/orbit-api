@@ -94,9 +94,9 @@ public class CheckReferralCompletionCommandHandlerTests : IDisposable
     public async Task Handle_ThreeDistinctDays_GrantsBothPartiesOnceAndQueuesDelivery()
     {
         await QualifyingLogsAsync();
-        var earliestExpiryAtUtc = DateTime.UtcNow.AddDays(AppConstants.ReferralBonusProDays);
+        var earliestExpiryAtUtc = DateTime.UtcNow.AddDays(7);
         (await RunAsync()).IsSuccess.Should().BeTrue();
-        var latestExpiryAtUtc = DateTime.UtcNow.AddDays(AppConstants.ReferralBonusProDays);
+        var latestExpiryAtUtc = DateTime.UtcNow.AddDays(7);
         var referrerExpiry = _referrer.PlanExpiresAt;
         var referredExpiry = _referred.PlanExpiresAt;
         (await RunAsync()).IsSuccess.Should().BeTrue();
@@ -288,7 +288,7 @@ public class CheckReferralCompletionCommandHandlerTests : IDisposable
         var incoming = Referral.Create(Guid.NewGuid(), _referrer.Id);
         incoming.MarkRewarded(ReferralRewardKind.ProDays, ReferralRewardKind.ProDays);
         _db.Referrals.Add(incoming);
-        for (var i = 1; i < AppConstants.ReferralRewardCap; i++)
+        for (var i = 1; i < 5; i++)
         {
             var historical = Referral.Create(_referrer.Id, Guid.NewGuid());
             historical.MarkRewarded(ReferralRewardKind.ProDays, ReferralRewardKind.ProDays);
@@ -302,9 +302,25 @@ public class CheckReferralCompletionCommandHandlerTests : IDisposable
         _referrer.PlanExpiresAt.Should().BeNull();
         _referred.IsPro.Should().BeTrue();
         _jobs.Received(1).Create(Arg.Any<Job>(), Arg.Any<IState>());
-        AppConstants.ReferralBonusProDays.Should().Be(7);
-        AppConstants.ReferralRewardCap.Should().Be(5);
-        AppConstants.DefaultMaxReferrals.Should().Be(10);
+    }
+
+    [Fact]
+    public async Task Handle_FourEarnedRewards_StillRewardsTheFifthForBothParticipants()
+    {
+        for (var i = 0; i < 4; i++)
+        {
+            var historical = Referral.Create(_referrer.Id, Guid.NewGuid());
+            historical.MarkRewarded(ReferralRewardKind.ProDays, ReferralRewardKind.ProDays);
+            _db.Referrals.Add(historical);
+        }
+        await _db.SaveChangesAsync();
+        await QualifyingLogsAsync();
+        await RunAsync();
+        _referral.ReferrerReward.Should().Be(ReferralRewardKind.ProDays);
+        _referral.ReferredReward.Should().Be(ReferralRewardKind.ProDays);
+        _referrer.PlanExpiresAt.Should().NotBeNull();
+        _referred.IsPro.Should().BeTrue();
+        _jobs.Received(2).Create(Arg.Any<Job>(), Arg.Any<IState>());
     }
 
     [Fact]

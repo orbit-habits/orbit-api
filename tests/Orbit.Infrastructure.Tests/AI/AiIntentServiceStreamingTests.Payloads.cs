@@ -23,7 +23,7 @@ public partial class AiIntentServiceStreamingTests
         items[0].GetProperty("id").GetInt32().Should().Be(0);
         var collection = json.RootElement.GetProperty("collections")[0];
         collection.GetProperty("total").GetInt32().Should().Be(200);
-        collection.GetProperty("returned").GetInt32().Should().Be(items.GetArrayLength());
+        collection.GetProperty("returned").GetInt32().Should().Be(6);
         collection.GetProperty("has_more").GetBoolean().Should().BeTrue();
     }
 

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Hangfire;
 using Hangfire.Common;
@@ -72,9 +73,9 @@ public sealed class ProactiveEngineServiceTests
     }
 
     [Theory]
-    [InlineData(19, ProactiveTrigger.EveningCheckin, 3)]
-    [InlineData(8, ProactiveTrigger.MorningPlan, 5)]
-    public async Task NestedRoutines_CountScheduledLeavesIncludingChecklist(int hour, ProactiveTrigger trigger, int expected)
+    [InlineData(19, ProactiveTrigger.EveningCheckin, 3, "Choose what fits tonight: \u201c{0}\u201d and 2 more.")]
+    [InlineData(8, ProactiveTrigger.MorningPlan, 5, "This morning, choose: \u201c{0}\u201d and 4 more.")]
+    public async Task NestedRoutines_CountScheduledLeavesIncludingChecklist(int hour, ProactiveTrigger trigger, int expected, string expectedTextFormat)
     {
         using var h = new Harness(hour);
         var leaves = h.SeedNestedRoutine();
@@ -85,10 +86,19 @@ public sealed class ProactiveEngineServiceTests
         facts.HabitCount.Should().Be(expected);
         facts.HabitTitles.Should().BeEquivalentTo(hour == 19 ? leaves.Select(x => x.Title)
             : leaves.Select(x => x.Title).Concat(["Breakfast", "Wash"]));
-        var expectedText = AiProactiveCheckinMessageService.Template(facts, "en").Text;
+        var expectedText = string.Format(CultureInfo.InvariantCulture, expectedTextFormat, facts.HabitTitles[0]);
         item.Text.Should().Be(expectedText);
         await h.Push.Received(hour == 19 ? 1 : 0).SendToUserAsync(h.User.Id, "Orbit", expectedText, "/chat", Arg.Any<CancellationToken>());
     }
+
+    private static string RefreshedText(string language, string title, int logged) => (language, logged) switch
+    {
+        ("en", 0) => $"Choose what fits tonight: \u201c{title}\u201d and 1 more.",
+        ("en", 1) => $"Choose what fits tonight: \u201c{title}\u201d.",
+        ("pt-BR", 0) => $"À noite, escolha o que cabe: \u201c{title}\u201d e mais 1.",
+        ("pt-BR", 1) => $"À noite, escolha o que cabe: \u201c{title}\u201d.",
+        _ => throw new ArgumentOutOfRangeException(nameof(logged))
+    };
 
     [Theory]
     [InlineData("en", false)]
@@ -126,7 +136,7 @@ public sealed class ProactiveEngineServiceTests
                 current.Should().NotBeNull();
                 current!.Id.Should().Be(initial.Id);
                 current.Facts!.HabitCount.Should().Be(2 - i);
-                current.Text.Should().Be(AiProactiveCheckinMessageService.Template(current.Facts, language).Text);
+                current.Text.Should().Be(RefreshedText(language, current.Facts.HabitTitles[0], i));
                 current.Facts.HabitTitles.Should().BeEquivalentTo(leaves.Skip(i + 1).Select(x => x.Title));
                 current.ShownAtUtc.Should().Be(initial.ShownAtUtc);
                 current.PushedAtUtc.Should().Be(initial.PushedAtUtc);

@@ -11,7 +11,6 @@ using Npgsql;
 using Npgsql.EntityFrameworkCore.PostgreSQL;
 using NSubstitute;
 using Orbit.Application.Common;
-using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
@@ -44,7 +43,7 @@ public class PendingAgentOperationStoreRetryTests
         var store = new PendingAgentOperationStore(db, Options.Create(new AgentPlatformSettings()), flags);
         var conversation = new PendingOperationConversation(Guid.NewGuid(), DateTime.UtcNow, usesServerHistory: true);
         const string arguments = "{\"title\":\"Reservation\",\"due_date\":\"2026-12-31\",\"due_time\":\"20:30\"}";
-        var fingerprint = AgentOperationFingerprint.Compute("create_habit", arguments);
+        const string fingerprint = "DE6060A1" + "674A4BCD" + "CB937621" + "AD3BD065" + "28EE3EFD" + "949706B6" + "9D381E8E" + "9012F15D";
         var capability = new AgentCatalogService().GetCapabilityByChatTool("create_habit")! with
         {
             ConfirmationRequirement = AgentConfirmationRequirement.FreshConfirmation
@@ -69,7 +68,7 @@ public class PendingAgentOperationStoreRetryTests
 
         PendingAgentOperationConfirmation? confirmation = null;
         var revisedArguments = arguments.Replace("20:30", "21:00", StringComparison.Ordinal);
-        var revisedFingerprint = AgentOperationFingerprint.Compute("create_habit", revisedArguments);
+        const string revisedFingerprint = "691E3BAC" + "64D54FF2" + "1B21D533" + "06EA643E" + "F4F39DFD" + "AD1F553C" + "FB1F3CF0" + "2E0F6F92";
         switch (transition)
         {
             case "confirm":

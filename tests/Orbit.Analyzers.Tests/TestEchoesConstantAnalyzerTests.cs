@@ -36,6 +36,7 @@ public sealed class TestEchoesConstantAnalyzerTests
         public sealed class Habit
         {
             public int InstanceCompute(int x) => x + 1;
+            public int CreateNote(int x) => x;
             public static Habit Build(int x) => new Habit();
             public static HabitResult Create(string title) => new HabitResult(new Habit());
         }
@@ -47,6 +48,7 @@ public sealed class TestEchoesConstantAnalyzerTests
             public static (int A, int B) Range(int x) => (x, x + 1);
             public static System.Threading.Tasks.Task<int> ComputeAsync(int x) => System.Threading.Tasks.Task.FromResult(x);
             public static void Touch() { }
+            public static System.Threading.Tasks.Task Track(int x) => System.Threading.Tasks.Task.CompletedTask;
             public static System.Threading.Tasks.Task RunAsync() => System.Threading.Tasks.Task.CompletedTask;
             public static Habit CreateDraft() => new Habit();
             public static Habit Parse(string s) => new Habit();
@@ -347,6 +349,40 @@ public sealed class TestEchoesConstantAnalyzerTests
                 LocalAssert.Equal(Prod.Compute(1), actual);
                 LocalAssert.Equivalent(Prod.Compute(1), actual);
                 actual.Should(0).Be(Prod.Compute(1));
+            }
+        }
+        """, TestAssembly);
+
+    [Fact]
+    public Task Flags_A_Production_Call_In_An_Argument_Of_A_Call_That_Is_Not_An_Orbit_Static_Factory() => VerifyAnalyzerAsync("""
+        using System;
+        using System.Text;
+
+        public sealed class NestedExpectedTests
+        {
+            public void Cases(int actual, Habit habit)
+            {
+                {|ORBIT0006:actual.Should().BeEquivalentTo(habit.CreateNote(Prod.Compute(1)))|};
+                {|ORBIT0006:actual.Should().BeEquivalentTo(Guid.Parse(Prod.Label(1)))|};
+                {|ORBIT0006:actual.Should().BeEquivalentTo(Prod.Track(Prod.Compute(1)))|};
+                {|ORBIT0006:actual.Should().BeEquivalentTo(new StringBuilder(Prod.Compute(1)))|};
+                var wrapped = habit.CreateNote(Prod.Compute(1));
+                {|ORBIT0006:actual.Should().Be(wrapped)|};
+            }
+        }
+        """, TestAssembly);
+
+    [Fact]
+    public Task Allows_A_Production_Call_In_An_Argument_Of_An_Orbit_Static_Factory() => VerifyAnalyzerAsync("""
+        public sealed class FactoryArgumentTests
+        {
+            public void Cases(int actual, Habit habit)
+            {
+                habit.Should().BeEquivalentTo(Habit.Create(Prod.Label(1)));
+                habit.Should().BeEquivalentTo(Habit.Build(Prod.Compute(1)));
+                habit.Should().BeEquivalentTo(Habit.Build(Habit.Build(Prod.Compute(1)).InstanceCompute(1)));
+                var created = Habit.Create(Prod.Label(1));
+                actual.Should().BeEquivalentTo(created.Value);
             }
         }
         """, TestAssembly);

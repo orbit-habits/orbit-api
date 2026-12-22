@@ -15,6 +15,24 @@ public class HabitSchedulePropertyTests
     private static HashSet<DateOnly> ToDateSet(DateOnly from, int span, int[] offsets) =>
         offsets.Select(offset => from.AddDays(TrueMod(offset, span + 1))).ToHashSet();
 
+    private static (DateOnly Start, DateOnly End) WindowBounds(FrequencyUnit? unit, DateOnly target, int weekStartDay)
+    {
+        switch (unit)
+        {
+            case FrequencyUnit.Week:
+                var daysSinceWeekStart = (7 + (int)target.DayOfWeek - weekStartDay) % 7;
+                var weekStart = target.AddDays(-daysSinceWeekStart);
+                return (weekStart, weekStart.AddDays(6));
+            case FrequencyUnit.Month:
+                return (new DateOnly(target.Year, target.Month, 1),
+                    new DateOnly(target.Year, target.Month, DateTime.DaysInMonth(target.Year, target.Month)));
+            case FrequencyUnit.Year:
+                return (new DateOnly(target.Year, 1, 1), new DateOnly(target.Year, 12, 31));
+            default:
+                return (target, target);
+        }
+    }
+
     [Property]
     public void Generators_ProduceValidHabitShapes(Habit any, RecurringHabit recurring, FlexibleHabit flexible, BadHabit bad)
     {
@@ -87,8 +105,7 @@ public class HabitSchedulePropertyTests
             else habit.SkipFlexible(date);
         }
 
-        var start = HabitScheduleService.GetWindowStart(habit, target, weekStartDay);
-        var end = HabitScheduleService.GetWindowEnd(habit, target, weekStartDay);
+        var (start, end) = WindowBounds(habit.FrequencyUnit, target, weekStartDay);
         var inWindow = habit.Logs.Count(l => l.Date >= start && l.Date <= end);
         var completedManual = habit.Logs.Count(l => l.Date >= start && l.Date <= end && l.Value > 0);
         var skippedManual = habit.Logs.Count(l => l.Date >= start && l.Date <= end && l.Value == 0);
@@ -135,8 +152,36 @@ public class HabitSchedulePropertyTests
         var asOf = HabitScheduleService.ComputeStreakAsOf(expected, completed, freezes, from, to);
         var series = HabitScheduleService.BuildStreakSeries(expected, completed, freezes, from, from, to);
 
+        var referenceStreak = 0;
+        for (var date = from; date <= to; date = date.AddDays(1))
+        {
+            if (!expected.Contains(date))
+                continue;
+            if (completed.Contains(date))
+                referenceStreak++;
+            else if (!freezes.Contains(date) && date != to)
+                referenceStreak = 0;
+        }
+
         series.Should().NotBeEmpty();
-        series[^1].Streak.Should().Be(asOf.Streak);
+        series[^1].Streak.Should().Be(referenceStreak);
+        asOf.Streak.Should().Be(referenceStreak);
         asOf.Streak.Should().BeGreaterThanOrEqualTo(0);
+    }
+
+    [Theory]
+    [InlineData(true, 4)]
+    [InlineData(false, 2)]
+    public void StreakEngines_WorkedFiveDayRun_FreezeBridgesTheMissedDay(bool frozen, int expectedStreak)
+    {
+        var from = new DateOnly(2026, 3, 1);
+        var to = from.AddDays(4);
+        var days = Enumerable.Range(0, 5).Select(from.AddDays).ToHashSet();
+        var completed = new HashSet<DateOnly> { from, from.AddDays(1), from.AddDays(3), from.AddDays(4) };
+        var freezes = frozen ? new HashSet<DateOnly> { from.AddDays(2) } : new HashSet<DateOnly>();
+
+        HabitScheduleService.ComputeStreakAsOf(days, completed, freezes, from, to).Streak.Should().Be(expectedStreak);
+        HabitScheduleService.BuildStreakSeries(days, completed, freezes, from, from, to)[^1].Streak
+            .Should().Be(expectedStreak);
     }
 }

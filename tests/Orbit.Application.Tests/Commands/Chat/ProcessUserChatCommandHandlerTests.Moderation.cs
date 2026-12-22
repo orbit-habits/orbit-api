@@ -267,8 +267,9 @@ public partial class ProcessUserChatCommandHandlerTests
         : null,
             BlockAnswer: form is not null ? new(block.Id, ["b"]) : null), default);
 
-        var locales = language == "pt-BR" ? CrisisLocales.Portuguese : CrisisLocales.English;
-        var expected = CrisisSupportGuard.EnsureResources(CrisisSupportGuard.FallbackMessage(locales), locales, null);
+        var expected = language == "pt-BR"
+            ? "Sinto muito que você esteja passando por isso. Você merece apoio neste momento.\n\nLigue 188 para o CVV (Centro de Valorização da Vida)"
+            : "I'm sorry you're going through this. You deserve support right now.\n\nCall or text 988 (Suicide and Crisis Lifeline)";
         result.IsSuccess.Should().BeTrue();
         result.Value.MessageAllowanceConsumed.Should().Be(supportsAllowance ? false : null);
         result.Value.AiMessage.Should().Be(expected);

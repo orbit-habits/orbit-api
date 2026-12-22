@@ -1,0 +1,9 @@
+{
+  "strict": false,
+  "checks": [
+    { "context": "Unit Tests", "app_id": 15368 },
+    { "context": "Guards", "app_id": 15368 },
+    { "context": "Guard Migrations", "app_id": 15368 },
+    { "context": "GitGuardian Security Checks", "app_id": 46505 }
+  ]
+}

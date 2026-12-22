@@ -8,6 +8,7 @@ using Orbit.Application.Habits.Services;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
+using Orbit.Domain.Models;
 using Orbit.Infrastructure.Persistence;
 using Xunit.Abstractions;
 
@@ -193,7 +194,11 @@ public class StreakProjectionQueryTests
         var end = start.AddDays(14);
 
         HabitScheduleService.GetUnionScheduledDatesForStreak([projectedHabit], start, end, TimeZoneInfo.Utc)
-            .Should().BeEquivalentTo(HabitScheduleService.GetUnionScheduledDatesForStreak([habit], start, end, TimeZoneInfo.Utc));
+            .Should().BeEquivalentTo(new[]
+            {
+                new DateOnly(2026, 4, 1), new DateOnly(2026, 4, 6), new DateOnly(2026, 4, 8),
+                new DateOnly(2026, 4, 13), new DateOnly(2026, 4, 15)
+            });
         sql.Split("FROM", 2)[0].Should().NotContain("\"UserId\"");
         sql.Should().NotContain("\"Description\"").And.NotContain("\"Emoji\"");
     }
@@ -237,13 +242,19 @@ public class StreakProjectionQueryTests
         fullAchievementHabits.Sum(habit => habit.Logs.Count).Should().Be(5);
         projectedHabits.Should().HaveCount(2);
         projectedAchievementRows.Should().HaveCount(5);
+        var expected = new Dictionary<Guid, (int Streak, decimal Weekly, decimal Monthly)>
+        {
+            [first.Id] = (3, 100m, 100m),
+            [second.Id] = (2, 66.67m, 66.67m)
+        };
         foreach (var habit in fullAchievementHabits)
         {
             var projectedHabit = Habit.FromScheduleSnapshot(
                 projectedHabits.Single(snapshot => snapshot.Id == habit.Id), user.Id);
-            HabitMetricsCalculator.CalculateProjected(projectedHabit,
-                projectedAchievementRows.Where(log => log.HabitId == habit.Id).ToList(), today, 1)
-                .Should().Be(HabitMetricsCalculator.Calculate(habit, today, 1));
+            var metrics = HabitMetricsCalculator.CalculateProjected(projectedHabit,
+                projectedAchievementRows.Where(log => log.HabitId == habit.Id).ToList(), today, 1);
+            var (streak, weekly, monthly) = expected[habit.Id];
+            metrics.Should().Be(new HabitMetrics(streak, streak, weekly, monthly, streak, today));
         }
     }
 

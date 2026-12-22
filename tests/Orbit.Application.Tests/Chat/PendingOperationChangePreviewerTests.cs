@@ -716,8 +716,7 @@ public sealed partial class PendingOperationChangePreviewerTests
         var legacyItemJson = JsonSerializer.SerializeToElement(item with { HabitType = null });
         legacyItemJson.EnumerateObject().Select(property => property.Name).Should().Equal(
             "ItemId", "EntityId", "EntityName", "Fields", "StateFingerprint", "RemovesData");
-        preview.PreviewFingerprint.Should().Be(AgentOperationFingerprint.Compute(
-            "bulk_create_habits", JsonSerializer.Serialize(preview.Items)));
+        preview.PreviewFingerprint.Should().Be("7724E5E5" + "F5E69648" + "ADAFB81E" + "ED5F1C5E" + "0119EE26" + "F96800C6" + "33B61631" + "B9AC132D");
     }
 
     [Theory]

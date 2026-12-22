@@ -70,14 +70,17 @@ public class GroundednessCheckerTests
     {
         var names = Enumerable.Range(0, 500).Select(i => "Atividade " + i).Concat(["Yoga", "Yoga matinal", "Café", "💪 treino"]).ToArray();
         var index = new GroundingNameIndex(names);
-        foreach (var reply in new[] { "Atividade 4 e Atividade 499.", "Yoga matinal e café.", "yogas e ATIVIDADE 40x", "💪 treino; Yoga", "No known names." })
+        var corpus = new (string Reply, string[] Expected)[]
         {
-            var normalized = GroundingTokens.NormalizeName(reply);
-            var expected = names.Select(GroundingTokens.NormalizeName).Where(name => System.Text.RegularExpressions.Regex.IsMatch(
-                normalized, $@"(?<![\p{{L}}\p{{N}}]){System.Text.RegularExpressions.Regex.Escape(name)}(?![\p{{L}}\p{{N}}])"));
+            ("Atividade 4 e Atividade 499.", ["ATIVIDADE 4", "ATIVIDADE 499"]),
+            ("Yoga matinal e café.", ["YOGA", "YOGA MATINAL", "CAFE"]),
+            ("yogas e ATIVIDADE 40x", []),
+            ("💪 treino; Yoga", ["💪 TREINO", "YOGA"]),
+            ("No known names.", [])
+        };
+        foreach (var (reply, expected) in corpus)
             GroundednessChecker.Check(reply, TurnFactSet.Empty, nameIndex: index).Where(value => value.Kind == "EntityName")
-                .Select(value => value.Claim).Should().BeEquivalentTo(expected);
-        }
+                .Select(value => value.Claim).Should().BeEquivalentTo(expected, reply);
     }
 
     [Fact]

@@ -2,6 +2,7 @@ using FluentAssertions;
 using Orbit.Application.Habits.Services;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
+using Orbit.Domain.Models;
 
 namespace Orbit.Application.Tests.Services;
 
@@ -69,8 +70,10 @@ public class HabitMetricsCalculatorTests
             .Select(log => new HabitMetricLog(log.HabitId, log.Date, log.Value, log.IsDeleted))
             .ToList();
 
-        HabitMetricsCalculator.CalculateProjected(habit, projected, Today, 1)
-            .Should().Be(HabitMetricsCalculator.Calculate(habit, Today, 1));
+        var expected = new HabitMetrics(1, 1, 100m, 100m, 2, Today);
+
+        HabitMetricsCalculator.CalculateProjected(habit, projected, Today, 1).Should().Be(expected);
+        HabitMetricsCalculator.Calculate(habit, Today, 1).Should().Be(expected);
     }
 
     [Fact]
@@ -842,7 +845,8 @@ public class HabitMetricsCalculatorTests
 
         var metrics = HabitMetricsCalculator.Calculate(habit, Today, 1);
 
-        metrics.LongestStreak.Should().Be(metrics.CurrentStreak);
+        metrics.CurrentStreak.Should().Be(1);
+        metrics.LongestStreak.Should().Be(1);
     }
 
     [Fact]

@@ -3,6 +3,8 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
+using Orbit.Application.Chat.Commands;
+using Orbit.Application.Chat.Validators;
 using Orbit.Application.Common;
 using Orbit.Domain.Models;
 using Orbit.Infrastructure.Services;
@@ -280,7 +282,8 @@ public class AiIntentServiceTests
 
         transcript.Should().Contain("history-20").And.Contain("history-39");
         transcript.Should().NotContain("history-19");
-        AppConstants.MaxChatHistoryMessages.Should().Be(40);
+        new ProcessUserChatCommandValidator().Validate(new ProcessUserChatCommand(Guid.NewGuid(), "hello", History: history)).IsValid
+            .Should().BeTrue("a history of forty messages is the most the chat accepts");
     }
 
     private static object? InvokeConvertToSdkTool(object declaration)

@@ -258,10 +258,9 @@ public sealed class ChecklistPlatformToolTests : IDisposable
             app.UserAchievements.Add(UserAchievement.Create(UserId, def.Id));
         var achievements = AchievementDefinitions.Active.Select(def =>
         {
-            var (current, target) = AchievementProgressCalculator.Compute(def, AchievementProgressMetrics.Empty, true);
             var earnedAt = app.UserAchievements.Single(row => row.AchievementId == def.Id).EarnedAtUtc;
             return new AchievementDto(def.Id, def.Name, def.Description, def.Category.ToString(),
-                def.Rarity.ToString(), def.XpReward, def.IconKey, true, earnedAt, current, target);
+                def.Rarity.ToString(), def.XpReward, def.IconKey, true, earnedAt, def.ProgressTarget, def.ProgressTarget);
         }).ToList();
         var tool = new GetGamificationOverviewTool(app.Mediator);
         var options = new JsonSerializerOptions

@@ -26,7 +26,7 @@ public sealed partial class PreviewGoldenTests
             ? Item(Title with { Provenance = "suggested" })
             : Item(Title with { Removal = new PendingProposalRemoval("preview:key", "title", ["title"]) });
 
-        PreviewHashView.Compute("update_habit", [annotated]).Should().Be(PreviewHashView.Compute("update_habit", [Item()]));
+        PreviewHashView.Compute("update_habit", [annotated]).Should().Be("9B168BD3" + "2E45EF06" + "3FB14DC8" + "85009572" + "C62CADFC" + "A9D470E7" + "1C71C873" + "90B91885");
     }
 
     public static TheoryData<string> ExecutedDifferences() => ["value", "field", "target", "removes_data", "placement"];

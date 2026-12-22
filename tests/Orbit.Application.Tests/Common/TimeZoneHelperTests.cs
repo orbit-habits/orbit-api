@@ -161,7 +161,9 @@ public class TimeZoneHelperTests
         var result1 = TimeZoneHelper.FindTimeZone("UTC");
         var result2 = TimeZoneHelper.FindTimeZone("UTC");
 
-        result1.Should().Be(result2);
+        result1.Id.Should().Be("UTC");
+        result2.Id.Should().Be("UTC");
+        result1.Equals(result2).Should().BeTrue();
     }
 
     [Fact]
