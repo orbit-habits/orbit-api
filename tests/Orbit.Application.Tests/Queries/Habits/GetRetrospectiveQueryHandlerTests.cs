@@ -345,16 +345,19 @@ public class GetRetrospectiveQueryHandlerTests
     [Theory]
     [InlineData("en")]
     [InlineData("pt-BR")]
-    public async Task Handle_HabitsButNoCompletions_ReturnsFailure(string language)
+    public async Task Handle_HabitsButNoCompletions_ReturnsEmptyNarrativeWithScheduledMetrics(string language)
     {
         StubHabits(CreateDailyHabit());
         StubNarrative(SampleNarrative);
 
         var result = await _handler.Handle(new(UserId, DateFrom, DateTo, "week", language), default);
 
-        result.IsFailure.Should().BeTrue();
-        result.ErrorCode.Should().Be(ErrorCodes.NoHabitsForPeriod);
-        result.Error.Should().Be(ErrorMessages.NoHabitsForPeriod.Message);
+        result.IsSuccess.Should().BeTrue();
+        result.Value.Metrics.TotalScheduled.Should().Be(7);
+        result.Value.Metrics.TotalCompletions.Should().Be(0);
+        result.Value.Metrics.ActiveDays.Should().Be(0);
+        result.Value.Narrative.Should().Be(new RetrospectiveNarrative("", "", "", ""));
+        _retroService.ReceivedCalls().Should().BeEmpty();
     }
 
     [Theory]
@@ -423,9 +426,11 @@ public class GetRetrospectiveQueryHandlerTests
         result.Value.FromCache.Should().BeFalse();
         _retroService.ReceivedCalls().Should().BeEmpty();
 
-        var legacyResult = await HandleWeek();
-        legacyResult.IsFailure.Should().BeTrue();
-        legacyResult.ErrorCode.Should().Be(ErrorCodes.NoHabitsForPeriod);
+        var defaultResult = await HandleWeek();
+        defaultResult.IsSuccess.Should().BeTrue();
+        defaultResult.Value.Metrics.TotalScheduled.Should().Be(7);
+        defaultResult.Value.Metrics.TotalCompletions.Should().Be(0);
+        defaultResult.Value.Narrative.Should().Be(new RetrospectiveNarrative("", "", "", ""));
     }
 
     [Fact]
