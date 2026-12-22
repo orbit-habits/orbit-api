@@ -154,7 +154,7 @@ public partial class GamificationService(
         var totalLogCount = earned.Contains(AchievementDefinitions.Liftoff) && earned.Contains(AchievementDefinitions.Unstoppable)
             ? 0
             : await repos.HabitLogRepository.CountAsync(
-                l => allHabitIds.Contains(l.HabitId) && l.Date >= totalLogCutoff, ct);
+                l => allHabitIds.Contains(l.HabitId) && l.Value > 0 && l.Date >= totalLogCutoff, ct);
 
         var timeOfDayCounts = await TimeOfDayAchievementCounts.ReadAsync(repos.HabitLogRepository, allHabitIds,
             earned, TimeZoneHelper.FindTimeZone(user.TimeZone), ct);
