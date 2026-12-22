@@ -22,6 +22,7 @@ public partial class ReminderSchedulerService(
     TimeProvider? timeProvider = null) : ScheduledServiceBase, IScheduledJob
 {
     private const int MinRelativeDayOffset = -1;
+    private static readonly TimeSpan MaxReminderLateness = TimeSpan.FromMinutes(5);
     private const int MaxRelativeLookaheadDays = DomainConstants.MaxReminderMinutesBefore / 1440 + 1;
     private const string ReminderProbeSql = """
         SELECT p."UserId", p."Version" AS "ScheduleVersion",
@@ -264,7 +265,7 @@ public partial class ReminderSchedulerService(
             {
                 var reminderUtc = dueUtc.AddMinutes(-minutesBefore);
                 var reminderLocalDate = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(reminderUtc, tz));
-                if (reminderLocalDate != userToday || nowUtc < reminderUtc) continue;
+                if (reminderLocalDate != userToday || nowUtc < reminderUtc || nowUtc - reminderUtc > MaxReminderLateness) continue;
                 if (sentReminderSet.Contains((habit.Id, occurrenceDate, minutesBefore))
                     || sentInstants.Contains(reminderUtc)) continue;
 
@@ -295,7 +296,7 @@ public partial class ReminderSchedulerService(
                 if (sendDate != userToday) continue;
 
                 var sendUtc = LocalReminderInstantUtc(sendDate.ToDateTime(reminder.Time!.Value), tz);
-                if (nowUtc < sendUtc) continue;
+                if (nowUtc < sendUtc || nowUtc - sendUtc > MaxReminderLateness) continue;
 
                 var clockKey = (habit.Id, sendDate, reminder.Time.Value, reminder.When);
                 if (sentInstants.Contains(sendUtc) || sentClockSet.Contains(clockKey)
@@ -346,6 +347,7 @@ public partial class ReminderSchedulerService(
         {
             if (!ShouldSendScheduledReminder(sr, isDueToday, isDueTomorrow, userTimeNow))
                 continue;
+            if (userTimeNow - sr.Time > MaxReminderLateness) continue;
 
             if (sentScheduledSet.Contains((habit.Id, userToday, sr.Time, sr.When))
                 || sentScheduledSet.Contains((habit.Id, userToday, sr.Time, null))) continue;

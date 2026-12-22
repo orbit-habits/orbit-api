@@ -266,8 +266,8 @@ public partial class ReminderSchedulerServiceTests : IDisposable
     [Theory]
     [InlineData(0, 0, 30, 0, 20)]
     [InlineData(0, 1, 30, 1, 0)]
-    [InlineData(12, 0, 0, 1, 0)]
-    [InlineData(23, 59, 30, 1, 0)]
+    [InlineData(0, 4, 0, 1, 0)]
+    [InlineData(0, 5, 0, 4, 0)]
     public async Task CheckAndSendReminders_TwoSameDayScheduledReminders_PersistsBothWithoutUniqueViolation(
         int hour, int minute, int second, int secondReminderMinute, int secondReminderSecond)
     {
