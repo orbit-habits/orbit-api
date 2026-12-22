@@ -44,6 +44,12 @@ public sealed partial class AiHabitSuggestionService(
         - TIME OF DAY: set "dueTime" when the title implies one -- "morning run" becomes "07:00", "evening stretch" becomes "20:00"; otherwise null.
         """;
 
+    private const string ScheduleStageIntentRules = """
+        - ONE-TIME vs RECURRING: a single project, purchase, trip, document renewal, or repair done once (or once a decade) is one-time, so "frequencyUnit" is null -- for example "change the gta 6 voice", "buy a birthday gift", "fix a leak". A repeated behavior, bill, annual tax, or insurance renewal recurs -- for example "meditate" (daily), "go to the gym" (a weekly rhythm), "call mom" (weekly), "pay rent" (monthly), "pay annual tax" (yearly).
+        - CADENCE: prefer fixed weekdays when the activity has a natural rhythm -- "go to the gym" becomes "frequencyUnit" "Day", "frequencyQuantity" 1, "days" ["Monday","Wednesday","Friday"]. Prefer a flexible target when it is "a few times a week" or "N times per period" with no fixed days -- "go to the gym" becomes "isFlexible" true, "frequencyUnit" "Week", "flexibleTarget" 4; "twice a year" becomes "frequencyUnit" "Month", "frequencyQuantity" 6. Use "frequencyUnit" "Week", "frequencyQuantity" 1 (or 2-3 fixed weekdays) for weekly recreation and household upkeep, and a larger interval for occasional habits -- "deep clean the house" becomes "frequencyUnit" "Week", "frequencyQuantity" 2.
+        - TIME OF DAY: set "dueTime" when the title implies one -- "morning run" becomes "07:00", "evening stretch" becomes "20:00"; otherwise null.
+        """;
+
     private static readonly string ListFieldRules = $"""
         - "subHabits": an array of up to {MaxSuggestedSubHabits} plain-string titles of separately-trackable child habits, ONLY when the habit is a routine of distinct activities; otherwise an empty array. Each element MUST be a string, never an object.
         - "checklistItems": an array of up to {MaxSuggestedChecklistItems} plain-string tick-off steps or items for a single activity, ONLY when the habit benefits from a checklist; otherwise an empty array. Each element MUST be a string, never an object.
@@ -63,14 +69,14 @@ public sealed partial class AiHabitSuggestionService(
         string title, string language, CancellationToken ct = default)
     {
         var prompt = BuildPrompt(title, language);
-        return await RequestSuggestionAsync(prompt, language, maxOutputTokens: null, stream: false, ct);
+        return await RequestSuggestionAsync(prompt, language, maxOutputTokens: null, stream: false, noReasoning: false, ct);
     }
 
     public async Task<Result<HabitSetupSuggestion>> SuggestScheduleAsync(
         string title, string language, CancellationToken ct = default)
     {
         var prompt = BuildSchedulePrompt(title, language);
-        var result = await RequestSuggestionAsync(prompt, language, ScheduleMaxOutputTokens, stream: true, ct);
+        var result = await RequestSuggestionAsync(prompt, language, ScheduleMaxOutputTokens, stream: true, noReasoning: true, ct);
 
         return result.IsSuccess
             ? Result.Success(result.Value with { SubHabits = [], ChecklistItems = [], IsComplete = false })
@@ -81,7 +87,7 @@ public sealed partial class AiHabitSuggestionService(
         string title, string language, CancellationToken ct = default)
     {
         var prompt = BuildDetailsPrompt(title, language);
-        var result = await RequestSuggestionAsync(prompt, language, DetailsMaxOutputTokens, stream: false, ct);
+        var result = await RequestSuggestionAsync(prompt, language, DetailsMaxOutputTokens, stream: false, noReasoning: false, ct);
 
         return result.IsSuccess
             ? Result.Success(new HabitSetupSuggestion(
@@ -91,7 +97,7 @@ public sealed partial class AiHabitSuggestionService(
     }
 
     private async Task<Result<HabitSetupSuggestion>> RequestSuggestionAsync(
-        string prompt, string language, int? maxOutputTokens, bool stream, CancellationToken ct)
+        string prompt, string language, int? maxOutputTokens, bool stream, bool noReasoning, CancellationToken ct)
     {
         if (logger.IsEnabled(LogLevel.Debug))
             LogGeneratingSuggestion(logger, language);
@@ -101,11 +107,13 @@ public sealed partial class AiHabitSuggestionService(
             var dto = await aiClient.CompleteJsonAsync<HabitSuggestionDto>(
                 "You help set up a habit and reply with a single JSON object, nothing else.",
                 prompt,
+                temperature: noReasoning ? 0 : 0.1,
                 maxOutputTokens: maxOutputTokens,
                 cancellationToken: ct,
                 purpose: "habit_suggest",
                 tier: AiModelTier.SubTask,
-                stream: stream);
+                stream: stream,
+                noReasoning: noReasoning);
 
             return MapSuggestion(dto);
         }
@@ -165,7 +173,7 @@ public sealed partial class AiHabitSuggestionService(
             {ScheduleFieldRules}
 
             Reason about intent:
-            {ScheduleIntentRules}
+            {ScheduleStageIntentRules}
 
             Respond with JSON only, no prose.{emptyFieldRule}
             """;
@@ -237,7 +245,8 @@ public sealed partial class AiHabitSuggestionService(
     {
         if (!isFlexible || frequencyUnit is null)
             return null;
-        return flexibleTarget is { } value && value >= 1 ? value : null;
+        var minimum = frequencyUnit == FrequencyUnit.Day ? 2 : 1;
+        return flexibleTarget is { } value && value >= minimum ? value : null;
     }
 
     private static int? SanitizeQuantity(int? quantity, FrequencyUnit? frequencyUnit, bool isFlexible)
