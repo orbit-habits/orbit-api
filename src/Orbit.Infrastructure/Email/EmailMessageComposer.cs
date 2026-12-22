@@ -1,6 +1,7 @@
 using System.Net;
 using Orbit.Application.Auth.Services;
 using Orbit.Application.Common;
+using Orbit.Application.Marketing;
 
 namespace Orbit.Infrastructure.Email;
 
@@ -112,6 +113,25 @@ internal sealed class EmailMessageComposer(string frontendBaseUrl)
 
     public EmailMessage ComposeMarketing(string subject, string bodyHtml, string language, string unsubscribeUrl)
     {
+        var html = MarketingBody.IsCompleteDocument(bodyHtml)
+            ? RenderMarketingDocument(bodyHtml, unsubscribeUrl)
+            : RenderMarketingCard(bodyHtml, language, unsubscribeUrl);
+
+        return new EmailMessage(subject, html, EmailPlainText.FromHtml(html));
+    }
+
+    private static string RenderMarketingDocument(string documentHtml, string unsubscribeUrl)
+    {
+        if (!MarketingBody.HasUnsubscribePlaceholder(documentHtml))
+            throw new ArgumentException(
+                $"A complete marketing document must contain {MarketingBody.UnsubscribePlaceholder}.", nameof(documentHtml));
+
+        return documentHtml.Replace(
+            MarketingBody.UnsubscribePlaceholder, WebUtility.HtmlEncode(unsubscribeUrl), StringComparison.Ordinal);
+    }
+
+    private string RenderMarketingCard(string bodyHtml, string language, string unsubscribeUrl)
+    {
         var isPtBr = LocaleHelper.IsPortuguese(language);
         var footer = MarketingFooterHtml(isPtBr, unsubscribeUrl);
         var layout = new EmailLayout(LangCode(isPtBr), Preheader: "", footer, LogoUrl);
@@ -119,9 +139,7 @@ internal sealed class EmailMessageComposer(string frontendBaseUrl)
             "<div class=\"orbit-fg-2\" style=\"font-family: 'Geist Sans', Geist, -apple-system, BlinkMacSystemFont, " +
             "'Segoe UI', Roboto, Helvetica, Arial, sans-serif; " +
             $"font-size: 16px; line-height: 1.6; color: #424247;\">{bodyHtml}</div>";
-        var html = EmailTemplateRenderer.RenderLayout(layout, readableBody);
-
-        return new EmailMessage(subject, html, null);
+        return EmailTemplateRenderer.RenderLayout(layout, readableBody);
     }
 
     private static string MarketingFooterHtml(bool isPtBr, string unsubscribeUrl)

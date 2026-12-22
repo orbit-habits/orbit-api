@@ -176,30 +176,48 @@ public class SendMarketingBroadcastCommandHandlerTests
     }
 
     [Fact]
-    public async Task Handle_TestEmail_EnqueuesExactlyOne_AndDoesNotEnumerateAudience()
+    public async Task Handle_TestEmail_EnqueuesBothLanguages_AndDoesNotEnumerateAudience()
     {
         var result = await _handler.Handle(Command(testEmail: "preview@example.com"), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        result.Value.RecipientCount.Should().Be(1);
+        result.Value.RecipientCount.Should().Be(2);
         result.Value.WasTest.Should().BeTrue();
 
-        _backgroundJobClient.Received(1).Create(
+        _backgroundJobClient.Received(2).Create(
             Arg.Any<Job>(), Arg.Is<IState>(state => state is EnqueuedState));
-        _enqueuedJob.Should().NotBeNull();
-        _enqueuedJob!.Type.Should().Be<SendMarketingEmailJob>();
-        _enqueuedJob.Method.Name.Should().Be(nameof(SendMarketingEmailJob.ExecuteAsync));
-        _enqueuedJob.Args.Should().Equal(
-            "preview@example.com",
-            "EN Subject",
-            "<p>EN body</p>",
-            "en",
-            "https://api.useorbit.org/api/marketing/unsubscribe?token=token-00000000000000000000000000000000&lang=en");
+        _pages.Should().HaveCount(2).And.OnlyContain(job =>
+            job.Type == typeof(SendMarketingEmailJob) && job.Method.Name == nameof(SendMarketingEmailJob.ExecuteAsync));
+        const string unsubscribe = "https://api.useorbit.org/api/marketing/unsubscribe?token=token-00000000000000000000000000000000";
+        _pages[0].Args.Should().Equal("preview@example.com", "EN Subject", "<p>EN body</p>", "en", unsubscribe + "&lang=en");
+        _pages[1].Args.Should().Equal("preview@example.com", "PT Assunto", "<p>PT corpo</p>", "pt-BR", unsubscribe + "&lang=pt");
 
         _emailService.MarketingSends.Should().BeEmpty();
 
         await _userRepo.DidNotReceive().FindIgnoringFiltersAsync(
             Arg.Any<Expression<Func<User, bool>>>(), Arg.Any<Func<IQueryable<User>, IQueryable<User>>?>(), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(null, "America/Sao_Paulo", "pt-BR")]
+    [InlineData("", "America/Manaus", "pt-BR")]
+    [InlineData(null, "America/New_York", "en")]
+    [InlineData(null, null, "en")]
+    [InlineData("en", "America/Sao_Paulo", "en")]
+    [InlineData("pt-BR", "America/New_York", "pt-BR")]
+    public async Task Handle_UserLanguage_SavedLanguageWinsAndBrazilianZoneFillsTheGap(
+        string? savedLanguage, string? timeZone, string expectedLanguage)
+    {
+        var user = User.Create("Person", "person@example.com").Value;
+        user.SetMarketingConsent(true);
+        user.SetLanguage(savedLanguage);
+        if (timeZone is not null) user.SetTimeZone(timeZone);
+        AudienceReturns(user);
+
+        var result = await _handler.Handle(Command(), CancellationToken.None);
+
+        result.Value.RecipientCount.Should().Be(1);
+        _rows.Should().ContainSingle().Which.Language.Should().Be(expectedLanguage);
     }
 
     [Fact]

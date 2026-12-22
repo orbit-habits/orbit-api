@@ -120,7 +120,55 @@ public sealed class EmailMessageComposerTests
         message.Subject.Should().Be("News");
         message.Html.Should().Contain("<p>Update</p>").And.Contain(label)
             .And.Contain("https://useorbit.org/u?a=1&amp;b=2");
-        message.Text.Should().BeNull();
+        message.Text.Should().Contain("Update").And.Contain($"{label} (https://useorbit.org/u?a=1&b=2)");
+    }
+
+    private const string LaunchDocument =
+        "<!DOCTYPE html>\n<html lang=\"pt-BR\"><head><meta charset=\"utf-8\"><title translate=\"no\">Orbit TitleLeak</title>\n" +
+        "<style>.t{font-size:38px} StyleLeak{}</style></head>\n<body style=\"background-color:#09090B;\">\n" +
+        "<div style=\"display:none;max-height:0;overflow:hidden;mso-hide:all;\">Preview once.</div>\n" +
+        "<h2>O Orbit chegou<br>&agrave;s lojas.</h2><p>Preview once.</p>\n" +
+        "<a href=\"https://apps.apple.com/app/id1\"><img src=\"https://useorbit.org/h.gif\" alt=\"Orbit com um t&ecirc;nis\"></a>\n" +
+        "<p>Footer legal<br><a href=\"{{unsubscribe}}\">Cancelar inscri&ccedil;&atilde;o</a></p></body></html>";
+
+    [Fact]
+    public void MarketingCompleteDocumentIsSentAsItIsWithTheRecipientLink()
+    {
+        var message = _composer.ComposeMarketing("News", LaunchDocument, "en", "https://useorbit.org/u?a=1&b=2");
+
+        message.Html.Should().Be(LaunchDocument.Replace("{{unsubscribe}}", "https://useorbit.org/u?a=1&amp;b=2"));
+        message.Html.Should().NotContain("pwa-512x512.png").And.NotContain("You're receiving this");
+    }
+
+    [Fact]
+    public void MarketingCompleteDocumentTextHasNoHeadNoStyleAndOnePreview()
+    {
+        var message = _composer.ComposeMarketing("News", LaunchDocument, "pt-BR", "https://useorbit.org/u?a=1&b=2");
+
+        message.Text.Should().NotContain("TitleLeak").And.NotContain("StyleLeak").And.NotContain("<").And.NotContain("&agrave;");
+        Regex.Matches(message.Text!, "Preview once.").Should().ContainSingle();
+        message.Text.Should().Contain("O Orbit chegou\nàs lojas.")
+            .And.Contain("Orbit com um tênis (https://apps.apple.com/app/id1)")
+            .And.Contain("Cancelar inscrição (https://useorbit.org/u?a=1&b=2)");
+    }
+
+    [Fact]
+    public void MarketingCompleteDocumentWithoutPlaceholderIsRefused()
+    {
+        var document = LaunchDocument.Replace("{{unsubscribe}}", "https://example.com/u");
+
+        var compose = () => _composer.ComposeMarketing("News", document, "en", "https://useorbit.org/u");
+
+        compose.Should().Throw<ArgumentException>().WithMessage("*{{unsubscribe}}*");
+    }
+
+    [Fact]
+    public void MarketingFragmentKeepsTheCardEvenWhenItMentionsThePlaceholder()
+    {
+        var message = _composer.ComposeMarketing("News", "<p>Hello {{unsubscribe}}</p>", "en", "https://useorbit.org/u");
+
+        message.Html.Should().Contain("pwa-512x512.png").And.Contain("You're receiving this").And.Contain("{{unsubscribe}}");
+        message.Text.Should().NotContain("pwa-512x512").And.Contain("You're receiving this");
     }
 
     [Theory]

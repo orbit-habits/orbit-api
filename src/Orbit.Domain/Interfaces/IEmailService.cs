@@ -10,8 +10,10 @@ public interface IEmailService
     Task SendWaitlistConfirmationAsync(string toEmail, string confirmUrl, string language = "en", CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Sends one marketing broadcast email: wraps <paramref name="bodyHtml"/> in the branded shell
-    /// with a localized legal/unsubscribe footer and one-click List-Unsubscribe headers pointing at
+    /// Sends one marketing broadcast email. A fragment goes in the branded shell with a localized
+    /// legal/unsubscribe footer. A complete HTML document goes as it is, with its
+    /// <c>{{unsubscribe}}</c> placeholder replaced by <paramref name="unsubscribeUrl"/>. Both kinds carry a
+    /// plain text part and one-click List-Unsubscribe headers pointing at
     /// <paramref name="unsubscribeUrl"/>. Retries provider throttling with exponential backoff so a
     /// mass send paces itself rather than tripping the provider rate limit.
     /// </summary>
