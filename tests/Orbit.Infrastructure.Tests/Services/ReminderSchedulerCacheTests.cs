@@ -86,6 +86,32 @@ public class ReminderSchedulerCacheTests
     }
 
     [Fact]
+    public async Task ReminderTick_HabitCreatedAfterItsReminderTime_SendsNothingUntilTheNextOccurrence()
+    {
+        var reads = new SchedulerReadInterceptor();
+        using var factory = new SqliteOrbitDbContextFactory(reads);
+        var db = factory.Context;
+        var clock = new MutableTimeProvider(new DateTimeOffset(2027, 9, 26, 19, 45, 0, TimeSpan.Zero));
+        var user = User.Create("Alex", "alex@test.com").Value;
+        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, user.Id, "Late", FrequencyUnit.Day, 1,
+            new DateOnly(2027, 9, 26), DueTime: new TimeOnly(7, 30), ReminderEnabled: true,
+            ReminderTimes: [15])).Value;
+        db.Users.Add(user);
+        db.Habits.Add(habit);
+        await db.SaveChangesAsync();
+
+        var push = SuccessfulPush();
+        var service = new ReminderSchedulerService(Scope(db, push), NullLogger<ReminderSchedulerService>.Instance,
+            new ConfigurationBuilder().Build(), clock);
+        await service.CheckAndSendReminders(CancellationToken.None);
+        await push.DidNotReceiveWithAnyArgs().TrySendToUserAsync(default, default!, default!, default, default);
+
+        clock.Set(new DateTimeOffset(2027, 9, 27, 7, 15, 0, TimeSpan.Zero));
+        await service.CheckAndSendReminders(CancellationToken.None);
+        await push.Received(1).TrySendToUserAsync(user.Id, "Late", Arg.Any<string>(), "/", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task ReminderTick_NoCandidates_ProbeStillReturnsOneRow()
     {
         var reads = new SchedulerReadInterceptor();
@@ -122,7 +148,7 @@ public class ReminderSchedulerCacheTests
 
         var push = SuccessfulPush();
         var service = new ReminderSchedulerService(Scope(db, push), NullLogger<ReminderSchedulerService>.Instance,
-            new ConfigurationBuilder().Build());
+            new ConfigurationBuilder().Build(), new MutableTimeProvider(new DateTimeOffset(today.ToDateTime(new TimeOnly(0, 1)), TimeSpan.Zero)));
         await service.CheckAndSendReminders(CancellationToken.None);
 
         await push.Received(1).TrySendToUserAsync(user.Id, "Relative", "Due now", "/", Arg.Any<CancellationToken>());
@@ -173,7 +199,8 @@ public class ReminderSchedulerCacheTests
                 setters => setters.SetProperty(h => h.UpdatedAtUtc, DateTime.UtcNow.AddDays(1)));
 
         var service = new ReminderSchedulerService(Scope(db, SuccessfulPush()),
-            NullLogger<ReminderSchedulerService>.Instance, new ConfigurationBuilder().Build());
+            NullLogger<ReminderSchedulerService>.Instance, new ConfigurationBuilder().Build(),
+            new MutableTimeProvider(new DateTimeOffset(today.ToDateTime(new TimeOnly(0, 1)), TimeSpan.Zero)));
         await service.CheckAndSendReminders(CancellationToken.None);
         reads.Clear();
 
