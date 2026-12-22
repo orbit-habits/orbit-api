@@ -1,18 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
-const snapshot = JSON.parse(read('fixtures/landing-inline-blocks.json'))
 const policy = read('landing-csp.tf')
-test('every captured inline block and style attribute has its exact sha256 source', () => {
-  assert.equal(snapshot.sourceCommit, '1b8c00b7b22b4267cebebe6df28df3f063bb50c4')
-  for (const block of [...snapshot.blocks, ...snapshot.styleAttributes]) {
-    assert.equal(block.hash, `sha256-${createHash('sha256').update(block.body).digest('base64')}`)
-    assert.ok(policy.includes(`'${block.hash}'`), `Missing ${block.tag ?? 'style attribute'} hash ${block.hash}`)
-  }
-  assert.doesNotMatch(policy, /unsafe-inline|unsafe-eval/)
-  assert.match(policy, /style-src-attr 'unsafe-hashes'/)
+test('the landing policy accepts styles and scripts from files only', () => {
+  assert.match(policy, /"style-src 'self'",/)
+  assert.match(policy, /"script-src 'self' https:\/\/challenges\.cloudflare\.com",/)
+  assert.doesNotMatch(policy, /unsafe-|sha256-|style-src-attr/)
 })
 test('both landing sites enforce CSP by default and retain the existing five security headers', () => {
   assert.match(read('production.tf'), /name = "Content-Security-Policy", value = local.landing_csp.production/)
