@@ -109,9 +109,6 @@ public class GetRetrospectiveQueryHandler(
             streakState?.LongestStreak ?? 0,
             weekStartDay);
 
-        if (!request.AllowEmptyPeriod && request.GenerateNarrative && metrics.TotalCompletions == 0 && metrics.BadHabitSlips == 0)
-            return Result.Failure<RetrospectiveResponse>(ErrorMessages.NoHabitsForPeriod);
-
         if (!request.GenerateNarrative || (metrics.TotalCompletions == 0 && metrics.BadHabitSlips == 0))
             return Result.Success(new RetrospectiveResponse(request.Period, metrics,
                 new RetrospectiveNarrative(string.Empty, string.Empty, string.Empty, string.Empty), false,
