@@ -120,6 +120,7 @@ public class ApplyOnboardingCommandHandlerTests
         result.Value.LoggedFirstHabit.Should().BeTrue();
         user.HasCompletedOnboarding.Should().BeTrue();
         user.HasCreatedFirstHabit.Should().BeTrue();
+        user.HasLoggedFirstHabit.Should().BeTrue();
         user.WeekStartDay.Should().Be(0);
         user.ColorScheme.Should().BeNull();
         await _habitRepo.Received(2).AddAsync(Arg.Any<Habit>(), Arg.Any<CancellationToken>());
@@ -142,6 +143,22 @@ public class ApplyOnboardingCommandHandlerTests
         result.Value.Applied.Should().BeTrue();
         user.HasCompletedOnboarding.Should().BeTrue();
         user.HasCreatedFirstHabit.Should().BeFalse();
+        user.HasLoggedFirstHabit.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Apply_WithoutFirstLog_LeavesFirstHabitLoggedOpen()
+    {
+        var user = CreateProUser();
+        SetupUser(user);
+
+        var result = await CreateHandler().Handle(
+            new ApplyOnboardingCommand(UserId, [Habit("Drink water")], null, null, null), CancellationToken.None);
+
+        result.Value.Applied.Should().BeTrue();
+        result.Value.LoggedFirstHabit.Should().BeFalse();
+        user.HasCreatedFirstHabit.Should().BeTrue();
+        user.HasLoggedFirstHabit.Should().BeFalse();
     }
 
     [Fact]
@@ -317,6 +334,7 @@ public class ApplyOnboardingCommandHandlerTests
         result.IsSuccess.Should().BeTrue();
         result.Value.Applied.Should().BeTrue();
         result.Value.LoggedFirstHabit.Should().BeFalse();
+        user.HasLoggedFirstHabit.Should().BeFalse();
         user.HasCompletedOnboarding.Should().BeTrue();
     }
 
