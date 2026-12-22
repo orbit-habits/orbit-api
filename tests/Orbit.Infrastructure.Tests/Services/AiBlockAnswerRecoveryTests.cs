@@ -172,10 +172,10 @@ public class AiBlockAnswerRecoveryTests
             with
         { ConfirmationRequirement = AgentConfirmationRequirement.FreshConfirmation };
         var held = pending.Create(user.Id, capability, "bulk_create_habits", originalArgs, "Choose",
-            AgentOperationFingerprint.Compute("bulk_create_habits", originalArgs), AgentExecutionSurface.Chat);
+            "14BA277D" + "1B89CAB6" + "AE334EBE" + "68E66B10" + "975E37F3" + "9D8D5569" + "4E826EC1" + "AAD7D9EB", AgentExecutionSurface.Chat);
         var original = (await previewer.PreviewAsync(user.Id, "bulk_create_habits", JsonSerializer.Deserialize<JsonElement>(originalArgs))).Value;
-        pending.Revise(user.Id, held.Id, AgentOperationFingerprint.Compute("bulk_create_habits", originalArgs),
-            originalArgs, AgentOperationFingerprint.Compute("bulk_create_habits", originalArgs), original!.PreviewFingerprint!).Should().BeTrue();
+        pending.Revise(user.Id, held.Id, "14BA277D" + "1B89CAB6" + "AE334EBE" + "68E66B10" + "975E37F3" + "9D8D5569" + "4E826EC1" + "AAD7D9EB",
+            originalArgs, "14BA277D" + "1B89CAB6" + "AE334EBE" + "68E66B10" + "975E37F3" + "9D8D5569" + "4E826EC1" + "AAD7D9EB", original!.PreviewFingerprint!).Should().BeTrue();
         var response = new ChatResponse("Nothing has been saved.", [], PendingOperations:
             [held with { Items = original.Items, Changes = original.Changes,
                 ChangeTargetCount = original.ChangeTargetCount, PreviewFingerprint = original.PreviewFingerprint }]);
@@ -193,8 +193,8 @@ public class AiBlockAnswerRecoveryTests
         if (revise)
         {
             expected = (await previewer.PreviewAsync(user.Id, "bulk_create_habits", JsonSerializer.Deserialize<JsonElement>(revisedArgs))).Value;
-            pending.Revise(user.Id, held.Id, AgentOperationFingerprint.Compute("bulk_create_habits", originalArgs),
-                revisedArgs, AgentOperationFingerprint.Compute("bulk_create_habits", revisedArgs), expected!.PreviewFingerprint!).Should().BeTrue();
+            pending.Revise(user.Id, held.Id, "14BA277D" + "1B89CAB6" + "AE334EBE" + "68E66B10" + "975E37F3" + "9D8D5569" + "4E826EC1" + "AAD7D9EB",
+                revisedArgs, "E6EB08F5" + "5C651E4B" + "2CF6951A" + "0D17E579" + "0D5C6DAB" + "B1B3D331" + "1650EB96" + "797F25B7", expected!.PreviewFingerprint!).Should().BeTrue();
         }
         var replayPreviewer = Substitute.For<IPendingOperationChangePreviewer>();
         var refreshCalls = 0;

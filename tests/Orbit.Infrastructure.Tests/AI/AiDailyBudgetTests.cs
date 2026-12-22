@@ -260,7 +260,6 @@ public partial class AiDailyBudgetTests(ITestOutputHelper output)
     public async Task TypicalFreeWrites_FitUnderSpendCeiling()
     {
         const int messages = 5;
-        AppConfigKeys.DefaultFreeAiMicroDollarsPerDay.Should().Be(150_000);
         using var fixture = new BudgetFixture();
         for (var call = 0; call < messages * 2; call++)
             await fixture.Client.CompleteTextAsync("system", "a typical write");
@@ -271,6 +270,10 @@ public partial class AiDailyBudgetTests(ITestOutputHelper output)
         read.AiBudgetCalls.Sum(call => call.ChargedMicroDollars).Should().BeLessThan(20_000);
         read.AiUsageDaily.Single().TotalTokens.Should().Be(messages * 2 * 20_100);
         fixture.Handler.Completions.Should().Be(messages * 2);
+
+        var overCeiling = () => fixture.Budget.ReserveAsync(fixture.User.Id, 141_516, default);
+        await overCeiling.Should().ThrowAsync<AiBudgetExceededException>();
+        (await fixture.Budget.ReserveAsync(fixture.User.Id, 141_515, default)).Should().NotBeEmpty();
     }
 
     [Theory]

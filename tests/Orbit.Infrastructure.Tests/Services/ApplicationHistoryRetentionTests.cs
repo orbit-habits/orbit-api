@@ -145,14 +145,13 @@ public sealed class ApplicationHistoryRetentionTests
         db.AddRange(old);
         db.Add(recent);
         await db.SaveChangesAsync();
-        var expected = ProactiveEngineService.IsResting(old.Append(recent), ProactiveTrigger.EveningCheckin, NowAtUtc);
-        expected.Should().BeTrue();
+        ProactiveEngineService.IsResting(old.Append(recent), ProactiveTrigger.EveningCheckin, NowAtUtc).Should().BeTrue();
 
         await ApplicationHistoryRetention.PurgeAsync(db, new ConfigurationBuilder().Build(), new Clock(), default);
 
         var remaining = await db.ProactiveItems.AsNoTracking().ToListAsync();
         remaining.Should().HaveCount(3);
-        ProactiveEngineService.IsResting(remaining, ProactiveTrigger.EveningCheckin, NowAtUtc).Should().Be(expected);
+        ProactiveEngineService.IsResting(remaining, ProactiveTrigger.EveningCheckin, NowAtUtc).Should().BeTrue();
         new[] { ProactiveRules.RestDays, ProactiveRules.GoalCooldownDays, ProactiveRules.RestartLookbackDays + 1, ProactiveRules.WeekDays }
             .Should().OnlyContain(window => window <= 30);
     }

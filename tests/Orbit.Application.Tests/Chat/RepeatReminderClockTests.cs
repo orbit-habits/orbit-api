@@ -40,27 +40,27 @@ public sealed class RepeatReminderClockTests
     }
 
     [Theory]
-    [InlineData("UTC", 15, 8, 22, 2027, 1)]
-    [InlineData("UTC", 420, 22, 6, 2027, 1)]
-    [InlineData("UTC", 1380, 0, 23, 2027, 1)]
-    [InlineData("America/New_York", 30, 22, 6, 2027, 1)]
-    [InlineData("America/New_York", 1380, 0, 23, 2027, 1)]
-    [InlineData("America/New_York", 15, 1, 2, 2027, 9)]
-    [InlineData("America/New_York", 1380, 0, 23, 2050, 9)]
-    [InlineData("America/New_York", 420, 22, 6, 2050, 1)]
-    [InlineData("Australia/Lord_Howe", 30, 1, 3, 2027, 8)]
-    public void NinetyDayAnchor_MatchesTheStepWalk(string zoneId, int minutes, int startHour, int endHour, int year, int month)
+    [InlineData("UTC", 15, 8, 22, 2027, 1, "2027-01-01T12:45:00Z", "2027-04-01T12:30:00Z")]
+    [InlineData("UTC", 420, 22, 6, 2027, 1, "2027-01-01T22:00:00Z", "2027-04-01T05:00:00Z")]
+    [InlineData("UTC", 1380, 0, 23, 2027, 1, "2027-01-02T11:30:00Z", "2027-03-31T15:30:00Z")]
+    [InlineData("America/New_York", 30, 22, 6, 2027, 1, "2027-01-02T03:00:00Z", "2027-04-01T10:30:00Z")]
+    [InlineData("America/New_York", 1380, 0, 23, 2027, 1, "2027-01-02T11:30:00Z", "2027-03-31T15:30:00Z")]
+    [InlineData("America/New_York", 15, 1, 2, 2027, 9, "2027-09-02T05:00:00Z", "2027-11-30T07:45:00Z")]
+    [InlineData("America/New_York", 1380, 0, 23, 2050, 9, "2050-09-02T11:30:00Z", "2050-11-29T15:30:00Z")]
+    [InlineData("America/New_York", 420, 22, 6, 2050, 1, "2050-01-02T03:00:00Z", "2050-04-01T09:00:00Z")]
+    [InlineData("Australia/Lord_Howe", 30, 1, 3, 2027, 8, "2027-08-01T14:30:00Z", "2027-10-29T16:30:00Z")]
+    public void NinetyDayAnchor_MatchesTheStepWalk(string zoneId, int minutes, int startHour, int endHour, int year, int month,
+        string first, string expectedLatest)
     {
         var zone = TimeZoneInfo.FindSystemTimeZoneById(zoneId);
         var anchorAtUtc = new DateTime(year, month, 1, 12, 30, 0, DateTimeKind.Utc);
         var options = new RepeatReminderOptions(minutes, new(startHour, 0), new(endHour, 59));
-        var firstAtUtc = RepeatReminderClock.Next(anchorAtUtc, options, zone)!.Value;
+        var firstAtUtc = DateTime.Parse(first, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal);
         var nowAtUtc = anchorAtUtc.AddDays(90);
-        var expectedAtUtc = firstAtUtc;
-        while (RepeatReminderClock.Next(expectedAtUtc, options, zone) <= nowAtUtc)
-            expectedAtUtc = RepeatReminderClock.Next(expectedAtUtc, options, zone)!.Value;
 
-        RepeatReminderClock.LatestDue(firstAtUtc, nowAtUtc, options, zone).Should().Be(expectedAtUtc);
+        RepeatReminderClock.Next(anchorAtUtc, options, zone).Should().Be(firstAtUtc);
+        RepeatReminderClock.LatestDue(firstAtUtc, nowAtUtc, options, zone)
+            .Should().Be(DateTime.Parse(expectedLatest, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal));
     }
 
     [Fact]
@@ -81,14 +81,12 @@ public sealed class RepeatReminderClockTests
     {
         var anchorAtUtc = new DateTime(2027, 9, 1, 12, 30, 0, DateTimeKind.Utc);
         var options = new RepeatReminderOptions(1380, new(0, 0), new(23, 59));
-        var firstAtUtc = RepeatReminderClock.Next(anchorAtUtc, options, TimeZoneInfo.Utc)!.Value;
+        var firstAtUtc = new DateTime(2027, 9, 2, 11, 30, 0, DateTimeKind.Utc);
         var nowAtUtc = anchorAtUtc.AddDays(8);
-        var expectedAtUtc = firstAtUtc;
-        while (RepeatReminderClock.Next(expectedAtUtc, options, TimeZoneInfo.Utc) <= nowAtUtc)
-            expectedAtUtc = RepeatReminderClock.Next(expectedAtUtc, options, TimeZoneInfo.Utc)!.Value;
 
+        RepeatReminderClock.Next(anchorAtUtc, options, TimeZoneInfo.Utc).Should().Be(firstAtUtc);
         RepeatReminderClock.LatestDue(firstAtUtc, nowAtUtc, options, TimeZoneInfo.Utc)
-            .Should().Be(expectedAtUtc);
+            .Should().Be(new DateTime(2027, 9, 9, 4, 30, 0, DateTimeKind.Utc));
     }
 
     [Fact]

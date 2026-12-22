@@ -58,7 +58,12 @@ public sealed class AccountChangeSetOneKindTests
         var single = joined.Should().ContainSingle().Subject;
         single.Operation.Id.Should().Be("create_tag");
         RecordsOf(single).Should().Be(Records);
-        single.Request.Arguments.GetRawText().Should().Be(single.Arguments.GetRawText(), "the request that runs holds the joined records");
+        var expectedJoined = JsonSerializer.Serialize(new
+        {
+            items = Enumerable.Range(0, Records).Select(index => new { name = $"Tag {index}", color = "#336699" })
+        });
+        single.Arguments.GetRawText().Should().Be(expectedJoined);
+        single.Request.Arguments.GetRawText().Should().Be(expectedJoined, "the request that runs holds the joined records");
     }
 
     [Fact]

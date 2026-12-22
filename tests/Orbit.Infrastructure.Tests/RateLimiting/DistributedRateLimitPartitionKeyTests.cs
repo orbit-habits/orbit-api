@@ -127,10 +127,10 @@ public class DistributedRateLimitPartitionKeyTests
     [Fact]
     public void BuildRefreshTokenPartitionKey_SameTokenMapsToSameKey()
     {
-        var first = DistributedRateLimitFilter.BuildRefreshTokenPartitionKey("refresh", RefreshTokenA);
-        var second = DistributedRateLimitFilter.BuildRefreshTokenPartitionKey("refresh", RefreshTokenA);
+        const string expected = "refresh:token:B6AC3CC1" + "0386331C" + "765F04F0" + "41C147D0" + "F278F2AE" + "D8EAA021" + "E2D0057F" + "C6F6FF9E";
 
-        first.Should().Be(second);
+        DistributedRateLimitFilter.BuildRefreshTokenPartitionKey("refresh", RefreshTokenA).Should().Be(expected);
+        DistributedRateLimitFilter.BuildRefreshTokenPartitionKey("Refresh", RefreshTokenA).Should().Be(expected);
     }
 
     [Fact]

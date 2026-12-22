@@ -49,15 +49,18 @@ public sealed class ChatTurnStreamTests(Xunit.Abstractions.ITestOutputHelper out
         var candidate = ChatTurn.Create(userId, ChatTurnIdentity.HashKey("active-reader"),
             ChatTurnIdentity.Fingerprint(command), DateTime.UtcNow.AddMinutes(5));
         (await store.ClaimAsync(candidate, default)).Claimed.Should().BeTrue();
+        await using var lookup = services.Provider.CreateAsyncScope();
+        var turnId = await lookup.ServiceProvider.GetRequiredService<OrbitDbContext>().ChatTurns.AsNoTracking()
+            .Where(turn => turn.UserId == userId).Select(turn => turn.Id).SingleAsync();
         await using var scope = services.Provider.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<OrbitDbContext>();
         await using var reader = db.Users.AsNoTracking().AsAsyncEnumerable().GetAsyncEnumerator();
         (await reader.MoveNextAsync()).Should().BeTrue();
         reader.Current.Id.Should().Be(userId);
 
-        var persisted = await store.ReadAsync(userId, candidate.Id, default);
+        var persisted = await store.ReadAsync(userId, turnId, default);
 
-        persisted.Id.Should().Be(candidate.Id);
+        persisted.Id.Should().Be(turnId);
         persisted.UserId.Should().Be(userId);
     }
 
@@ -324,9 +327,9 @@ public sealed class ChatTurnStreamTests(Xunit.Abstractions.ITestOutputHelper out
     }
 
     [Theory]
-    [InlineData("en")]
-    [InlineData("pt-BR")]
-    public async Task AbandonedReservation_ExpiredKeyNeverExecutesAgain(string locale)
+    [InlineData("en", "The reply was interrupted, and some changes may already be saved. Check your habits before you ask again, so nothing happens twice.")]
+    [InlineData("pt-BR", "A resposta foi interrompida e algumas alterações podem já ter sido aplicadas. Confira seus hábitos antes de pedir de novo, para não repetir nada.")]
+    public async Task AbandonedReservation_ExpiredKeyNeverExecutesAgain(string locale, string expectedError)
     {
         var userId = Guid.NewGuid();
         using var services = RealTurns(userId);
@@ -341,8 +344,11 @@ public sealed class ChatTurnStreamTests(Xunit.Abstractions.ITestOutputHelper out
             .RunAsync(command, controller.HttpContext, "abandoned", default);
 
         Events(controller).Last().GetProperty("code").GetString().Should().Be("CHAT_TURN_INTERRUPTED");
-        Events(controller).Last().GetProperty("error").GetString().Should().Be(ErrorCopy.Resolve("CHAT_TURN_INTERRUPTED", locale == "pt-BR"));
-        Events(controller).Last().GetProperty("turnId").GetGuid().Should().Be(candidate.Id);
+        Events(controller).Last().GetProperty("error").GetString().Should().Be(expectedError);
+        await using var lookup = services.Provider.CreateAsyncScope();
+        var turnId = await lookup.ServiceProvider.GetRequiredService<OrbitDbContext>().ChatTurns.AsNoTracking()
+            .Where(turn => turn.UserId == userId).Select(turn => turn.Id).SingleAsync();
+        Events(controller).Last().GetProperty("turnId").GetGuid().Should().Be(turnId);
         await ModelCalled(model, 0);
     }
 
@@ -378,15 +384,15 @@ public sealed class ChatTurnStreamTests(Xunit.Abstractions.ITestOutputHelper out
     }
 
     [Theory]
-    [InlineData("pt-BR", false, "result")]
-    [InlineData("pt-BR", true, "result")]
-    [InlineData("en", false, "result")]
-    [InlineData("en", true, "result")]
-    [InlineData("pt-BR", false, "exception")]
-    [InlineData("pt-BR", true, "exception")]
-    [InlineData("pt-BR", false, "validation")]
-    [InlineData("pt-BR", true, "validation")]
-    public async Task StreamFailures_UseRequestLocale(string locale, bool idempotent, string failure)
+    [InlineData("pt-BR", false, "result", "A IA não está respondendo agora. Tente de novo em instantes.")]
+    [InlineData("pt-BR", true, "result", "A IA não está respondendo agora. Tente de novo em instantes.")]
+    [InlineData("en", false, "result", "The AI is not answering right now. Try again in a moment.")]
+    [InlineData("en", true, "result", "The AI is not answering right now. Try again in a moment.")]
+    [InlineData("pt-BR", false, "exception", "A IA não está respondendo agora. Tente de novo em instantes.")]
+    [InlineData("pt-BR", true, "exception", "A IA não está respondendo agora. Tente de novo em instantes.")]
+    [InlineData("pt-BR", false, "validation", "Alguns dados precisam de ajuste antes de salvarmos isto.")]
+    [InlineData("pt-BR", true, "validation", "Alguns dados precisam de ajuste antes de salvarmos isto.")]
+    public async Task StreamFailures_UseRequestLocale(string locale, bool idempotent, string failure, string expectedError)
     {
         var userId = Guid.NewGuid();
         using var services = RealTurns(userId);
@@ -406,7 +412,7 @@ public sealed class ChatTurnStreamTests(Xunit.Abstractions.ITestOutputHelper out
 
         var terminal = Events(controller).Last();
         var code = failure == "validation" ? ErrorCodes.ValidationError : ErrorCodes.AiUnavailable;
-        terminal.GetProperty("error").GetString().Should().Be(ErrorCopy.Resolve(code, locale == "pt-BR"));
+        terminal.GetProperty("error").GetString().Should().Be(expectedError);
         terminal.GetProperty("code").GetString().Should().Be(code);
     }
 

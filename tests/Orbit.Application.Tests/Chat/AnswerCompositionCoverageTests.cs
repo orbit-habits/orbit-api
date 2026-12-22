@@ -15,25 +15,42 @@ namespace Orbit.Application.Tests.Commands.Chat;
 public partial class ProcessUserChatCommandHandlerTests
 {
     [Theory]
-    [InlineData("query_habits", "habitList", "habits", "today")]
-    [InlineData("query_goals", "goalList", "goals", "goals")]
-    [InlineData("get_habit_metrics", "metrics", "metrics", null)]
-    [InlineData("get_period_analytics", "periodTotal", "total", "progress")]
-    [InlineData("get_period_analytics", "periodComparison", "comparison", "progress")]
-    [InlineData("get_daily_summary", "daySummary", "summary", "today")]
-    [InlineData("get_gamification_overview", "streak", "streak", "progress")]
-    [InlineData("get_calendar_overview", "calendar", "calendar", "calendar")]
-    [InlineData("get_retrospective", "periodInsight", "recap", "progress")]
-    [InlineData("get_notifications", "recordList", "notifications", "notifications")]
-    [InlineData("list_tags", "recordList", "tags", null)]
-    [InlineData("get_checklist_templates", "recordList", "templates", null)]
-    [InlineData("get_api_keys", "recordList", "keys", "profile")]
-    [InlineData("get_habit_history", "recordList", "history", null)]
-    [InlineData("get_profile", "accountRows", "profile", "profile")]
-    [InlineData("get_subscription_overview", "accountRows", "subscription", "profile")]
-    [InlineData("get_referral_overview", "accountRows", "referrals", "profile")]
+    [InlineData("query_habits", "habitList", "habits", "today",
+        "Habits: 1\nReading (Not completed)")]
+    [InlineData("query_goals", "goalList", "goals", "goals",
+        "Goals: 1\nReading: 0/5 books")]
+    [InlineData("get_habit_metrics", "metrics", "metrics", null,
+        "Read\nCompletions: 3 (03/28/2026 to 04/03/2026)\nLifetime completions: 20")]
+    [InlineData("get_period_analytics", "periodTotal", "total", "progress",
+        "Completions: 3 (03/28/2026 to 04/03/2026)")]
+    [InlineData("get_period_analytics", "periodComparison", "comparison", "progress",
+        "Completions: 3 (03/28/2026 to 04/03/2026)\nCompletions: 3 (03/28/2026 to 04/03/2026)\nDifference: 0 Records")]
+    [InlineData("get_daily_summary", "daySummary", "summary", "today",
+        "04/03/2026: Completed / scheduled: 0/0")]
+    [InlineData("get_gamification_overview", "streak", "streak", "progress",
+        "Current streak: 7; Level: 3; XP: 120")]
+    [InlineData("get_calendar_overview", "calendar", "calendar", "calendar",
+        "Events: 0")]
+    [InlineData("get_retrospective", "periodInsight", "recap", "progress",
+        "03/28/2026 to 04/03/2026: Completed / scheduled: 0/7; 0%")]
+    [InlineData("get_notifications", "recordList", "notifications", "notifications",
+        "Notifications: 1\nReading; Read")]
+    [InlineData("list_tags", "recordList", "tags", null,
+        "Tags: 1\nReading")]
+    [InlineData("get_checklist_templates", "recordList", "templates", null,
+        "Checklist templates: 1\nReading; Records: 0")]
+    [InlineData("get_api_keys", "recordList", "keys", "profile",
+        "API keys: 1\nReader; orb_; Active")]
+    [InlineData("get_habit_history", "recordList", "history", null,
+        "Habit history: 1 (03/28/2026 to 04/03/2026)\n04/03/2026: 1")]
+    [InlineData("get_profile", "accountRows", "profile", "profile",
+        "Name: Reader\nEmail: reader@example.test\nLanguage: Not set\nTime zone: Not set\nWeek starts on: Sunday\nTheme: Not set\nAI summaries: No")]
+    [InlineData("get_subscription_overview", "accountRows", "subscription", "profile",
+        "Plan: Pro\nTrial ends on: Not set\nPlan expires on: Not set\nBilling interval: Not set\nSubscription provider: Not set\nLifetime access: No\nAI messages used / limit: 0/10")]
+    [InlineData("get_referral_overview", "accountRows", "referrals", "profile",
+        "Successful referrals: 1\nPending referrals: 0\nReferral limit: 10\nReferral reward: Discount\nDiscount (%): 20")]
     public async Task Composition_ContextAndReplayStayBoundToEveryProducedRead(string toolName, string kind,
-        string subject, string? target)
+        string subject, string? target, string expectedText)
     {
         SetupUserAndPayGate();
         EnableComposition();
@@ -61,28 +78,27 @@ public partial class ProcessUserChatCommandHandlerTests
         context.Context.Should().Be(toolName);
         context.Target.Should().Be(target);
         var block = result.Value.Parts!.OfType<ChatBlockPart>().Should().ContainSingle().Subject;
-        context.QueryId.Should().Be(ReadBlockTelemetry.Describe(block.Block).Read!.QueryId);
+        context.QueryId.Should().Be(JsonSerializer.SerializeToElement(block.Block, ChatStreamEvent.SerializerOptions)
+            .GetProperty("read").GetProperty("queryId").GetGuid());
         var json = JsonSerializer.Serialize(result.Value, ChatStreamEvent.SerializerOptions);
         var replay = JsonSerializer.Deserialize<ChatResponse>(json, ChatStreamEvent.SerializerOptions)!;
         ChatStreamEvent.Final(ChatResponseNegotiation.ForClient(replay, client, [])).ToJson()
             .Should().Be(ChatStreamEvent.Final(result.Value).ToJson());
-        var expectedTexts = result.Value.Parts!.Select(part => part switch
-        {
-            ChatTextPart text => text.Text,
-            ChatBlockPart read => ProcessUserChatCommandHandler.ReadFallback(read.Block, null),
-            _ => throw new InvalidOperationException("Unexpected response part in read composition.")
-        }).ToArray();
+        var expectedTexts = new[] { expectedText };
         var fallback = ChatResponseNegotiation.ForClient(replay, client with { PartKinds = [] }, []);
         fallback.Parts.Should().NotBeNull().And.AllBeOfType<ChatTextPart>();
         fallback.Parts!.Cast<ChatTextPart>().Select(part => part.Text).Should().Equal(expectedTexts);
-        fallback.AiMessage.Should().Be(string.Join("\n\n", expectedTexts))
+        fallback.AiMessage.Should().Be(expectedText)
             .And.NotBeNullOrWhiteSpace().And.NotContain("Duplicated prose");
         var legacy = ChatResponseNegotiation.ForClient(replay, null, []);
         legacy.Parts.Should().BeNull();
-        legacy.AiMessage.Should().Be(fallback.AiMessage);
+        legacy.AiMessage.Should().Be(expectedText);
         legacy.FollowUps.Should().BeNull();
         legacy.FollowUpContext.Should().BeNull();
     }
+
+    private const string RankingReadable =
+        "Habit completions from 2026-04-03 through 2026-04-03 (UTC). Counts positive completion records, excluding undone or deleted records.\n1. Read: 1\n1-1 of 1.";
 
     [Theory]
     [InlineData("missing")]
@@ -121,13 +137,13 @@ public partial class ProcessUserChatCommandHandlerTests
             ChatResponseNegotiation.ForClient(replay, client, []).Parts.Should().ContainSingle()
                 .Which.Should().BeOfType<ChatBlockPart>().Which.Kind.Should().Be("habitRanking");
             ChatResponseNegotiation.ForClient(replay, client with { PartKinds = [] }, []).AiMessage
-                .Should().Be(HabitRankingCardBuilder.Readable(ranking, null));
+                .Should().Be(RankingReadable);
         }
         else
         {
             result.Value.Parts.Should().ContainSingle().Which.Should().BeOfType<ChatTextPart>();
             result.Value.AiMessage.Should().Be(mode == "invalid" ? "We hit an error on our side. Please try again later."
-                : HabitRankingCardBuilder.Readable(ranking, null));
+                : RankingReadable);
         }
         _productAnalytics.Received().CaptureUserEvent(UserId, "astra_answer_composed", "Free",
             Arg.Is<IReadOnlyDictionary<string, object>>(properties =>

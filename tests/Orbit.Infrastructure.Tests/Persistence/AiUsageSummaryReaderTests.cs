@@ -11,7 +11,7 @@ namespace Orbit.Infrastructure.Tests.Persistence;
 public sealed class AiUsageSummaryReaderTests
 {
     [Fact]
-    public async Task Read_ThousandUsageRowsAndUsers_AggregatesMatchReferenceWithoutFullPopulationReads()
+    public async Task Read_ThousandUsageRowsAndUsers_AggregatesProduceTheWorkedSummaryWithoutFullPopulationReads()
     {
         var commands = new CountingDbCommandInterceptor();
         using var factory = new SqliteOrbitDbContextFactory(commands);
@@ -39,10 +39,13 @@ public sealed class AiUsageSummaryReaderTests
         var aggregateQuota = await AiUsageSummaryReader.ReadQuotaAsync(db, date, date.ToDateTime(new TimeOnly(12, 0), DateTimeKind.Utc), 5, 250, default);
 
         var prices = new Dictionary<string, AiModelPrice> { ["priced"] = new() };
-        AiUsageSummaryService.BuildSummaryLine(date, aggregateUsage, prices)
-            .Should().Be(AiUsageSummaryService.BuildSummaryLine(date, usage, prices));
-        AiUsageSummaryService.BuildQuotaSummaryLine(date, aggregateQuota)
-            .Should().Be(AiUsageSummaryService.BuildQuotaSummaryLine(date, users, 5, 250));
+        AiUsageSummaryService.BuildSummaryLine(date, aggregateUsage, prices).Should().Be(
+            "AI cost 2030-06-15: total=$1.0000 over 2000 calls; purposes: "
+            + "summary=$0.6660 calls=1332 cost_per_call=$0.000500 uncached_input=3330 cached_input=3330 output=6660 reasoning=1998 uncached_per_call=2.5 cached_per_call=2.5 output_per_call=5.0 reasoning_per_call=1.5; "
+            + "chat=$0.3340 calls=668 cost_per_call=$0.000500 uncached_input=1670 cached_input=1670 output=3340 reasoning=1002 uncached_per_call=2.5 cached_per_call=2.5 output_per_call=5.0 reasoning_per_call=1.5; "
+            + "unpriced: unknown");
+        AiUsageSummaryService.BuildQuotaSummaryLine(date, aggregateQuota).Should().Be(
+            "AI quota 2030-06-15: free_cap_hits=656; pro_cap_hits=2; mean_messages_per_active_user=125.50; p95_messages_per_active_user=238");
         aggregateUsage.Should().HaveCount(4);
         commands.SelectCommandCount.Should().Be(2);
         commands.Commands.Should().OnlyContain(command => command.Sql.Contains("GROUP BY", StringComparison.Ordinal) && command.Rows <= 500);

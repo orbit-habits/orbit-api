@@ -138,19 +138,19 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Theory]
-    [InlineData(ErrorCodes.AiUnavailable)]
-    [InlineData(ErrorCodes.AiProviderQuotaExhausted)]
-    public async Task ContinuationProviderFailure_FailsTurnExplicitly(string errorCode)
+    [InlineData(ErrorCodes.AiUnavailable, "The AI is not answering right now. Try again in a moment.")]
+    [InlineData(ErrorCodes.AiProviderQuotaExhausted, "The AI is not answering right now. Try again in a moment.")]
+    public async Task ContinuationProviderFailure_FailsTurnExplicitly(string errorCode, string message)
     {
         SetupUserAndPayGate();
         SetupAiResponse(ToolResponse("get_habits", "call_1", "{}"));
         _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolCallResult>>(),
             Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<AiResponse>(ErrorCopy.English(errorCode), errorCode));
+            .Returns(Result.Failure<AiResponse>(message, errorCode));
         var tool = ReadTool("get_habits", new ToolResult(true, Payload: new { habits = Array.Empty<object>() }));
         var result = await CreateHandler(tool).Handle(new ProcessUserChatCommand(UserId, "Show my habits"), default);
         result.IsFailure.Should().BeTrue();
-        result.Error.Should().Be(ErrorCopy.English(errorCode));
+        result.Error.Should().Be(message);
         result.ErrorCode.Should().Be(errorCode);
     }
 

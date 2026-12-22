@@ -21,7 +21,6 @@ public sealed partial class ChatWriteHoldHandlerTests
     {
         var pending = await HoldTwoChangesAsync();
         var original = _pendingOperationStore.GetExecution(_userId, pending.Id)!;
-        var before = AccountChangeSet.Read(original.Arguments)!;
         var revision = await ParentRevisionService().ReviseAsync(_userId, pending.Id,
             new(pending.PreviewFingerprint!, pending.Items!.Select(item => new RevisedPendingOperationItem(item.ItemId,
                 item.EntityName == "Magnesium" ? JsonSerializer.SerializeToElement(new { due_time = "21:30" }) : null)).ToArray()), default);
@@ -29,7 +28,9 @@ public sealed partial class ChatWriteHoldHandlerTests
         revision.PendingOperationId.Should().Be(pending.Id);
         var stored = _pendingOperationStore.GetExecution(_userId, pending.Id)!;
         var after = AccountChangeSet.Read(stored.Arguments)!;
-        after.Single(member => member.OperationId == "update_habit").Arguments.GetRawText().Should().Be(before.Single(member => member.OperationId == "update_habit").Arguments.GetRawText());
+        var siblingBefore = StoredMemberArguments(original.Arguments, "update_habit");
+        after.Single(member => member.OperationId == "update_habit").Arguments.GetRawText().Should().Be(siblingBefore);
+        after.Single(member => member.OperationId == "update_habit").Arguments.GetProperty("description").GetString().Should().Be("Quiet time");
         after.Single(member => member.OperationId == "create_sub_habit").Arguments.GetProperty("reminder_times")[0].GetInt32().Should().Be(10);
         after.Single(member => member.OperationId == "create_sub_habit").Arguments.GetProperty("due_time").GetString().Should().Be("21:30");
         await _habitRepo.DidNotReceive().AddAsync(Arg.Any<Habit>(), Arg.Any<CancellationToken>());
@@ -75,6 +76,11 @@ public sealed partial class ChatWriteHoldHandlerTests
         rejected.Cancelled.Should().BeTrue();
         foreach (var member in members) _pendingOperationStore.GetExecution(_userId, member.PendingOperationId).Should().BeNull();
     }
+
+    private static string StoredMemberArguments(JsonElement changeSet, string operationId) =>
+        changeSet.GetProperty("operations").EnumerateArray()
+            .Single(member => member.GetProperty("OperationId").GetString() == operationId)
+            .GetProperty("Arguments").GetRawText();
 
     private async Task<PendingAgentOperation> HoldTwoChangesAsync(AgentClientContext? clientContext = null)
     {

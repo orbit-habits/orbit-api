@@ -45,6 +45,35 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
         _ => new(trigger, ["Read"], HabitCount: 2, CurrentStreak: 3, HasEstablishedStreak: true)
     };
 
+    private static ProactiveMessage Worked(ProactiveTrigger trigger, string locale) => (trigger, locale) switch
+    {
+        (ProactiveTrigger.RestartAfterMiss, "en") => new("Start with your habits; no need to make up for yesterday.",
+            "Get back to a habit", "Show my habits for today and help me choose a small step to start again."),
+        (ProactiveTrigger.RestartAfterMiss, "pt-BR") => new("Comece pelo que cabe: seus hábitos; sem compensar ontem.",
+            "Retomar um hábito", "Mostre meus hábitos de hoje e me ajude a escolher um passo pequeno para retomar."),
+        (ProactiveTrigger.EveningCheckin, "en") => new("Choose what fits tonight: \u201cRead\u201d and 1 more.",
+            "See today's habits", "Show today's habits I have not logged yet and help me pick one."),
+        (ProactiveTrigger.EveningCheckin, "pt-BR") => new("À noite, escolha o que cabe: \u201cRead\u201d e mais 1.",
+            "Ver hábitos de hoje", "Mostre os hábitos de hoje que ainda não registrei e me ajude a escolher um."),
+        (ProactiveTrigger.BusyCalendarDay, "en") => new("With 4 events today, find a gap for one habit.",
+            "Shape my day", "Look at my calendar and habits for today and help me choose a step that fits."),
+        (ProactiveTrigger.BusyCalendarDay, "pt-BR") => new("Com 4 eventos hoje, separe um intervalo para um hábito.",
+            "Organizar meu dia", "Veja meu calendário e meus hábitos de hoje e me ajude a escolher um passo que caiba no dia."),
+        (ProactiveTrigger.GoalBehind, "en") => new("For the goal \u201cLearn\u201d, choose a smaller step.",
+            "See next step", "Look at my goal \"Learn\" and help me choose the next step based on its current progress."),
+        (ProactiveTrigger.GoalBehind, "pt-BR") => new("Para a meta \u201cLearn\u201d, escolha um passo menor.",
+            "Ver próximo passo", "Veja minha meta \"Learn\" e me ajude a escolher o próximo passo com base no progresso atual."),
+        (ProactiveTrigger.WeeklyReview, "en") => new("Last week: 5 of 7 completions.",
+            "Review my week", "Show my weekly retrospective from October 7 to October 13."),
+        (ProactiveTrigger.WeeklyReview, "pt-BR") => new("Semana passada: 5 de 7 conclusões.",
+            "Rever minha semana", "Mostre minha retrospectiva da semana de 7 de outubro a 13 de outubro."),
+        (ProactiveTrigger.MorningPlan, "en") => new("This morning, choose: \u201cRead\u201d and 1 more.",
+            "See my day", "Show my scheduled habits for today and help me choose where to start."),
+        (ProactiveTrigger.MorningPlan, "pt-BR") => new("De manhã, escolha: \u201cRead\u201d e mais 1.",
+            "Ver meu dia", "Mostre meus hábitos previstos para hoje e me ajude a escolher por onde começar."),
+        _ => throw new ArgumentOutOfRangeException(nameof(trigger))
+    };
+
     [Theory]
     [MemberData(nameof(LocalesAndTriggers))]
     public async Task EveryTriggerAndLocale_HasGroundedTemplateAndLocalizedAction(ProactiveTrigger trigger, string locale)
@@ -55,7 +84,7 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
         result.Text.Length.Should().BeLessThanOrEqualTo(140);
         result.ActionLabel.Should().NotBeNullOrWhiteSpace();
         result.ActionPrompt.Should().NotBeNullOrWhiteSpace();
-        result.Should().Be(AiProactiveCheckinMessageService.Template(facts, locale));
+        result.Should().Be(Worked(trigger, locale));
         if (locale == "pt-BR") result.Text.Should().NotContain("pronto");
     }
 
@@ -70,7 +99,7 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
     {
         var facts = Facts(ProactiveTrigger.EveningCheckin);
         var result = await Service(candidate).GenerateAsync(facts, "en", [], default);
-        result.Should().Be(AiProactiveCheckinMessageService.Template(facts, "en"));
+        result.Should().Be(Worked(ProactiveTrigger.EveningCheckin, "en"));
     }
 
     [Fact]
@@ -78,7 +107,7 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
     {
         var facts = Facts(ProactiveTrigger.EveningCheckin);
         (await Service(new string('a', 141) + ".").GenerateAsync(facts, "en", [], default)).Should()
-            .Be(AiProactiveCheckinMessageService.Template(facts, "en"));
+            .Be(Worked(ProactiveTrigger.EveningCheckin, "en"));
     }
 
     [Theory]
@@ -132,15 +161,18 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
     }
 
     [Theory]
-    [InlineData("pt-BR", "Choose your habit today", "Para esta noite, escolha o que combina com você: {{habit:0}}.")]
-    [InlineData("en", "Escolha seu hábito hoje", "Choose what fits tonight: {{habit:0}}.")]
-    public async Task ForeignHabitTitleInsideALine_IsRefusedWhenTheModelDoesNotSayItInThePhrase(string locale, string title, string text)
+    [InlineData("pt-BR", "Choose your habit today", "Para esta noite, escolha o que combina com você: {{habit:0}}.",
+        "À noite, escolha o que cabe: \u201cChoose your habit today\u201d.")]
+    [InlineData("en", "Escolha seu hábito hoje", "Choose what fits tonight: {{habit:0}}.",
+        "Choose what fits tonight: \u201cEscolha seu hábito hoje\u201d.")]
+    public async Task ForeignHabitTitleInsideALine_IsRefusedWhenTheModelDoesNotSayItInThePhrase(
+        string locale, string title, string text, string expectedText)
     {
         var facts = new ProactiveFacts(ProactiveTrigger.EveningCheckin, [title], HabitCount: 1);
 
         var result = await Service(text, line: Line(text, facts)).GenerateAsync(facts, locale, facts.HabitTitles, default);
 
-        result.Should().Be(AiProactiveCheckinMessageService.Template(facts, locale));
+        result.Should().Be(Worked(ProactiveTrigger.EveningCheckin, locale) with { Text = expectedText });
     }
 
     [Theory]
@@ -165,7 +197,11 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
 
         var result = await Service(text, line: Line(text, facts)).GenerateAsync(facts, locale, facts.HabitTitles, default);
 
-        result.Should().Be(AiProactiveCheckinMessageService.Template(facts, locale));
+        result.Should().Be(Worked(ProactiveTrigger.RestartAfterMiss, locale) with
+        {
+            Text = locale == "en" ? "Start with 5 habits; no need to make up for yesterday."
+                : "Comece pelo que cabe: 5 hábitos; sem compensar ontem."
+        });
     }
 
     [Theory]
@@ -189,7 +225,11 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
 
         var result = await Service(text, line: Line(text, facts)).GenerateAsync(facts, locale, facts.HabitTitles, default);
 
-        result.Should().Be(AiProactiveCheckinMessageService.Template(facts, locale));
+        result.Should().Be(Worked(ProactiveTrigger.RestartAfterMiss, locale) with
+        {
+            Text = locale == "en" ? "Start with 5 habits; no need to make up for yesterday."
+                : "Comece pelo que cabe: 5 hábitos; sem compensar ontem."
+        });
     }
 
     [Theory]
@@ -293,7 +333,7 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
     {
         var facts = Facts(ProactiveTrigger.RestartAfterMiss);
         var service = Service(null, fail: true);
-        (await service.GenerateAsync(facts, "pt-BR", [], default)).Should().Be(AiProactiveCheckinMessageService.Template(facts, "pt-BR"));
+        (await service.GenerateAsync(facts, "pt-BR", [], default)).Should().Be(Worked(ProactiveTrigger.RestartAfterMiss, "pt-BR"));
     }
 
     [Theory]
@@ -310,7 +350,7 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
 
         var result = await Service(text, line: line).GenerateAsync(facts, "en", [], default);
 
-        result.Should().Be(AiProactiveCheckinMessageService.Template(facts, "en"));
+        result.Should().Be(Worked(ProactiveTrigger.EveningCheckin, "en"));
     }
 
     [Fact]
@@ -320,7 +360,7 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
         var result = await Service("{{habit:0|Read}} fits tonight.",
             line: new("{{habit:0|Read}} fits tonight.", null, null)).GenerateAsync(facts, "en", [], default);
 
-        result.Should().Be(AiProactiveCheckinMessageService.Template(facts, "en"));
+        result.Should().Be(Worked(ProactiveTrigger.EveningCheckin, "en"));
     }
 
     [Theory]
@@ -334,7 +374,7 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
 
         var result = await Service(text, line: line).GenerateAsync(facts, "en", [], default);
 
-        result.Should().Be(AiProactiveCheckinMessageService.Template(facts, "en"));
+        result.Should().Be(new ProactiveMessage("Choose what fits tonight: \u201cRead\u201d.", "See today's habits", "Show today's habits I have not logged yet and help me pick one."));
     }
 
     [Theory]
@@ -347,7 +387,7 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
 
         var result = await Service(text).GenerateAsync(facts, "en", [], default);
 
-        result.Should().Be(AiProactiveCheckinMessageService.Template(facts, "en"));
+        result.Should().Be(Worked(ProactiveTrigger.EveningCheckin, "en"));
     }
 
     [Theory]
@@ -361,7 +401,7 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
 
         var result = await Service(text).GenerateAsync(facts, "en", ["Read", accountTitle], default);
 
-        result.Should().Be(AiProactiveCheckinMessageService.Template(facts, "en"));
+        result.Should().Be(Worked(ProactiveTrigger.EveningCheckin, "en"));
     }
 
     [Fact]
@@ -393,7 +433,7 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
 
         var result = await Service(text).GenerateAsync(facts, "en", [], default);
 
-        result.Should().Be(AiProactiveCheckinMessageService.Template(facts, "en"));
+        result.Should().Be(Worked(ProactiveTrigger.EveningCheckin, "en"));
     }
 
     [Theory]
@@ -408,7 +448,7 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
 
         var result = await Service(text, line: line).GenerateAsync(facts, "en", ["Read"], default);
 
-        result.Should().Be(AiProactiveCheckinMessageService.Template(facts, "en"));
+        result.Should().Be(Worked(ProactiveTrigger.EveningCheckin, "en"));
     }
 
     [Fact]
@@ -433,7 +473,7 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
         var result = await Service(text, line: new(text, [], ["Learn"]))
             .GenerateAsync(facts, language, ["Learn"], default);
 
-        result.Should().Be(AiProactiveCheckinMessageService.Template(facts, language));
+        result.Should().Be(Worked(ProactiveTrigger.GoalBehind, language));
     }
 
     [Theory]
@@ -474,7 +514,7 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
         var result = await Service(text, line: Line(text, facts)).GenerateAsync(facts, "en", facts.HabitTitles, default);
 
         if (expectModelLine) result.Text.Should().HaveLength(ProactiveRules.MaxLineLength);
-        else result.Should().Be(AiProactiveCheckinMessageService.Template(facts, "en"));
+        else result.Should().Be(Worked(ProactiveTrigger.EveningCheckin, "en"));
     }
 
     [Theory]
@@ -511,7 +551,7 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
             .Be("reading can be your quiet finish tonight.");
         const string invented = "{{habit:0|reading}} and 99 more habits are still open.";
         (await Service(invented, line: Line(invented, facts)).GenerateAsync(facts, "en", [], default)).Should()
-            .Be(AiProactiveCheckinMessageService.Template(facts, "en"));
+            .Be(Worked(ProactiveTrigger.EveningCheckin, "en") with { Text = "Choose what fits tonight: \u201cRead 99 pages. Plan\u201d." });
     }
 
     [Theory]
@@ -553,7 +593,11 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
         var result = await Service(text, line: Line(text, facts))
             .GenerateAsync(facts, locale, [OwnerWater, OwnerEmail], default);
 
-        result.Should().Be(AiProactiveCheckinMessageService.Template(facts, locale));
+        result.Should().Be(Worked(ProactiveTrigger.MorningPlan, locale) with
+        {
+            Text = locale == "en" ? "This morning, choose: \u201cWater - 1.18L\u201d and 1 more."
+                : "De manhã, escolha: \u201cWater - 1.18L\u201d e mais 1."
+        });
     }
 
     [Fact]
@@ -647,7 +691,10 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
 
         var result = await Service(text, line: line).GenerateAsync(facts, locale, account, default);
 
-        result.Should().Be(AiProactiveCheckinMessageService.Template(facts, locale));
+        result.Should().Be(Worked(ProactiveTrigger.MorningPlan, locale) with
+        {
+            Text = locale == "en" ? "This morning, choose: \u201cJournal\u201d." : "De manhã, escolha: \u201cJournal\u201d."
+        });
     }
 
     [Theory]
@@ -662,7 +709,7 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
 
         var result = await Service(text, line: Line(text, facts)).GenerateAsync(facts, "pt-BR", ["Journal"], default);
 
-        result.Should().Be(AiProactiveCheckinMessageService.Template(facts, "pt-BR"));
+        result.Should().Be(Worked(ProactiveTrigger.MorningPlan, "pt-BR") with { Text = "De manhã, escolha: \u201cJournal\u201d." });
     }
 
     [Fact]
@@ -897,7 +944,7 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
 
         var result = await Service(text, line: Line(text, facts)).GenerateAsync(facts, locale, facts.HabitTitles, default);
 
-        result.Should().Be(AiProactiveCheckinMessageService.Template(facts, locale));
+        result.Should().Be(Worked(ProactiveTrigger.EveningCheckin, locale));
     }
 
     public static TheoryData<ProactiveFacts, string, string> EveryTemplateBranch => new()
@@ -978,7 +1025,7 @@ public sealed class AiProactiveCheckinMessageServiceTests(ITestOutputHelper outp
 
         var result = await Service(null, Line(text, facts)).GenerateAsync(facts, "pt-BR", [], default);
 
-        result.Should().Be(AiProactiveCheckinMessageService.Template(facts, "pt-BR"));
+        result.Should().Be(Worked(ProactiveTrigger.WeeklyReview, "pt-BR") with { Text = "Semana passada: 12 de 20 conclusões; 9 na anterior." });
     }
 
     [Theory]

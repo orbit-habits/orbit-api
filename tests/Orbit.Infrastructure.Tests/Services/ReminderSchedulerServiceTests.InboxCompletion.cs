@@ -43,7 +43,7 @@ public partial class ReminderSchedulerServiceTests
         beforeLog.Should().HaveCount(3);
         beforeLog.Where(n => n.Id == slipAlert.Id || n.Id == legacyReminder.Id)
             .Should().OnlyContain(n => n.DedupeKey == null && !n.IsRead && n.CreatedAtUtc == sentAtUtc);
-        var reminder = beforeLog.Should().ContainSingle(n => n.DedupeKey == HabitReminderInbox.Key(habit.Id, UtcToday)).Subject;
+        var reminder = beforeLog.Should().ContainSingle(n => n.DedupeKey == $"habit-reminder:{habit.Id:N}:2027-09-26").Subject;
 
         await ApplyInboxActionAsync(db, habit, UtcToday, TimeZoneInfo.Utc, action);
 
@@ -87,7 +87,7 @@ public partial class ReminderSchedulerServiceTests
         var reminder = await db.Notifications.SingleAsync();
         reminder.IsRead.Should().BeFalse();
         reminder.CreatedAtUtc.Should().Be(sentAtUtc);
-        reminder.DedupeKey.Should().Be(HabitReminderInbox.Key(habit.Id, UtcToday));
+        reminder.DedupeKey.Should().Be($"habit-reminder:{habit.Id:N}:2027-09-26");
         reminder.ReminderDate.Should().Be(dueDate);
         await ApplyInboxActionAsync(db, habit, dueDate, zone, action);
 

@@ -79,7 +79,11 @@ public partial class ProcessUserChatCommandHandlerTests
         else
         {
             response.Parts?.OfType<ChatBlockPart>().Should().BeEmpty();
-            response.AiMessage.Should().Be(HabitSuggestionsPresentation.Readable(new(language, drafts)));
+            response.AiMessage.Should().Be(language == "en"
+                ? "📖 Read before bed (Habit)\nEvery day  4/3/2026 22:00 - 22:15\n\n\nA quiet pause before bed."
+                    + "\n\n📖 Water (Habit)\nEvery day  4/3/2026 09:00 - 09:05\n\n\nA quiet pause before bed."
+                : "📖 Ler antes de dormir (Hábito)\nTodo dia  03/04/2026 22:00 - 22:15\n\n\nUma pausa tranquila antes de dormir."
+                    + "\n\n📖 Beber água (Hábito)\nTodo dia  03/04/2026 09:00 - 09:05\n\n\nUma pausa tranquila antes de dormir.");
             if (capability == "missing")
                 response.Parts.Should().ContainSingle().Which.Should().BeOfType<ChatTextPart>()
                     .Which.Text.Should().Be(response.AiMessage);

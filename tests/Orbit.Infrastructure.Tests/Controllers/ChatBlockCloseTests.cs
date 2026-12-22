@@ -11,6 +11,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Orbit.Api.Controllers;
 using Orbit.Api.Extensions;
+using Orbit.Api.Middleware;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Commands;
 using Orbit.Application.Common;
@@ -82,7 +83,9 @@ public sealed class ChatBlockCloseTests : IDisposable
         var answer = await AnswerAsync(block.Id);
         var result = (await CloseAsync(block.Id)).Should().BeOfType<ObjectResult>().Subject;
         result.StatusCode.Should().Be(409);
-        result.Value.Should().Be(answer.ToErrorResult().Should().BeOfType<ObjectResult>().Which.Value);
+        result.Value.Should().BeEquivalentTo(new ErrorResponse("You already answered that question.", "ASTRA_BLOCK_ANSWERED"));
+        answer.ErrorCode.Should().Be("ASTRA_BLOCK_ANSWERED");
+        answer.Error.Should().Be("You already answered that question.");
         (await ReadAsync(block.Id)).InvalidatedAtUtc.Should().BeNull();
     }
 

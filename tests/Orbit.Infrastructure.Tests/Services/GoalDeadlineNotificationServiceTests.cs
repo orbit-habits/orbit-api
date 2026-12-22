@@ -373,7 +373,7 @@ public class GoalDeadlineNotificationServiceTests
             user.Id, Arg.Any<string>(), Arg.Is<string>(b => b.Contains("7 days")), NotificationUrls.Progress, Arg.Any<CancellationToken>());
         var notification = await dbContext.Notifications.SingleAsync();
         notification.Url.Should().Be(NotificationUrls.Progress);
-        notification.DedupeKey.Should().Be(GoalDeadlineNotificationService.BuildDedupeKey(goal.Id, 7));
+        notification.DedupeKey.Should().Be($"goal-deadline-{goal.Id}-7d");
     }
 
     [Theory]
@@ -395,7 +395,7 @@ public class GoalDeadlineNotificationServiceTests
             NotificationUrls.Progress, Arg.Any<CancellationToken>());
         var notification = await dbContext.Notifications.SingleAsync();
         notification.Body.Should().Contain(expectedTimeLeft);
-        notification.DedupeKey.Should().Be(GoalDeadlineNotificationService.BuildDedupeKey(goal.Id, 7));
+        notification.DedupeKey.Should().Be($"goal-deadline-{goal.Id}-7d");
     }
 
     [Fact]
@@ -409,7 +409,7 @@ public class GoalDeadlineNotificationServiceTests
         await service.CheckAndSendDeadlineNotifications(CancellationToken.None);
 
         (await dbContext.Notifications.CountAsync(
-            n => n.DedupeKey == GoalDeadlineNotificationService.BuildDedupeKey(goal.Id, 7))).Should().Be(1);
+            n => n.DedupeKey == $"goal-deadline-{goal.Id}-7d")).Should().Be(1);
     }
 
     [Fact]
@@ -418,7 +418,7 @@ public class GoalDeadlineNotificationServiceTests
         await using var dbContext = CreateInMemoryDbContext();
         var pushService = Substitute.For<IPushNotificationService>();
         var (user, goal) = await SeedDeadlineGoalAsync(dbContext, deadlineInDays: 5);
-        var dedupeKey = GoalDeadlineNotificationService.BuildDedupeKey(goal.Id, 7);
+        var dedupeKey = $"goal-deadline-{goal.Id}-7d";
         dbContext.Notifications.Add(Notification.Create(
             user.Id, goal.Title, "already sent", NotificationUrls.Progress, dedupeKey: dedupeKey));
         await dbContext.SaveChangesAsync();
@@ -451,7 +451,7 @@ public class GoalDeadlineNotificationServiceTests
         await using var dbContext = CreateInMemoryDbContext();
         var pushService = Substitute.For<IPushNotificationService>();
         var (user, goal) = await SeedDeadlineGoalAsync(dbContext, deadlineInDays: 7);
-        var dedupKey = GoalDeadlineNotificationService.BuildDedupeKey(goal.Id, 7);
+        var dedupKey = $"goal-deadline-{goal.Id}-7d";
 
         var notificationExistedAtPushTime = false;
         pushService
@@ -523,7 +523,7 @@ public class GoalDeadlineNotificationServiceTests
         await pushService.Received(1).SendToUserAsync(
             user.Id, Arg.Any<string>(), Arg.Is<string>(b => b.Contains("7 days")), Arg.Any<string?>(), Arg.Any<CancellationToken>());
         (await dbContext.Notifications.CountAsync(
-            n => n.DedupeKey == GoalDeadlineNotificationService.BuildDedupeKey(goal.Id, 7))).Should().Be(1);
+            n => n.DedupeKey == $"goal-deadline-{goal.Id}-7d")).Should().Be(1);
         service.ExecuteTask.Should().NotBeNull();
         service.ExecuteTask!.IsCompleted.Should().BeTrue();
         service.ExecuteTask!.IsFaulted.Should().BeFalse();

@@ -148,7 +148,7 @@ public partial class HabitSuggestionTests
         Generate(Draft());
         var result = await Service(existing).GenerateAsync(_userId, "ideias", "pt-BR", 1, null, default);
         result.IsFailure.Should().BeTrue();
-        result.Error.Should().Be(HabitSuggestionService.Unavailable("pt-BR"));
+        result.Error.Should().Be("Não consegui preparar sugestões para sua agenda. Tente ajustar o pedido.");
         await _generator.Received(2).GenerateAsync(Arg.Any<HabitSuggestionRequest>(), Arg.Any<CancellationToken>());
     }
 

@@ -47,7 +47,8 @@ public class RetrospectiveCompletionSeriesTests
             ? new DateOnly(2025, 9, 27)
             : new DateOnly(2025, 9, 28));
         series.Points[^1].EndDate.Should().Be(to);
-        series.Points.Sum(point => point.Scheduled).Should().Be(metrics.TotalScheduled);
+        series.Points.Sum(point => point.Scheduled).Should().Be(365);
+        metrics.TotalScheduled.Should().Be(365);
     }
 
     [Fact]
@@ -107,7 +108,7 @@ public class RetrospectiveCompletionSeriesTests
         period.CompletionRate.Should().Be(50);
         period.CompletionSeries!.Points[^1].Should().Be(
             new CompletionSeriesPoint(today, today, 1, 1, 100));
-        period.CompletionSeries.Points.Sum(point => point.Scheduled).Should().Be(period.TotalScheduled);
+        period.CompletionSeries.Points.Sum(point => point.Scheduled).Should().Be(2);
         period.CompletionSeries.Points.Sum(point => point.Completed).Should().Be(1);
     }
 

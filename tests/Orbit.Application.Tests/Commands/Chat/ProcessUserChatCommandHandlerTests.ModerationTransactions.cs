@@ -87,7 +87,7 @@ public partial class ProcessUserChatCommandHandlerTests
                 {
                     result.Value.MessageAllowanceConsumed.Should().BeFalse();
                     result.Value.AiMessage.Should().Be(outcome == "self-harm"
-                        ? CrisisSupportGuard.EnsureResources(CrisisSupportGuard.FallbackMessage(CrisisLocales.English), CrisisLocales.English, null)
+                        ? "I'm sorry you're going through this. You deserve support right now.\n\nCall or text 988 (Suicide and Crisis Lifeline)"
                         : "I can't help with that, but I can help with your habits and goals.");
                 }
                 _aiIntentService.ReceivedCalls().Should().BeEmpty();

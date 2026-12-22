@@ -5,6 +5,7 @@ using NSubstitute;
 using Orbit.Application.Common;
 using Orbit.Application.Gamification;
 using Orbit.Application.Gamification.Queries;
+using Orbit.Application.Habits.Queries;
 using Orbit.Application.Habits.Services;
 using Orbit.Application.Referrals.Commands;
 using Orbit.Domain.Common;
@@ -78,10 +79,6 @@ public class RecapHabitQueryTests
             old.SoftDelete(boundaryUtc.AddTicks(-1 - index));
             all.Add(old);
         }
-        var expected = RetrospectiveMetricsCalculator.ComputeHistorical(
-            all, dateFrom, dateTo, 3, 8, timeZone);
-        expected.Should().BeEquivalentTo(RetrospectiveMetricsCalculator.ComputeHistorical(
-            included.ToList(), dateFrom, dateTo, 3, 8, timeZone));
         await context.SaveChangesAsync();
         context.ChangeTracker.Clear();
 
@@ -113,9 +110,49 @@ public class RecapHabitQueryTests
         var result = await handler.Handle(request, CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        result.Value.Metrics.Should().BeEquivalentTo(expected);
+        result.Value.Metrics.Should().BeEquivalentTo(WorkedMetrics(period, live, atBoundary, during, after, legacy));
         var habitRead = counter.Commands.Single(command => command.Sql.Contains("FROM \"Habits\"", StringComparison.Ordinal)
             && !command.Sql.Contains("JOIN", StringComparison.Ordinal));
         habitRead.Rows.Should().Be(included.Length);
+    }
+
+    private static RetrospectiveMetrics WorkedMetrics(string period, Habit live, Habit atBoundary, Habit during, Habit after, Habit legacy)
+    {
+        var (completionRate, scheduled, periodDays, consistency, liveRate, liveScheduled) = period switch
+        {
+            "month" => (3, 94, 30, new[] { 12, 6, 0, 0, 0, 0, 0 }, 3, 30),
+            "week" => (12, 25, 7, new[] { 40, 25, 0, 0, 0, 0, 0 }, 14, 7),
+            _ => (0, 1099, 365, new[] { 0, 0, 0, 1, 1, 0, 0 }, 0, 365)
+        };
+        var dayPoints = new List<CompletionSeriesPoint>
+        {
+            new(new DateOnly(2026, 6, 1), new DateOnly(2026, 6, 1), 5, 2, 40),
+            new(new DateOnly(2026, 6, 2), new DateOnly(2026, 6, 2), 4, 1, 25),
+            new(new DateOnly(2026, 6, 3), new DateOnly(2026, 6, 3), 4, 0, 0)
+        };
+        var series = period switch
+        {
+            "year" => new CompletionSeries("week", [
+                new(new DateOnly(2026, 1, 1), new DateOnly(2026, 1, 4), 16, 3, 19),
+                .. Enumerable.Range(0, 51).Select(week => new CompletionSeriesPoint(
+                    new DateOnly(2026, 1, 5).AddDays(7 * week), new DateOnly(2026, 1, 11).AddDays(7 * week), 21, 0, 0)),
+                new(new DateOnly(2026, 12, 28), new DateOnly(2026, 12, 31), 12, 0, 0)]),
+            _ => new CompletionSeries("day", [
+                .. dayPoints,
+                .. Enumerable.Range(4, period == "week" ? 4 : 27).Select(day => new CompletionSeriesPoint(
+                    new DateOnly(2026, 6, day), new DateOnly(2026, 6, day), 3, 0, 0))])
+        };
+        var liveCompleted = 1;
+        return new RetrospectiveMetrics(completionRate, 4, scheduled, 2, periodDays, 3, 8, 0, consistency,
+            [
+                new("Habit", null, 100, 1, 1, false, atBoundary.Id),
+                new("Habit", null, 33, 1, 3, false, during.Id),
+                new("Habit", null, liveRate, liveCompleted, liveScheduled, false, live.Id)
+            ],
+            [
+                new("Habit", null, 0, 0, liveScheduled, false, after.Id),
+                new("Habit", null, 0, 0, liveScheduled, false, legacy.Id),
+                new("Habit", null, liveRate, liveCompleted, liveScheduled, false, live.Id)
+            ], series);
     }
 }

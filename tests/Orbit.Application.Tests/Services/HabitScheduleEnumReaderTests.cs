@@ -21,18 +21,44 @@ public class HabitScheduleEnumReaderTests
         var divergent = Rehydrate(habit);
         var end = Start.AddDays(3);
 
-        HabitScheduleService.GetScheduledDates(divergent, Start, end)
-            .Should().Equal(HabitScheduleService.GetScheduledDates(habit, Start, end));
+        var dailyDates = new[] { Start, Start.AddDays(1), Start.AddDays(2), Start.AddDays(3) };
+        var expectedScheduled = schedule is HabitSchedule.Recurring or HabitSchedule.Flexible
+            ? dailyDates
+            : [Start];
+        var expectedUnion = schedule switch
+        {
+            HabitSchedule.Recurring => dailyDates,
+            HabitSchedule.OneTime => [Start],
+            _ => Array.Empty<DateOnly>()
+        };
+
+        HabitScheduleService.GetScheduledDates(divergent, Start, end).Should().Equal(expectedScheduled);
+        HabitScheduleService.GetScheduledDates(habit, Start, end).Should().Equal(expectedScheduled);
         HabitScheduleService.GetHistoricalScheduledDates(divergent, Start, end, TimeZoneInfo.Utc)
-            .Should().Equal(HabitScheduleService.GetHistoricalScheduledDates(habit, Start, end, TimeZoneInfo.Utc));
+            .Should().Equal(expectedScheduled);
+        HabitScheduleService.GetHistoricalScheduledDates(habit, Start, end, TimeZoneInfo.Utc)
+            .Should().Equal(expectedScheduled);
         HabitScheduleService.GetUnionScheduledDates([divergent], Start, end)
-            .Should().BeEquivalentTo(HabitScheduleService.GetUnionScheduledDates([habit], Start, end));
+            .Should().BeEquivalentTo(expectedUnion);
+        HabitScheduleService.GetUnionScheduledDates([habit], Start, end)
+            .Should().BeEquivalentTo(expectedUnion);
         HabitScheduleService.GetUnionScheduledDatesForStreak([divergent], Start, end, TimeZoneInfo.Utc)
-            .Should().BeEquivalentTo(HabitScheduleService.GetUnionScheduledDatesForStreak([habit], Start, end, TimeZoneInfo.Utc));
+            .Should().BeEquivalentTo(expectedUnion);
+        HabitScheduleService.GetUnionScheduledDatesForStreak([habit], Start, end, TimeZoneInfo.Utc)
+            .Should().BeEquivalentTo(expectedUnion);
+        var expectedFlexibleDue = schedule == HabitSchedule.Flexible;
         HabitScheduleService.IsFlexibleHabitDueOnDate(divergent, Start, divergent.Logs, 1)
-            .Should().Be(HabitScheduleService.IsFlexibleHabitDueOnDate(habit, Start, habit.Logs, 1));
-        HabitScheduleService.GetInstances(divergent, Start, end, Start)
-            .Should().Equal(HabitScheduleService.GetInstances(habit, Start, end, Start));
+            .Should().Be(expectedFlexibleDue);
+        HabitScheduleService.IsFlexibleHabitDueOnDate(habit, Start, habit.Logs, 1)
+            .Should().Be(expectedFlexibleDue);
+        var expectedInstances = schedule switch
+        {
+            HabitSchedule.Flexible => Array.Empty<HabitInstanceItem>(),
+            HabitSchedule.Recurring => dailyDates.Select(date => new HabitInstanceItem(date, InstanceStatus.Pending, null)).ToArray(),
+            _ => [new HabitInstanceItem(Start, InstanceStatus.Pending, null)]
+        };
+        HabitScheduleService.GetInstances(divergent, Start, end, Start).Should().Equal(expectedInstances);
+        HabitScheduleService.GetInstances(habit, Start, end, Start).Should().Equal(expectedInstances);
     }
 
     [Fact]
@@ -43,8 +69,10 @@ public class HabitScheduleEnumReaderTests
         var divergent = Rehydrate(habit);
         divergent.LoadScheduleLogsForRead(habit.Logs);
 
-        HabitMetricsCalculator.Calculate(divergent, Start.AddDays(2), 1, TimeZoneInfo.Utc)
-            .Should().Be(HabitMetricsCalculator.Calculate(habit, Start.AddDays(2), 1, TimeZoneInfo.Utc));
+        var expected = new HabitMetrics(0, 0, 0m, 0m, 1, Start.AddDays(2));
+
+        HabitMetricsCalculator.Calculate(divergent, Start.AddDays(2), 1, TimeZoneInfo.Utc).Should().Be(expected);
+        HabitMetricsCalculator.Calculate(habit, Start.AddDays(2), 1, TimeZoneInfo.Utc).Should().Be(expected);
     }
 
     [Theory]

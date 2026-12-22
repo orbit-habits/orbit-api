@@ -190,7 +190,9 @@ public partial class ProcessUserChatCommandHandlerTests
             ClientContext: new(SupportsMessageAllowance: true, Locale: locale)), default);
 
         result.IsSuccess.Should().BeTrue();
-        result.Value.AiMessage.Should().Be(ErrorCopy.Resolve(ErrorCodes.ContentModerationRefused, locale == "pt-BR"));
+        result.Value.AiMessage.Should().Be(locale == "pt-BR"
+            ? "Não posso ajudar com isso, mas posso ajudar com seus hábitos e metas."
+            : "I can't help with that, but I can help with your habits and goals.");
         result.Value.MessageAllowanceConsumed.Should().BeFalse();
         await _moderation.Received(1).CheckTextAsync(Arg.Is<string>(input => input.Contains(historyMarker)),
             Arg.Any<CancellationToken>());

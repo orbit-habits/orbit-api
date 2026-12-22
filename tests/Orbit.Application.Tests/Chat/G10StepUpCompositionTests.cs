@@ -30,7 +30,7 @@ public partial class ProcessUserChatCommandHandlerTests
         { ConfirmationRequirement = AgentConfirmationRequirement.StepUp };
         var pending = new PendingAgentOperation(Guid.NewGuid(), capability.Id, capability.DisplayName,
             "Get API keys requested via Chat", capability.RiskClass, capability.ConfirmationRequirement,
-            TimeProvider.System.GetUtcNow().UtcDateTime.AddMinutes(10), ActionKey: PendingOperationActionKeys.GetRequired(tool.Name, "{}"));
+            TimeProvider.System.GetUtcNow().UtcDateTime.AddMinutes(10), ActionKey: "viewApiKeys");
         gateway.Bridge.GetRequiredConfirmationAsync(capability.Id, Arg.Any<CancellationToken>()).Returns(capability.ConfirmationRequirement);
         gateway.Policy.EvaluateAsync(Arg.Any<AgentPolicyEvaluationContext>()).Returns(new AgentPolicyDecision(
             AgentPolicyDecisionStatus.ConfirmationRequired, capability, "step_up_required", pending));
@@ -49,7 +49,9 @@ public partial class ProcessUserChatCommandHandlerTests
         result.Value.Actions.Should().BeEmpty();
         result.Value.Parts?.OfType<ChatBlockPart>().Should().BeEmpty();
         if (parts) result.Value.AiMessage.Should().BeNullOrEmpty();
-        else result.Value.AiMessage.Should().Be(ErrorCopy.Resolve(ErrorCodes.ApiKeyCreationChallengeRequired, language == "pt-BR"));
+        else result.Value.AiMessage.Should().Be(language == "pt-BR"
+            ? "Confirme o código enviado por e-mail antes de gerenciar chaves de API."
+            : "Confirm the emailed code before managing API keys.");
         events.Where(item => item.Type == "delta").Should().OnlyContain(item => item.Text == result.Value.AiMessage);
         gateway.Responses.Should().ContainSingle().Which.Operation.Status.Should().Be(AgentOperationStatus.PendingConfirmation);
         await _mediator.DidNotReceive().Send(Arg.Any<Orbit.Application.ApiKeys.Queries.GetApiKeysQuery>(), Arg.Any<CancellationToken>());

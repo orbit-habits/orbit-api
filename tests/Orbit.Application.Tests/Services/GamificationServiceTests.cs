@@ -1633,10 +1633,7 @@ public class GamificationServiceTests
         await _achievementRepo.Received(3).AddAsync(
             Arg.Any<UserAchievement>(),
             Arg.Any<CancellationToken>());
-        user.TotalXp.Should().Be(
-            AchievementDefinitions.GetById(AchievementDefinitions.Liftoff)!.XpReward
-            + AchievementDefinitions.GetById(AchievementDefinitions.MissionControl)!.XpReward
-            + AchievementDefinitions.GetById(AchievementDefinitions.OnboardingComplete)!.XpReward);
+        user.TotalXp.Should().Be(100);
     }
 
     [Fact]
@@ -1735,7 +1732,7 @@ public class GamificationServiceTests
     {
         var losingAttemptUser = CreateProUser();
         var persistedWinnerUser = CreateProUser();
-        var liftoffXp = AchievementDefinitions.GetById(AchievementDefinitions.Liftoff)!.XpReward;
+        const int liftoffXp = 25;
         persistedWinnerUser.AddXp(liftoffXp);
         _userRepo.FindOneTrackedAsync(
                 Arg.Any<Expression<Func<User, bool>>>(),

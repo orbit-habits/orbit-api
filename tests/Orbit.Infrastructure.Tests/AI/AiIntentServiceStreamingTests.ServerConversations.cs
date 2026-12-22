@@ -46,16 +46,16 @@ public partial class AiIntentServiceStreamingTests
         var reply = await ConversationHandler(fixture, model, pending).Handle(new(fixture.User.Id, "Repeat it",
             ClientContext: new(ConversationId: fixture.ConversationId, Locale: "en")), default);
         reply.IsSuccess.Should().BeTrue(reply.Error);
-        reply.Value.AiMessage.Should().Be(ErrorCopy.English(ConversationErrors.NotFoundCode));
+        reply.Value.AiMessage.Should().Be("This conversation is no longer available.");
         Orbit.Application.Chat.Models.ChatStreamEvent.Final(reply.Value).ToJson().Should().NotContain("Private reservation");
         (await fixture.Db.ConversationTurns.CountAsync()).Should().Be(0);
     }
 
     [Theory]
-    [InlineData(false, "en")]
-    [InlineData(false, "pt-BR")]
-    [InlineData(true, "en")]
-    public async Task ServerConversation_ErasedDuringModelCall_DoesNotRetainDerivedProposals(bool reset, string locale)
+    [InlineData(false, "en", "This conversation is no longer available.")]
+    [InlineData(false, "pt-BR", "Esta conversa não está mais disponível.")]
+    [InlineData(true, "en", "This conversation is no longer available.")]
+    public async Task ServerConversation_ErasedDuringModelCall_DoesNotRetainDerivedProposals(bool reset, string locale, string expectedMessage)
     {
         using var fixture = new ConversationTurnRecorderTests.Fixture();
         await fixture.Store.RecordAsync(fixture.Capture() with { UserContent = "Private reservation" });
@@ -97,7 +97,7 @@ public partial class AiIntentServiceStreamingTests
         (await fixture.Store.GetLatestAsync(fixture.User.Id, null, null, 40)).Should().BeNull();
         exception.Should().BeNull();
         result!.IsSuccess.Should().BeTrue(result.Error);
-        result.Value.AiMessage.Should().Be(ErrorCopy.Resolve(ConversationErrors.NotFoundCode, locale == "pt-BR"));
+        result.Value.AiMessage.Should().Be(expectedMessage);
         result.Value.PendingOperations.Should().BeNullOrEmpty();
     }
 

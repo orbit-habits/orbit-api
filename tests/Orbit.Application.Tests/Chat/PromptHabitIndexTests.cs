@@ -93,17 +93,14 @@ public class PromptHabitIndexTests
             }).ToArray();
         var habits = flexible.Concat(daily).ToArray();
         var reader = ReaderFor(habits);
-        var completeFacts = await HabitTodaySnapshot.ReadAsync(habits, Today, 1, reader, default);
-        var expected = ProcessUserChatCommandHandler.BuildPromptHabitIndex(habits, Today, completeFacts);
-        reader.ClearReceivedCalls();
 
         var (actual, facts) = await ProcessUserChatCommandHandler.SelectPromptHabitIndexAsync(
             habits, Today, 1, new HashSet<Guid>(), reader, default);
 
-        actual.Habits.Select(habit => habit.Id).Should().Equal(expected.Habits.Select(habit => habit.Id));
+        actual.Habits.Select(habit => habit.Id).Should().Equal(daily.Select(habit => habit.Id));
         actual.Habits.Should().OnlyContain(habit => daily.Contains(habit));
         facts.TodayIds.Intersect(actual.Habits.Select(habit => habit.Id))
-            .Should().BeEquivalentTo(completeFacts.TodayIds.Intersect(actual.Habits.Select(habit => habit.Id)));
+            .Should().BeEquivalentTo(daily.Select(habit => habit.Id));
         var batches = reader.ReceivedCalls().Where(call => call.GetMethodInfo().Name == nameof(reader.ReadDaysAsync))
             .Select(call => (IReadOnlyCollection<Guid>)call.GetArguments()[0]!).ToArray();
         batches.Should().HaveCount(2).And.OnlyContain(ids => ids.Count <= AppConstants.MaxPromptHabitEntries);

@@ -100,7 +100,7 @@ public class GetGamificationProfileQueryHandlerTests
     {
         var beforeReconciliation = CreateProUser();
         var afterReconciliation = CreateProUser();
-        var liftoffXp = AchievementDefinitions.GetById(AchievementDefinitions.Liftoff)!.XpReward;
+        const int liftoffXp = 25;
         afterReconciliation.AddXp(liftoffXp);
         _userRepo.GetByIdAsync(UserId, Arg.Any<CancellationToken>())
             .Returns(beforeReconciliation, afterReconciliation);
@@ -381,7 +381,7 @@ public class GetGamificationProfileQueryHandlerTests
             Arg.Is<IReadOnlySet<string>>(ids => ids.SetEquals(definedUnlocks.Select(a => a.AchievementId))),
             Arg.Any<CancellationToken>());
         result.Value.TotalXp.Should().Be(1_200);
-        result.Value.Level.Should().Be(LevelDefinitions.GetLevelForXp(1_200).Level);
+        result.Value.Level.Should().Be(5);
         user.TotalXp.Should().Be(1_200);
         user.Level.Should().Be(level);
         _achievementRepo.DidNotReceive().Remove(Arg.Any<UserAchievement>());

@@ -26,8 +26,8 @@ public class ProcessReferralCodeCommandHandlerTests
         _handler = new ProcessReferralCodeCommandHandler(
             _userRepo, _referralRepo, _appConfig, _referralReward, _unitOfWork);
 
-        _appConfig.GetAsync("MaxReferrals", AppConstants.DefaultMaxReferrals, Arg.Any<CancellationToken>())
-            .Returns(AppConstants.DefaultMaxReferrals);
+        _appConfig.GetAsync("MaxReferrals", 10, Arg.Any<CancellationToken>())
+            .Returns(10);
 
         _referralReward.CreateReferralCouponAsync(Arg.Any<Guid>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns("promo_test456");
@@ -157,7 +157,7 @@ public class ProcessReferralCodeCommandHandlerTests
         var newUser = CreateNewUser();
         SetupUsersFound(referrer, newUser);
 
-        var completedReferrals = Enumerable.Range(0, AppConstants.DefaultMaxReferrals)
+        var completedReferrals = Enumerable.Range(0, 10)
             .Select(_ =>
             {
                 var r = Referral.Create(ReferrerId, Guid.NewGuid());
@@ -177,6 +177,29 @@ public class ProcessReferralCodeCommandHandlerTests
 
         result.IsFailure.Should().BeTrue();
         result.Error.Should().Be(ErrorMessages.ReferralCapReached.Message);
+    }
+
+    [Fact]
+    public async Task Handle_NineSuccessfulReferrals_StillAcceptsTheTenth()
+    {
+        var referrer = CreateReferrer();
+        var newUser = CreateNewUser();
+        SetupUsersFound(referrer, newUser);
+        var completedReferrals = Enumerable.Range(0, 9)
+            .Select(_ =>
+            {
+                var r = Referral.Create(ReferrerId, Guid.NewGuid());
+                r.MarkCompleted();
+                return r;
+            })
+            .ToList();
+        _referralRepo.FindAsync(Arg.Any<Expression<Func<Referral, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns(completedReferrals);
+
+        var result = await _handler.Handle(new ProcessReferralCodeCommand(NewUserId, "TESTCODE"), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        await _referralRepo.Received(1).AddAsync(Arg.Any<Referral>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]

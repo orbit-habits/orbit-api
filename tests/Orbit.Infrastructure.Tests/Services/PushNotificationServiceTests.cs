@@ -170,21 +170,27 @@ public sealed partial class PushNotificationServiceTests : IDisposable
             var goal = Goal.Create(_userId, "Ler 📚", 10, "books").Value;
             var contents = new[]
             {
-                PeriodCloseNotificationService.BuildNotification(9, locale),
-                StreakFreezeAutoActivationService.BuildNotification(12, locale),
-                (goal.Title, GoalDeadlineNotificationService.FormatDeadlineBody(goal, 3, 1, locale)),
-                ("Orbit", locale == "en" ? "Time to read 📚" : "Hora de ler 📚"),
-                (new string('a', 300) + "\n", new string('é', 500) + "\t")
+                locale == "en"
+                    ? ("Your Wrapped is ready", "September is over. See how your month went.", "Your Wrapped is ready", "September is over. See how your month went.")
+                    : ("Seu Wrapped está pronto", "Setembro terminou. Veja como foi o seu mês.", "Seu Wrapped está pronto", "Setembro terminou. Veja como foi o seu mês."),
+                locale == "en"
+                    ? ("Streak protected", "We used a freeze to keep your 12-day streak alive after a day with no check-ins.",
+                        "Streak protected", "We used a freeze to keep your 12-day streak alive after a day with no check-ins.")
+                    : ("Sequência protegida", "Usamos um congelamento para manter sua sequência de 12 dias depois de um dia sem registro.",
+                        "Sequência protegida", "Usamos um congelamento para manter sua sequência de 12 dias depois de um dia sem registro."),
+                locale == "en"
+                    ? (goal.Title, "Your goal is due tomorrow - you're at 3/10 books", "Ler 📚", "Your goal is due tomorrow - you're at 3/10 books")
+                    : (goal.Title, "Sua meta termina amanhã. Progresso: 3/10 books", "Ler 📚", "Sua meta termina amanhã. Progresso: 3/10 books"),
+                ("Orbit", locale == "en" ? "Time to read 📚" : "Hora de ler 📚", "Orbit", locale == "en" ? "Time to read 📚" : "Hora de ler 📚"),
+                (new string('a', 300) + "\n", new string('é', 500) + "\t", new string('a', 256), new string('é', 384))
             };
-            foreach (var (title, body) in contents)
+            foreach (var (title, body, safeTitle, safeBody) in contents)
                 foreach (var url in new string?[] { null, "/", "/progress", "/chat", "/profile", "/calendar-sync", "/calendar-sync?mode=review", "/progress?wrapped=month&year=2026&month=9" })
                 {
                     apnsPayloads.Clear();
                     topics.Clear();
                     wns.ClearReceivedCalls();
                     (await service.TrySendToUserAsync(_userId, title, body, url)).Should().BeTrue();
-                    var safeTitle = PushNotificationService.SanitizeForDelivery(title, PushNotificationService.MaxTitleBytes);
-                    var safeBody = PushNotificationService.SanitizeForDelivery(body, PushNotificationService.MaxBodyBytes);
                     var webPayload = PushNotificationService.CreateWebPushPayload(safeTitle, safeBody, url);
                     await wns.Received(1).SendAsync("https://dm3p.notify.windows.com/?token=channel", webPayload, Arg.Any<CancellationToken>());
                     topics.Should().BeEquivalentTo(new[] { "org.useorbit.app", desktopTopic });

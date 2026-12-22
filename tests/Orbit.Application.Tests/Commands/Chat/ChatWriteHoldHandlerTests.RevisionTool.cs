@@ -36,10 +36,10 @@ public sealed partial class ChatWriteHoldHandlerTests
         var revised = result.Payload.Should().BeOfType<PendingAgentOperation>().Subject;
         revised.Id.Should().Be(pending.Id);
         revised.Items.Should().HaveCount(2);
-        var before = AccountChangeSet.Read(original.Arguments)!;
+        var siblingBefore = StoredMemberArguments(original.Arguments, "update_habit");
         var after = AccountChangeSet.Read(_pendingOperationStore.GetExecution(_userId, pending.Id)!.Arguments)!;
-        after.Single(member => member.OperationId == "update_habit").Arguments.GetRawText()
-            .Should().Be(before.Single(member => member.OperationId == "update_habit").Arguments.GetRawText());
+        after.Single(member => member.OperationId == "update_habit").Arguments.GetRawText().Should().Be(siblingBefore);
+        after.Single(member => member.OperationId == "update_habit").Arguments.GetProperty("description").GetString().Should().Be("Quiet time");
         var child = after.Single(member => member.OperationId == "create_sub_habit").Arguments;
         child.GetProperty("due_time").GetString().Should().Be("21:30");
         child.GetProperty("reminder_times")[0].GetInt32().Should().Be(10);

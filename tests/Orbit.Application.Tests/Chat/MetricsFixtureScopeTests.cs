@@ -27,8 +27,8 @@ public class MetricsFixtureScopeTests
         metrics.DistinctLoggedDates.Should().Be(5);
         metrics.ScheduledDates.Should().Be(1);
         metrics.MetScheduledDates.Should().Be(0);
-        chart.Points.Sum(point => point.Completed).Should().Be(metrics.MetScheduledDates);
-        chart.Points.Sum(point => point.Scheduled).Should().Be(metrics.ScheduledDates);
+        chart.Points.Sum(point => point.Completed).Should().Be(0);
+        chart.Points.Sum(point => point.Scheduled).Should().Be(1);
         chart.Points.Where(point => point.EndDate < today).Should().OnlyContain(point => point.CompletionRate == null);
     }
 }

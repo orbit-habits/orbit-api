@@ -76,7 +76,7 @@ public sealed class AchievementsControllerTests : IDisposable
             Arg.Is<UserAchievement>(earned => earned.UserId == UserId && earned.AchievementId == AchievementDefinitions.ShowOff),
             Arg.Any<CancellationToken>());
         await _unitOfWork.Received().SaveChangesAsync(Arg.Any<CancellationToken>());
-        _user.TotalXp.Should().Be(AchievementDefinitions.GetById(AchievementDefinitions.ShowOff)!.XpReward);
+        _user.TotalXp.Should().Be(75);
     }
 
     [Theory]

@@ -1,9 +1,9 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Tools.Implementations;
-using Orbit.Domain.Common;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Models;
 
@@ -62,9 +62,8 @@ public sealed partial class FirstTryPreviewTests
         {
             ProactiveProposalContains(stored.Arguments).Should().BeTrue("a member holds offer data, so the offer step runs at approval");
             var rebuilt = await _previewer.PreviewAsync(_userId, stored.OperationId, stored.Arguments, default, client);
-            AgentOperationFingerprint.Compute(stored.OperationId, rebuilt.Value!.ExecutionArguments!.Value.GetRawText())
-                .Should().Be(AgentOperationFingerprint.Compute(stored.OperationId, stored.Arguments.GetRawText()),
-                    "the offer step returns the stored set arguments unchanged");
+            JsonNode.DeepEquals(JsonNode.Parse(rebuilt.Value!.ExecutionArguments!.Value.GetRawText()), JsonNode.Parse(stored.Arguments.GetRawText()))
+                .Should().BeTrue("the offer step returns the stored set arguments unchanged");
         }
         var rows = PendingRows();
 

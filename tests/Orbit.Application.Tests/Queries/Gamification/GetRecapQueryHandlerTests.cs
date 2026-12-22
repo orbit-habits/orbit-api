@@ -5,6 +5,7 @@ using NSubstitute;
 using Orbit.Application.Common;
 using Orbit.Application.Gamification;
 using Orbit.Application.Gamification.Queries;
+using Orbit.Application.Habits.Queries;
 using Orbit.Application.Habits.Services;
 using Orbit.Application.Referrals.Commands;
 using Orbit.Domain.Common;
@@ -137,7 +138,7 @@ public class GetRecapQueryHandlerTests
     }
 
     [Fact]
-    public async Task Handle_ComputesMetrics_MatchingCalculator()
+    public async Task Handle_ThreeOfSevenDaysLogged_ReturnsWorkedMetrics()
     {
         var habit = CreateLoggedDailyHabit();
         StubHabits(habit);
@@ -148,8 +149,22 @@ public class GetRecapQueryHandlerTests
 
         var result = await _handler.Handle(query, CancellationToken.None);
 
-        var expected = RetrospectiveMetricsCalculator.Compute(
-            new List<Habit> { habit }, DateFrom, DateTo, 7, 20);
+        var readStat = new RetrospectiveHabitStat("Read", null, 43, 3, 7, false, habit.Id);
+        var expected = new RetrospectiveMetrics(
+            43, 3, 7, 3, 7, 7, 20, 0,
+            new[] { 100, 100, 0, 0, 0, 0, 100 },
+            new[] { readStat },
+            new[] { readStat },
+            new CompletionSeries("day", new[]
+            {
+                new CompletionSeriesPoint(new DateOnly(2026, 6, 14), new DateOnly(2026, 6, 14), 1, 1, 100),
+                new CompletionSeriesPoint(new DateOnly(2026, 6, 15), new DateOnly(2026, 6, 15), 1, 1, 100),
+                new CompletionSeriesPoint(new DateOnly(2026, 6, 16), new DateOnly(2026, 6, 16), 1, 1, 100),
+                new CompletionSeriesPoint(new DateOnly(2026, 6, 17), new DateOnly(2026, 6, 17), 1, 0, 0),
+                new CompletionSeriesPoint(new DateOnly(2026, 6, 18), new DateOnly(2026, 6, 18), 1, 0, 0),
+                new CompletionSeriesPoint(new DateOnly(2026, 6, 19), new DateOnly(2026, 6, 19), 1, 0, 0),
+                new CompletionSeriesPoint(new DateOnly(2026, 6, 20), new DateOnly(2026, 6, 20), 1, 0, 0)
+            }));
 
         result.IsSuccess.Should().BeTrue();
         result.Value.Period.Should().Be("week");

@@ -42,7 +42,7 @@ public sealed class ProactivePartsTests
 
         var part = response.Parts.Should().ContainSingle().Subject.Should().BeOfType<ChatBlockPart>().Subject;
         part.Kind.Should().Be(h.Kind);
-        var read = ReadBlockTelemetry.Describe(part.Block).Read!;
+        var read = part.Block.GetType().GetProperty("Read")!.GetValue(part.Block).Should().BeOfType<ReadBlockMetadata>().Subject;
         read.QueryFamily.Should().Be(h.Tool.Name);
         read.Completeness.Should().Be("complete");
         read.RefreshToken.Should().NotBeNullOrEmpty();

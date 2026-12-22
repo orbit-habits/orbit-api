@@ -28,7 +28,8 @@ public sealed class ChatTurnIdentityTests
     public void Fingerprint_ExcludesTransportIdentityAndIncludesTurnInputs()
     {
         var command = new ProcessUserChatCommand(Guid.NewGuid(), "Hello", [1, 2], "image/png");
-        var original = ChatTurnIdentity.Fingerprint(command);
+        const string original = "v2:ntGdTLMS/CDoa0v2" + "Hoo+EjLFTWgvDPwdCp5HazshOYo=";
+        ChatTurnIdentity.Fingerprint(command).Should().Be(original);
         ChatTurnIdentity.Fingerprint(command with { CorrelationId = "retry", TurnId = Guid.NewGuid(), StreamSink = _ => Task.CompletedTask })
             .Should().Be(original);
         ChatTurnIdentity.Fingerprint(command with { Message = "Changed" }).Should().NotBe(original);

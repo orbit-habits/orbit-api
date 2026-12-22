@@ -212,7 +212,7 @@ public sealed partial class AiApprovalPathTests : IDisposable
         result.Operation.Status.Should().Be(AgentOperationStatus.PendingConfirmation);
         result.Operation.ConfirmationRequirement.Should().Be(AgentConfirmationRequirement.StepUp);
         result.PendingOperation.Should().NotBeNull();
-        result.PendingOperation!.ActionKey.Should().Be(PendingOperationActionKeys.GetRequired(tool.Name, "{}"));
+        result.PendingOperation!.ActionKey.Should().Be("viewApiKeys");
         store.IsAwaitingConfirmation(_userId, result.PendingOperation.Id).Should().BeTrue();
         (await authorization.HasGrantAsync(_userId)).Should().BeFalse();
         pipeline.Users.ReceivedCalls().Should().BeEmpty("the API key query reads the account before it reads the keys");

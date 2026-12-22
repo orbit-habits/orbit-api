@@ -33,7 +33,18 @@ public partial class AgentChatWriteHoldTests
         var kinds = ChangeKinds.All(new AiToolRegistry(StrictChatToolSchemaTests.AllTools())).Select(tool => tool.Name).ToArray();
 
         names.Should().Contain(kinds);
-        names.Select(ChangeKinds.KindOf).Distinct().Should().BeEquivalentTo(kinds, "each other write tool is the single form of a kind");
+        var singleFormKinds = new Dictionary<string, string>
+        {
+            ["delete_habit"] = "bulk_delete_habits",
+            ["log_habit"] = "bulk_log_habits",
+            ["skip_habit"] = "bulk_skip_habits",
+            ["create_habit"] = "bulk_create_habits",
+            ["create_sub_habit"] = "bulk_create_habits",
+            ["move_habit"] = "move_habit_parent"
+        };
+        var expectedKinds = names.Select(name => singleFormKinds.GetValueOrDefault(name, name)).Distinct().ToArray();
+        kinds.Should().BeEquivalentTo(expectedKinds);
+        names.Select(ChangeKinds.KindOf).Distinct().Should().BeEquivalentTo(expectedKinds, "each other write tool is the single form of a kind");
         var single = ChangeKinds.Dispatch(new AiToolCall("bulk_create_habits", "change",
             Parse("""{"habits":[{"title":"Walk"}]}""")));
         single.Name.Should().NotBe("bulk_create_habits");

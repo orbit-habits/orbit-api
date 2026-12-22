@@ -159,11 +159,11 @@ public class AiProviderQuotaTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void QuotaError_ReusesLocalizedUnavailableCopy(bool portuguese)
+    [InlineData(false, "The AI is not answering right now. Try again in a moment.")]
+    [InlineData(true, "A IA não está respondendo agora. Tente de novo em instantes.")]
+    public void QuotaError_ReusesLocalizedUnavailableCopy(bool portuguese, string expected)
     {
-        ErrorCopy.Resolve(QuotaCode, portuguese).Should().Be(ErrorCopy.Resolve(ErrorCodes.AiUnavailable, portuguese));
+        ErrorCopy.Resolve(QuotaCode, portuguese).Should().Be(expected);
     }
 
     private static ControllerContext Context() => new()

@@ -388,8 +388,8 @@ public partial class PendingAgentOperationStoreTests : IDisposable
         var capability = _catalogService.GetCapability(AgentCapabilityIds.HabitsBulkWrite)!;
         const string earlierJson = "{\"filter\":{\"all\":true},\"updates\":{\"emoji\":\"A\"}}";
         const string revisedJson = "{\"filter\":{\"all\":true},\"updates\":{\"emoji\":\"B\"}}";
-        var earlierFingerprint = AgentOperationFingerprint.Compute("bulk_update_habits", earlierJson);
-        var revisedFingerprint = AgentOperationFingerprint.Compute("bulk_update_habits", revisedJson);
+        const string earlierFingerprint = "9063D1F0" + "583E33C9" + "E430FA32" + "6FD839B1" + "E1935241" + "89F155A2" + "20704B0B" + "53E216EF";
+        const string revisedFingerprint = "FABA44F5" + "5F23667B" + "1A6D3101" + "E7B93594" + "1E1AD507" + "AEE132DA" + "D7A8167D" + "C9A346E5";
         var pending = _store.Create(_userId, capability, "bulk_update_habits", earlierJson,
             "Update habits", earlierFingerprint, AgentExecutionSurface.Chat);
         _store.Revise(_userId, pending.Id, earlierFingerprint, earlierJson, earlierFingerprint, "earlier-preview").Should().BeTrue();

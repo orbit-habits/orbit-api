@@ -51,8 +51,8 @@ public partial class ReminderSchedulerServiceTests
 
         var rows = await db.Notifications.OrderBy(n => n.CreatedAtUtc).ToListAsync();
         rows.Should().HaveCount(2);
-        rows[0].DedupeKey.Should().Be(HabitReminderInbox.Key(habit.Id, UtcToday));
-        rows[1].DedupeKey.Should().Be(HabitReminderInbox.Key(habit.Id, UtcToday.AddDays(1)));
+        rows[0].DedupeKey.Should().Be($"habit-reminder:{habit.Id:N}:2027-09-26");
+        rows[1].DedupeKey.Should().Be($"habit-reminder:{habit.Id:N}:2027-09-27");
     }
 
     [Theory]
@@ -63,7 +63,7 @@ public partial class ReminderSchedulerServiceTests
         var db = CreateSqliteDbContext();
         var (habit, startAtUtc) = await SeedRepeat();
         var duplicates = Enumerable.Range(1, 3).Select(i => Notification.Create(habit.UserId, habit.Title,
-            "Old", "/", habit.Id, keyed && i == 3 ? HabitReminderInbox.Key(habit.Id, UtcToday) : null)).ToList();
+            "Old", "/", habit.Id, keyed && i == 3 ? $"habit-reminder:{habit.Id:N}:2027-09-26" : null)).ToList();
         db.Notifications.AddRange(duplicates);
         foreach (var row in duplicates)
             db.Entry(row).Property(n => n.CreatedAtUtc).CurrentValue = startAtUtc;
@@ -81,7 +81,7 @@ public partial class ReminderSchedulerServiceTests
             .CheckAndSendReminders(default);
 
         db.ChangeTracker.Clear();
-        var current = (await db.Notifications.Where(n => n.DedupeKey == HabitReminderInbox.Key(habit.Id, UtcToday)).ToListAsync())
+        var current = (await db.Notifications.Where(n => n.DedupeKey == $"habit-reminder:{habit.Id:N}:2027-09-26").ToListAsync())
             .Should().ContainSingle().Subject;
         current.IsRead.Should().BeFalse();
         current.CreatedAtUtc.Should().Be(sentAtUtc);

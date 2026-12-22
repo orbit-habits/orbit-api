@@ -64,13 +64,13 @@ public class IdempotencyBehaviorRaceTests
     [Fact]
     public async Task Handle_ConcurrentDuplicateBatchCommand_ReplaysWinnersFullBatchResponse()
     {
-        var winnerBatch = Result.Success(new FakeBatchResponse(new List<FakeBatchItem>
+        var winnerItems = new List<FakeBatchItem>
         {
-            new(0, "Success", Guid.NewGuid()),
-            new(1, "Failed", Guid.NewGuid()),
-            new(2, "Success", Guid.NewGuid())
-        }));
-        var winnerJson = JsonSerializer.Serialize(winnerBatch, LedgerSerializerOptions);
+            new(0, "Success", Guid.Parse("11111111-1111-1111-1111-111111111111")),
+            new(1, "Failed", Guid.Parse("22222222-2222-2222-2222-222222222222")),
+            new(2, "Success", Guid.Parse("33333333-3333-3333-3333-333333333333"))
+        };
+        var winnerJson = JsonSerializer.Serialize(Result.Success(new FakeBatchResponse(winnerItems)), LedgerSerializerOptions);
 
         var store = Substitute.For<IIdempotencyStore>();
         store.FindResponseBodyAsync(UserId, Key, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
@@ -96,7 +96,7 @@ public class IdempotencyBehaviorRaceTests
         result.IsSuccess.Should().BeTrue();
         result.Value.Results.Should().HaveCount(3);
         result.Value.Results.Should().BeEquivalentTo(
-            winnerBatch.Value.Results, options => options.WithStrictOrdering());
+            winnerItems, options => options.WithStrictOrdering());
         handlerCalls.Should().Be(0);
     }
 
