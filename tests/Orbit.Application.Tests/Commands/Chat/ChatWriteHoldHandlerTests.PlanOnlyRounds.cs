@@ -107,7 +107,7 @@ public sealed partial class ChatWriteHoldHandlerTests
 
     private void EnableEvalTrace()
     {
-        _featureFlagService.GetEnabledKeysForUserAsync(_userId, Arg.Any<CancellationToken>()).Returns(new[] { "astra_eval_trace" });
+        _featureFlagService.GetEnabledKeysForUserAsync(_userId, Arg.Any<CancellationToken>()).Returns(new[] { "ai_eval_trace" });
         AllowHabitCreation();
     }
 

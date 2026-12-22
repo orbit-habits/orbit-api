@@ -292,7 +292,7 @@ public partial class ProcessUserChatCommandHandlerTests
         capabilities.Remove("supportsSkippedHabitRows");
         var oldClient = JsonSerializer.SerializeToElement(capabilities)
             .Deserialize<AgentClientContext>(ChatStreamEvent.SerializerOptions)!;
-        var oldReplay = ChatResponseNegotiation.ForClient(stored, oldClient, ["astra_block_first"], language);
+        var oldReplay = ChatResponseNegotiation.ForClient(stored, oldClient, ["ai_block_first"], language);
         oldReplay.Parts.Should().ContainSingle().Which.Should().BeOfType<ChatTextPart>().Which.Text.Should().Be(expectedText);
         oldReplay.AiMessage.Should().Be(expectedText);
         await _aiIntentService.DidNotReceiveWithAnyArgs().ContinueWithToolResultsAsync(default!, default!, default, default);

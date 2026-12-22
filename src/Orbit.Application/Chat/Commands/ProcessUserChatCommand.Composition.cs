@@ -51,7 +51,7 @@ public partial class ProcessUserChatCommandHandler
         {
             LogResponseCardBuildThrew(logger, ex);
             AnalyticsCapture.SafeCaptureUserEvent(execution.ProductAnalytics, logger, request.UserId,
-                context.User?.Plan.ToString(), "astra_answer_composed", new Dictionary<string, object>
+                context.User?.Plan.ToString(), "ai_answer_composed", new Dictionary<string, object>
                 {
                     ["family"] = "state",
                     ["leading_kind"] = "none",
@@ -166,7 +166,7 @@ public partial class ProcessUserChatCommandHandler
         followUps = composition ? ContextualFollowUps(followUps, executionResults) : followUps;
         if (composition)
             AnalyticsCapture.SafeCaptureUserEvent(execution.ProductAnalytics, logger, request.UserId,
-                context.User?.Plan.ToString(), "astra_composition_follow_ups", new Dictionary<string, object>
+                context.User?.Plan.ToString(), "ai_composition_follow_ups", new Dictionary<string, object>
                 { ["count"] = followUps?.Count ?? 0 });
         await StreamReadFallbackAsync(request, context, executionResults, cards);
         return (cards, followUps, groundedReply.Facts);
@@ -391,7 +391,7 @@ public partial class ProcessUserChatCommandHandler
         var blocks = built.Parts.OfType<ChatBlockPart>().ToArray();
         var family = CompositionFamily(results, candidates, hasOutcome);
         AnalyticsCapture.SafeCaptureUserEvent(execution.ProductAnalytics, logger, request.UserId,
-            context.User?.Plan.ToString(), "astra_answer_composed", new Dictionary<string, object>
+            context.User?.Plan.ToString(), "ai_answer_composed", new Dictionary<string, object>
             {
                 ["family"] = family,
                 ["leading_kind"] = blocks.FirstOrDefault()?.Kind ?? "none",

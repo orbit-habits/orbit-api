@@ -51,7 +51,7 @@ public sealed class RemoveRedesignFeatureFlagMigrationTests
         context.AppFeatureFlagAccounts.AddRange(
             AppFeatureFlagAccount.Create("redesign", accountA.Id),
             AppFeatureFlagAccount.Create("redesign", accountB.Id),
-            AppFeatureFlagAccount.Create("astra_eval_trace", accountA.Id));
+            AppFeatureFlagAccount.Create("ai_eval_trace", accountA.Id));
         await context.SaveChangesAsync();
         context.ChangeTracker.Clear();
         var retainedFlags = await context.AppFeatureFlags.AsNoTracking()
@@ -68,7 +68,7 @@ public sealed class RemoveRedesignFeatureFlagMigrationTests
             (await context.AppFeatureFlags.AsNoTracking().ToArrayAsync()).Should().BeEquivalentTo(retainedFlags);
             var target = (await context.AppFeatureFlagAccounts.AsNoTracking().ToArrayAsync())
                 .Should().ContainSingle().Subject;
-            target.FlagKey.Should().Be("astra_eval_trace");
+            target.FlagKey.Should().Be("ai_eval_trace");
             target.UserId.Should().Be(accountA.Id);
             (await context.Users.CountAsync()).Should().Be(2);
         }

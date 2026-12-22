@@ -160,7 +160,7 @@ public class AccountResetRepositoryTests : IDisposable
         _dbContext.AiUsageDaily.Add(AiUsageDaily.Create(
             DateOnly.FromDateTime(DateTime.UtcNow),
             "gpt-4.1-mini",
-            "astra_chat",
+            "ai_chat",
             new AiUsageTotals(1, 0, 100, 50, 150, 0.001m),
             _userId));
         await _dbContext.SaveChangesAsync();

@@ -46,7 +46,7 @@ The parameter `/orbit/<environment>/api/StagingEval__AccountIds` holds the evalu
 
 `FailedTurnCapture__AccountIds`, in the same path and format, lists the accounts whose failed AI turns the API keeps 30 days. Name only owner and test accounts: turns may go public.
 
-`AI__EvalDailyBudgetUsd` is `0.50` in code and in `production_api_values`. `staging_api_values` sets it to `1.20`. All evaluation accounts of one environment share one UTC daily ceiling that includes unsettled reservations. This holds when `astra_eval_unmetered` is on. A reservation error prevents the dispatch, and a settlement error keeps the reservation.
+`AI__EvalDailyBudgetUsd` is `0.50` in code and in `production_api_values`. `staging_api_values` sets it to `1.20`. All evaluation accounts of one environment share one UTC daily ceiling that includes unsettled reservations. This holds when `ai_eval_unmetered` is on. A reservation error prevents the dispatch, and a settlement error keeps the reservation.
 
 ## Windows push credentials
 

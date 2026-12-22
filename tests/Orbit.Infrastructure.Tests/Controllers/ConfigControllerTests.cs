@@ -89,7 +89,8 @@ public class ConfigControllerTests : IDisposable
         stored.Should().NotContainKey("MaxUserFacts");
         var features = payload.GetProperty("features").EnumerateObject()
             .Select(property => property.Name).ToArray();
-        features.Should().BeEquivalentTo(await _dbContext.AppFeatureFlags.Select(flag => flag.Key).ToArrayAsync());
+        var keys = await _dbContext.AppFeatureFlags.Select(flag => flag.Key).ToArrayAsync();
+        features.Should().BeEquivalentTo(keys.Concat(keys.Where(LegacyAiNames.FlagKeys.ContainsKey).Select(key => LegacyAiNames.FlagKeys[key])));
         features.Should().NotContain("redesign");
     }
 
@@ -99,7 +100,7 @@ public class ConfigControllerTests : IDisposable
         var accountA = User.Create("Account A", "a@example.com").Value;
         var accountB = User.Create("Account B", "b@example.com").Value;
         _dbContext.Users.AddRange(accountA, accountB);
-        _dbContext.AppFeatureFlagAccounts.Add(AppFeatureFlagAccount.Create("astra_eval_trace", accountA.Id));
+        _dbContext.AppFeatureFlagAccounts.Add(AppFeatureFlagAccount.Create("ai_eval_trace", accountA.Id));
         await _dbContext.SaveChangesAsync();
 
         foreach (var account in new[] { accountA, accountB })
@@ -108,11 +109,38 @@ public class ConfigControllerTests : IDisposable
                 [new Claim(ClaimTypes.NameIdentifier, account.Id.ToString())], "Test"));
             var result = (OkObjectResult)await _controller.GetConfig(CancellationToken.None);
             var json = JsonSerializer.SerializeToElement(result.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
-            var flag = json.GetProperty("features").GetProperty("astra_eval_trace");
-            flag.EnumerateObject().Select(property => property.Name).Should().BeEquivalentTo("enabled", "planRequirement");
-            flag.GetProperty("enabled").GetBoolean().Should().Be(account.Id == accountA.Id);
-            flag.GetProperty("planRequirement").ValueKind.Should().Be(JsonValueKind.Null);
+            foreach (var key in new[] { "ai_eval_trace", "astra_eval_trace" })
+            {
+                var flag = json.GetProperty("features").GetProperty(key);
+                flag.EnumerateObject().Select(property => property.Name).Should().BeEquivalentTo("enabled", "planRequirement");
+                flag.GetProperty("enabled").GetBoolean().Should().Be(account.Id == accountA.Id);
+                flag.GetProperty("planRequirement").ValueKind.Should().Be(JsonValueKind.Null);
+            }
         }
+    }
+
+    [Fact]
+    public async Task GetConfig_ServesEachPreviousKeyWithTheStateOfItsNewKey()
+    {
+        var account = User.Create("Account", "renamed-flags@example.com").Value;
+        account.GrantLifetimePro();
+        _dbContext.Users.Add(account);
+        _dbContext.AppFeatureFlags.AddRange(
+            AppFeatureFlag.Create("ai_parts_disabled", true, "Pro"),
+            AppFeatureFlag.Create("astra_parts_disabled", false),
+            AppFeatureFlag.Create("ai_follow_ups_disabled", false),
+            AppFeatureFlag.Create("astra_follow_ups_disabled", true));
+        _dbContext.AppFeatureFlagAccounts.Add(AppFeatureFlagAccount.Create("ai_follow_ups_disabled", account.Id));
+        await _dbContext.SaveChangesAsync();
+        _controller.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, account.Id.ToString())], "Test"));
+
+        var result = (OkObjectResult)await _controller.GetConfig(CancellationToken.None);
+
+        var features = JsonSerializer.SerializeToElement(result.Value, JsonSerializerOptions.Web).GetProperty("features");
+        foreach (var key in new[] { "ai_parts_disabled", "astra_parts_disabled", "ai_follow_ups_disabled", "astra_follow_ups_disabled" })
+            features.GetProperty(key).GetProperty("enabled").GetBoolean().Should().BeTrue(key);
+        features.GetProperty("astra_parts_disabled").GetProperty("planRequirement").GetString().Should().Be("Pro");
     }
 
     [Fact]
@@ -121,9 +149,9 @@ public class ConfigControllerTests : IDisposable
         var account = User.Create("Account", "config@example.com").Value;
         _dbContext.Users.Add(account);
         _dbContext.AppFeatureFlags.RemoveRange(_dbContext.AppFeatureFlags
-            .Where(flag => flag.Key != "ai_summary" && flag.Key != "offline_mode" && flag.Key != "astra_eval_trace"));
+            .Where(flag => flag.Key != "ai_summary" && flag.Key != "offline_mode" && flag.Key != "ai_eval_trace"));
         (await _dbContext.AppFeatureFlags.SingleAsync(flag => flag.Key == "ai_summary")).SetEnabled(false);
-        _dbContext.AppFeatureFlagAccounts.Add(AppFeatureFlagAccount.Create("astra_eval_trace", account.Id));
+        _dbContext.AppFeatureFlagAccounts.Add(AppFeatureFlagAccount.Create("ai_eval_trace", account.Id));
         await _dbContext.SaveChangesAsync();
         _controller.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity(
             [new Claim(ClaimTypes.NameIdentifier, account.Id.ToString())], "Test"));
@@ -135,7 +163,7 @@ public class ConfigControllerTests : IDisposable
         var result = (OkObjectResult)await _controller.GetConfig(CancellationToken.None);
         var json = JsonSerializer.SerializeToUtf8Bytes(result.Value, JsonSerializerOptions.Web);
 
-        json.Should().Equal("""{"limits":{"MaxHabits":"5","MinSupportedVersion":"1.4.2"},"features":{"ai_summary":{"enabled":false,"planRequirement":"Pro"},"astra_eval_trace":{"enabled":true,"planRequirement":null},"offline_mode":{"enabled":true,"planRequirement":null}},"settings":{"syncIntervalSeconds":300,"syncMaxBatchSize":100},"minVersion":"1.4.2"}"""u8.ToArray(), "the serialized response is {0}", System.Text.Encoding.UTF8.GetString(json));
+        json.Should().Equal("""{"limits":{"MaxHabits":"5","MinSupportedVersion":"1.4.2"},"features":{"ai_eval_trace":{"enabled":true,"planRequirement":null},"ai_summary":{"enabled":false,"planRequirement":"Pro"},"astra_eval_trace":{"enabled":true,"planRequirement":null},"offline_mode":{"enabled":true,"planRequirement":null}},"settings":{"syncIntervalSeconds":300,"syncMaxBatchSize":100},"minVersion":"1.4.2"}"""u8.ToArray(), "the serialized response is {0}", System.Text.Encoding.UTF8.GetString(json));
     }
 
     [Fact]

@@ -56,6 +56,27 @@ a file whose symlink leaves the repository. It never resolves a path that the ge
 supplies. A target ref must resolve to a full 40-character hexadecimal commit before the
 tooling reads a file at that commit.
 
+## Deprecated names
+
+An `[Obsolete]` action or property is published with `deprecated: true` and the extension
+`x-sunset`. `DeprecationSunset.Date` holds the one sunset date, so the OpenAPI breaking-change
+gate accepts the deprecation. A deprecated name keeps its behaviour until the release that raises
+`AppConfig.MinSupportedVersion` past every app that reads it, and then it leaves.
+
+| Deprecated name | Read or call instead |
+| --- | --- |
+| `PUT /api/Profile/proactive-astra` | `PUT /api/Profile/proactive-ai` |
+| `ProfileResponse.hasTriedAstra` | `ProfileResponse.hasTriedAi` |
+| `ProfileResponse.proactiveAstraEnabled` | `ProfileResponse.proactiveAiEnabled` |
+| `UserDataExport` `proactiveAstraEnabled`, `storedProactiveAstraEnabled` | `proactiveAiEnabled`, `storedProactiveAiEnabled` |
+| MCP tool `set_proactive_astra` | `set_proactive_ai` |
+| each previous key of `GET /api/config`, such as `astra_parts_disabled` | the same key with the `ai_` prefix, such as `ai_parts_disabled` |
+
+The deprecated profile fields stay required, so their removal takes the required-property path of
+the gate. The components `AstraPlan`, `AstraPlanStep` and `AstraNextAction` keep their published
+names: a response reaches them through a nullable `oneOf`, and the gate reports a new `oneOf`
+member when a component name changes. `PublishedSchemaNames` pins them.
+
 ## Contract documents
 
 - [AdaptivePlacement.md](AdaptivePlacement.md)

@@ -431,6 +431,30 @@ public class GetProfileQueryHandlerTests
         result.Value.LastCompletionDate.Should().BeNull();
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    public async Task Handle_SendsEachPreviousAiFieldWithTheValueOfItsNewField(bool tried, bool proactive)
+    {
+        var user = CreateTestUser();
+        if (tried)
+            user.MarkAiUsed();
+        user.SetProactiveAiEnabled(proactive);
+        _userRepo.GetByIdAsync(UserId, Arg.Any<CancellationToken>()).Returns(user);
+        StubFreezeRepoEmpty();
+
+        var result = await _handler.Handle(new GetProfileQuery(UserId), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value.HasTriedAi.Should().Be(tried);
+        result.Value.ProactiveAiEnabled.Should().Be(user.EffectiveProactivePushEnabled);
+#pragma warning disable CS0618
+        result.Value.PreviousHasTriedAi.Should().Be(result.Value.HasTriedAi);
+        result.Value.PreviousProactiveAiEnabled.Should().Be(result.Value.ProactiveAiEnabled);
+#pragma warning restore CS0618
+    }
+
     [Fact]
     public async Task Handle_ReturnsOnboardingChecklistFlags()
     {

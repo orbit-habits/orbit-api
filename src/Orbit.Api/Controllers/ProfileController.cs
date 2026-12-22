@@ -103,7 +103,7 @@ public partial class ProfileController(
         return result.ToPayGateAwareResult(() => NoContent());
     }
 
-    [HttpPut("proactive-astra")]
+    [HttpPut("proactive-ai")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
@@ -119,6 +119,16 @@ public partial class ProfileController(
 
         return result.ToPayGateAwareResult(() => NoContent());
     }
+
+    /// <summary>The previous path of <see cref="SetProactiveAi"/>, served for installed apps until the contract stage.</summary>
+    [Obsolete("Use PUT api/profile/proactive-ai.")]
+    [HttpPut("proactive-astra")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public Task<IActionResult> SetProactiveAiPreviousPath(
+        [FromBody] SetProactiveAiEnabledRequest request,
+        CancellationToken cancellationToken) => SetProactiveAi(request, cancellationToken);
 
     [HttpPut("language")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]

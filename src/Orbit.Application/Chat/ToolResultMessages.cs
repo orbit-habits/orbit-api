@@ -48,7 +48,7 @@ internal static class ToolResultMessages
             "reorder_goals" => ("reorderedGoals", new(Count: ArrayLength(args, "positions"))),
             "update_profile_preferences" => Profile(operation, args),
             "set_ai_summary" => ($"aiSummary.{enabled}", new()),
-            "set_proactive_astra" => ($"proactiveAstra.{enabled}", new()),
+            "set_proactive_ai" or "set_proactive_astra" => ($"proactiveAstra.{enabled}", new()),
             "manage_account" => (operation switch
             {
                 "reset_account" => "accountReset",

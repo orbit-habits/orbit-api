@@ -55,7 +55,8 @@ internal sealed class SerializingUnitOfWork : IUnitOfWork
         }
         finally
         {
-            current.HeldLock?.Release();
+            for (var index = current.HeldLocks.Count - 1; index >= 0; index--)
+                current.HeldLocks[index].Release();
             _transaction.Value = previous;
         }
     }
@@ -77,7 +78,7 @@ internal sealed class SerializingUnitOfWork : IUnitOfWork
 
         var ceilingLock = _locks.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
         await ceilingLock.WaitAsync(cancellationToken);
-        transaction.HeldLock = ceilingLock;
+        transaction.HeldLocks.Add(ceilingLock);
         Record($"lock:{key}");
     }
 
@@ -98,6 +99,6 @@ internal sealed class SerializingUnitOfWork : IUnitOfWork
 
     private sealed class TransactionState
     {
-        public SemaphoreSlim? HeldLock { get; set; }
+        public List<SemaphoreSlim> HeldLocks { get; } = [];
     }
 }

@@ -579,9 +579,9 @@ public partial class AgentCatalogService
                 IsPhaseOneReadOnly: false,
                 AgentConfirmationRequirement.None,
                 PlanRequirement: "Pro",
-                ChatToolNames: ["set_proactive_astra"],
-                McpToolNames: ["set_proactive_astra"],
-                ControllerActionKeys: ["ProfileController.SetProactiveAi"])
+                ChatToolNames: ["set_proactive_ai", "set_proactive_astra"],
+                McpToolNames: ["set_proactive_ai", "set_proactive_astra"],
+                ControllerActionKeys: ["ProfileController.SetProactiveAi", "ProfileController.SetProactiveAiPreviousPath"])
         ];
     }
 

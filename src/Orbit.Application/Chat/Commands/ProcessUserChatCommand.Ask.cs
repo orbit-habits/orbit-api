@@ -123,7 +123,7 @@ public partial class ProcessUserChatCommandHandler
         results.AskBlock = new ChatBlockPart(definition.Form, payload);
         RetireDraftClarification(definition, results);
         AnalyticsCapture.SafeCaptureUserEvent(execution.ProductAnalytics, logger, request.UserId,
-            user?.Plan.ToString() ?? "Free", "astra_block_issued", new Dictionary<string, object>
+            user?.Plan.ToString() ?? "Free", "ai_block_issued", new Dictionary<string, object>
             {
                 ["form"] = definition.Form,
                 ["count"] = definition.Questions?.Count ?? (definition.Form == AiBlockKinds.Choice ? definition.Options.Count : definition.Items.Count)

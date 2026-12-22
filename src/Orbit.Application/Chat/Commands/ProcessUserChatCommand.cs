@@ -338,7 +338,7 @@ public partial class ProcessUserChatCommandHandler(
             return await HandleModeratedTurnAsync(request, inputCheck.Value, cancellationToken);
         await execution.UnitOfWork.ExecuteInTransactionAsync(async token =>
         {
-            await execution.UnitOfWork.AcquireAdvisoryLockAsync($"astra-blocks:{request.UserId}", token);
+            await AiBlockLock.AcquireAsync(execution.UnitOfWork, request.UserId, token);
             await execution.BlockStore.InvalidateOpenAsync(request.UserId, token);
         }, cancellationToken);
         return await HandleTurnAsync(request, recording, evalTrace, cancellationToken, loadedContext: context);
@@ -689,7 +689,7 @@ public partial class ProcessUserChatCommandHandler(
         if (plan is not null)
             properties["plan"] = plan;
         AnalyticsCapture.SafeCaptureUserEvent(execution.ProductAnalytics, logger, userId, plan,
-            "astra_message_sent", properties);
+            "ai_message_sent", properties);
     }
 
     private static string GetAnalyticsPlan(User? user) =>
@@ -738,7 +738,7 @@ public partial class ProcessUserChatCommandHandler(
 
         AnalyticsCapture.SafeCaptureUserEvent(
             execution.ProductAnalytics, logger, request.UserId, user.Plan.ToString(),
-            "astra_follow_up_sent",
+            "ai_follow_up_sent",
             new Dictionary<string, object>
             {
                 ["platform"] = request.ClientContext.Platform ?? "unknown"
@@ -843,7 +843,7 @@ public partial class ProcessUserChatCommandHandler(
             AnalyticsCapture.SafeCaptureAggregateEvent(
                 execution.ProductAnalytics,
                 logger,
-                "astra_crisis_resources_shown",
+                "ai_crisis_resources_shown",
                 new Dictionary<string, object>
                 {
                     ["count"] = 1,

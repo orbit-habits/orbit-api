@@ -42,7 +42,7 @@ public partial class ProcessUserChatCommandHandlerTests
         telemetry!.TraceId.Should().Be("correlation-1");
         var storedPlan = user.Plan.ToString();
         telemetry.Plan.Should().Be(storedPlan);
-        _productAnalytics.Received(1).CaptureUserEvent(UserId, "astra_message_sent", storedPlan,
+        _productAnalytics.Received(1).CaptureUserEvent(UserId, "ai_message_sent", storedPlan,
             Arg.Is<IReadOnlyDictionary<string, object>>(properties => properties.Count == 3
                 && (string)properties["plan"] == storedPlan && (int)properties["round_count"] == 2
                 && (int)properties["tool_call_count"] == 2));
@@ -53,7 +53,7 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         SetupUserAndPayGate();
         SetupAiResponse(new AiResponse { TextMessage = "reply" });
-        _productAnalytics.When(analytics => analytics.CaptureUserEvent(UserId, "astra_message_sent", Arg.Any<string>(),
+        _productAnalytics.When(analytics => analytics.CaptureUserEvent(UserId, "ai_message_sent", Arg.Any<string>(),
             Arg.Any<IReadOnlyDictionary<string, object>>())).Do(_ => throw new InvalidOperationException("analytics offline"));
 
         var result = await CreateHandler().Handle(new ProcessUserChatCommand(UserId, "help me build a routine"), CancellationToken.None);
@@ -74,7 +74,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var result = await CreateHandler().Handle(new ProcessUserChatCommand(UserId, "I want to kill myself"), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        _productAnalytics.Received(1).CaptureUserEvent(UserId, "astra_message_sent", null,
+        _productAnalytics.Received(1).CaptureUserEvent(UserId, "ai_message_sent", null,
             Arg.Is<IReadOnlyDictionary<string, object>>(properties => (int)properties["round_count"] == 0
                 && (int)properties["tool_call_count"] == 0));
         if (recordingEnabled)

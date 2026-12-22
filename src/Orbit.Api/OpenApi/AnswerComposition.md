@@ -36,18 +36,20 @@ A client sends these optional fields in `clientContext`. Omission or `false` kee
 
 The server selects the tool catalog from these fields. It never uses the words of a message. A kind that is not in `partKinds` gets readable text. A replay of a stored answer negotiates again against the current capabilities and flags.
 
-The database flag `astra_block_first` is off at seed. When it is on, the server composes blocks for a client that sends `supportsParts`. When it is off, the server uses negotiated directive assembly. A client with proactive offers always gets server composition. A kill flag that is on disables its capability:
+The database flag `ai_block_first` is off at seed. When it is on, the server composes blocks for a client that sends `supportsParts`. When it is off, the server uses negotiated directive assembly. A client with proactive offers always gets server composition. A kill flag that is on disables its capability:
 
 | Flag | Capability |
 | --- | --- |
-| `astra_parts_disabled` | all parts |
-| `astra_ask_blocks_disabled` | `choice`, `pickList`, `question` |
-| `astra_follow_ups_disabled` | `followUps`, `followUpContext` |
-| `astra_period_blocks_disabled` | period blocks, metrics, rankings |
-| `astra_goal_projections_disabled` | goal projection fields |
-| `astra_status_blocks_disabled` | `daySummary`, `streak`, `calendar`, `gamification`, `habitMonth` |
-| `astra_record_lists_disabled`, `astra_account_rows_disabled` | `recordList`, `accountRows` |
-| `astra_change_preview_disabled`, `astra_tool_steps_disabled` | change previews, tool steps |
+| `ai_parts_disabled` | all parts |
+| `ai_ask_blocks_disabled` | `choice`, `pickList`, `question` |
+| `ai_follow_ups_disabled` | `followUps`, `followUpContext` |
+| `ai_period_blocks_disabled` | period blocks, metrics, rankings |
+| `ai_goal_projections_disabled` | goal projection fields |
+| `ai_status_blocks_disabled` | `daySummary`, `streak`, `calendar`, `gamification`, `habitMonth` |
+| `ai_record_lists_disabled`, `ai_account_rows_disabled` | `recordList`, `accountRows` |
+| `ai_change_preview_disabled`, `ai_tool_steps_disabled` | change previews, tool steps |
+
+A client reads each flag of this file under its `ai_` key in `GET /api/config`. Until the contract stage, the response also serves each key under its previous prefix, such as `astra_parts_disabled` for `ai_parts_disabled`, with the state of its `ai_` key, for installed apps. An administrator changes only the `ai_` key.
 
 Moderation replies and chat errors use `clientContext.locale`, or else the profile language. A legacy client gets HTTP 400 with `CONTENT_MODERATION_REFUSED`. A client with `supportsMessageAllowance` gets a normal response with `messageAllowanceConsumed: false`.
 
@@ -248,7 +250,7 @@ The table `ConversationOffers` stores one row for each account, conversation and
 
 Composition withholds model answer deltas. Final SSE and synchronous delivery use the same response.
 
-When `astra_conversation_recording` is on, `ChatResponse.conversationId` identifies the stored thread. The server writes the negotiated parts and compact tool results to the encrypted `ConversationTurns` table in `ResponseJson`. A request with a known conversation ID uses the stored history and ignores client history. [ServerConversations.md](ServerConversations.md) holds pagination, images, deletion, retention and export.
+When `ai_conversation_recording` is on, `ChatResponse.conversationId` identifies the stored thread. The server writes the negotiated parts and compact tool results to the encrypted `ConversationTurns` table in `ResponseJson`. A request with a known conversation ID uses the stored history and ignores client history. [ServerConversations.md](ServerConversations.md) holds pagination, images, deletion, retention and export.
 
 ## Provider requests and truncation
 

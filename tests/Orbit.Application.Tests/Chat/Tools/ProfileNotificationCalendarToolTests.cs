@@ -35,7 +35,7 @@ public sealed class ProfileNotificationCalendarToolTests : IDisposable
             .Where(type => type is { IsAbstract: false, IsInterface: false }
                 && typeof(ToggleProfileSettingTool).IsAssignableFrom(type))
             .Select(type => ((IAiTool)Activator.CreateInstance(type, mediator)!).Name)
-            .Should().Contain("set_proactive_astra");
+            .Should().Contain(["set_proactive_ai", "set_proactive_astra"]);
         var profileTool = new GetProfileTool(mediator);
         var preferencesTool = new UpdateProfilePreferencesTool(mediator);
         var aiSummaryTool = new SetAiSummaryTool(mediator);

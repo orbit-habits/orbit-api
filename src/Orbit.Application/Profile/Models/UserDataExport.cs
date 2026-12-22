@@ -55,10 +55,19 @@ public sealed record ExportedSettings(
     string? ThemePreference,
     string? ColorScheme,
     bool AiSummaryEnabled,
-    [property: JsonPropertyName("proactiveAstraEnabled")] bool ProactiveAiEnabled,
+    bool ProactiveAiEnabled,
     bool? Uses24HourClock,
-    [property: JsonPropertyName("storedProactiveAstraEnabled")] bool? StoredProactiveAiEnabled = null,
-    bool MascotMotionEnabled = true);
+    bool? StoredProactiveAiEnabled = null,
+    bool MascotMotionEnabled = true)
+{
+    /// <summary>The previous name of <see cref="ProactiveAiEnabled"/>, written with the same value until the contract stage.</summary>
+    [JsonPropertyName("proactiveAstraEnabled")]
+    public bool PreviousProactiveAiEnabled => ProactiveAiEnabled;
+
+    /// <summary>The previous name of <see cref="StoredProactiveAiEnabled"/>, written with the same value until the contract stage.</summary>
+    [JsonPropertyName("storedProactiveAstraEnabled")]
+    public bool? PreviousStoredProactiveAiEnabled => StoredProactiveAiEnabled;
+}
 
 public sealed record ExportedHabit(
     Guid Id,

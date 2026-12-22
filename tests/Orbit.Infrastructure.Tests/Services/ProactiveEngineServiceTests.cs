@@ -153,7 +153,7 @@ public sealed class ProactiveEngineServiceTests
         ended.OpenedAtUtc.Should().Be(opened);
         h.Db.Notifications.Should().ContainSingle();
         await h.Push.Received(1).SendToUserAsync(h.User.Id, "Orbit", Arg.Any<string>(), "/chat", Arg.Any<CancellationToken>());
-        h.Analytics.Received(1).CaptureUserEvent(h.User.Id, "astra_proactive_item_ended", Arg.Any<string>(),
+        h.Analytics.Received(1).CaptureUserEvent(h.User.Id, "ai_proactive_item_ended", Arg.Any<string>(),
             Arg.Is<IReadOnlyDictionary<string, object>?>(p => p != null && (string)p["outcome"] == "acted"));
     }
 
@@ -1164,9 +1164,9 @@ public sealed class ProactiveEngineServiceTests
         await h.Engine.RecordOutcomeAsync(h.User.Id, item.Id, true, default);
         item.ActedAtUtc.Should().Be(acted);
         item.EndReason.Should().Be(ProactiveEndReason.Acted);
-        h.Analytics.Received(1).CaptureUserEvent(h.User.Id, "astra_proactive_item_created", Arg.Any<string>(),
+        h.Analytics.Received(1).CaptureUserEvent(h.User.Id, "ai_proactive_item_created", Arg.Any<string>(),
             Arg.Is<IReadOnlyDictionary<string, object>?>(p => p != null && (bool)p["pushed"]));
-        h.Analytics.Received(1).CaptureUserEvent(h.User.Id, "astra_proactive_item_ended", Arg.Any<string>(),
+        h.Analytics.Received(1).CaptureUserEvent(h.User.Id, "ai_proactive_item_ended", Arg.Any<string>(),
             Arg.Is<IReadOnlyDictionary<string, object>?>(p => p != null && (string)p["outcome"] == "acted"
                 && (double)p["minutes_from_shown_to_opened"] == 5));
         (await h.Engine.GetCurrentAsync(h.User.Id, default)).Should().BeNull();

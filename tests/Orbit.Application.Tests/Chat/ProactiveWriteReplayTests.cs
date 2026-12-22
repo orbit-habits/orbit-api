@@ -148,7 +148,7 @@ public partial class ProcessUserChatCommandHandlerTests
         SetupUserAndPayGate(owner);
         EnableComposition();
         if (mode is "calendar" or "calendar-default") _featureFlagService.GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>())
-            .Returns(["astra_block_first", "astra_conversation_recording", "calendar_integration"]);
+            .Returns(["ai_block_first", "ai_conversation_recording", "calendar_integration"]);
         _userDateService.GetUserTimeZoneAsync(UserId, Arg.Any<CancellationToken>()).Returns(TimeZoneInfo.Utc);
         _mediator.Send(Arg.Any<CheckChatCommandQuery>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
         _unitOfWork.PassThroughTransactions<AgentExecuteOperationResponse>();

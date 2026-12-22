@@ -103,14 +103,26 @@ public class FeatureFlagService(OrbitDbContext dbContext, IMemoryCache cache, IH
             dbContext.AppFeatureFlagAccounts.Where(account => account.FlagKey == flag.Key)
                 .Select(account => account.UserId).ToList()));
 
-    private List<ResolvedFeatureFlag> Resolve(User user, IEnumerable<FlagSnapshot> flags) => flags
-        .OrderBy(flag => flag.Key, StringComparer.OrdinalIgnoreCase)
-        .Select(flag => new ResolvedFeatureFlag(flag.Key,
-            (flag.Key != FeatureFlagKeys.AiEvalUnmetered || environment.IsStaging()
-                || (environment.IsProduction() && EvalAccountAccess.Contains(configuration[EvalAccountAccess.AccountIdsKey], user.Id)))
-            && (flag.Enabled || flag.Accounts.Contains(user.Id)) && UserHasFeaturePlan(user, flag.PlanRequirement),
-            flag.PlanRequirement))
-        .ToList();
+    /// <summary>
+    /// Resolves each flag from its row. The row of a previous flag key is ignored: that key carries the state of its new key,
+    /// because an installed release reads the previous key until the contract stage.
+    /// </summary>
+    private List<ResolvedFeatureFlag> Resolve(User user, IEnumerable<FlagSnapshot> flags)
+    {
+        var resolved = flags
+            .Where(flag => LegacyAiNames.NewFlagKey(flag.Key) is null)
+            .Select(flag => new ResolvedFeatureFlag(flag.Key,
+                (flag.Key != FeatureFlagKeys.AiEvalUnmetered || environment.IsStaging()
+                    || (environment.IsProduction() && EvalAccountAccess.Contains(configuration[EvalAccountAccess.AccountIdsKey], user.Id)))
+                && (flag.Enabled || flag.Accounts.Contains(user.Id)) && UserHasFeaturePlan(user, flag.PlanRequirement),
+                flag.PlanRequirement))
+            .ToList();
+        var previous = resolved
+            .Where(flag => LegacyAiNames.FlagKeys.ContainsKey(flag.Key))
+            .Select(flag => flag with { Key = LegacyAiNames.FlagKeys[flag.Key] })
+            .ToList();
+        return [.. resolved.Concat(previous).OrderBy(flag => flag.Key, StringComparer.OrdinalIgnoreCase)];
+    }
 
     private sealed record FlagSnapshot(string Key, bool Enabled, string? PlanRequirement, List<Guid> Accounts);
 

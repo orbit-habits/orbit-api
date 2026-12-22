@@ -1,6 +1,9 @@
+using System.Reflection;
 using System.Security.Claims;
 using FluentAssertions;
 using MediatR;
+using CallToolResult = ModelContextProtocol.Protocol.CallToolResult;
+using ModelContextProtocol.Server;
 using NSubstitute;
 using Orbit.Api.Mcp;
 using Orbit.Api.Mcp.Tools;
@@ -27,17 +30,21 @@ public class ProfileToolsTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task SetProactiveAi_RoutesBooleanToExecutor(bool enabled)
+    [InlineData("set_proactive_ai", true)]
+    [InlineData("set_proactive_ai", false)]
+    [InlineData("set_proactive_astra", true)]
+    [InlineData("set_proactive_astra", false)]
+    public async Task SetProactiveAi_BothToolNamesRouteBooleanToExecutor(string toolName, bool enabled)
     {
         StubExecutor(AgentOperationStatus.Succeeded);
         string result = string.Empty;
+        var method = typeof(ProfileTools).GetMethods().Single(candidate =>
+            candidate.GetCustomAttribute<McpServerToolAttribute>()?.Name == toolName);
 
         var request = await CapturedRequestAsync(async () =>
-            result = (await _tools.SetProactiveAi(_user, enabled)).AsText());
+            result = (await (Task<CallToolResult>)method.Invoke(_tools, [_user, enabled, CancellationToken.None])!).AsText());
 
-        request.OperationId.Should().Be("set_proactive_astra");
+        request.OperationId.Should().Be("set_proactive_ai");
         request.Arguments.GetProperty("enabled").GetBoolean().Should().Be(enabled);
         request.Surface.Should().Be(AgentExecutionSurface.Mcp);
         result.Should().Be(enabled ? "Proactive check-ins enabled" : "Proactive check-ins disabled");
@@ -83,7 +90,7 @@ public class ProfileToolsTests
             false, true, true, true, true, true, true, true, "pt-BR", "pro", true, false, null, null,
             5, 100, false, false, false, null, null, false, 1, 500, 5, "Achiever",
             0, 10, 12, 2, null, null,
-            false, GoogleCalendarAutoSyncStatus.Idle, null, true, null, false);
+            false, GoogleCalendarAutoSyncStatus.Idle, null, true, null, false, true, true, true);
 
         _mediator.Send(Arg.Any<GetProfileQuery>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(profile));
@@ -107,7 +114,7 @@ public class ProfileToolsTests
             false, true, true, true, true, true, true, true, "pt-BR", "free", false, false, null, null,
             5, 100, false, false, false, null, null, false, 1, 500, 5, "Achiever",
             0, 10, 12, 2, null, null,
-            false, GoogleCalendarAutoSyncStatus.Idle, null, true, null, false);
+            false, GoogleCalendarAutoSyncStatus.Idle, null, true, null, false, true, true, true);
 
         _mediator.Send(Arg.Any<GetProfileQuery>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(profile));

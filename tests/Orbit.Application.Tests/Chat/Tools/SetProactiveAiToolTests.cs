@@ -6,6 +6,7 @@ using MediatR;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Orbit.Application.Behaviors;
+using Orbit.Application.Chat;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Common;
@@ -13,6 +14,9 @@ using Orbit.Application.Profile.Commands;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
+using Orbit.Domain.Models;
+using Orbit.Infrastructure.Services;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Orbit.Application.Tests.Chat.Tools;
 
@@ -136,6 +140,58 @@ public sealed class SetProactiveAiToolTests
         result.Success.Should().BeFalse();
         result.Error.Should().Be(ErrorMessages.UserNotFound.Message);
         await unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConfirmedOperationStoredUnderThePreviousToolName_RunsToCompletion(bool enabled)
+    {
+        var user = User.Create("Person", "person@example.com").Value;
+        user.GrantLifetimePro();
+        user.SetProactiveAiEnabled(!enabled);
+        var unitOfWork = Substitute.For<IUnitOfWork>();
+        unitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<AgentExecuteOperationResponse>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.ArgAt<Func<CancellationToken, Task<AgentExecuteOperationResponse>>>(0)(call.ArgAt<CancellationToken>(1)));
+        unitOfWork.ExecuteInSavepointAsync(Arg.Any<Func<CancellationToken, Task<AgentExecuteOperationResponse>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.ArgAt<Func<CancellationToken, Task<AgentExecuteOperationResponse>>>(0)(call.ArgAt<CancellationToken>(1)));
+        using var services = Services(UserRepository(user), unitOfWork);
+        var mediator = services.GetRequiredService<IMediator>();
+        IAiTool[] tools = [new SetProactiveAiTool(mediator), new SetProactiveAiPreviousNameTool(mediator)];
+        var catalog = new AgentCatalogService(tools);
+        var operation = catalog.GetOperation("set_proactive_astra")!;
+        var arguments = Arguments(enabled);
+        var registry = new AiToolRegistry(tools);
+        var previewer = new PendingOperationChangePreviewer(Substitute.For<IGenericRepository<Habit>>(),
+            Substitute.For<IGenericRepository<Goal>>(), Substitute.For<IGenericRepository<Tag>>(),
+            Substitute.For<IUserDateService>(), registry);
+        var approved = (await previewer.PreviewAsync(user.Id, "set_proactive_astra", arguments, CancellationToken.None)).Value!;
+        var store = Substitute.For<IPendingAgentOperationStore>();
+        store.GetConfirmedExecution(user.Id, operation.CapabilityId,
+                AgentOperationFingerprint.Compute(operation.Id, arguments.GetRawText()), "stored-token")
+            .Returns(new PendingAgentOperationExecution(Guid.NewGuid(), operation.CapabilityId, "set_proactive_astra",
+                arguments, AgentExecutionSurface.Chat, AgentConfirmationRequirement.FreshConfirmation,
+                approved.PreviewFingerprint));
+        store.RecordExecution(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<AgentOperationResult>()).Returns(true);
+        var policy = Substitute.For<IAgentPolicyEvaluator>();
+        policy.EvaluateAsync(Arg.Any<AgentPolicyEvaluationContext>()).Returns(call => new AgentPolicyDecision(
+            AgentPolicyDecisionStatus.Allowed, catalog.GetCapability(call.Arg<AgentPolicyEvaluationContext>().CapabilityId)!));
+        var ownership = Substitute.For<IAgentTargetOwnershipService>();
+        ownership.GetDenialReasonAsync(Arg.Any<string>(), Arg.Any<Guid>(), Arg.Any<JsonElement>(), Arg.Any<CancellationToken>())
+            .Returns((string?)null);
+        var stepUp = Substitute.For<IAgentStepUpAuthorizationBridge>();
+        stepUp.GetRequiredConfirmationAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns((AgentConfirmationRequirement?)null);
+        var executor = new AgentOperationExecutor(catalog, policy, Substitute.For<IAgentAuditService>(), ownership, stepUp,
+            registry, previewer, store, unitOfWork,
+            NullLogger<AgentOperationExecutor>.Instance);
+
+        var response = await executor.ExecuteAsync(new AgentExecuteOperationRequest(user.Id, "set_proactive_astra",
+            arguments, AgentExecutionSurface.Chat, AgentAuthMethod.Jwt, ConfirmationToken: "stored-token"));
+
+        response.Operation.Status.Should().Be(AgentOperationStatus.Succeeded, response.Operation.PolicyReason);
+        user.ProactiveAiEnabled.Should().Be(enabled);
+        store.Received(1).RecordExecution(user.Id, Arg.Any<Guid>(), Arg.Any<AgentOperationResult>());
     }
 
     private static JsonElement Arguments(bool enabled) =>

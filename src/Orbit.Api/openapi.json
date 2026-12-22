@@ -15572,7 +15572,7 @@
     "/api/ai/proactive/current": {
       "get": {
         "tags": [
-          "ProactiveAstra"
+          "ProactiveAi"
         ],
         "parameters": [
           {
@@ -15660,7 +15660,7 @@
     "/api/ai/proactive/{id}": {
       "get": {
         "tags": [
-          "ProactiveAstra"
+          "ProactiveAi"
         ],
         "parameters": [
           {
@@ -15730,7 +15730,7 @@
     "/api/ai/proactive/{id}/opened": {
       "post": {
         "tags": [
-          "ProactiveAstra"
+          "ProactiveAi"
         ],
         "parameters": [
           {
@@ -15800,7 +15800,7 @@
     "/api/ai/proactive/{id}/acted": {
       "post": {
         "tags": [
-          "ProactiveAstra"
+          "ProactiveAi"
         ],
         "parameters": [
           {
@@ -16188,7 +16188,7 @@
         }
       }
     },
-    "/api/Profile/proactive-astra": {
+    "/api/Profile/proactive-ai": {
       "put": {
         "tags": [
           "Profile"
@@ -16206,17 +16206,17 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SetProactiveAstraEnabledRequest"
+                "$ref": "#/components/schemas/SetProactiveAiEnabledRequest"
               }
             },
             "text/json": {
               "schema": {
-                "$ref": "#/components/schemas/SetProactiveAstraEnabledRequest"
+                "$ref": "#/components/schemas/SetProactiveAiEnabledRequest"
               }
             },
             "application/*+json": {
               "schema": {
-                "$ref": "#/components/schemas/SetProactiveAstraEnabledRequest"
+                "$ref": "#/components/schemas/SetProactiveAiEnabledRequest"
               }
             }
           },
@@ -16267,6 +16267,89 @@
             }
           }
         }
+      }
+    },
+    "/api/Profile/proactive-astra": {
+      "put": {
+        "tags": [
+          "Profile"
+        ],
+        "parameters": [
+          {
+            "name": "api-version",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetProactiveAiEnabledRequest"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetProactiveAiEnabledRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetProactiveAiEnabledRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "deprecated": true,
+        "x-sunset": "2027-01-05"
       }
     },
     "/api/Profile/language": {
@@ -20830,6 +20913,428 @@
       "AiActionType": {
         "type": "integer"
       },
+      "AiBlockAnswer": {
+        "required": [
+          "blockId",
+          "selectedIds"
+        ],
+        "type": "object",
+        "properties": {
+          "blockId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "selectedIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "freeText": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "answers": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "required": [
+                "questionId"
+              ],
+              "type": "object",
+              "properties": {
+                "questionId": {
+                  "type": "string"
+                },
+                "selectedIds": {
+                  "type": [
+                    "null",
+                    "array"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "number": {
+                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                  "type": [
+                    "null",
+                    "number",
+                    "string"
+                  ],
+                  "format": "double"
+                },
+                "boolean": {
+                  "type": [
+                    "null",
+                    "boolean"
+                  ]
+                },
+                "freeText": {
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "AiQuestion": {
+        "required": [
+          "id",
+          "type",
+          "prompt"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "singleChoice",
+              "multipleChoice",
+              "scale",
+              "slider",
+              "yesNo"
+            ],
+            "type": "string"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "options": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "required": [
+                "id",
+                "label"
+              ],
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "recommended": {
+                  "type": "boolean",
+                  "default": false
+                }
+              }
+            }
+          },
+          "allowFreeText": {
+            "type": "boolean",
+            "default": false
+          },
+          "lowLabel": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "highLabel": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "min": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "max": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "step": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "unit": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "AiQuestionAnswer": {
+        "required": [
+          "questionId"
+        ],
+        "type": "object",
+        "properties": {
+          "questionId": {
+            "type": "string"
+          },
+          "selectedIds": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "number": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "boolean": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "freeText": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "AiQuestionBlock": {
+        "required": [
+          "blockId",
+          "questions",
+          "expiresAtUtc"
+        ],
+        "type": "object",
+        "properties": {
+          "blockId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "questions": {
+            "type": "array",
+            "items": {
+              "required": [
+                "id",
+                "type",
+                "prompt"
+              ],
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "type": {
+                  "enum": [
+                    "singleChoice",
+                    "multipleChoice",
+                    "scale",
+                    "slider",
+                    "yesNo"
+                  ],
+                  "type": "string"
+                },
+                "prompt": {
+                  "type": "string"
+                },
+                "options": {
+                  "type": [
+                    "null",
+                    "array"
+                  ],
+                  "items": {
+                    "required": [
+                      "id",
+                      "label"
+                    ],
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "recommended": {
+                        "type": "boolean",
+                        "default": false
+                      }
+                    }
+                  }
+                },
+                "allowFreeText": {
+                  "type": "boolean",
+                  "default": false
+                },
+                "lowLabel": {
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "highLabel": {
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "min": {
+                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                  "type": [
+                    "null",
+                    "number",
+                    "string"
+                  ],
+                  "format": "double"
+                },
+                "max": {
+                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                  "type": [
+                    "null",
+                    "number",
+                    "string"
+                  ],
+                  "format": "double"
+                },
+                "step": {
+                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                  "type": [
+                    "null",
+                    "number",
+                    "string"
+                  ],
+                  "format": "double"
+                },
+                "unit": {
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                }
+              }
+            }
+          },
+          "expiresAtUtc": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "title": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "intro": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "progress": {
+            "required": [
+              "current",
+              "total"
+            ],
+            "type": "object",
+            "properties": {
+              "current": {
+                "pattern": "^-?(?:0|[1-9]\\d*)$",
+                "type": [
+                  "integer",
+                  "string"
+                ],
+                "format": "int32"
+              },
+              "total": {
+                "pattern": "^-?(?:0|[1-9]\\d*)$",
+                "type": [
+                  "integer",
+                  "string"
+                ],
+                "format": "int32"
+              }
+            }
+          },
+          "closedAtUtc": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "AiQuestionOption": {
+        "required": [
+          "id",
+          "label"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "recommended": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "AiQuestionProgress": {
+        "required": [
+          "current",
+          "total"
+        ],
+        "type": "object",
+        "properties": {
+          "current": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "total": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          }
+        }
+      },
       "AppConfigResponse": {
         "required": [
           "limits",
@@ -21287,78 +21792,6 @@
           }
         }
       },
-      "AstraBlockAnswer": {
-        "required": [
-          "blockId",
-          "selectedIds"
-        ],
-        "type": "object",
-        "properties": {
-          "blockId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "selectedIds": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "freeText": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "answers": {
-            "type": [
-              "null",
-              "array"
-            ],
-            "items": {
-              "required": [
-                "questionId"
-              ],
-              "type": "object",
-              "properties": {
-                "questionId": {
-                  "type": "string"
-                },
-                "selectedIds": {
-                  "type": [
-                    "null",
-                    "array"
-                  ],
-                  "items": {
-                    "type": "string"
-                  }
-                },
-                "number": {
-                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
-                  "type": [
-                    "null",
-                    "number",
-                    "string"
-                  ],
-                  "format": "double"
-                },
-                "boolean": {
-                  "type": [
-                    "null",
-                    "boolean"
-                  ]
-                },
-                "freeText": {
-                  "type": [
-                    "null",
-                    "string"
-                  ]
-                }
-              }
-            }
-          }
-        }
-      },
       "AstraNextAction": {
         "required": [
           "offerKey",
@@ -21464,356 +21897,6 @@
               "string"
             ],
             "format": "uuid"
-          }
-        }
-      },
-      "AstraQuestion": {
-        "required": [
-          "id",
-          "type",
-          "prompt"
-        ],
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "type": {
-            "enum": [
-              "singleChoice",
-              "multipleChoice",
-              "scale",
-              "slider",
-              "yesNo"
-            ],
-            "type": "string"
-          },
-          "prompt": {
-            "type": "string"
-          },
-          "options": {
-            "type": [
-              "null",
-              "array"
-            ],
-            "items": {
-              "required": [
-                "id",
-                "label"
-              ],
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string"
-                },
-                "label": {
-                  "type": "string"
-                },
-                "recommended": {
-                  "type": "boolean",
-                  "default": false
-                }
-              }
-            }
-          },
-          "allowFreeText": {
-            "type": "boolean",
-            "default": false
-          },
-          "lowLabel": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "highLabel": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "min": {
-            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
-            "type": [
-              "null",
-              "number",
-              "string"
-            ],
-            "format": "double"
-          },
-          "max": {
-            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
-            "type": [
-              "null",
-              "number",
-              "string"
-            ],
-            "format": "double"
-          },
-          "step": {
-            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
-            "type": [
-              "null",
-              "number",
-              "string"
-            ],
-            "format": "double"
-          },
-          "unit": {
-            "type": [
-              "null",
-              "string"
-            ]
-          }
-        }
-      },
-      "AstraQuestionAnswer": {
-        "required": [
-          "questionId"
-        ],
-        "type": "object",
-        "properties": {
-          "questionId": {
-            "type": "string"
-          },
-          "selectedIds": {
-            "type": [
-              "null",
-              "array"
-            ],
-            "items": {
-              "type": "string"
-            }
-          },
-          "number": {
-            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
-            "type": [
-              "null",
-              "number",
-              "string"
-            ],
-            "format": "double"
-          },
-          "boolean": {
-            "type": [
-              "null",
-              "boolean"
-            ]
-          },
-          "freeText": {
-            "type": [
-              "null",
-              "string"
-            ]
-          }
-        }
-      },
-      "AstraQuestionBlock": {
-        "required": [
-          "blockId",
-          "questions",
-          "expiresAtUtc"
-        ],
-        "type": "object",
-        "properties": {
-          "blockId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "questions": {
-            "type": "array",
-            "items": {
-              "required": [
-                "id",
-                "type",
-                "prompt"
-              ],
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string"
-                },
-                "type": {
-                  "enum": [
-                    "singleChoice",
-                    "multipleChoice",
-                    "scale",
-                    "slider",
-                    "yesNo"
-                  ],
-                  "type": "string"
-                },
-                "prompt": {
-                  "type": "string"
-                },
-                "options": {
-                  "type": [
-                    "null",
-                    "array"
-                  ],
-                  "items": {
-                    "required": [
-                      "id",
-                      "label"
-                    ],
-                    "type": "object",
-                    "properties": {
-                      "id": {
-                        "type": "string"
-                      },
-                      "label": {
-                        "type": "string"
-                      },
-                      "recommended": {
-                        "type": "boolean",
-                        "default": false
-                      }
-                    }
-                  }
-                },
-                "allowFreeText": {
-                  "type": "boolean",
-                  "default": false
-                },
-                "lowLabel": {
-                  "type": [
-                    "null",
-                    "string"
-                  ]
-                },
-                "highLabel": {
-                  "type": [
-                    "null",
-                    "string"
-                  ]
-                },
-                "min": {
-                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
-                  "type": [
-                    "null",
-                    "number",
-                    "string"
-                  ],
-                  "format": "double"
-                },
-                "max": {
-                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
-                  "type": [
-                    "null",
-                    "number",
-                    "string"
-                  ],
-                  "format": "double"
-                },
-                "step": {
-                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
-                  "type": [
-                    "null",
-                    "number",
-                    "string"
-                  ],
-                  "format": "double"
-                },
-                "unit": {
-                  "type": [
-                    "null",
-                    "string"
-                  ]
-                }
-              }
-            }
-          },
-          "expiresAtUtc": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "title": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "intro": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "progress": {
-            "required": [
-              "current",
-              "total"
-            ],
-            "type": "object",
-            "properties": {
-              "current": {
-                "pattern": "^-?(?:0|[1-9]\\d*)$",
-                "type": [
-                  "integer",
-                  "string"
-                ],
-                "format": "int32"
-              },
-              "total": {
-                "pattern": "^-?(?:0|[1-9]\\d*)$",
-                "type": [
-                  "integer",
-                  "string"
-                ],
-                "format": "int32"
-              }
-            }
-          },
-          "closedAtUtc": {
-            "type": [
-              "null",
-              "string"
-            ],
-            "format": "date-time"
-          }
-        }
-      },
-      "AstraQuestionOption": {
-        "required": [
-          "id",
-          "label"
-        ],
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "label": {
-            "type": "string"
-          },
-          "recommended": {
-            "type": "boolean",
-            "default": false
-          }
-        }
-      },
-      "AstraQuestionProgress": {
-        "required": [
-          "current",
-          "total"
-        ],
-        "type": "object",
-        "properties": {
-          "current": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
-            "type": [
-              "integer",
-              "string"
-            ],
-            "format": "int32"
-          },
-          "total": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
-            "type": [
-              "integer",
-              "string"
-            ],
-            "format": "int32"
           }
         }
       },
@@ -30001,7 +30084,7 @@
           "hasCompletedTour",
           "hasCreatedFirstHabit",
           "hasLoggedFirstHabit",
-          "hasTriedAstra",
+          "hasTriedAi",
           "hasCompletedOnboardingChecklist",
           "language",
           "plan",
@@ -30032,7 +30115,10 @@
           "googleCalendarLastSyncedAt",
           "canViewGamification",
           "handle",
-          "socialOptIn"
+          "socialOptIn",
+          "proactiveAiEnabled",
+          "hasTriedAstra",
+          "proactiveAstraEnabled"
         ],
         "type": "object",
         "properties": {
@@ -30070,7 +30156,7 @@
           "hasLoggedFirstHabit": {
             "type": "boolean"
           },
-          "hasTriedAstra": {
+          "hasTriedAi": {
             "type": "boolean"
           },
           "hasCompletedOnboardingChecklist": {
@@ -30241,6 +30327,19 @@
           "socialOptIn": {
             "type": "boolean"
           },
+          "proactiveAiEnabled": {
+            "type": "boolean"
+          },
+          "hasTriedAstra": {
+            "type": "boolean",
+            "deprecated": true,
+            "x-sunset": "2027-01-05"
+          },
+          "proactiveAstraEnabled": {
+            "type": "boolean",
+            "deprecated": true,
+            "x-sunset": "2027-01-05"
+          },
           "uses24HourClock": {
             "type": "boolean",
             "default": true
@@ -30254,10 +30353,6 @@
                 "$ref": "#/components/schemas/PublicProfileSettings"
               }
             ]
-          },
-          "proactiveAstraEnabled": {
-            "type": "boolean",
-            "default": false
           },
           "marketingEmailConsent": {
             "type": [
@@ -32197,7 +32292,7 @@
           }
         }
       },
-      "SetProactiveAstraEnabledRequest": {
+      "SetProactiveAiEnabledRequest": {
         "required": [
           "enabled"
         ],
@@ -34434,7 +34529,7 @@
       "name": "Onboarding"
     },
     {
-      "name": "ProactiveAstra"
+      "name": "ProactiveAi"
     },
     {
       "name": "Profile"

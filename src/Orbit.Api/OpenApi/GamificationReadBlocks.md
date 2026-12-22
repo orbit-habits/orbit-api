@@ -13,7 +13,7 @@ failure still fails the operation; it does not produce a partial success card.
 
 The existing capability mechanism requires `clientContext.supportsParts=true`
 and the exact `gamification` string in `clientContext.partKinds`. There is no
-new capability boolean. `astra_status_blocks_disabled` disables this kind along
+new capability boolean. `ai_status_blocks_disabled` disables this kind along
 with the existing status cards. `supportsStreakCard` alone does not enable it.
 Clients without the new capability receive no new card or top-level field.
 Combined reads retain their existing streak capability requirements and fields.
