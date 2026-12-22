@@ -49,7 +49,7 @@ public class AchievementProgressService(
         var totalCompletions = habitIds.Count == 0
             ? 0
             : await habitLogRepository.CountAsync(
-                l => habitIds.Contains(l.HabitId) && l.Date >= totalCompletionCutoff, cancellationToken);
+                l => habitIds.Contains(l.HabitId) && l.Value > 0 && l.Date >= totalCompletionCutoff, cancellationToken);
 
         var goalsCreated = await goalRepository.CountAsync(g => g.UserId == user.Id, cancellationToken);
         var goalsCompleted = await goalRepository.CountAsync(
