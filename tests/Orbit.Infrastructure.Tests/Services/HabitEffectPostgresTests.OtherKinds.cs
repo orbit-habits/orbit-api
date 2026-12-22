@@ -34,7 +34,7 @@ public sealed partial class HabitEffectPostgresTests
         "create_goal", "update_goal", "delete_goal", "update_goal_status", "update_goal_progress", "link_habits_to_goal",
         "reorder_goals", "create_tag", "update_tag", "delete_tag", "create_checklist_template",
         "update_checklist_template", "delete_checklist_template", "update_profile_preferences", "set_ai_summary",
-        "set_proactive_astra", "update_notifications", "delete_notifications", "get_referral_code"
+        "set_proactive_ai", "update_notifications", "delete_notifications", "get_referral_code"
     ];
 
     [PostgresTheory]
@@ -410,7 +410,7 @@ public sealed partial class HabitEffectPostgresTests
             "delete_checklist_template" => new { template_id = TemplateId },
             "update_profile_preferences" => new { action = "set_language", language = "pt-BR" },
             "set_ai_summary" => new { enabled = false },
-            "set_proactive_astra" => new { enabled = false },
+            "set_proactive_ai" => new { enabled = false },
             "update_notifications" => new { action = "mark_read", notification_id = NotificationIds[0] },
             "delete_notifications" => new { action = "delete_selected", notification_ids = NotificationIds },
             "get_referral_code" => new { },

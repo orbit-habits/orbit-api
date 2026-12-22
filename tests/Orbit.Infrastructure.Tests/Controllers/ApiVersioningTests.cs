@@ -60,7 +60,7 @@ public sealed class ApiVersioningTests : IAsyncLifetime
 
         var flags = Substitute.For<IFeatureFlagService>();
         flags.ResolveForUserAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>())
-            .Returns(new[] { new ResolvedFeatureFlag("astra_eval_trace", false, null) });
+            .Returns(new[] { new ResolvedFeatureFlag("ai_eval_trace", false, null) });
         builder.Services.AddSingleton(flags);
 
         _application = builder.Build();

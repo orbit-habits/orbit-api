@@ -143,7 +143,7 @@ public partial class AiIntentServiceStreamingTests
     public async Task ServerConversation_ReplaysReservationAndDateFollowUpWithoutClientHistory(string outcome)
     {
         using var fixture = new ConversationTurnRecorderTests.Fixture();
-        using var script = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "AstraDates", "pt-BR.json")));
+        using var script = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "AiDates", "pt-BR.json")));
         var scenario = script.RootElement;
         var firstOutput = ResponsesTestData.Response();
         firstOutput.OutputItems.Add(ResponseItem.CreateFunctionCallItem("reservation", "create_habit",

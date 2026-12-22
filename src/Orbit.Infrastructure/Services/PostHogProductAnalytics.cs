@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Orbit.Application.Common;
 using Orbit.Domain.Interfaces;
 using PostHog;
 
@@ -7,6 +8,7 @@ namespace Orbit.Infrastructure.Services;
 /// <summary>
 /// Sends product-analytics events to the PostHog US project. <see cref="IPostHogClient.Capture"/> only
 /// enqueues onto the SDK's batching queue, so the call returns without waiting on the network.
+/// A renamed event is also captured under its previous name, with its previous aggregate identity, until the contract stage.
 /// </summary>
 public sealed partial class PostHogProductAnalytics(
     IPostHogClient postHogClient,
@@ -14,12 +16,9 @@ public sealed partial class PostHogProductAnalytics(
 {
     public void CaptureAggregateEvent(string eventName, IReadOnlyDictionary<string, object> properties)
     {
-        var distinctId = eventName == "$ai_generation" ? "aggregate:astra_ai" : "aggregate:astra_crisis_resources";
-        var enqueued = postHogClient.Capture(
-            distinctId,
-            eventName,
-            new Dictionary<string, object>(properties));
-        LogCaptureResult(eventName, distinctId, enqueued);
+        Capture(eventName == "$ai_generation" ? "aggregate:ai" : "aggregate:ai_crisis_resources", eventName, properties);
+        if (LegacyAiNames.Events.TryGetValue(eventName, out var previous))
+            Capture("aggregate:astra_crisis_resources", previous, properties);
     }
 
     public void CaptureUserEvent(
@@ -37,8 +36,14 @@ public sealed partial class PostHogProductAnalytics(
             eventProperties["$set"] = new Dictionary<string, object> { ["plan"] = plan };
         eventProperties["$unset"] = new[] { "isYearlyPro" };
 
-        var enqueued = postHogClient.Capture(distinctId, eventName, eventProperties);
+        Capture(distinctId, eventName, eventProperties);
+        if (LegacyAiNames.Events.TryGetValue(eventName, out var previous))
+            Capture(distinctId, previous, eventProperties);
+    }
 
+    private void Capture(string distinctId, string eventName, IReadOnlyDictionary<string, object> properties)
+    {
+        var enqueued = postHogClient.Capture(distinctId, eventName, new Dictionary<string, object>(properties));
         LogCaptureResult(eventName, distinctId, enqueued);
     }
 

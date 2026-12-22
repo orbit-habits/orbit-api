@@ -50,7 +50,7 @@ public static class ChatToolNamespaces
         ("account_settings", "Profile, preferences, notifications, subscription, referral, support and account management.",
             ["delete_notifications", "get_notifications", "get_profile", "get_referral_code", "get_referral_overview",
                 "get_subscription_overview", "manage_account", "manage_subscription", "send_support_request", "set_ai_summary",
-                "set_proactive_astra", "update_notifications", "update_profile_preferences"]),
+                "set_proactive_ai", "update_notifications", "update_profile_preferences"]),
         ("integrations", "API keys, calendar sync and Notion tasks.",
             ["get_api_keys", "get_notion_tasks", "manage_api_keys", "manage_calendar_sync"])
     ];

@@ -31,7 +31,7 @@ public partial class AgentChatWriteHoldTests
     public async Task ReservationReplay_PendingOperationsSupplyOnlyThisConversationsLastPreview(string language, string outcome)
     {
         using var fixture = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory,
-            "Fixtures", "AstraDates", language + ".json")));
+            "Fixtures", "AiDates", language + ".json")));
         var script = fixture.RootElement;
         var dates = Substitute.For<IUserDateService>();
         dates.GetUserTodayAsync(_userId, Arg.Any<CancellationToken>()).Returns(new DateOnly(2026, 11, 1));

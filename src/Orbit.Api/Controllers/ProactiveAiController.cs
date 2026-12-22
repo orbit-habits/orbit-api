@@ -15,7 +15,7 @@ namespace Orbit.Api.Controllers;
 [ApiVersion(1.0)]
 [ApiVersion(2.0)]
 [Route("api/ai/proactive")]
-[Tags("ProactiveAstra")]
+[Tags("ProactiveAi")]
 public sealed class ProactiveAiController(ISender sender) : ControllerBase
 {
     [HttpGet("current")]

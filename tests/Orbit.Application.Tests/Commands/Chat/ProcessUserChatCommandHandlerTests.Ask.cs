@@ -51,7 +51,7 @@ public partial class ProcessUserChatCommandHandlerTests
         await _blockStore.Received(1).AddAsync(Arg.Any<IssuedAiBlock>(), Arg.Any<CancellationToken>());
         await AssertOnlyAskSelectionRead();
         await _aiIntentService.DidNotReceiveWithAnyArgs().ContinueWithToolResultsAsync(default!, default!, default, default);
-        _productAnalytics.Received(1).CaptureUserEvent(UserId, "astra_block_issued", Arg.Any<string>(), Arg.Any<IReadOnlyDictionary<string, object>>());
+        _productAnalytics.Received(1).CaptureUserEvent(UserId, "ai_block_issued", Arg.Any<string>(), Arg.Any<IReadOnlyDictionary<string, object>>());
     }
 
     [Theory]
@@ -211,7 +211,7 @@ public partial class ProcessUserChatCommandHandlerTests
         _ = _conversationRecorder.Received(1).RecordAsync(Arg.Is<ConversationTurnCapture>(turn =>
             turn.UserContent == "When?\n" + message && turn.AssistantContent == result.Value.AiMessage
             && !turn.UsedModel && turn.ToolCallsJson == "[]"));
-        _productAnalytics.Received(1).CaptureUserEvent(UserId, "astra_message_sent", null,
+        _productAnalytics.Received(1).CaptureUserEvent(UserId, "ai_message_sent", null,
             Arg.Is<IReadOnlyDictionary<string, object>>(properties => (int)properties["round_count"] == 0
                 && (int)properties["tool_call_count"] == 0));
         await _moderation.DidNotReceiveWithAnyArgs().CheckTextAsync(default!, default);
@@ -429,6 +429,6 @@ public partial class ProcessUserChatCommandHandlerTests
             _ = _conversationRecorder.DidNotReceiveWithAnyArgs().RecordAsync(default!);
         await _aiIntentService.DidNotReceiveWithAnyArgs().SendWithToolsAsync(default!, default, default);
         await _payGate.DidNotReceiveWithAnyArgs().TryConsumeAiMessage(default, default!, default);
-        _productAnalytics.Received(1).CaptureUserEvent(UserId, "astra_block_answered", Arg.Any<string>(), Arg.Any<IReadOnlyDictionary<string, object>>());
+        _productAnalytics.Received(1).CaptureUserEvent(UserId, "ai_block_answered", Arg.Any<string>(), Arg.Any<IReadOnlyDictionary<string, object>>());
     }
 }

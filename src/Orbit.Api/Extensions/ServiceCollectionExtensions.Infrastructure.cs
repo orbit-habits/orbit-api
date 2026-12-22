@@ -442,7 +442,11 @@ public static partial class ServiceCollectionExtensions
         {
             if (context.Description.ActionDescriptor is ControllerActionDescriptor action &&
                 action.MethodInfo.IsDefined(typeof(ObsoleteAttribute), false))
+            {
                 operation.Deprecated = true;
+                operation.Extensions ??= new Dictionary<string, IOpenApiExtension>();
+                operation.Extensions[DeprecationSunset.Extension] = DeprecationSunset.Value();
+            }
             return Task.CompletedTask;
         });
         options.AddSchemaTransformer((schema, context, _) => ConfigureOrbitSchema(schema, context, artifact.Revision == "r1"));
@@ -478,7 +482,11 @@ public static partial class ServiceCollectionExtensions
         }
         if (type.IsDefined(typeof(ObsoleteAttribute), false)
             || context.JsonPropertyInfo?.AttributeProvider?.IsDefined(typeof(ObsoleteAttribute), false) == true)
+        {
             schema.Deprecated = true;
+            schema.Extensions ??= new Dictionary<string, IOpenApiExtension>();
+            schema.Extensions[DeprecationSunset.Extension] = DeprecationSunset.Value();
+        }
         return Task.CompletedTask;
     }
 

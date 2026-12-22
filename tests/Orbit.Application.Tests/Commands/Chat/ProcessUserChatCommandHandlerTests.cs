@@ -910,7 +910,7 @@ public partial class ProcessUserChatCommandHandlerTests
         events.Select(streamEvent => streamEvent.Type).Should().Equal("reset", "delta");
         events[1].Text.Should().Be(result.Value.AiMessage);
         _productAnalytics.Received(1).CaptureAggregateEvent(
-            "astra_crisis_resources_shown",
+            "ai_crisis_resources_shown",
             Arg.Is<IReadOnlyDictionary<string, object>>(properties =>
                 (string)properties["delivery_path"] == "stream"));
     }
@@ -943,7 +943,7 @@ public partial class ProcessUserChatCommandHandlerTests
             CancellationToken.None);
 
         _productAnalytics.Received(1).CaptureAggregateEvent(
-            "astra_crisis_resources_shown",
+            "ai_crisis_resources_shown",
             Arg.Is<IReadOnlyDictionary<string, object>>(properties =>
                 properties.Count == 3
                 && (int)properties["count"] == 1
@@ -2965,7 +2965,7 @@ public partial class ProcessUserChatCommandHandlerTests
             CancellationToken.None);
 
         _productAnalytics.Received(1).CaptureUserEvent(
-            UserId, "astra_follow_up_sent", Arg.Any<string>(), Arg.Any<IReadOnlyDictionary<string, object>>());
+            UserId, "ai_follow_up_sent", Arg.Any<string>(), Arg.Any<IReadOnlyDictionary<string, object>>());
     }
 
     [Fact]
@@ -3480,7 +3480,7 @@ public partial class ProcessUserChatCommandHandlerTests
     public async Task Handle_ProductionCreateHabitFailure_DoesNotExposeToolSchemaArguments()
     {
         _featureFlagService.GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>())
-            .Returns(new[] { "astra_conversation_recording" });
+            .Returns(new[] { "ai_conversation_recording" });
         var user = User.Create("Alex", "alex@test.com").Value;
         user.SetLanguage("pt-BR");
         SetupUserAndPayGate(user);

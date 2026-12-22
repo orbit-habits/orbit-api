@@ -91,5 +91,4 @@ question order and selected-option order do not affect identity. Changed typed
 values cannot replay a previous response. A replay on a client without support
 becomes text containing prompts, choices and numeric bounds.
 
-The published artifacts name the schemas `AstraQuestionBlock` and `AstraBlockAnswer`.
-`PublishedSchemaNames` keeps these wire names for the C# `AiQuestionBlock` and `AiBlockAnswer` types.
+The published artifacts name the schemas `AiQuestionBlock` and `AiBlockAnswer`, after their C# types.

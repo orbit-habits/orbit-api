@@ -143,7 +143,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var stored = JsonSerializer.Deserialize<ChatResponse>(json, ChatStreamEvent.SerializerOptions)!;
         client ??= new AgentClientContext(SupportsParts: true, PartKinds: ["habitList", "recordList"],
             SupportsHabitListCard: true, SupportsRecordListCard: true, SupportsHabitListDoneStatus: true);
-        var replay = ChatResponseNegotiation.ForClient(stored, client, ["astra_block_first"], language);
+        var replay = ChatResponseNegotiation.ForClient(stored, client, ["ai_block_first"], language);
         ChatStreamEvent.Final(replay).ToJson().Should().Be(ChatStreamEvent.Final(response).ToJson());
     }
 }

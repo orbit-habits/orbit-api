@@ -111,7 +111,7 @@ public sealed partial class ChatWriteHoldHandlerTests
         result.Value.Parts.Should().BeEmpty();
         result.Value.Actions.Should().BeEmpty();
         events.Should().NotContain(item => item.Type == "delta");
-        _productAnalytics.Received().CaptureUserEvent(_userId, "astra_answer_composed", Arg.Any<string?>(), Arg.Any<IReadOnlyDictionary<string, object>?>());
+        _productAnalytics.Received().CaptureUserEvent(_userId, "ai_answer_composed", Arg.Any<string?>(), Arg.Any<IReadOnlyDictionary<string, object>?>());
         _pendingOperationStore.GetAwaiting(_userId).Should().ContainSingle();
         await _habitRepo.DidNotReceive().AddAsync(Arg.Any<Habit>(), Arg.Any<CancellationToken>());
     }

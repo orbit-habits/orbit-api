@@ -196,7 +196,7 @@ public partial class ProcessUserChatCommandHandlerTests
         EnableComposition();
         if (mode == "disabled")
             _featureFlagService.GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>())
-                .Returns(["astra_block_first", "astra_parts_disabled", "astra_conversation_recording"]);
+                .Returns(["ai_block_first", "ai_parts_disabled", "ai_conversation_recording"]);
         var tool = new BulkCreateHabitsTool(_mediator);
         var handler = CreateHandler(tool);
         var held = HoldReplayWrites(tool);
@@ -230,7 +230,7 @@ public partial class ProcessUserChatCommandHandlerTests
 
     private void EnableComposition() => _featureFlagService
         .GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>())
-        .Returns(["astra_block_first", "astra_conversation_recording"]);
+        .Returns(["ai_block_first", "ai_conversation_recording"]);
 
     [Fact]
     public async Task Composition_OneContextualFollowUpPreservesLegacyQuestionAndStoredParts()

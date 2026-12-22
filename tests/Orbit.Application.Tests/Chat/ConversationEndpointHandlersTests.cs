@@ -115,6 +115,7 @@ public class ConversationEndpointHandlersTests
         Received.InOrder(() =>
         {
             work.AcquireAdvisoryLockAsync($"astra-blocks:{user}", Arg.Any<CancellationToken>());
+            work.AcquireAdvisoryLockAsync($"ai-blocks:{user}", Arg.Any<CancellationToken>());
             store.CloseAsync(block, user, Arg.Any<DateTime>(), Arg.Any<CancellationToken>());
         });
         new CloseChatBlockCommandValidator().Validate(new CloseChatBlockCommand(user, Guid.Empty)).IsValid.Should().BeFalse();

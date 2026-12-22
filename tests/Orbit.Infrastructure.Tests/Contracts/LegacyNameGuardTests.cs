@@ -15,7 +15,6 @@ public class LegacyNameGuardTests
     private const string TableOrColumn = "table or column name: the database keeps the stored name";
     private const string HarnessName = "harness name: the owner types it and no person who uses the app sees it";
     private const string ConfigKey = "configuration or setting key: an environment keeps this exact text";
-    private const string SeedText = "seed data text: a change needs a migration";
     private const string LockKey = "advisory lock key: instances in a rolling release must agree on it";
 
     private static readonly Regex LegacyName = new(@"Astra|ASTRA|(?<![A-Za-z])astra", RegexOptions.None, TimeSpan.FromSeconds(1));
@@ -25,25 +24,23 @@ public class LegacyNameGuardTests
         (@"ASTRA_BLOCK_[A-Z_]+", WireName),
         (@"set_proactive_astra", WireName),
         (@"astra_[a-z_]+", WireName),
+        (@"""astra_""", WireName),
         (@"""profile\.proactive-astra\.write""", WireName),
         (@"/api/Profile/proactive-astra", WireName),
         (@"""proactive-astra""", WireName),
-        (@"""hasTriedAstra""", WireName),
-        (@"""proactiveAstraEnabled""", WireName),
-        (@"""storedProactiveAstraEnabled""", WireName),
+        (@"(?<=[""`.])hasTriedAstra(?=[""`])", WireName),
+        (@"(?<=[""`.])proactiveAstraEnabled(?=[""`])", WireName),
+        (@"(?<=[""`.])storedProactiveAstraEnabled(?=[""`])", WireName),
         (@"""setProactiveAstra""", WireName),
         (@"\$""proactiveAstra\.\{enabled\}""", WireName),
         (@"""astraAllowance""", WireName),
-        (@"(?<=[""/`])(SetProactiveAstraEnabledRequest|Astra(BlockAnswer|NextAction|PlanStep|Plan|QuestionAnswer|QuestionBlock|QuestionOption|QuestionProgress|Question))(?=[""`])", WireName),
-        (@"""ProactiveAstra""", WireName),
+        (@"(?<=[""/`])Astra(NextAction|PlanStep|Plan)(?=[""`])", WireName),
         (@"""chat\.read\.astraAllowance""", WireName),
         (@"""ProactiveAstraEnabled""", TableOrColumn),
         (@"""HasTriedAstra""", TableOrColumn),
         (@"""IssuedAstraBlocks""", TableOrColumn),
-        (@"AstraGroundingEnforce", ConfigKey),
         (@"""IssuedAstraBlocksDays""", ConfigKey),
-        (@"\$""astra-blocks:\{request\.UserId\}""", LockKey),
-        (@"\(string\?\)""[^""]*Astra[^""]*""", SeedText),
+        (@"\$""astra-blocks:\{userId\}""", LockKey),
     ];
 
     private static string Root()
@@ -121,7 +118,6 @@ public class LegacyNameGuardTests
                 && !path.StartsWith(".git/", StringComparison.Ordinal))
             .Where(path => LegacyName.IsMatch(path))
             .Where(path => !path.Contains("/Migrations/", StringComparison.Ordinal)
-                && !path.StartsWith("evals/astra/", StringComparison.Ordinal)
                 && !path.Contains("/Fixtures/", StringComparison.Ordinal))
             .ToList();
 

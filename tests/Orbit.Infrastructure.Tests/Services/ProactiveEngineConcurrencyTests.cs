@@ -68,7 +68,7 @@ public class ProactiveEngineConcurrencyTests
 
         await using var verify = database.CreateContext();
         (await verify.ProactiveItems.CountAsync(item => item.Trigger == ProactiveTrigger.MorningPlan)).Should().Be(1);
-        analytics.Received().CaptureUserEvent(user.Id, "astra_proactive_item_created", Arg.Any<string>(),
+        analytics.Received().CaptureUserEvent(user.Id, "ai_proactive_item_created", Arg.Any<string>(),
             Arg.Is<Dictionary<string, object>>(properties => (string)properties["trigger"] == nameof(ProactiveTrigger.MorningPlan)));
         database.Context.ChangeTracker.Entries<User>().Should().OnlyContain(entry => entry.State == EntityState.Unchanged);
         var saved = await verify.Users.SingleAsync();

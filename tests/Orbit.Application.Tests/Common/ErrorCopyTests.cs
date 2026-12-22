@@ -58,7 +58,7 @@ public class ErrorCopyTests
     }
 
     [Fact]
-    public void NoResolvedSentenceNamesAstra()
+    public void NoResolvedSentenceNamesTheRetiredName()
     {
         ErrorCopy.All.Values.Concat(ErrorCopy.AllCounted.Values)
             .SelectMany(copy => new[] { copy.En, copy.PtBr })

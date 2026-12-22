@@ -597,7 +597,7 @@ public partial class ProcessUserChatCommandHandler
         {
             await execution.UnitOfWork.ExecuteOnceInTransactionAsync(async token =>
             {
-                await execution.UnitOfWork.AcquireAdvisoryLockAsync($"astra-blocks:{request.UserId}", token);
+                await AiBlockLock.AcquireAsync(execution.UnitOfWork, request.UserId, token);
                 var block = await execution.BlockStore.GetAsync(request.BlockAnswer!.BlockId, request.UserId, token);
                 if (block?.AnsweredAtUtc != claim || block.ResponseJson is not null)
                     throw new InvalidOperationException("Block answer reservation was lost.");

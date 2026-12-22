@@ -12,7 +12,7 @@
           "question": "Qual lembrete você quer dizer?",
           "options": [
             {
-              "id": "previous_astra_message",
+              "id": "previous_ai_message",
               "label": "O lembrete anterior",
               "description": "Ver o que falta hoje"
             },

@@ -40,6 +40,7 @@ public class ServerConversationMigrationTests
         var db = database.Context;
         var user = Orbit.Domain.Entities.User.Create("Migration", "migration@example.com").Value;
         db.Users.Add(user);
+        db.AppFeatureFlags.Add(Orbit.Domain.Entities.AppFeatureFlag.Create("astra_conversation_recording", false, null, "Stored before the AI key"));
         db.ConversationTurns.Add(Orbit.Domain.Entities.ConversationTurn.Create(user.Id, Guid.NewGuid(), "user", DateTime.UtcNow,
             null, "Retained legacy conversation", "[]").Value);
         await db.SaveChangesAsync();

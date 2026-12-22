@@ -239,7 +239,7 @@ db.ProactiveItems.Where(i => ids.Contains(i.UserId)
         {
             batch.Items.Add(entry.Item);
             var pushed = entry.Item.PushedAtUtc.HasValue;
-            Capture(user, "astra_proactive_item_created", new Dictionary<string, object>
+            Capture(user, "ai_proactive_item_created", new Dictionary<string, object>
             { ["trigger"] = entry.Item.Trigger.ToString(), ["pushed"] = pushed });
             if (pushed) jobs.Enqueue<ProactivePushJob>(job => job.ExecuteAsync(user.Id, entry.Item.Text, CancellationToken.None));
         }
@@ -662,7 +662,7 @@ db.ProactiveItems.Where(i => ids.Contains(i.UserId)
         };
         if (item.ShownAtUtc.HasValue && item.OpenedAtUtc.HasValue)
             properties["minutes_from_shown_to_opened"] = Math.Max(0, (item.OpenedAtUtc.Value - item.ShownAtUtc.Value).TotalMinutes);
-        Capture(user, "astra_proactive_item_ended", properties);
+        Capture(user, "ai_proactive_item_ended", properties);
     }
 
     private void Capture(User user, string name, Dictionary<string, object> properties)

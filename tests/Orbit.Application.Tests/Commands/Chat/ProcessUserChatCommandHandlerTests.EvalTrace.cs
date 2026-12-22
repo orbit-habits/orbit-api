@@ -31,7 +31,7 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         SetupUserAndPayGate();
         _featureFlagService.GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>())
-            .Returns(new[] { "astra_eval_trace" });
+            .Returns(new[] { "ai_eval_trace" });
         _mediator.Send(Arg.Any<SubscribePushCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
         _mediator.Send(Arg.Any<UnsubscribePushCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
         const string endpoint = "private-fcm-registration";
@@ -88,7 +88,7 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         SetupUserAndPayGate();
         _featureFlagService.GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>())
-            .Returns(new[] { "astra_eval_trace" });
+            .Returns(new[] { "ai_eval_trace" });
         var first = ReadTool("query_habits", new ToolResult(true, Payload: new { count = 2 }));
         var second = ReadTool("query_goals", new ToolResult(true, Payload: new { count = 1 }));
         first.Order.Returns(2);
@@ -140,7 +140,7 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         SetupUserAndPayGate();
         _featureFlagService.GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>())
-            .Returns(flagged ? new[] { "astra_eval_trace" } : Array.Empty<string>());
+            .Returns(flagged ? new[] { "ai_eval_trace" } : Array.Empty<string>());
         var tool = ReadTool("query_habits", new ToolResult(true, Payload: new { count = 1 }));
         SetupReadToolReply("query_habits", "Here are your habits.");
 
@@ -152,7 +152,7 @@ public partial class ProcessUserChatCommandHandlerTests
         EvalResponseJson(result.Value, true).TryGetProperty("evalTrace", out _).Should().BeFalse();
 
         _featureFlagService.GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>())
-            .Returns(new[] { "astra_eval_trace" });
+            .Returns(new[] { "ai_eval_trace" });
         var traced = await CreateHandler(tool).Handle(new ProcessUserChatCommand(UserId, "Find my habits",
             EvalTraceRequested: true), CancellationToken.None);
         EvalResponseJson(result.Value, false).GetRawText().Should()
@@ -170,7 +170,7 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         SetupUserAndPayGate();
         _featureFlagService.GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>())
-            .Returns(new[] { "astra_eval_trace" });
+            .Returns(new[] { "ai_eval_trace" });
         var tool = ReadTool("query_habits", new ToolResult(true));
         SetupReadToolReply("query_habits", "Unable to run.");
         var handler = CreateHandler(tool);
@@ -201,7 +201,7 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         SetupUserAndPayGate();
         _featureFlagService.GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>())
-            .Returns(new[] { "astra_eval_trace" });
+            .Returns(new[] { "ai_eval_trace" });
         _mediator.Send(Arg.Any<CreateApiKeyCommand>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(new CreateApiKeyResponse(Guid.NewGuid(), "Eval key", "credential-value",
                 "prefix", ["habits:read"], true, null, new DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Utc))));
@@ -226,7 +226,7 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         SetupUserAndPayGate();
         _featureFlagService.GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>())
-            .Returns(new[] { "astra_eval_trace" });
+            .Returns(new[] { "ai_eval_trace" });
         var later = ReadTool("query_habits", new ToolResult(true));
         SetupAiResponse(new AiResponse
         {
@@ -260,7 +260,7 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         var quota = CreateRealPayGate(User.Create("Alex", "eval@example.com").Value);
         _featureFlagService.GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>())
-            .Returns(new[] { "astra_eval_trace" });
+            .Returns(new[] { "ai_eval_trace" });
         var block = RetryChoice();
         var tool = ReadTool("query_habits", new ToolResult(true, Payload: new { count = 1 }));
         SetupReadToolReply("query_habits", "Here are your habits.");
@@ -286,7 +286,7 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         SetupUserAndPayGate();
         _featureFlagService.GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>())
-            .Returns(new[] { "astra_eval_trace" });
+            .Returns(new[] { "ai_eval_trace" });
         SetupAiResponse(new AiResponse { TextMessage = "Hello." });
 
         var result = await CreateHandler().Handle(new ProcessUserChatCommand(UserId, "Hello",
@@ -302,13 +302,13 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         SetupUserAndPayGate();
         _featureFlagService.GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>())
-            .Returns(new[] { "astra_eval_trace" });
+            .Returns(new[] { "ai_eval_trace" });
         _mediator.Send(Arg.Any<ManageFeatureFlagsCommand>(), Arg.Any<CancellationToken>())
             .Returns(Result.Failure<AdminFeatureFlag>("Unknown account emails: other@example.com",
                 FeatureFlagActions.UnknownAccounts));
         SetupReadToolReply("manage_feature_flags", "Flag updated.");
         SetupAiResponse(ToolResponse("manage_feature_flags", "admin-call",
-            """{"action":"enable_for_accounts","key":"astra_eval_trace","emails":["other@example.com"]}"""));
+            """{"action":"enable_for_accounts","key":"ai_eval_trace","emails":["other@example.com"]}"""));
 
         var result = await CreateHandler(new ManageFeatureFlagsTool(_mediator)).Handle(new ProcessUserChatCommand(UserId,
             "Update a flag", EvalTraceRequested: true), default);
@@ -326,7 +326,7 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         SetupUserAndPayGate();
         _featureFlagService.GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>())
-            .Returns(new[] { "astra_eval_trace" });
+            .Returns(new[] { "ai_eval_trace" });
         var tool = ReadTool("query_habits", new ToolResult(true));
         SetupAiResponse(ToolResponse("query_habits", "budget-call", "{}") with
         {
@@ -347,7 +347,7 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         SetupUserAndPayGate();
         _featureFlagService.GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>())
-            .Returns(new[] { "astra_eval_trace" });
+            .Returns(new[] { "ai_eval_trace" });
         _mediator.Send(Arg.Any<ConfirmAccountDeletionCommand>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(new DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Utc)));
         SetupReadToolReply("manage_account", "Deletion scheduled.");
@@ -370,7 +370,7 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         SetupUserAndPayGate();
         _featureFlagService.GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>())
-            .Returns(new[] { "astra_eval_trace" });
+            .Returns(new[] { "ai_eval_trace" });
         _mediator.Send(Arg.Any<GetOrCreateReferralCodeCommand>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success("shareable-code"));
         SetupReadToolReply("get_referral_code", "Here is your referral code.");

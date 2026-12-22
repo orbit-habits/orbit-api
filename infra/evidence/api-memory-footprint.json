@@ -32,7 +32,7 @@
   },
   "httpLoad": [
     {
-      "label": "astra-prod-f84ab32cf-arm64",
+      "label": "ai-prod-f84ab32cf-arm64",
       "image": "f84ab32cf (production image)",
       "override": null,
       "reads": {
@@ -352,7 +352,7 @@
       }
     },
     {
-      "label": "astra-main-arm64",
+      "label": "ai-main-arm64",
       "image": "0645f0692 (main)",
       "override": null,
       "reads": {
@@ -1222,7 +1222,7 @@
     "firstCreateMilliseconds": 218,
     "secondCreateMilliseconds": 0,
     "liveManagedBytesAfterReleaseAndCollection": 42030472,
-    "mappedAfterHttpLoadWithoutAstra": false,
+    "mappedAfterHttpLoadWithoutAi": false,
     "finding": "The library caches the vocabulary statically, so releasing the API reference frees nothing."
   },
   "publishOutput": {

@@ -13,7 +13,7 @@ public sealed class CloseChatBlockCommandHandler(IIssuedAiBlockStore store, IUni
     public Task<Result> Handle(CloseChatBlockCommand request, CancellationToken cancellationToken) =>
         unitOfWork.ExecuteInTransactionAsync(async token =>
         {
-            await unitOfWork.AcquireAdvisoryLockAsync($"astra-blocks:{request.UserId}", token);
+            await AiBlockLock.AcquireAsync(unitOfWork, request.UserId, token);
             if (await store.CloseAsync(request.BlockId, request.UserId, TimeProvider.System.GetUtcNow().UtcDateTime, token))
                 return Result.Success();
             var block = await store.GetAsync(request.BlockId, request.UserId, token);
