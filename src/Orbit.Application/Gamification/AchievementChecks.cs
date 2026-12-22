@@ -117,7 +117,7 @@ public static class AchievementChecks
         if (scheduledToday.Count == 0) return;
 
         var allDone = scheduledToday.All(h => completedDates?.Contains((h.Id, today))
-            ?? h.Logs.Any(l => l.Date == today));
+            ?? h.Logs.Any(l => !l.IsDeleted && l.Date == today && l.Value > 0));
         if (allDone)
             TryGrant(AchievementDefinitions.PerfectDay, user, earned, newAchievements);
     }
@@ -149,7 +149,7 @@ public static class AchievementChecks
             }
 
             var allDone = scheduledForDay.All(h => completedDates?.Contains((h.Id, day))
-                ?? h.Logs.Any(l => l.Date == day));
+                ?? h.Logs.Any(l => !l.IsDeleted && l.Date == day && l.Value > 0));
             if (!allDone) break;
 
             consecutivePerfectDays++;

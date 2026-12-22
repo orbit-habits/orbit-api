@@ -141,7 +141,7 @@ public partial class GamificationService(
             .ToList();
         var perfectHabitIds = allUserHabits.Select(h => h.Id).ToList();
         var completedDates = (await repos.HabitLogRepository.ProjectAsync(
-            log => perfectHabitIds.Contains(log.HabitId) && log.Date >= perfectStreakCutoff && log.Date <= today,
+            log => perfectHabitIds.Contains(log.HabitId) && log.Value > 0 && log.Date >= perfectStreakCutoff && log.Date <= today,
             query => query.Select(log => new HabitCompletionDate(log.HabitId, log.Date)).Distinct(), ct))
             .Select(log => (log.HabitId, log.Date))
             .ToHashSet();
