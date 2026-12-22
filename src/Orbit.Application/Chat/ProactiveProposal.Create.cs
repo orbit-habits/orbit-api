@@ -127,11 +127,20 @@ public static partial class ProactiveProposal
         if (parts is not [var part] || StatedTimeOfDay.StatesTimeNumber(message)) return false;
         var habit = operation != "bulk_create_habits" ? root
             : root["habits"] is JsonArray { Count: 1 } habits ? habits[0] as JsonObject : null;
-        if (habit is null || TimedFields.Any(field => HasValue(habit[field]))
-            || UntimedFlags.Any(flag => habit[flag]?.GetValueKind() == JsonValueKind.True)) return false;
+        if (habit is null) return false;
+        var suggested = habit[Argument] is JsonArray offered ? offered.Select(name => name?.ToString()).ToHashSet() : new HashSet<string?>();
+        if (TimedFields.Any(field => HasValue(habit[field]) && !IsOnlySuggestedReminder(field, suggested))
+            || UntimedFlags.Any(flag => habit[flag]?.GetValueKind() == JsonValueKind.True && !IsOnlySuggestedReminder(flag, suggested))) return false;
         habit["due_time"] = string.Create(CultureInfo.InvariantCulture, $"{part.Usual:HH:mm}");
         return true;
     }
+
+    /// <summary>
+    /// A reminder that the model only offers in <c>suggested_fields</c> is no word of the person about the time. The default reminder
+    /// counts minutes before a time, so it must not stop the usual time of a part of the day that the message names.
+    /// </summary>
+    private static bool IsOnlySuggestedReminder(string field, IReadOnlySet<string?> suggested) =>
+        field is "reminder_enabled" or "reminder_times" && suggested.Contains(field);
 
     /// <summary>
     /// A create of one new habit whose message names weekdays one by one takes them as its days when the model sent a count

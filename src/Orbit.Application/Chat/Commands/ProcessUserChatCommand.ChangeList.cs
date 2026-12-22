@@ -73,7 +73,9 @@ public partial class ProcessUserChatCommandHandler
             execution.PendingOperationStore, ct,
             withdraw: prepared => results.Previews.WithdrawList(request.UserId, execution.PendingOperationStore, mark,
                 [.. prepared.Select(preview => preview.Id)]),
-            refused: AskEnabled(request, context) ? UnaskedDuplicates(request, changes, askRecords, results) : [],
+            refused: AskEnabled(request, context)
+                ? UnaskedDuplicates(request, changes, askRecords, results, DeclaresComplete(response, changeCalls))
+                : [],
             earlier: () => EarlierPreviewsOfTurn(results),
             indexed: SiblingTitleDisambiguator.IndexGroups(context.PromptHabits, habit => context.TodayFacts.DoneTodayIds.Contains(habit.Id)),
             checkedSplits: results.CheckedSplits,
@@ -99,7 +101,7 @@ public partial class ProcessUserChatCommandHandler
             results.ProposedHabitNames.IntersectWith(titles);
             results.PendingDuplicateNames.IntersectWith(duplicates);
             results.RefusedChanges.AddRange(changes);
-            results.Recording?.MarkFailed(request, language, results.ListErrorCodes);
+            MarkListFailed(request, results, language);
             LogChangeListNotPrepared(logger, iteration, request.CorrelationId ?? string.Empty, ErrorCodesOf(errors));
         }
         else if (changes.Length > 0)
@@ -322,10 +324,25 @@ public partial class ProcessUserChatCommandHandler
         };
     }
 
+    /// <summary>True when each change call of the response declares that the list covers the entire request.</summary>
+    private static bool DeclaresComplete(AiResponse response, IReadOnlyCollection<AiToolCall> changeCalls) =>
+        changeCalls.Count > 0 && TerminalWriteDirective.IsComplete(response with { ToolCalls = [.. changeCalls] });
+
+    /// <summary>
+    /// Marks the turn as failed for the record. A list that only <see cref="ChangeListCompiler.CountAsked"/> refused is no failure: the
+    /// message is a question, and the read that follows answers it.
+    /// </summary>
+    private static void MarkListFailed(ProcessUserChatCommand request, ToolExecutionAccumulator results, string? language)
+    {
+        if (results.ListErrorCodes.Any(code => code != ChangeListCompiler.CountAsked))
+            results.Recording?.MarkFailed(request, language, results.ListErrorCodes);
+    }
+
     /// <summary>
     /// The turn holds nothing of a change list with an error. Each change returns the error list with no card, and the
     /// clarification of a create with a missing field stays for an <c>ask</c>. A list that failed only on a refusal
-    /// (<see cref="IsRefusal"/>) does not mark the turn as not prepared. The one split check of a list, and the first list of
+    /// (<see cref="IsRefusal"/>) does not mark the turn as not prepared, and neither does a list that only <see cref="ChangeListCompiler.CountAsked"/>
+    /// refused: the message asks a question, so no change is owed and the read that follows gives the answer. The one split check of a list, and the first list of
     /// the turn that only lacks an action, are no failure, so they leave the repair rounds. A limit refusal keeps its operation result.
     /// </summary>
     private static void HoldNothing(IReadOnlyList<AiToolCall> writes, Dictionary<string, ToolCallOutcome> outcomes,
@@ -337,7 +354,7 @@ public partial class ProcessUserChatCommandHandler
         results.MissingActionReturned |= lacksAction;
         results.ServerFailedWrite |= writes.Any(call => outcomes.TryGetValue(call.Id, out var failed)
             && failed.OperationResult is { Status: AgentOperationStatus.Failed, ErrorCode: null or ErrorCodes.InternalServerError });
-        results.ChangesNotPrepared = !errors.All(error => writes.Any(call => call.Id == error.Change
+        results.ChangesNotPrepared = !errors.All(error => error.Code == ChangeListCompiler.CountAsked || writes.Any(call => call.Id == error.Change
             && outcomes.TryGetValue(call.Id, out var outcome) && IsRefusal(outcome.OperationResult)));
         foreach (var call in writes)
             outcomes[call.Id] = new ToolCallOutcome(new AiToolCallResult(call.Name, call.Id, false, null, null,
