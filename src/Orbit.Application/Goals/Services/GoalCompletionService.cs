@@ -83,19 +83,27 @@ public sealed class GoalCompletionService(
         DerivedGoalPreferences? preferences = null)
     {
         ArgumentNullException.ThrowIfNull(goalIds);
-        var weekStartDay = preferences?.WeekStartDay ?? await userDateService.GetUserWeekStartDayAsync(userId, cancellationToken);
-
         var candidateIds = goalIds.Distinct().ToList();
+        if (passiveSync && candidateIds.Count == 0)
+            return [];
+        var weekStartDay = candidateIds.Count == 0
+            ? 1
+            : preferences?.WeekStartDay ?? await userDateService.GetUserWeekStartDayAsync(userId, cancellationToken);
         if (passiveSync)
-            return candidateIds.Count == 0 ? [] : await SyncDerivedBatchAsync(userId, candidateIds, userToday,
+            return await SyncDerivedBatchAsync(userId, candidateIds, userToday,
                 weekStartDay, true, preferences?.TimeZone, cancellationToken);
+        if (candidateIds.Count == 0)
+        {
+            await unitOfWork.ExecuteInTransactionAsync(async transactionToken =>
+            {
+                await unitOfWork.SaveChangesAsync(transactionToken);
+            }, cancellationToken);
+            return [];
+        }
         return await unitOfWork.ExecuteInTransactionAsync<IReadOnlyList<GoalCompletionUpdate>>(async transactionToken =>
         {
             await unitOfWork.AcquireUserRowLockAsync(userId, transactionToken);
             await unitOfWork.SaveChangesAsync(transactionToken);
-            if (candidateIds.Count == 0)
-                return [];
-
             return await SyncDerivedBatchAsync(userId, candidateIds, userToday, weekStartDay, passiveSync, preferences?.TimeZone, transactionToken);
         }, cancellationToken);
     }

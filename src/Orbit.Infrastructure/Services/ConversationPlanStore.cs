@@ -13,13 +13,24 @@ public sealed class ConversationPlanStore(OrbitDbContext db, IUnitOfWork work, I
     {
         if (!(await flags.GetEnabledKeysForUserAsync(userId, cancellationToken, forceRefresh: true)).Contains(FeatureFlagKeys.AiConversationRecording))
             return null;
+        var pending = await db.PendingAgentOperations.AsNoTracking()
+            .Where(item => item.UserId == userId && item.Id == pendingOperationId)
+            .Select(item => new { item.ConversationId, item.CreatedAtUtc })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (pending?.ConversationId is null) return null;
+        var candidateResponses = await db.ConversationTurns.AsNoTracking()
+            .Where(row => row.UserId == userId && row.ConversationId == pending.ConversationId
+                && row.Role == "assistant" && row.CreatedAtUtc >= pending.CreatedAtUtc)
+            .Select(row => row.ResponseJson)
+            .ToListAsync(cancellationToken);
+        if (!candidateResponses.Any(response => AiPlan.Read(response)?.Steps
+                .Any(step => step.PendingOperationId == pendingOperationId) == true))
+            return null;
         return await work.ExecuteInTransactionAsync(async ct =>
         {
             await work.AcquireUserRowLockAsync(userId, ct);
             if (!(await flags.GetEnabledKeysForUserAsync(userId, ct, forceRefresh: true)).Contains(FeatureFlagKeys.AiConversationRecording))
                 return null;
-            var pending = await db.PendingAgentOperations.AsNoTracking().SingleOrDefaultAsync(item => item.UserId == userId && item.Id == pendingOperationId, ct);
-            if (pending?.ConversationId is null) return null;
             foreach (var entry in db.ChangeTracker.Entries<ConversationTurn>().Where(entry => entry.State != EntityState.Added
                 && entry.Entity.UserId == userId && entry.Entity.ConversationId == pending.ConversationId).ToArray())
                 entry.State = EntityState.Detached;

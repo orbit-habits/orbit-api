@@ -16,7 +16,17 @@ public static class HabitStreakLogLoader
     {
         var result = habits.ToDictionary(h => h.Id, _ => new List<HabitMetricLog>());
         var byId = habits.ToDictionary(h => h.Id);
-        var pending = habits.ToList();
+        var unrecordedIds = habits.Where(h => h.LongestRecordedStreak == null).Select(h => h.Id).ToArray();
+        if (unrecordedIds.Length > 0)
+        {
+            var fullFrom = today.AddDays(-AppConstants.StreakLogWindowDays);
+            var fullRows = await repository.ProjectAsync(
+                l => unrecordedIds.Contains(l.HabitId) && l.Date >= fullFrom && l.Value > 0,
+                q => q.GroupBy(l => new { l.HabitId, l.Date })
+                    .Select(g => new CompletionDay(g.Key.HabitId, g.Key.Date, g.Count())), ct);
+            AddRows(result, byId, fullRows);
+        }
+        var pending = habits.Where(h => h.LongestRecordedStreak != null).ToList();
         var window = 64;
         DateOnly? previous = null;
         while (pending.Count > 0)
@@ -27,16 +37,23 @@ public static class HabitStreakLogLoader
                     && (previous == null || l.Date < previous) && l.Value > 0,
                 q => q.GroupBy(l => new { l.HabitId, l.Date })
                     .Select(g => new CompletionDay(g.Key.HabitId, g.Key.Date, g.Count())), ct);
-            foreach (var row in rows)
-            {
-                var copies = byId[row.HabitId].Schedule == Domain.Enums.HabitSchedule.Flexible ? row.Count : 1;
-                for (var index = 0; index < copies; index++) result[row.HabitId].Add(new(row.HabitId, row.Date, 1, false));
-            }
+            AddRows(result, byId, rows);
             pending = pending.Where(h => NeedsEarlier(h, result[h.Id], today, weekStartDay, zone, from, window)).ToList();
             previous = from;
             window = Math.Min(window * 2, AppConstants.StreakLogWindowDays);
         }
         return result;
+    }
+
+    private static void AddRows(Dictionary<Guid, List<HabitMetricLog>> result, IReadOnlyDictionary<Guid, Habit> byId,
+        IEnumerable<CompletionDay> rows)
+    {
+        foreach (var row in rows)
+        {
+            var copies = byId[row.HabitId].Schedule == Domain.Enums.HabitSchedule.Flexible ? row.Count : 1;
+            for (var index = 0; index < copies; index++)
+                result[row.HabitId].Add(new(row.HabitId, row.Date, 1, false));
+        }
     }
 
     private static bool NeedsEarlier(Habit habit, IReadOnlyCollection<HabitMetricLog> logs,

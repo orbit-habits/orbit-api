@@ -97,23 +97,8 @@ public class UpdateHabitCommandHandler(
         bool? clearParent,
         CancellationToken cancellationToken)
     {
-        var habit = await habitRepository.FindOneTrackedAsync(
-            h => h.Id == habitId && h.UserId == userId,
-            q =>
-            {
-                if (goalIds is not null)
-                    q = q.Include(h => h.Goals);
-                if (tagIds is not null)
-                    q = q.Include(h => h.Tags);
-                return q;
-            },
-            cancellationToken);
-
-        if (habit is null || habit.IsDeleted)
-            return Result.Failure<UpdateState>(ErrorMessages.HabitNotFound);
-
-        await habitRepository.ReloadAsync(habit, cancellationToken);
-        if (habit.IsDeleted)
+        var habit = await LoadFreshHabitAsync(userId, habitId, goalIds, tagIds, cancellationToken);
+        if (habit is null)
             return Result.Failure<UpdateState>(ErrorMessages.HabitNotFound);
         var today = await userDateService.GetUserTodayAsync(userId, cancellationToken);
         var resolvedUpdate = resolveUpdate(habit, today);
@@ -167,6 +152,29 @@ public class UpdateHabitCommandHandler(
         }
 
         return Result.Success(new UpdateState(habit, update, today, tagLinks.Value, goalLinks, parent.Value));
+    }
+
+    private async Task<Habit?> LoadFreshHabitAsync(Guid userId, Guid habitId, IReadOnlyList<Guid>? goalIds,
+        IReadOnlyList<Guid>? tagIds, CancellationToken cancellationToken)
+    {
+        var needsReload = habitRepository is not ITrackedEntityLookup<Habit> tracked
+            || tracked.HasTrackedEntities([habitId]);
+        var habit = await habitRepository.FindOneTrackedAsync(
+            h => h.Id == habitId && h.UserId == userId,
+            q =>
+            {
+                if (goalIds is not null)
+                    q = q.Include(h => h.Goals);
+                if (tagIds is not null)
+                    q = q.Include(h => h.Tags);
+                return q;
+            },
+            cancellationToken);
+        if (habit is null || habit.IsDeleted)
+            return null;
+        if (needsReload)
+            await habitRepository.ReloadAsync(habit, cancellationToken);
+        return habit.IsDeleted ? null : habit;
     }
 
     private async Task<Result> ValidateParentBeforeScheduleErrorAsync(Guid userId, Habit habit,

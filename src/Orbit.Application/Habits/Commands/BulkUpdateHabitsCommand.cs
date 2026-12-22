@@ -162,7 +162,8 @@ public sealed partial class BulkUpdateHabitsCommandHandler(
             habitRepository,
             request.UserId,
             request.Filter,
-            cancellationToken);
+            cancellationToken,
+            includeTags: false);
         var selectedIds = selectedHabits.Select(habit => habit.Id).ToList();
         var totalMatched = selectedIds.Count;
         var appliedCount = 0;
@@ -332,12 +333,14 @@ public sealed partial class BulkUpdateHabitsCommandHandler(
                 query = query.Include(habit => habit.Goals);
             return query;
         };
+        var needsReload = forWrite
+            && (repository is not ITrackedEntityLookup<Habit> tracked || tracked.HasTrackedEntities(ids));
         var habits = forWrite
             ? await repository.FindTrackedAsync(habit => habit.UserId == userId && ids.Contains(habit.Id),
                 include, cancellationToken)
             : await repository.FindAsync(habit => habit.UserId == userId && ids.Contains(habit.Id),
                 include, cancellationToken);
-        if (forWrite)
+        if (needsReload)
             await repository.ReloadRangeAsync(habits.ToArray(), cancellationToken);
         var byId = habits.ToDictionary(habit => habit.Id);
         var failed = new List<BulkHabitItemResult>();
@@ -410,11 +413,14 @@ public sealed partial class BulkUpdateHabitsCommandHandler(
         DateOnly today,
         CancellationToken cancellationToken)
     {
+        var needsReload = habitRepository is not ITrackedEntityLookup<Habit> tracked
+            || tracked.HasTrackedEntities(habitIds);
         var habits = await habitRepository.FindTrackedAsync(
             habit => habit.UserId == userId && habitIds.Contains(habit.Id),
             query => query,
             cancellationToken);
-        await habitRepository.ReloadRangeAsync(habits.ToArray(), cancellationToken);
+        if (needsReload)
+            await habitRepository.ReloadRangeAsync(habits.ToArray(), cancellationToken);
         var resolved = habits
             .Select(habit => (Habit: habit, Update: HabitUpdateValidation.ResolveUpdate(habit, changes, today)))
             .ToList();

@@ -59,7 +59,7 @@ public sealed class BulkLogHabitsTool(
             var (filter, error) = BulkHabitToolArguments.ParseActionFilter(args);
             if (error is not null)
                 return Orbit.Domain.Common.Result.Failure(error);
-            var habits = await BulkHabitSelection.LoadAsync(habitRepository, userId, filter!, ct);
+            var habits = await BulkHabitSelection.LoadAsync(habitRepository, userId, filter!, ct, includeTags: false);
             var date = JsonArgumentParser.ParseDateOnly(args, "date") ?? await userDateService.GetUserTodayAsync(userId, ct);
             items = habits.Select(h => new BulkLogItem(h.Id, date)).ToList();
         }

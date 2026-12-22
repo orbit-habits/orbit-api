@@ -37,10 +37,17 @@ public partial class AgentOperationExecutor(
         var pending = request.ConfirmationToken is { } token && operation is { IsMutation: true }
             ? pendingOperationStore.GetConfirmedExecution(request.UserId, operation.CapabilityId,
                 AgentOperationFingerprint.Compute(operation.Id, arguments.GetRawText()), token) : null;
-        var response = await ExecuteCoreAsync(request, pending is not null, cancellationToken);
+        var recordedInTransaction = false;
+        var response = await ExecuteCoreAsync(request, pending, operationResult =>
+        {
+            if (pending is null) return;
+            RecordExecution(request.UserId, pending.PendingOperationId, operationResult);
+            recordedInTransaction = true;
+        }, () => recordedInTransaction = false, cancellationToken);
         if (pending is null || AgentPolicyReasons.IsStalePreview(response.Operation))
             return response;
-        RecordExecution(request.UserId, pending.PendingOperationId, response.Operation);
+        if (!recordedInTransaction)
+            RecordExecution(request.UserId, pending.PendingOperationId, response.Operation);
         if (plans is not null)
         {
             var succeeded = response.Operation.Status == AgentOperationStatus.Succeeded && !IsPartialMutation(response.Operation.Payload);
@@ -72,9 +79,12 @@ public partial class AgentOperationExecutor(
 
     private async Task<AgentExecuteOperationResponse> ExecuteCoreAsync(
         AgentExecuteOperationRequest request,
-        bool confirmsStoredOperation,
+        PendingAgentOperationExecution? confirmedExecution,
+        Action<AgentOperationResult> recordInTransaction,
+        Action clearRecordedInTransaction,
         CancellationToken cancellationToken)
     {
+        var confirmsStoredOperation = confirmedExecution is not null;
         var arguments = request.Arguments.ValueKind == JsonValueKind.Undefined
             ? EmptyArguments
             : request.Arguments;
@@ -83,7 +93,8 @@ public partial class AgentOperationExecutor(
         if (operation is null)
             return await DenyUnknownOperationAsync(request, arguments);
 
-        var offerArguments = await PrepareOfferArgumentsAsync(request, operation, arguments, confirmsStoredOperation, cancellationToken);
+        var (offerArguments, preparedPreview) = await PrepareOfferArgumentsAsync(request, operation, arguments,
+            confirmsStoredOperation, cancellationToken);
         if (offerArguments.IsFailure)
             return new RepairableArgumentResponse(new(new(operation.Id, operation.Id, operation.RiskClass,
                 operation.ConfirmationRequirement, AgentOperationStatus.Failed, PolicyReason: offerArguments.Error,
@@ -97,10 +108,11 @@ public partial class AgentOperationExecutor(
         var declaredCapability = catalogService.GetCapability(operation.CapabilityId)
             ?? throw new InvalidOperationException($"Operation '{operation.Id}' is mapped to an unknown capability '{operation.CapabilityId}'.");
 
+        var storedMembers = LoadChangeSetMembers(request, arguments);
         var escalatedRequirement = await stepUpAuthorizationBridge.GetRequiredConfirmationAsync(
             declaredCapability.Id,
             cancellationToken);
-        escalatedRequirement = await ChangeSetConfirmationAsync(request, arguments, escalatedRequirement, cancellationToken);
+        escalatedRequirement = await ChangeSetConfirmationAsync(arguments, storedMembers, escalatedRequirement, cancellationToken);
         escalatedRequirement = AgentActionConfirmation.Escalate(operation, declaredCapability, arguments, escalatedRequirement);
         var tool = toolRegistry.GetTool(operation.Id);
         if (AgentChatWriteHold.Applies(
@@ -121,16 +133,19 @@ public partial class AgentOperationExecutor(
             capability,
             arguments,
             $"{operation.DisplayName} requested via {request.Surface}",
-            escalatedRequirement);
+            escalatedRequirement,
+            StoredChangeSetMembers: storedMembers);
 
         if (!operation.IsAgentExecutable)
             return await DenyDirectUserFlowAsync(execution);
 
-        var ownershipDenialReason = await targetOwnershipService.GetDenialReasonAsync(
-            operation.Id,
-            request.UserId,
-            arguments,
-            cancellationToken);
+        var ownershipDenialReason = operation.Id == AccountChangeSet.OperationName
+            ? null
+            : await targetOwnershipService.GetDenialReasonAsync(
+                operation.Id,
+                request.UserId,
+                arguments,
+                cancellationToken);
 
         if (ownershipDenialReason is not null)
             return await DenyOwnershipAsync(execution, ownershipDenialReason);
@@ -139,10 +154,11 @@ public partial class AgentOperationExecutor(
             return await DenyByPolicyAsync(execution, new AgentPolicyDecision(
                 AgentPolicyDecisionStatus.Denied, capability, "placement_not_supported"));
 
-        if (operation.IsMutation && request.ConfirmationToken is { } token
-            && await ConfirmationDenialAsync(execution, token, offerChangedStoredArguments, cancellationToken) is { } denial)
+        if (operation.IsMutation && request.ConfirmationToken is not null
+            && await ConfirmationDenialAsync(execution, confirmedExecution, preparedPreview,
+                offerChangedStoredArguments, cancellationToken) is { } denial)
             return await DenyByPolicyAsync(execution, new AgentPolicyDecision(AgentPolicyDecisionStatus.Denied, capability, denial));
-        return await ExecuteWithPolicyAsync(execution, cancellationToken);
+        return await ExecuteWithPolicyAsync(execution, recordInTransaction, clearRecordedInTransaction, cancellationToken);
     }
 
     /// <summary>
@@ -151,12 +167,11 @@ public partial class AgentOperationExecutor(
     /// that the person approved is no longer current. A change set has its preview checked member by member inside
     /// the transaction that applies it, so this check does not build the whole set again.
     /// </summary>
-    private async Task<string?> ConfirmationDenialAsync(OperationExecutionContext execution, string token,
+    private async Task<string?> ConfirmationDenialAsync(OperationExecutionContext execution,
+        PendingAgentOperationExecution? confirmed, PendingOperationChangePreview? checkedPreview,
         bool offerChangedStoredArguments, CancellationToken cancellationToken)
     {
         var request = execution.Request;
-        var confirmed = pendingOperationStore.GetConfirmedExecution(request.UserId, execution.Capability.Id,
-            AgentOperationFingerprint.Compute(execution.Operation.Id, execution.Arguments.GetRawText()), token);
         if (offerChangedStoredArguments || confirmed is null && request.RequiresConfirmedOperation)
             return StalePreviewReason;
         if (confirmed?.RequiresReproposal == true)
@@ -167,8 +182,10 @@ public partial class AgentOperationExecutor(
             return StalePreviewReason;
         if (execution.Operation.Id == AccountChangeSet.OperationName)
             return null;
-        var current = await changePreviewer.TryPreviewAsync(request.UserId, execution.Operation.Id,
-            execution.Arguments, logger, cancellationToken, request.ClientContext);
+        var current = checkedPreview is not null
+            ? Result.Success<PendingOperationChangePreview?>(checkedPreview)
+            : await changePreviewer.TryPreviewAsync(request.UserId, execution.Operation.Id,
+                execution.Arguments, logger, cancellationToken, request.ClientContext);
         return current.IsFailure || current.Value?.Items is not { Count: > 0 }
             || current.Value.PreviewFingerprint != confirmed.PreviewFingerprint ? StalePreviewReason : null;
     }
@@ -177,24 +194,30 @@ public partial class AgentOperationExecutor(
     /// Prepares the offer data of the arguments. A bind captures the requested fields of a create; an approval of a
     /// stored operation captures nothing, and the caller turns it down when the offer refresh changes its arguments.
     /// </summary>
-    private async Task<Result<JsonElement>> PrepareOfferArgumentsAsync(AgentExecuteOperationRequest request,
-        AgentOperation operation, JsonElement arguments, bool confirmsStoredOperation, CancellationToken ct)
+    private async Task<(Result<JsonElement> Arguments, PendingOperationChangePreview? Preview)> PrepareOfferArgumentsAsync(
+        AgentExecuteOperationRequest request, AgentOperation operation, JsonElement arguments,
+        bool confirmsStoredOperation, CancellationToken ct)
     {
+        if (confirmsStoredOperation && operation.Id == AccountChangeSet.OperationName)
+            return (Result.Success(arguments), null);
         var createsDraft = operation.Id is "create_habit" or "bulk_create_habits" or "create_sub_habit"
             or "create_goal" or "create_checklist_template";
         var captureRequestedFields = createsDraft && !confirmsStoredOperation && ProactiveProposal.Enabled(request.ClientContext);
-        if (!operation.IsMutation || (!ProactiveProposal.Contains(arguments) && !captureRequestedFields)) return Result.Success(arguments);
+        if (!operation.IsMutation || (!ProactiveProposal.Contains(arguments) && !captureRequestedFields))
+            return (Result.Success(arguments), null);
         var offered = await changePreviewer.PreviewAsync(request.UserId, operation.Id, arguments, ct, request.ClientContext);
         if (offered.IsFailure)
-            return Result.Failure<JsonElement>(offered.Error, offered.ErrorCode ?? "invalid_offer");
+            return (Result.Failure<JsonElement>(offered.Error, offered.ErrorCode ?? "invalid_offer"), null);
         if (offered.Value?.ExecutionArguments is not { } effective)
-            return Result.Failure<JsonElement>("Cannot prepare suggested_fields for this operation; check its fields and target.", "invalid_offer");
-        if (toolRegistry.GetTool(operation.Id) is IArgumentCheckTool check)
+            return (Result.Failure<JsonElement>("Cannot prepare suggested_fields for this operation; check its fields and target.", "invalid_offer"), offered.Value);
+        if (!confirmsStoredOperation && toolRegistry.GetTool(operation.Id) is IArgumentCheckTool check)
         {
             var validation = await check.CheckArgumentsAsync(effective, request.UserId, ct);
-            if (validation.IsFailure) return Result.Failure<JsonElement>(validation.ErrorCode is { } code ? $"{code}: {validation.Error}" : validation.Error, validation.ErrorCode ?? ToolFailureCodes.InvalidArguments);
+            if (validation.IsFailure)
+                return (Result.Failure<JsonElement>(validation.ErrorCode is { } code ? $"{code}: {validation.Error}" : validation.Error,
+                    validation.ErrorCode ?? ToolFailureCodes.InvalidArguments), offered.Value);
         }
-        return Result.Success(effective);
+        return (Result.Success(effective), offered.Value);
     }
 
     private static bool HasUnsupportedPlacementApproval(AgentExecuteOperationRequest request, JsonElement arguments) =>
@@ -406,6 +429,8 @@ public partial class AgentOperationExecutor(
 
     private async Task<AgentExecuteOperationResponse> ExecuteWithPolicyAsync(
         OperationExecutionContext execution,
+        Action<AgentOperationResult> recordInTransaction,
+        Action clearRecordedInTransaction,
         CancellationToken cancellationToken)
     {
         var tool = toolRegistry.GetTool(execution.Operation.Id);
@@ -419,20 +444,29 @@ public partial class AgentOperationExecutor(
             return unitOfWork.HasActiveTransaction
                 ? await unitOfWork.ExecuteInSavepointAsync(
                     ct => ExecutePolicyAndToolAsync(execution, tool, policyState, ct), cancellationToken)
-                : await unitOfWork.ExecuteInTransactionAsync(
-                    ct => ExecutePolicyAndToolAsync(execution, tool, policyState, ct), cancellationToken);
+                : await unitOfWork.ExecuteInTransactionAsync(async ct =>
+                {
+                    clearRecordedInTransaction();
+                    var txResponse = await ExecutePolicyAndToolAsync(execution, tool, policyState, ct);
+                    if (!AgentPolicyReasons.IsStalePreview(txResponse.Operation))
+                        recordInTransaction(txResponse.Operation);
+                    return txResponse;
+                }, cancellationToken);
         }
         catch (ToolOutcomeRollbackException ex)
         {
+            clearRecordedInTransaction();
             return await BuildToolOutcomeResponseAsync(execution, ex.Decision, ex.Result, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            clearRecordedInTransaction();
             await AuditFailureAsync(execution, "caller_canceled", policyState.Decision);
             throw;
         }
         catch (Exception ex) when (ex is not ConversationErasedException)
         {
+            clearRecordedInTransaction();
             return await FailOperationAsync(execution, ex, policyState.Decision);
         }
     }
@@ -505,7 +539,7 @@ public partial class AgentOperationExecutor(
             changeSetMembers = prepared.Members;
         }
 
-        var policyDecision = await EvaluatePolicyAsync(execution);
+        var policyDecision = execution.PreApprovedDecision ?? await EvaluatePolicyAsync(execution);
         policyState.Decision = policyDecision;
 
         if (policyDecision.Status == AgentPolicyDecisionStatus.Denied)
@@ -793,7 +827,9 @@ public partial class AgentOperationExecutor(
         AgentCapability Capability,
         JsonElement Arguments,
         string Summary,
-        AgentConfirmationRequirement? EscalatedRequirement);
+        AgentConfirmationRequirement? EscalatedRequirement,
+        AgentPolicyDecision? PreApprovedDecision = null,
+        IReadOnlyDictionary<Guid, PendingAgentOperationExecution>? StoredChangeSetMembers = null);
 
     private sealed record AuditContext(
         AgentExecuteOperationRequest Request,

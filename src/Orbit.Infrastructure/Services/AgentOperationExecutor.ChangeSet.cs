@@ -8,14 +8,20 @@ namespace Orbit.Infrastructure.Services;
 
 public partial class AgentOperationExecutor
 {
-    private async Task<AgentConfirmationRequirement?> ChangeSetConfirmationAsync(AgentExecuteOperationRequest request,
-        JsonElement arguments, AgentConfirmationRequirement? required, CancellationToken ct)
+    private IReadOnlyDictionary<Guid, PendingAgentOperationExecution>? LoadChangeSetMembers(
+        AgentExecuteOperationRequest request, JsonElement arguments) =>
+        request.OperationId == AccountChangeSet.OperationName && AccountChangeSet.Read(arguments) is { } members
+            ? pendingOperationStore.GetExecutions(request.UserId, members.Select(member => member.PendingOperationId).ToArray())
+            : null;
+
+    private async Task<AgentConfirmationRequirement?> ChangeSetConfirmationAsync(
+        JsonElement arguments, IReadOnlyDictionary<Guid, PendingAgentOperationExecution>? storedMembers,
+        AgentConfirmationRequirement? required, CancellationToken ct)
     {
-        if (request.OperationId != AccountChangeSet.OperationName || AccountChangeSet.Read(arguments) is not { } members) return required;
+        if (storedMembers is null || AccountChangeSet.Read(arguments) is not { } members) return required;
         foreach (var member in members)
         {
-            var stored = pendingOperationStore.GetExecution(request.UserId, member.PendingOperationId);
-            if (stored is null) continue;
+            if (!storedMembers.TryGetValue(member.PendingOperationId, out var stored)) continue;
             var requirement = await stepUpAuthorizationBridge.GetRequiredConfirmationAsync(stored.CapabilityId, ct) ?? stored.ConfirmationRequirement;
             required = (AgentConfirmationRequirement)Math.Max((int)(required ?? AgentConfirmationRequirement.FreshConfirmation), (int)requirement);
         }
@@ -54,12 +60,16 @@ public partial class AgentOperationExecutor
         var context = new OperationExecutionContext(request, operation, capability, member.Arguments,
             $"{operation.DisplayName} approved in account changes", AgentConfirmationRequirement.None);
         var access = await EvaluatePolicyAsync(context);
-        return access.Status == AgentPolicyDecisionStatus.Allowed ? (context, null) : (null, access.Reason ?? "denied");
+        return access.Status == AgentPolicyDecisionStatus.Allowed
+            ? (context with { PreApprovedDecision = access }, null)
+            : (null, access.Reason ?? "denied");
     }
 
     private bool IsCurrentMember(OperationExecutionContext execution, AccountChangeSet.Member member)
     {
-        var stored = pendingOperationStore.GetExecution(execution.Request.UserId, member.PendingOperationId);
+        var stored = execution.StoredChangeSetMembers is { } loaded
+            ? loaded.GetValueOrDefault(member.PendingOperationId)
+            : pendingOperationStore.GetExecution(execution.Request.UserId, member.PendingOperationId);
         return stored is not null && !stored.RequiresReproposal && stored.Surface == execution.Request.Surface
             && stored.OperationId == member.OperationId
             && AgentOperationFingerprint.Compute(stored.OperationId, stored.Arguments.GetRawText())
@@ -71,6 +81,10 @@ public partial class AgentOperationExecutor
         var current = await changePreviewer.PreviewAsync(userId, member.OperationId, member.Arguments, ct, clientContext);
         if (current.IsFailure || current.Value?.PreviewFingerprint != member.PreviewFingerprint
             || current.Value.Items is not { Count: > 0 } items)
+            return StalePreviewReason;
+        if (ProactiveProposal.Contains(member.Arguments) && current.Value.ExecutionArguments is { } effective
+            && AgentOperationFingerprint.Compute(member.OperationId, effective.GetRawText())
+                != AgentOperationFingerprint.Compute(member.OperationId, member.Arguments.GetRawText()))
             return StalePreviewReason;
         var error = items.SelectMany(item => item.ValidationErrors ?? []).FirstOrDefault();
         if (error is not null) return error.ErrorCode;
@@ -94,9 +108,10 @@ public partial class AgentOperationExecutor
             if (result.Operation.Status != AgentOperationStatus.Succeeded || IsPartialMutation(result.Operation.Payload))
                 return new ToolResult(false, Error: result.Operation.PolicyReason ?? result.Operation.ErrorCode ?? "change_set_failed", Payload: results);
         }
-        var lostReservation = AccountChangeSet.Reservations(execution.Arguments).Any(member =>
-            !pendingOperationStore.Cancel(execution.Request.UserId, member.PendingOperationId, member.Fingerprint));
-        if (lostReservation)
+        var reservations = AccountChangeSet.Reservations(execution.Arguments)
+            .Select(member => (member.PendingOperationId, member.Fingerprint))
+            .ToArray();
+        if (!pendingOperationStore.CancelAll(execution.Request.UserId, reservations))
             throw new InvalidOperationException("An approved account change lost its reservation.");
         return new ToolResult(true, Payload: results);
     }

@@ -87,6 +87,14 @@ public interface IPendingAgentOperationStore
     /// </summary>
     bool Restore(Guid userId, Guid pendingOperationId, string expectedFingerprint, PendingAgentOperationRevision revision);
     bool Cancel(Guid userId, Guid pendingOperationId, string expectedFingerprint);
+    IReadOnlyDictionary<Guid, PendingAgentOperationExecution> GetExecutions(
+        Guid userId, IReadOnlyCollection<Guid> pendingOperationIds) =>
+        pendingOperationIds.Distinct()
+            .Select(id => GetExecution(userId, id))
+            .OfType<PendingAgentOperationExecution>()
+            .ToDictionary(item => item.PendingOperationId);
+    bool CancelAll(Guid userId, IReadOnlyList<(Guid PendingOperationId, string ExpectedFingerprint)> operations) =>
+        operations.All(item => Cancel(userId, item.PendingOperationId, item.ExpectedFingerprint));
     /// <summary>
     /// Cancels a preview that its own chat turn withdrew before the person saw it, and detaches it from its
     /// conversation, so <see cref="GetLastConversationPreviewsAsync"/> never lists it. A change set withdraws each member

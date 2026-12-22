@@ -64,8 +64,10 @@ public class PendingOperationExecuteTimingTests
             .And.Contain("last phase Apply; caller canceled True");
     }
 
-    [Fact]
-    public async Task ApplyAccountChanges_BuildsOnePreviewForEachMemberAndNoneForTheSet()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ApplyAccountChanges_BuildsOnePreviewForEachMemberAndNoneForTheSet(bool withOffersClient)
     {
         using var db = new OrbitDbContext(new DbContextOptionsBuilder<OrbitDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
@@ -88,19 +90,14 @@ public class PendingOperationExecuteTimingTests
         var real = new PendingOperationChangePreviewer(new GenericRepository<Habit>(db), new GenericRepository<Goal>(db),
             new GenericRepository<Tag>(db), Substitute.For<IUserDateService>(), registry);
         var built = new List<string>();
-        var previewer = Substitute.For<IPendingOperationChangePreviewer>();
-        previewer.PreviewAsync(Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<JsonElement>(), Arg.Any<CancellationToken>(), Arg.Any<AgentClientContext?>())
-            .Returns(call =>
-            {
-                built.Add(call.ArgAt<string>(1));
-                return real.PreviewAsync(call.ArgAt<Guid>(0), call.ArgAt<string>(1), call.ArgAt<JsonElement>(2),
-                    call.ArgAt<CancellationToken>(3), call.ArgAt<AgentClientContext?>(4));
-            });
-        var unit = Substitute.For<IUnitOfWork>();
-        unit.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<AgentExecuteOperationResponse>>>(), Arg.Any<CancellationToken>())
-            .Returns(call => call.Arg<Func<CancellationToken, Task<AgentExecuteOperationResponse>>>()(call.Arg<CancellationToken>()));
+        var previewer = new PreviewRecorder(real, built);
+        var unit = new UnitOfWork(db, new DatabaseConnectionSettings());
         var executor = new AgentOperationExecutor(catalog, policy, Substitute.For<IAgentAuditService>(), ownership, bridge,
             registry, previewer, store, unit, NullLogger<AgentOperationExecutor>.Instance);
+        var clientContext = withOffersClient
+            ? new AgentClientContext("web", "en", ConversationId: Guid.NewGuid(), SupportsParts: true,
+                SupportsPendingOperationChanges: true, SupportsProactiveOffers: true)
+            : null;
         var held = new List<PendingAgentOperation>
         {
             await HoldAsync("bulk_delete_habits", new { habit_ids = habits.Take(2).Select(habit => habit.Id) }),
@@ -108,13 +105,13 @@ public class PendingOperationExecuteTimingTests
                 new { items = habits.Skip(2).Select(habit => new { habit_id = habit.Id, updates = new { title = "Water - 1.18L" } }) })
         };
         var pendingId = (await new AccountChangeSetService(store, real, catalog, registry)
-            .CombineAsync(user.Id, held, default))!.PendingOperation.Id;
+            .CombineAsync(user.Id, held, default, clientContext))!.PendingOperation.Id;
         var token = store.Confirm(user.Id, pendingId)!.ConfirmationToken;
         var approved = store.GetExecution(user.Id, pendingId)!;
         built.Clear();
 
         var response = await executor.ExecuteAsync(new(user.Id, approved.OperationId, approved.Arguments, approved.Surface,
-            AgentAuthMethod.Jwt, ConfirmationToken: token)
+            AgentAuthMethod.Jwt, ConfirmationToken: token, ClientContext: clientContext)
         { RequiresConfirmedOperation = true });
 
         response.Operation.Status.Should().Be(AgentOperationStatus.Succeeded, response.Operation.PolicyReason);
@@ -122,14 +119,49 @@ public class PendingOperationExecuteTimingTests
 
         async Task<PendingAgentOperation> HoldAsync(string operationId, object values) =>
             (await executor.ExecuteAsync(new(user.Id, operationId, JsonSerializer.SerializeToElement(values),
-                AgentExecutionSurface.Chat, AgentAuthMethod.Jwt))).PendingOperation!;
+                AgentExecutionSurface.Chat, AgentAuthMethod.Jwt, ClientContext: clientContext))).PendingOperation!;
+    }
+
+    private sealed class PreviewRecorder(IPendingOperationChangePreviewer inner, List<string> built)
+        : IPendingOperationChangePreviewer
+    {
+        public Task<Result<PendingOperationChangePreview?>> PreviewAsync(Guid userId, string operationId, JsonElement arguments,
+            CancellationToken cancellationToken = default, AgentClientContext? clientContext = null)
+        {
+            built.Add(operationId);
+            return inner.PreviewAsync(userId, operationId, arguments, cancellationToken, clientContext);
+        }
     }
 
     private sealed class SucceedingTool(string name) : IAiTool, ITransactionalAiTool
     {
         public string Name => name;
         public string Description => name;
-        public object GetParameterSchema() => new { type = "object" };
+        public object GetParameterSchema() => new
+        {
+            type = "object",
+            properties = new
+            {
+                updates = new
+                {
+                    type = "object",
+                    properties = new { title = new { type = "string" }, description = new { type = "string" } }
+                },
+                items = new
+                {
+                    type = "array",
+                    items = new
+                    {
+                        type = "object",
+                        properties = new
+                        {
+                            habit_id = new { type = "string" },
+                            updates = new { type = "object", properties = new { title = new { type = "string" } } }
+                        }
+                    }
+                }
+            }
+        };
         public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
             Task.FromResult(new ToolResult(true));
     }
