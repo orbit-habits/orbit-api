@@ -122,6 +122,11 @@ public partial class BulkLogHabitsCommandHandler(
                     token => services.GamificationService.ProcessHabitsLogged(request.UserId, loggedHabitIds, token),
                     exception => LogGamificationBulkLogFailed(logger, exception, request.UserId), ct);
 
+                await BestEffortEffect.RunAsync(unitOfWork,
+                    token => services.GamificationService.ProcessOnboardingChecklistAsync(
+                        request.UserId, OnboardingChecklistSignal.HabitLogged, token),
+                    exception => LogOnboardingChecklistFailed(logger, exception, request.UserId), ct);
+
                 await ConcurrencyRetry.SaveWithRetryAsync(
                     unitOfWork,
                     async c => currentStreak = (await services.UserStreakService.RecalculateAsync(
@@ -199,5 +204,8 @@ public partial class BulkLogHabitsCommandHandler(
 
     [LoggerMessage(EventId = 2, Level = LogLevel.Warning, Message = "Gamification processing failed for bulk log by user {UserId}")]
     private static partial void LogGamificationBulkLogFailed(ILogger logger, Exception ex, Guid userId);
+
+    [LoggerMessage(EventId = 3, Level = LogLevel.Warning, Message = "Onboarding checklist processing failed for user {UserId}")]
+    private static partial void LogOnboardingChecklistFailed(ILogger logger, Exception ex, Guid userId);
 
 }

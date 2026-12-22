@@ -369,8 +369,33 @@ public class BulkLogHabitsCommandHandlerTests
             UserId,
             Arg.Is<IReadOnlyList<Guid>>(ids => ids.SequenceEqual(new[] { habit1.Id, habit2.Id, habit3.Id })),
             Arg.Any<CancellationToken>());
+        await _gamificationService.Received(1).ProcessOnboardingChecklistAsync(
+            UserId,
+            OnboardingChecklistSignal.HabitLogged,
+            Arg.Any<CancellationToken>());
         await _gamificationService.DidNotReceive().ProcessHabitLogged(
             Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<CancellationToken>());
+        await _userStreakService.Received(1).RecalculateAsync(UserId, cancellationToken: Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Handle_OnboardingChecklistThrows_LogsWarningAndCompletesBulkLog()
+    {
+        var habit1 = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, "Habit 1", FrequencyUnit.Day, 1, DueDate: Today)).Value;
+        var habit2 = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, "Habit 2", FrequencyUnit.Day, 1, DueDate: Today)).Value;
+        SetupHabitsForUser(new List<Habit> { habit1, habit2 });
+        _gamificationService.ProcessOnboardingChecklistAsync(
+                UserId, OnboardingChecklistSignal.HabitLogged, Arg.Any<CancellationToken>())
+            .ThrowsAsync(new InvalidOperationException("checklist failed"));
+
+        var result = await _handler.Handle(
+            new BulkLogHabitsCommand(UserId, [new(habit1.Id), new(habit2.Id)]),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value.Results.Should().HaveCount(2).And.OnlyContain(r => r.Status == BulkItemStatus.Success);
+        await _gamificationService.Received(1).ProcessOnboardingChecklistAsync(
+            UserId, OnboardingChecklistSignal.HabitLogged, Arg.Any<CancellationToken>());
         await _userStreakService.Received(1).RecalculateAsync(UserId, cancellationToken: Arg.Any<CancellationToken>());
     }
 
@@ -422,6 +447,8 @@ public class BulkLogHabitsCommandHandlerTests
         await _userStreakService.DidNotReceive().RecalculateAsync(Arg.Any<Guid>(), cancellationToken: Arg.Any<CancellationToken>());
         await _gamificationService.DidNotReceive().ProcessHabitsLogged(
             Arg.Any<Guid>(), Arg.Any<IReadOnlyList<Guid>>(), Arg.Any<CancellationToken>());
+        await _gamificationService.DidNotReceive().ProcessOnboardingChecklistAsync(
+            Arg.Any<Guid>(), Arg.Any<OnboardingChecklistSignal>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
