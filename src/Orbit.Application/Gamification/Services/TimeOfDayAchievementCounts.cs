@@ -14,7 +14,7 @@ public static class TimeOfDayAchievementCounts
         if (habitIds.Count == 0 || earned.Contains(AchievementDefinitions.EarlyBird) && earned.Contains(AchievementDefinitions.NightOwl))
             return new(0, 0);
         var createdAtUtcCutoff = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime.AddDays(-90);
-        var minutes = await repository.ProjectAsync(l => habitIds.Contains(l.HabitId) && l.CreatedAtUtc >= createdAtUtcCutoff,
+        var minutes = await repository.ProjectAsync(l => habitIds.Contains(l.HabitId) && l.Value > 0 && l.CreatedAtUtc >= createdAtUtcCutoff,
             q => q.GroupBy(l => new { Date = l.CreatedAtUtc.Date, l.CreatedAtUtc.Hour, l.CreatedAtUtc.Minute })
                 .Select(g => new CompletionMinute(g.Key.Date, g.Key.Hour, g.Key.Minute, g.Count())), ct);
         var early = 0;
