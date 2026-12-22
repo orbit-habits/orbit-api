@@ -3,6 +3,10 @@ locals {
     "'sha256-ToGJyZnmvAQTDp5OmZMZhqM1qqRRZ0q3GF58fxTZeGA='",
     "'sha256-rjo/oE/zlFf1WPLat5zh4mfQfZuW1LJJoVIsPjvFDZU='",
     "'sha256-hZbgQ3xSIhIik3d8jPnzSZjpKVRyVkUefFOcVHzxpVw='",
+    "'sha256-b7Zssmn5XG38EB1fqXO11qKmp/Zk3exGueLpV7KCclY='",
+    "'sha256-ksex7RRqfqv2bVHHfMKYiujG84tdZuanf+voNjeg1ns='",
+    "'sha256-6dF9n3dWGzJCMgfsWYEdZ9lL1+mnQghP49vLhcbmi9Q='",
+    "'sha256-lXvD9lFYXj1FLDxVbTwEYfvkZr+l+pFBEIiFZk3Q/FU='",
   ]
   landing_style_attribute_hashes = [
     "'sha256-G8OlkJCBxpyX1wt0zk9/2k2PJF9fH5GLm3J8/T8buL8='",
