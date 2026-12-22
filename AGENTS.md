@@ -40,7 +40,7 @@ Make a DTO change append-only and deploy the API first. A breaking change uses e
 ## Git workflow
 
 - Name a branch `feature/`, `fix/` or `chore/`. Never reuse a merged branch.
-- End a pull request body with `Tracks thomasluizon/orbit-tickets#<n>`.
+- End a pull request body with `Tracks orbit-habits/orbit-tickets#<n>`.
 - `lefthook.yml` runs `dotnet format` and the dash check on the staged files. Run `lefthook install` once in each clone.
 
 ## Testing
