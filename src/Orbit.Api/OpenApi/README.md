@@ -41,6 +41,12 @@ dotnet test tests/Orbit.Infrastructure.Tests --filter 'FullyQualifiedName~HabitE
 python3 -m unittest discover -s .github/scripts -p 'test_openapi_artifacts.py'
 ```
 
+Each build of `Orbit.Api` generates the documents with [GenerateDocuments.targets](GenerateDocuments.targets). It
+runs the generator of `Microsoft.Extensions.ApiDescription.Server` without the fixed two-minute limit of
+`dotnet-getdocument`, so a busy machine still builds. The limit is `OrbitOpenApiGenerationTimeoutSeconds`, 1800 by
+default. `-p:OpenApiGenerateDocuments=false` skips the generation. `OpenApiBuildGenerationTests` holds the generator
+for over two minutes and expects every document.
+
 Freshness requires each catalog artifact to be committed, present and identical to the
 normal generation, including the complete file list of the generator. The compatibility
 planner reads the target commit and its catalog. A published identity or path cannot be
