@@ -4,16 +4,12 @@ import { readFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { checkProductionPlan } from './check-production-plan.mjs'
-const generated = JSON.parse(readFileSync(new URL('./fixtures/production-plan.json', import.meta.url), 'utf8'))
-const extraAddresses = [
-  'render_static_site.landing', 'render_static_site.staging_landing', 'cloudflare_turnstile_widget.orbit',
-  'cloudflare_workers_script.staging_assetlinks', 'cloudflare_workers_route.staging_assetlinks',
-  'cloudflare_dns_record.existing["apex_cname"]', 'cloudflare_dns_record.staging["app_staging"]',
-  'cloudflare_dns_record.ses_dkim["transactional-0"]', 'cloudflare_dns_record.ses_mail_from_mx["workspace"]',
-  'cloudflare_dns_record.ses_mail_from_spf["workspace"]',
-]
+const fixture = name => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8'))
+const generated = fixture('production-plan.json')
+const extras = fixture('production-plan-extras.json').resource_changes
+const extraAddresses = extras.map(item => item.address)
 const withExtras = plan => {
-  for (const address of extraAddresses) plan.resource_changes.push({ address, change: { actions: ['no-op'], before: { proxied: false }, after: { proxied: false } } })
+  plan.resource_changes.push(...structuredClone(extras))
   return plan
 }
 const clean = () => {
