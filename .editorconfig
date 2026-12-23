@@ -44,7 +44,7 @@ dotnet_diagnostic.ORBIT0008.severity = none
 [tests/Orbit.Infrastructure.Tests/Controllers/{GoalsControllerTests.cs,HabitsControllerTests.cs,OAuthControllerTests.cs,OAuthLoginPageTests.cs,OAuthRefreshRaceTests.cs,OfferDeadlineControllerTests.cs,ProfileControllerTests.cs,ReferralControllerTests.cs,ReminderInputContractTests.Save.cs,SubscriptionControllerTests.cs}]
 dotnet_diagnostic.ORBIT0008.severity = none
 
-[tests/Orbit.Infrastructure.Tests/Controllers/{SupportControllerTests.cs,TagsControllerTests.cs,UploadsControllerTests.cs,WaitlistControllerRateLimitTests.cs,WaitlistControllerTests.cs}]
+[tests/Orbit.Infrastructure.Tests/Controllers/{SupportControllerTests.cs,TagsControllerTests.cs,UploadsControllerTests.cs}]
 dotnet_diagnostic.ORBIT0008.severity = none
 
 [tests/Orbit.Infrastructure.Tests/Extensions/McpConfirmationGateTests.cs]

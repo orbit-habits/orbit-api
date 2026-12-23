@@ -46,6 +46,37 @@ public class AuthorizationFallbackPolicyTests
     }
 
     [Theory]
+    [InlineData("POST", "/api/waitlist")]
+    [InlineData("GET", "/api/waitlist/confirm?token=abc.def")]
+    [InlineData("GET", "/api/no-such-route")]
+    public async Task AnonymousRequest_ToRetiredOrUnknownRoute_Returns404(string method, string path)
+    {
+        await using var app = await StartAsync();
+        using var request = new HttpRequestMessage(new HttpMethod(method), path)
+        {
+            Content = method == "POST"
+                ? new StringContent("""{"email":"person@example.com","language":"en"}""", System.Text.Encoding.UTF8, "application/json")
+                : null
+        };
+
+        var response = await app.GetTestClient().SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Theory]
+    [InlineData("/api/habits")]
+    [InlineData("/appsettings.json")]
+    public async Task AnonymousRequest_ToSignedInRouteOrPathOutsideApi_StillReturns401(string path)
+    {
+        await using var app = await StartAsync();
+
+        var response = await app.GetTestClient().GetAsync(path);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Theory]
     [InlineData("/health")]
     [InlineData("/health/jobs")]
     [InlineData("/health/stripe")]

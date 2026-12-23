@@ -18,14 +18,14 @@ run "landing_enforces_both_environments" {
     condition = alltrue([
       one([for h in render_static_site.landing.headers : h.value if h.name == "Content-Security-Policy"]) == local.landing_csp.production,
       one([for h in render_static_site.staging_landing.headers : h.value if h.name == "Content-Security-Policy"]) == local.landing_csp.staging,
-      strcontains(local.landing_csp.production, "connect-src 'self' https://api.useorbit.org https://challenges.cloudflare.com"),
-      strcontains(local.landing_csp.staging, "connect-src 'self' https://api-staging.useorbit.org https://challenges.cloudflare.com"),
-      strcontains(local.landing_csp.production, "script-src 'self' https://challenges.cloudflare.com"),
-      strcontains(local.landing_csp.production, "frame-src https://challenges.cloudflare.com"),
+      strcontains(local.landing_csp.production, "script-src 'self'; connect-src 'self';"),
+      strcontains(local.landing_csp.staging, "script-src 'self'; connect-src 'self';"),
+      !strcontains(local.landing_csp.production, "challenges.cloudflare.com"),
+      !strcontains(local.landing_csp.staging, "api-staging.useorbit.org"),
       strcontains(local.landing_csp.production, "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"),
       !strcontains(local.landing_csp.production, "unsafe-inline"),
     ])
-    error_message = "Landing CSP must enforce the environment API, Turnstile and exact inline hashes without unsafe-inline."
+    error_message = "Landing CSP must allow only its own scripts and connections, without unsafe-inline."
   }
 }
 run "staging_report_only_precedes_enforcement" {

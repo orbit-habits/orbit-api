@@ -5,7 +5,9 @@ const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
 const policy = read('landing-csp.tf')
 test('the landing policy accepts styles and scripts from files only', () => {
   assert.match(policy, /"style-src 'self'",/)
-  assert.match(policy, /"script-src 'self' https:\/\/challenges\.cloudflare\.com",/)
+  assert.match(policy, /"script-src 'self'",/)
+  assert.match(policy, /"connect-src 'self'",/)
+  assert.doesNotMatch(policy, /challenges\.cloudflare\.com|frame-src|API_BASE/)
   assert.doesNotMatch(policy, /unsafe-|sha256-|style-src-attr/)
 })
 test('both landing sites enforce CSP by default and retain the existing five security headers', () => {

@@ -57,24 +57,6 @@ public class DistributedRateLimitPartitionKeyTests
     }
 
     [Fact]
-    public void TryResolveEmailPartitionKey_Waitlist_PartitionsByEmailUnderOwnPrefix()
-    {
-        var resolved = ResolveFor("waitlist", new WaitlistController.JoinWaitlistRequest(" A@x.com "));
-
-        resolved.Resolved.Should().BeTrue();
-        resolved.PartitionKey.Should().StartWith("waitlist:email:").And.NotContain("@").And.NotContain("x.com");
-    }
-
-    [Fact]
-    public void TryResolveEmailPartitionKey_Waitlist_SharesNoBucketWithAuth()
-    {
-        var auth = ResolveFor("auth", new AuthController.SendCodeRequest("a@x.com"));
-        var waitlist = ResolveFor("waitlist", new WaitlistController.JoinWaitlistRequest("a@x.com"));
-
-        waitlist.PartitionKey.Should().NotBe(auth.PartitionKey);
-    }
-
-    [Fact]
     public void TryResolveEmailPartitionKey_DoesNotApplyToUnrelatedPolicy()
     {
         var resolved = DistributedRateLimitFilter.TryResolveEmailPartitionKey(
@@ -102,7 +84,6 @@ public class DistributedRateLimitPartitionKeyTests
 
     [Theory]
     [InlineData("auth")]
-    [InlineData("waitlist")]
     public void EmailKey_IsOpaqueAndDeterministic(string policy)
     {
         var first = ResolveFor(policy, new AuthController.SendCodeRequest("a@example.com"));

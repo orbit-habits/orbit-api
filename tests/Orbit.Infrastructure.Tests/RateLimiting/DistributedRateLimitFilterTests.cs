@@ -373,7 +373,6 @@ public class DistributedRateLimitFilterTests
 
     [Theory]
     [InlineData("auth", 10, 60)]
-    [InlineData("waitlist", 5, 600)]
     public async Task SameEmail_AcrossSources_ExhaustsOriginalEmailCeiling(string policy, int limit, int windowSeconds)
     {
         using var scope = new RateLimitFilterTestScope();
@@ -457,7 +456,6 @@ public class DistributedRateLimitFilterTests
 
     [Theory]
     [InlineData("auth", 30)]
-    [InlineData("waitlist", 15)]
     public async Task VerifiedBff_DistinctClients_HaveIndependentIpBuckets(string policy, int limit)
     {
         using var scope = new RateLimitFilterTestScope("test-forwarding-secret");
@@ -481,7 +479,6 @@ public class DistributedRateLimitFilterTests
 
     [Theory]
     [InlineData("auth", 30)]
-    [InlineData("waitlist", 15)]
     public async Task VerifiedBff_RotatingEmails_ExhaustsOnlyEndClientBucket(string policy, int limit)
     {
         using var scope = new RateLimitFilterTestScope("test-forwarding-secret");
@@ -618,7 +615,6 @@ public class DistributedRateLimitFilterTests
 
     [Theory]
     [InlineData("auth")]
-    [InlineData("waitlist")]
     public async Task RejectedEmailPartition_LogsOnlyHash(string policy)
     {
         _logger.IsEnabled(LogLevel.Warning).Returns(true);

@@ -62,7 +62,6 @@ public static class ErrorMessages
     public static readonly AppError WebhookStripeApiError = From(ErrorCodes.WebhookStripeApiError);
     public static readonly AppError WebhookProcessingFailed = From(ErrorCodes.WebhookProcessingFailed);
     public static readonly AppError InvalidUnsubscribeToken = From(ErrorCodes.InvalidUnsubscribeToken);
-    public static readonly AppError InvalidWaitlistConfirmation = From(ErrorCodes.InvalidWaitlistConfirmation);
 
     /// <summary>
     /// The one message behind every Pro gate. The five gates that used to write their own

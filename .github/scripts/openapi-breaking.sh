@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Fails when a change removes or renames what an installed phone app reads. Usage: openapi-breaking.sh <base ref>
+# .github/openapi-removed-routes.txt names each retired route that no app reads, one oasdiff error per line.
 set -euo pipefail
 BASE=$1
 archive="$RUNNER_TEMP/oasdiff.tar.gz"
@@ -16,9 +17,9 @@ failed=0
 while IFS=$'\t' read -r id base revision; do
   echo "::group::$id: $base against $revision"
   status=0
-  oasdiff breaking "$base" "$revision" --allow-external-refs=false --composed=false --fail-on ERR || status=$?
+  oasdiff breaking "$base" "$revision" --allow-external-refs=false --composed=false --fail-on ERR --err-ignore .github/openapi-removed-routes.txt || status=$?
   if [ "$status" -eq 1 ]; then
-    oasdiff breaking "$base" "$revision" --allow-external-refs=false --composed=false --format githubactions --template= || true
+    oasdiff breaking "$base" "$revision" --allow-external-refs=false --composed=false --err-ignore .github/openapi-removed-routes.txt --format githubactions --template= || true
   fi
   echo "::endgroup::"
   if [ "$status" -ne 0 ]; then
