@@ -190,8 +190,16 @@ jobs:
       - name: Enforce line-coverage threshold
         run: python3 .github/scripts/check_coverage.py ./TestResults 78
 
+      # infra/plan-fixtures.test.mjs compares the recorded provider schema with the providers that init installs, and fails in CI without them.
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.16.4
+          terraform_wrapper: false
+
       - name: Test infra scripts with coverage
         run: |
+          terraform -chdir=infra init -backend=false -input=false
           npm ci --prefix infra --ignore-scripts
           mkdir -p coverage
           node --experimental-test-coverage --test '--test-coverage-include=infra/**/*.mjs' --test-reporter=lcov --test-reporter-destination=coverage/infra.lcov --test-reporter=spec --test-reporter-destination=stdout infra/*.test.mjs
