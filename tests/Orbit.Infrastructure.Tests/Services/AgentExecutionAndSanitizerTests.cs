@@ -69,6 +69,25 @@ public partial class AgentExecutionAndSanitizerTests
     }
 
     [Fact]
+    public async Task AuditServices_KeepTheRowWhenTheExecutorTimeoutFiresOnASlowRunner()
+    {
+        using var services = CreateAuditServices();
+        using var requestScope = services.CreateScope();
+        var audit = requestScope.ServiceProvider.GetRequiredService<IAgentAuditService>();
+        using var timedOut = new CancellationTokenSource();
+        await timedOut.CancelAsync();
+
+        await audit.RecordAsync(new AgentAuditEntry(
+            UserId, AgentCapabilityIds.HabitsWrite, "log_habit", AgentExecutionSurface.Chat,
+            AgentAuthMethod.Jwt, AgentRiskClass.Low, AgentPolicyDecisionStatus.Allowed, AgentOperationStatus.Succeeded),
+            timedOut.Token);
+
+        using var verificationScope = services.CreateScope();
+        var verificationContext = verificationScope.ServiceProvider.GetRequiredService<OrbitDbContext>();
+        (await verificationContext.AgentAuditLogs.SingleAsync()).SourceName.Should().Be("log_habit");
+    }
+
+    [Fact]
     public async Task AuthController_FailedRefreshAuditDoesNotSaveUnrelatedPendingEntities()
     {
         using var services = CreateAuditServices();

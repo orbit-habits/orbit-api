@@ -1234,6 +1234,17 @@ public sealed class ProactiveEngineServiceTests
         small.Should().BeGreaterThan(0);
     }
 
+    [Fact]
+    public async Task Harness_FlagSnapshotDoesNotExpireWhileTheRunnerIsSlow()
+    {
+        using var h = new Harness(19);
+        h.FlagCache.Set("flag-snapshot", true, TimeSpan.FromMilliseconds(1));
+
+        await Task.Delay(TimeSpan.FromMilliseconds(50));
+
+        h.FlagCache.TryGetValue("flag-snapshot", out _).Should().BeTrue();
+    }
+
     private static async Task<int> CountReads(int count, bool accountTargets)
     {
         var interceptor = new CountingDbCommandInterceptor();
@@ -1314,6 +1325,7 @@ public sealed class ProactiveEngineServiceTests
         /// snapshot for the whole test. https://learn.microsoft.com/en-us/dotnet/api/microsoft.extensions.caching.memory.memorycacheoptions.clock
         /// </summary>
         private readonly MemoryCache _flagCache = new(new MemoryCacheOptions { Clock = new FrozenCacheClock() });
+        public MemoryCache FlagCache => _flagCache;
         public OrbitDbContext Db => _factory.Context;
         public User User { get; } = User.Create("Alex", "alex@example.com").Value;
         public FixedClock Clock { get; }
