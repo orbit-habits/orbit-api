@@ -36,6 +36,10 @@ The tag name filter of thomasluizon/orbit-tickets#2850 amends the `create_tag`, 
 longer requires `tag_ids`. The descriptions that repeated a field name or `maxItems` are shorter or
 gone, so the compact catalog stays inside its cost ceilings.
 
+The chosen day of thomasluizon/orbit-tickets#2817 amends the four `bulk_skip_habits` entries. Each one
+gains the nullable `to_date` property, and the provider streams add it to `required`. The descriptions of
+`date` and `habit_ids` are shorter, so the change plan catalog stays under its token ceiling.
+
 ## Regenerate the inlined fixture
 
 Run this from the repository root. The exporter does not depend on the compactor, so the command copies it into the pinned source tree. The temporary tree is an offline build checkout. It does not start a server.

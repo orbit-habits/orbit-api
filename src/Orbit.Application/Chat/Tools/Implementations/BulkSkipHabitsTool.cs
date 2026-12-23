@@ -18,21 +18,19 @@ public sealed class BulkSkipHabitsTool(
     public string Name => "bulk_skip_habits";
 
     public string Description =>
-        "Skip one occurrence of every requested habit in one approval preview. Use for skip or pular several habits. "
-        + "This does not log completion or delete habits. Resolve their IDs or filter, then call this write; a lookup alone does not skip. "
-        + "Keep unrelated requested edits in their matching tools in the same round.";
+        "Skip one occurrence of each requested habit (skip, pular) in one preview; to_date sends them to one day once, pattern kept. "
+        + "Never logs or deletes. Resolve IDs or a filter first; a lookup alone does not skip. Other edits use their own tools this round.";
 
     internal const string ToDateField = "to_date";
 
     public object GetParameterSchema()
     {
         var schema = JsonSerializer.SerializeToNode(BulkHabitToolArguments.ActionFilterSchema(
-            "Habit IDs to skip instead of filter.",
-            "Date to skip in YYYY-MM-DD format. Defaults to today."))!.AsObject();
+            "Habit IDs instead of filter.",
+            "YYYY-MM-DD, default today."))!.AsObject();
         schema["properties"]![ToDateField] = JsonSerializer.SerializeToNode(new
         {
-            type = new[] { JsonSchemaTypes.String, "null" },
-            description = "YYYY-MM-DD day to send them to once, keeping their pattern. bulk_reschedule_habits moves for good."
+            type = new[] { JsonSchemaTypes.String, "null" }
         });
         return schema;
     }

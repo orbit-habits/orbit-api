@@ -246,12 +246,12 @@ public class BulkSkipHabitsToolTests : IDisposable
     }
 
     [Fact]
-    public void Schema_OffersAnOptionalToDateAndPointsAPermanentChangeToReschedule()
+    public void Schema_OffersAnOptionalToDateThatSendsTheHabitsToOneDayOnce()
     {
         var schema = JsonSerializer.SerializeToElement(_tool.GetParameterSchema());
         var toDate = schema.GetProperty("properties").GetProperty("to_date");
 
-        toDate.GetProperty("description").GetString().Should().Contain("bulk_reschedule_habits");
+        _tool.Description.Should().Contain("to_date sends them to one day once, pattern kept");
         toDate.GetProperty("type").EnumerateArray().Select(type => type.GetString()).Should().Contain("null");
     }
 
