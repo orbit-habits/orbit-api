@@ -30,12 +30,6 @@ public abstract class EmailServiceBase(string frontendBaseUrl, string supportEma
         return SendTransactionalAsync(toEmail, message.Subject, message.Html, message.Text, cancellationToken);
     }
 
-    public Task SendWaitlistConfirmationAsync(string toEmail, string confirmUrl, string language = "en", CancellationToken cancellationToken = default)
-    {
-        var message = _composer.ComposeWaitlistConfirmation(confirmUrl, language);
-        return SendTransactionalAsync(toEmail, message.Subject, message.Html, message.Text, cancellationToken);
-    }
-
     public Task SendMarketingEmailAsync(
         string toEmail, string subject, string bodyHtml, string language, string unsubscribeUrl, CancellationToken cancellationToken = default)
     {

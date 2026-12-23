@@ -60,14 +60,12 @@ public class BotProtectionTerraformTests
         }), verifier, NullLogger<RequireBotProtectionFilter>.Instance);
         var http = new DefaultHttpContext();
         http.Request.Method = "POST";
-        http.Request.Path = landing ? "/api/waitlist/join" : "/oauth/send-code";
+        http.Request.Path = "/oauth/send-code";
         var context = new ActionExecutingContext(
             new ActionContext(http, new RouteData(), new ControllerActionDescriptor()), [],
             new Dictionary<string, object?>
             {
-                ["request"] = landing
-                    ? new WaitlistController.JoinWaitlistRequest("person@example.com", TurnstileToken: "oauth-token")
-                    : new OAuthController.SendCodeRequest("person@example.com", TurnstileToken: "oauth-token")
+                ["request"] = new OAuthController.SendCodeRequest("person@example.com", TurnstileToken: "oauth-token")
             }, new object());
         var ran = false;
 

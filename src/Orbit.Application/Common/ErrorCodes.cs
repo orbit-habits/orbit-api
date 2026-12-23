@@ -86,7 +86,6 @@ public static class ErrorCodes
     public const string WebhookStripeApiError = "WEBHOOK_STRIPE_API_ERROR";
     public const string WebhookProcessingFailed = "WEBHOOK_PROCESSING_FAILED";
     public const string InvalidUnsubscribeToken = "INVALID_UNSUBSCRIBE_TOKEN";
-    public const string InvalidWaitlistConfirmation = "INVALID_WAITLIST_CONFIRMATION";
     public const string PlayNotificationVerificationFailed = "PLAY_NOTIFICATION_VERIFICATION_FAILED";
     public const string CodeRequestCooldown = "CODE_REQUEST_COOLDOWN";
     public const string GoogleEmailUnavailable = "GOOGLE_EMAIL_UNAVAILABLE";

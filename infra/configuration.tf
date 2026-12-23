@@ -17,7 +17,6 @@ locals {
     "Stripe__SecretKey",
     "Stripe__WebhookSecret",
     "Vapid__PrivateKey",
-    "Waitlist__SigningKey",
     "Wns__ClientSecret",
   ])
 
@@ -145,7 +144,6 @@ locals {
     Stripe__SuccessUrl                 = "https://app-staging.useorbit.org/upgrade?subscription=success"
     Storage__S3__Bucket                = aws_s3_bucket.uploads["staging"].bucket
     Storage__S3__PublicBaseUrl         = "https://api-staging.useorbit.org"
-    Waitlist__ApiBaseUrl               = "https://api-staging.useorbit.org"
   })
 
   production_web_values = {

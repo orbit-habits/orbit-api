@@ -22,9 +22,6 @@ public static class EmailCopy
     public sealed record ApiKeyCreationCopy(
         string Subject, string Heading, string Intro, string CodeLabel, string Warning, string Footer, string Preheader);
 
-    public sealed record WaitlistConfirmationCopy(
-        string Subject, string Heading, string Intro, string Cta, string Warning, string Footer, string Preheader);
-
     /// <summary>
     /// The support relay is addressed to the Orbit inbox rather than to a customer,
     /// so it carries no locale pair: it renders in English for whoever answers it.
@@ -107,24 +104,6 @@ public static class EmailCopy
             Warning: isPtBr
                 ? "Se você não pediu isso, ignore este e-mail. Nenhuma chave é criada."
                 : "If you did not ask for this, ignore this email. No key is created.",
-            Footer: TeamFooter(isPtBr),
-            Preheader: intro);
-    }
-
-    public static WaitlistConfirmationCopy WaitlistConfirmation(bool isPtBr)
-    {
-        var intro = isPtBr
-            ? "Falta um passo. Confirme sua vaga na lista do Orbit para iPhone, e a gente escreve para você no dia em que abrir."
-            : "One step left. Confirm your place on the list for Orbit on iPhone, and we write to you the day it opens.";
-
-        return new WaitlistConfirmationCopy(
-            Subject: isPtBr ? "Confirme sua vaga na lista do Orbit para iOS" : "Confirm your place on the Orbit iOS list",
-            Heading: isPtBr ? "Confirme sua vaga" : "Confirm your place",
-            Intro: intro,
-            Cta: isPtBr ? "Confirmar minha vaga" : "Confirm my place",
-            Warning: isPtBr
-                ? "Se você não entrou na lista do Orbit, pode ignorar este e-mail."
-                : "If you did not join the Orbit list, you can ignore this email.",
             Footer: TeamFooter(isPtBr),
             Preheader: intro);
     }

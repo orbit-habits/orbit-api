@@ -89,28 +89,6 @@ internal sealed class EmailMessageComposer(string frontendBaseUrl)
         return new EmailMessage(subject, html, text);
     }
 
-    public EmailMessage ComposeWaitlistConfirmation(string confirmUrl, string language)
-    {
-        var isPtBr = LocaleHelper.IsPortuguese(language);
-        var copy = EmailCopy.WaitlistConfirmation(isPtBr);
-
-        var tokens = new Dictionary<string, string>
-        {
-            [HeadingToken] = copy.Heading,
-            [IntroToken] = copy.Intro,
-            ["cta"] = copy.Cta,
-            ["confirmUrl"] = confirmUrl,
-            [WarningToken] = copy.Warning,
-            [FooterToken] = copy.Footer,
-        };
-
-        var layout = new EmailLayout(LangCode(isPtBr), copy.Preheader, copy.Footer, LogoUrl);
-        var html = EmailTemplateRenderer.RenderHtml("WaitlistConfirmation", layout, tokens);
-        var text = EmailTemplateRenderer.RenderText("WaitlistConfirmation", tokens);
-
-        return new EmailMessage(copy.Subject, html, text);
-    }
-
     public EmailMessage ComposeMarketing(string subject, string bodyHtml, string language, string unsubscribeUrl)
     {
         var html = MarketingBody.IsCompleteDocument(bodyHtml)

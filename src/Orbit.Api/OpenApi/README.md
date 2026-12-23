@@ -57,6 +57,10 @@ On each pull request, `ci.yml` runs `.github/scripts/openapi-breaking.sh` with t
 checksum. It compares the v1 document and each additional stream with the target branch. One change that breaks an
 installed app fails the check.
 
+[`.github/openapi-removed-routes.txt`](../../../.github/openapi-removed-routes.txt) lists a retired route that no app reads,
+one oasdiff error per line, in the form `<METHOD> <path> api path removed without deprecation`. The landing page alone
+called the retired iPhone list route. Add a line only for a route that no released app calls.
+
 The tooling rebuilds each canonical path from a validated ASCII catalog identity. It rejects
 a file whose symlink leaves the repository. It never resolves a path that the generator cache
 supplies. A target ref must resolve to a full 40-character hexadecimal commit before the

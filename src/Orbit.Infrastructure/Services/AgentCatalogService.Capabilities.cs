@@ -1075,8 +1075,6 @@ public partial class AgentCatalogService
                     "OAuthController.Consent",
                     "OAuthController.GrantConsent",
                     "OAuthController.CancelConsent",
-                    "WaitlistController.Join",
-                    "WaitlistController.Confirm",
                     "OnboardingController.Challenge",
                     "OnboardingController.Enroll"
                 ]),

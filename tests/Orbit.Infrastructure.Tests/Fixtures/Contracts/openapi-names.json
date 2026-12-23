@@ -155,7 +155,6 @@
       "InstanceStatus",
       "InterpretDateRequest",
       "InvoiceDto",
-      "JoinWaitlistRequest",
       "JsonElement",
       "LinkGoalsRequest",
       "LinkHabitsRequest",
@@ -338,8 +337,7 @@
       "Support",
       "Sync",
       "Tags",
-      "Uploads",
-      "Waitlist"
+      "Uploads"
     ]
   },
   "openapi_v2.json": {
@@ -498,7 +496,6 @@
       "InstanceStatus",
       "InterpretDateRequest",
       "InvoiceDto",
-      "JoinWaitlistRequest",
       "JsonElement",
       "LinkGoalsRequest",
       "LinkHabitsRequest",
@@ -681,8 +678,7 @@
       "Support",
       "Sync",
       "Tags",
-      "Uploads",
-      "Waitlist"
+      "Uploads"
     ]
   },
   "openapi_v1-r2.json": {
@@ -843,7 +839,6 @@
       "InstanceStatus",
       "InterpretDateRequest",
       "InvoiceDto",
-      "JoinWaitlistRequest",
       "JsonElement",
       "LinkGoalsRequest",
       "LinkHabitsRequest",
@@ -1029,8 +1024,7 @@
       "Support",
       "Sync",
       "Tags",
-      "Uploads",
-      "Waitlist"
+      "Uploads"
     ]
   },
   "openapi_v2-r2.json": {
@@ -1191,7 +1185,6 @@
       "InstanceStatus",
       "InterpretDateRequest",
       "InvoiceDto",
-      "JoinWaitlistRequest",
       "JsonElement",
       "LinkGoalsRequest",
       "LinkHabitsRequest",
@@ -1377,8 +1370,7 @@
       "Support",
       "Sync",
       "Tags",
-      "Uploads",
-      "Waitlist"
+      "Uploads"
     ]
   }
 }

@@ -97,7 +97,6 @@ public sealed class SesEmailServiceTests
     [InlineData("verification", "sign-in code")]
     [InlineData("deletion", "delete your Orbit account")]
     [InlineData("api-key", "API key")]
-    [InlineData("waitlist", "Orbit iOS list")]
     public async Task TransactionalEmailsUseExpectedSesRequest(string kind, string subjectFragment)
     {
         const string to = "recipient@example.com";
@@ -107,7 +106,6 @@ public sealed class SesEmailServiceTests
             case "verification": await _service.SendVerificationCodeAsync(to, "123456"); break;
             case "deletion": await _service.SendAccountDeletionCodeAsync(to, "123456"); break;
             case "api-key": await _service.SendApiKeyCreationCodeAsync(to, "123456"); break;
-            case "waitlist": await _service.SendWaitlistConfirmationAsync(to, "https://useorbit.org/confirm"); break;
         }
 
         _requests.Should().ContainSingle();
@@ -372,36 +370,6 @@ public sealed class SesEmailServiceTests
         var body = message.Body.Html.Data;
 
         body.Should().Contain("You are in, {{footer}}");
-    }
-
-    [Fact]
-    public async Task SendWaitlistConfirmationAsync_English_SendsEnglishSubjectAndConfirmUrl()
-    {
-        await _service.SendWaitlistConfirmationAsync(
-            "user@test.com",
-            "https://api.useorbit.org/api/waitlist/confirm?token=abc.def",
-            "en");
-
-        var message = _requests.Should().ContainSingle().Which.Content.Simple;
-        var body = message.Body.Html.Data;
-
-        message.Subject.Data.Should().Contain("Confirm your place on the Orbit iOS list");
-        body.Should().Contain("https://api.useorbit.org/api/waitlist/confirm?token=abc.def");
-        message.Body.Text.Data.Should().NotBeNullOrWhiteSpace();
-        body.Should().NotContain("{{");
-    }
-
-    [Fact]
-    public async Task SendWaitlistConfirmationAsync_Portuguese_SendsPortugueseSubject()
-    {
-        await _service.SendWaitlistConfirmationAsync(
-            "user@test.com",
-            "https://api.useorbit.org/api/waitlist/confirm?token=abc.def",
-            "pt-BR");
-
-        var message = _requests.Should().ContainSingle().Which.Content.Simple;
-
-        message.Subject.Data.Should().Contain("Confirme sua vaga na lista do Orbit");
     }
 
 }

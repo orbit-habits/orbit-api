@@ -93,16 +93,12 @@ public static partial class ServiceCollectionExtensions
         builder.Services.AddScoped<SnsMessageVerifier>();
         builder.Services.AddScoped<ISesEventProcessor, SesEventProcessor>();
 
-        builder.Services.Configure<WaitlistSettings>(
-            builder.Configuration.GetSection(WaitlistSettings.SectionName));
         AddBotProtection(builder, httpTimeout);
         AddDisposableEmailDomains(builder, httpTimeout);
         AddOnboardingServices(builder);
         builder.Services.Configure<MarketingSettings>(
             builder.Configuration.GetSection(MarketingSettings.SectionName));
-        builder.Services.AddSingleton<IWaitlistConfirmationTokenService, WaitlistConfirmationTokenService>();
         builder.Services.AddSingleton<IMarketingUnsubscribeTokenService, MarketingUnsubscribeTokenService>();
-        builder.Services.AddScoped<IMarketingContactsService, DatabaseMarketingContactsService>();
         builder.Services.AddScoped<Orbit.Application.Marketing.Jobs.ILegacyMarketingBroadcastPageStore,
             Orbit.Infrastructure.Persistence.LegacyMarketingBroadcastPageStore>();
     }

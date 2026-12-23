@@ -21,7 +21,6 @@ public static partial class ErrorCopy
         (ErrorCodes.GoogleEmailUnavailable, "Google did not share an email address. Allow email access and try again.", "O Google não compartilhou um e-mail. Permita o acesso ao e-mail e tente de novo."),
         (ErrorCodes.DisposableEmail, "Orbit does not accept temporary email addresses. Use a permanent one.", "O Orbit não aceita e-mails temporários. Use um e-mail permanente."),
         (ErrorCodes.InvalidUnsubscribeToken, "That unsubscribe link expired. Use the link in a newer email.", "Esse link para cancelar inscrição expirou. Use o link de um e-mail mais recente."),
-        (ErrorCodes.InvalidWaitlistConfirmation, "That confirmation link expired. Join the list again to get a new one.", "Esse link de confirmação expirou. Entre na lista de novo para receber outro."),
         (ErrorCodes.UpgradeRequired, "This version of Orbit is no longer supported. Update the app to continue.", "Esta versão do Orbit não é mais suportada. Atualize o aplicativo para continuar."),
         (ErrorCodes.NoPermission, "This habit belongs to another account, so you cannot delete it.", "Este hábito é de outra conta, então você não pode excluí-lo."),
         (ErrorCodes.HabitNotOwned, "This habit belongs to another account.", "Este hábito é de outra conta."),
