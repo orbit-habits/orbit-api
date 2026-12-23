@@ -19,7 +19,7 @@ public sealed class BulkSkipHabitsTool(
 
     public string Description =>
         "Skip one occurrence of each requested habit (skip, pular) in one preview; to_date sends them to one day once, pattern kept. "
-        + "Never logs or deletes. Resolve IDs or a filter first; a lookup alone does not skip. Other edits use their own tools this round.";
+        + "Never logs or deletes. Resolve IDs or a filter first; a lookup alone does not skip. Other edits use their matching tools this round.";
 
     internal const string ToDateField = "to_date";
 
