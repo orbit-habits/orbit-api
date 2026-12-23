@@ -1,0 +1,57 @@
+<Project>
+
+  <!--
+    Replaces the GenerateOpenApiDocuments target of Microsoft.Extensions.ApiDescription.Server. That target runs
+    dotnet-getdocument, which kills GetDocument.Insider after a fixed two minutes, so a build on a busy machine fails
+    (https://github.com/dotnet/aspnetcore/blob/release/10.0/src/Tools/dotnet-getdocument/src/Exe.cs). This target
+    runs GetDocument.Insider with the arguments that dotnet-getdocument builds in InvokeCommand.cs, under the limit of
+    OrbitOpenApiGenerationTimeoutSeconds. Root Directory.Build.targets imports it after the package targets, so this
+    definition wins, and the package target _GenerateOpenApiDocuments still ties it into the build.
+  -->
+  <PropertyGroup>
+    <OrbitOpenApiGenerationTimeoutSeconds Condition="'$(OrbitOpenApiGenerationTimeoutSeconds)' == ''">1800</OrbitOpenApiGenerationTimeoutSeconds>
+  </PropertyGroup>
+
+  <Target Name="GenerateOpenApiDocuments" Inputs="$(TargetPath)" Outputs="$(_OpenApiDocumentsCache)">
+    <Error Condition=" '$(OpenApiGenerateDocuments)' != 'true' "
+        Text="OpenAPI document generation is disabled. Add '&lt;OpenApiGenerateDocuments>true&lt;/OpenApiGenerateDocuments>' to the project." />
+    <Error Condition=" '$(TargetFrameworkIdentifier)' != '.NETCoreApp' "
+        Text="Orbit generates OpenAPI documents only for a .NETCoreApp target, not $(TargetFrameworkIdentifier)." />
+
+    <PropertyGroup>
+      <_OrbitGetDocumentTools>$(PkgMicrosoft_Extensions_ApiDescription_Server)/tools/net$(TargetFrameworkVersion.TrimStart('vV'))</_OrbitGetDocumentTools>
+      <_OrbitGetDocumentInsider>$(_OrbitGetDocumentTools)/GetDocument.Insider.dll</_OrbitGetDocumentInsider>
+      <_OrbitGetDocumentAssemblyBase>$([System.IO.Path]::ChangeExtension('$(TargetPath)', ''))</_OrbitGetDocumentAssemblyBase>
+      <_OrbitGetDocumentRuntimeConfig>$(_OrbitGetDocumentAssemblyBase)runtimeconfig.json</_OrbitGetDocumentRuntimeConfig>
+      <_OrbitGetDocumentOutputPath>$([System.IO.Path]::GetFullPath('$(OpenApiDocumentsDirectory)').TrimEnd('\').TrimEnd('/'))</_OrbitGetDocumentOutputPath>
+      <_OrbitGetDocumentHost>$(DOTNET_HOST_PATH)</_OrbitGetDocumentHost>
+      <_OrbitGetDocumentHost Condition=" '$(_OrbitGetDocumentHost)' == '' ">dotnet</_OrbitGetDocumentHost>
+    </PropertyGroup>
+
+    <Error Condition=" !Exists('$(_OrbitGetDocumentInsider)') "
+        Text="GetDocument.Insider is missing at $(_OrbitGetDocumentInsider). Keep GeneratePathProperty on the Microsoft.Extensions.ApiDescription.Server reference of Orbit.Api." />
+
+    <ItemGroup>
+      <_OrbitGetDocumentPackageFolder Include="$(NuGetPackageFolders)" />
+      <_OrbitGetDocumentProbingPath Include="@(_OrbitGetDocumentPackageFolder)"
+          Trimmed="$([System.String]::Copy('%(_OrbitGetDocumentPackageFolder.FullPath)').TrimEnd('\').TrimEnd('/'))" />
+    </ItemGroup>
+
+    <PropertyGroup>
+      <_OrbitGetDocumentCommand>"$(_OrbitGetDocumentHost)" exec --depsFile "$(_OrbitGetDocumentAssemblyBase)deps.json"</_OrbitGetDocumentCommand>
+      <_OrbitGetDocumentCommand>$(_OrbitGetDocumentCommand) @(_OrbitGetDocumentProbingPath->'--additionalProbingPath "%(Trimmed)"', ' ')</_OrbitGetDocumentCommand>
+      <_OrbitGetDocumentCommand Condition="Exists('$(_OrbitGetDocumentRuntimeConfig)')">$(_OrbitGetDocumentCommand) --runtimeConfig "$(_OrbitGetDocumentRuntimeConfig)"</_OrbitGetDocumentCommand>
+      <_OrbitGetDocumentCommand Condition="!Exists('$(_OrbitGetDocumentRuntimeConfig)') AND '$(RuntimeFrameworkVersion)' != ''">$(_OrbitGetDocumentCommand) --fx-version "$(RuntimeFrameworkVersion)"</_OrbitGetDocumentCommand>
+      <_OrbitGetDocumentCommand>$(_OrbitGetDocumentCommand) "$(_OrbitGetDocumentInsider)" --file-list "$(_OpenApiDocumentsCache)" --output "$(_OrbitGetDocumentOutputPath)"</_OrbitGetDocumentCommand>
+      <_OrbitGetDocumentCommand>$(_OrbitGetDocumentCommand) $(OpenApiGenerateDocumentsOptions) --assembly "$(TargetPath)" --project "$(MSBuildProjectName)" --tools-directory "$(_OrbitGetDocumentTools)"</_OrbitGetDocumentCommand>
+    </PropertyGroup>
+
+    <Message Importance="high" Text="%0AGenerateOpenApiDocuments:" />
+    <Message Importance="high" Text="  $(_OrbitGetDocumentCommand)" />
+    <Exec Command="$(_OrbitGetDocumentCommand)"
+        LogStandardErrorAsError="true"
+        Timeout="$([MSBuild]::Multiply($(OrbitOpenApiGenerationTimeoutSeconds), 1000))"
+        EnvironmentVariables="DOTNET_HOST_FACTORY_RESOLVER_DEFAULT_TIMEOUT_IN_SECONDS=$(OrbitOpenApiGenerationTimeoutSeconds)" />
+  </Target>
+
+</Project>
