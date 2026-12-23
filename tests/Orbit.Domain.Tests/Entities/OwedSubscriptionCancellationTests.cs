@@ -20,6 +20,24 @@ public class OwedSubscriptionCancellationTests
         record.NextAttemptAtUtc.Should().Be(record.CreatedAtUtc);
     }
 
+    [Fact]
+    public void Create_AtGivenTime_IsDueAtThatTime()
+    {
+        var createdAtUtc = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+
+        var record = OwedSubscriptionCancellation.Create(SubscriptionSource.Stripe, "sub_owed", createdAtUtc);
+
+        record.CreatedAtUtc.Should().Be(createdAtUtc);
+        record.NextAttemptAtUtc.Should().Be(createdAtUtc);
+    }
+
+    [Fact]
+    public void Create_RejectsNonUtcTime()
+    {
+        var create = () => OwedSubscriptionCancellation.Create(SubscriptionSource.Stripe, "sub_owed", new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Local));
+        create.Should().Throw<ArgumentOutOfRangeException>();
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]
