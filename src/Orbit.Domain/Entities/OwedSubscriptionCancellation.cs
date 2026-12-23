@@ -17,12 +17,20 @@ public sealed class OwedSubscriptionCancellation : Entity
 
     private OwedSubscriptionCancellation() { }
 
-    public static OwedSubscriptionCancellation Create(SubscriptionSource provider, string providerIdentifier)
+    public static OwedSubscriptionCancellation Create(SubscriptionSource provider, string providerIdentifier) =>
+        Create(provider, providerIdentifier, DateTime.UtcNow);
+
+    /// <summary>
+    /// Creates an obligation that is due at <paramref name="createdAtUtc"/>, so a job that reads its own clock
+    /// can attempt the record it just created whatever time passed since that clock reading.
+    /// </summary>
+    public static OwedSubscriptionCancellation Create(SubscriptionSource provider, string providerIdentifier, DateTime createdAtUtc)
     {
         if (provider is not (SubscriptionSource.Stripe or SubscriptionSource.GooglePlay))
             throw new ArgumentOutOfRangeException(nameof(provider));
         ArgumentException.ThrowIfNullOrWhiteSpace(providerIdentifier);
-        var createdAtUtc = DateTime.UtcNow;
+        if (createdAtUtc.Kind != DateTimeKind.Utc)
+            throw new ArgumentOutOfRangeException(nameof(createdAtUtc));
         return new OwedSubscriptionCancellation
         {
             Provider = provider,

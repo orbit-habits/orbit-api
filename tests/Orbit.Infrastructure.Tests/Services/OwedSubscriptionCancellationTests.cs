@@ -107,7 +107,7 @@ public class OwedSubscriptionCancellationTests
     {
         using var fixture = new Fixture();
         fixture.FailProviders();
-        fixture.Clock.UtcNow = DateTimeOffset.UtcNow.AddSeconds(1);
+        fixture.Clock.UtcNow = DateTimeOffset.UtcNow.AddSeconds(-5);
         using (var context = fixture.Factory.CreateContext())
         {
             var unitOfWork = new UnitOfWork(context, new DatabaseConnectionSettings());
@@ -118,7 +118,7 @@ public class OwedSubscriptionCancellationTests
         using var final = fixture.Factory.CreateContext();
         var records = await final.OwedSubscriptionCancellations.ToListAsync();
         records.Should().HaveCount(cancel ? 2 : 0);
-        records.Should().OnlyContain(record => record.Attempts == 1);
+        records.Should().OnlyContain(record => record.Attempts == 1 && record.LastAttemptAtUtc == fixture.Clock.UtcNow.UtcDateTime);
         await fixture.Stripe.DidNotReceive().SetSubscriptionCancelAtPeriodEndAsync(Arg.Any<string>(), false, Arg.Any<CancellationToken>(), Arg.Any<string?>());
     }
 
