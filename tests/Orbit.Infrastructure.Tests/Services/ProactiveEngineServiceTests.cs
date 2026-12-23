@@ -1285,6 +1285,11 @@ public sealed class ProactiveEngineServiceTests
         return jobs;
     }
 
+    private sealed class FrozenCacheClock : Microsoft.Extensions.Internal.ISystemClock
+    {
+        public DateTimeOffset UtcNow { get; } = DateTimeOffset.UtcNow;
+    }
+
     internal sealed class FixedClock(DateTime now) : TimeProvider
     {
         public DateTime Now { get; set; } = now;
@@ -1303,7 +1308,12 @@ public sealed class ProactiveEngineServiceTests
     internal sealed class Harness : IDisposable
     {
         private readonly SqliteOrbitDbContextFactory _factory;
-        private readonly MemoryCache _flagCache = new(new MemoryCacheOptions());
+        /// <summary>
+        /// The flag snapshot lives 30 seconds on the clock of its cache. A run over 1000 accounts takes longer than that on a busy
+        /// CI runner, so a wall clock expires the snapshot between pages and adds one flag read. The frozen clock keeps one
+        /// snapshot for the whole test. https://learn.microsoft.com/en-us/dotnet/api/microsoft.extensions.caching.memory.memorycacheoptions.clock
+        /// </summary>
+        private readonly MemoryCache _flagCache = new(new MemoryCacheOptions { Clock = new FrozenCacheClock() });
         public OrbitDbContext Db => _factory.Context;
         public User User { get; } = User.Create("Alex", "alex@example.com").Value;
         public FixedClock Clock { get; }
