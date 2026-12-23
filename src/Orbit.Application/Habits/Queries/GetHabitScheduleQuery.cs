@@ -447,7 +447,7 @@ public class GetHabitScheduleQueryHandler(
                     h.IsCompleted,
                     h.Days.ToList(),
                     h.Schedule,
-                    h.StartDate, h.MonthDays),
+                    h.StartDate, h.MonthDays, h.MovedOccurrenceDate),
                 h.Title,
                 includeDescription ? h.Description : null,
                 h.Position,

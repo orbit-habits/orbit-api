@@ -1394,6 +1394,9 @@ namespace Orbit.Infrastructure.Migrations
                         .HasColumnType("jsonb")
                         .HasDefaultValueSql("'[]'::jsonb");
 
+                    b.Property<DateOnly?>("MovedOccurrenceDate")
+                        .HasColumnType("date");
+
                     b.Property<DateOnly>("NextDueDate")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("date")
@@ -1584,6 +1587,9 @@ namespace Orbit.Infrastructure.Migrations
 
                     b.Property<bool>("PreviousIsCompleted")
                         .HasColumnType("boolean");
+
+                    b.Property<DateOnly?>("PreviousMovedOccurrenceDate")
+                        .HasColumnType("date");
 
                     b.Property<DateOnly?>("PreviousScheduledStartDate")
                         .HasColumnType("date");

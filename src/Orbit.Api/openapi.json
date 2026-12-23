@@ -22786,6 +22786,13 @@
               "string"
             ],
             "format": "uuid"
+          },
+          "toDate": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date"
           }
         }
       },

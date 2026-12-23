@@ -14,14 +14,19 @@ namespace Orbit.Application.Habits.Commands;
 /// <param name="HabitId">The habit to skip.</param>
 /// <param name="Date">The day to skip. Today when it is absent.</param>
 /// <param name="SkipId">The id that a later undo sends. With no id, the skip of the item has no undo.</param>
-public record BulkSkipItem(Guid HabitId, DateOnly? Date = null, Guid? SkipId = null) : IBulkHabitItem;
+/// <param name="ToDate">The day after today to send the next occurrence to, one time. The pattern of the habit stays.
+/// With no day, the habit goes to its next occurrence.</param>
+public record BulkSkipItem(Guid HabitId, DateOnly? Date = null, Guid? SkipId = null, DateOnly? ToDate = null) : IBulkHabitItem;
 
 public record BulkSkipHabitsCommand(
     Guid UserId,
     IReadOnlyList<BulkSkipItem> Items) : IRequest<Result<BulkSkipResult>>, IBulkHabitCommand<BulkSkipItem>, IIdempotentCommand, IIdempotencyFingerprint
 {
     public string IdempotencyFingerprint => BulkHabitCommandFingerprint.Create(Items, item => item.Date)
-        + (Items.Any(item => item.SkipId.HasValue) ? $"|{string.Join(';', Items.Select(item => item.SkipId?.ToString("N")))}" : "");
+        + (Items.Any(item => item.SkipId.HasValue) ? $"|{string.Join(';', Items.Select(item => item.SkipId?.ToString("N")))}" : "")
+        + (Items.Any(item => item.ToDate.HasValue)
+            ? $"|to:{string.Join(';', Items.Select(item => item.ToDate?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)))}"
+            : "");
 }
 
 public record BulkSkipResult(IReadOnlyList<BulkSkipItemResult> Results);
@@ -78,15 +83,17 @@ public class BulkSkipHabitsCommandHandler(
                     }
 
                     var pending = BulkSkipReceipts.Before(item, habitMap.GetValueOrDefault(item.HabitId));
-                    var result = await ProcessSkipItem(
-                        i,
-                        item.HabitId,
-                        targetDate,
-                        today,
-                        weekStartDay,
-                        habitMap,
-                        dueDateResolution,
-                        ct);
+                    var result = item.ToDate is { } toDate
+                        ? ProcessMoveItem(i, item.HabitId, toDate, today, weekStartDay, habitMap)
+                        : await ProcessSkipItem(
+                            i,
+                            item.HabitId,
+                            targetDate,
+                            today,
+                            weekStartDay,
+                            habitMap,
+                            dueDateResolution,
+                            ct);
                     if (result.Status == BulkItemStatus.Success)
                         receipts.Keep(pending);
                     results.Add(result);
@@ -139,8 +146,10 @@ public class BulkSkipHabitsCommandHandler(
         var hasEligibleItem = false;
         foreach (var item in request.Items)
         {
-            var result = SkipHabitArgumentChecks.Check(byId[item.HabitId], item.Date ?? today, today, weekStart,
-                allowOverdue: true, resolution.Contains(item.HabitId), enforceWindow: true);
+            var result = item.ToDate is { } toDate
+                ? SkipHabitArgumentChecks.CheckMove(byId[item.HabitId], toDate, today)
+                : SkipHabitArgumentChecks.Check(byId[item.HabitId], item.Date ?? today, today, weekStart,
+                    allowOverdue: true, resolution.Contains(item.HabitId), enforceWindow: true);
             if (result.ErrorCode == DomainErrors.CannotSkipGeneralHabit.Code)
                 generalRejection = result;
             else if (result.IsFailure)
@@ -149,6 +158,21 @@ public class BulkSkipHabitsCommandHandler(
                 hasEligibleItem = true;
         }
         return hasEligibleItem ? Result.Success() : generalRejection ?? Result.Success();
+    }
+
+    private static BulkSkipItemResult ProcessMoveItem(
+        int index, Guid habitId, DateOnly toDate, DateOnly today, int weekStartDay, Dictionary<Guid, Habit> habitMap)
+    {
+        if (!habitMap.TryGetValue(habitId, out var habit))
+            return new BulkSkipItemResult(Index: index, Status: BulkItemStatus.Failed, HabitId: habitId,
+                Error: ErrorMessages.HabitNotFound.Message, ErrorCode: ErrorMessages.HabitNotFound.Code);
+
+        var check = SkipHabitArgumentChecks.CheckMove(habit, toDate, today);
+        var moved = check.IsSuccess ? habit.MoveOccurrenceTo(toDate, weekStartDay) : check;
+        return moved.IsSuccess
+            ? new BulkSkipItemResult(Index: index, Status: BulkItemStatus.Success, HabitId: habitId)
+            : new BulkSkipItemResult(Index: index, Status: BulkItemStatus.Failed, HabitId: habitId,
+                Error: moved.Error, ErrorCode: moved.ErrorCode);
     }
 
     private async Task<BulkSkipItemResult> ProcessSkipItem(
@@ -184,7 +208,8 @@ public class BulkSkipHabitsCommandHandler(
             return new BulkSkipItemResult(Index: index, Status: BulkItemStatus.Success, HabitId: habitId);
         }
 
-        if (habit.Schedule != HabitSchedule.Flexible && habit.NextDueDate > targetDate)
+        if (habit.Schedule != HabitSchedule.Flexible && habit.NextDueDate > targetDate
+            && !(habit.MovedOccurrenceDate <= targetDate))
             return new BulkSkipItemResult(Index: index, Status: BulkItemStatus.Failed, HabitId: habitId,
                 Error: ErrorMessages.HabitNotYetDue.Message, ErrorCode: ErrorMessages.HabitNotYetDue.Code);
 

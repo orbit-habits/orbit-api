@@ -180,6 +180,13 @@ public class GetDailySummaryQueryHandler(
             ? DailySummaryPendingProjection.Project(scheduleItems, today)
             : null;
 
+    /// <summary>The day of a missed moved occurrence, whose log tells whether the habit is still overdue.</summary>
+    private static IEnumerable<HabitSummaryLogWindow> MovedOccurrenceWindow(Habit habit, DateOnly userToday) =>
+        !habit.IsBadHabit && habit.Schedule == HabitSchedule.Recurring && !habit.IsCompleted
+            && habit.MovedOccurrenceDate is { } moved && moved < userToday
+            ? [new HabitSummaryLogWindow(habit.Id, moved, moved)]
+            : [];
+
     private static IReadOnlyList<HabitSummaryLogWindow> BuildLogWindows(
         IEnumerable<Habit> habits, DateOnly dateFrom, DateOnly dateTo, DateOnly userToday, int weekStartDay)
     {
@@ -199,6 +206,7 @@ public class GetDailySummaryQueryHandler(
                     HabitScheduleService.GetWindowStart(habit, dateFrom, weekStartDay),
                     HabitScheduleService.GetWindowEnd(habit, dateTo, weekStartDay)));
             }
+            windows.AddRange(MovedOccurrenceWindow(habit, userToday));
             if (!habit.IsBadHabit && habit.Schedule == HabitSchedule.Recurring && !habit.IsCompleted
                 && habit.NextDueDate < userToday
                 && !HabitScheduleService.IsHabitDueOnDate(habit, userToday, weekStartDay))

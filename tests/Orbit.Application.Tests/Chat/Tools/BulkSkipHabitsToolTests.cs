@@ -197,6 +197,64 @@ public class BulkSkipHabitsToolTests : IDisposable
         await _pipeline.UnitOfWork.Received(3).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task ToDate_SendsEachHabitToThatDayOnceAndKeepsItsPattern()
+    {
+        var monday = new DateOnly(2026, 4, 6);
+        var task = CreateHabit("Call bank", null, null, Today);
+        var daily = CreateHabit("Water", FrequencyUnit.Day, 1, Today);
+        var friday = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, "Review", FrequencyUnit.Day, 1,
+            Today, Days: [DayOfWeek.Friday])).Value;
+        SetupHabitLookup(task, daily, friday);
+
+        var result = await Execute($$$"""{"habit_ids": ["{{{task.Id}}}", "{{{daily.Id}}}", "{{{friday.Id}}}"], "to_date": "2026-04-06"}""");
+
+        result.Success.Should().BeTrue(result.Error);
+        task.NextDueDate.Should().Be(monday);
+        daily.NextDueDate.Should().Be(monday);
+        friday.MovedOccurrenceDate.Should().Be(monday);
+        friday.NextDueDate.Should().Be(new DateOnly(2026, 4, 10));
+    }
+
+    [Fact]
+    public async Task ToDateOfToday_FailsWithTheNotFutureCode()
+    {
+        var daily = CreateHabit("Water", FrequencyUnit.Day, 1, Today);
+        SetupHabitLookup(daily);
+
+        var json = $$$"""{"habit_ids": ["{{{daily.Id}}}"], "to_date": "2026-04-03"}""";
+
+        var check = await _tool.CheckArgumentsAsync(JsonDocument.Parse(json).RootElement, UserId, CancellationToken.None);
+        var result = await Execute(json);
+
+        check.ErrorCode.Should().Be(DomainErrors.MoveDateNotFuture.Code);
+        JsonSerializer.SerializeToElement(result.Payload).GetProperty("applied_count").GetInt32().Should().Be(0);
+        daily.NextDueDate.Should().Be(Today);
+    }
+
+    [Fact]
+    public async Task ToDateThatIsNotADay_IsRefused()
+    {
+        var daily = CreateHabit("Water", FrequencyUnit.Day, 1, Today);
+        SetupHabitLookup(daily);
+
+        var result = await Execute($$$"""{"habit_ids": ["{{{daily.Id}}}"], "to_date": "monday"}""");
+
+        result.Success.Should().BeFalse();
+        result.Error.Should().Contain("to_date");
+        daily.NextDueDate.Should().Be(Today);
+    }
+
+    [Fact]
+    public void Schema_OffersAnOptionalToDateThatSendsTheHabitsToOneDayOnce()
+    {
+        var schema = JsonSerializer.SerializeToElement(_tool.GetParameterSchema());
+        var toDate = schema.GetProperty("properties").GetProperty("to_date");
+
+        _tool.Description.Should().Contain("to_date sends them to one day once, pattern kept");
+        toDate.GetProperty("type").EnumerateArray().Select(type => type.GetString()).Should().Contain("null");
+    }
+
     private Habit CreateHabit(string title, FrequencyUnit? freq, int? qty, DateOnly dueDate)
     {
         return Habit.Create(new HabitCreateParams(((FrequencyUnit?)(freq)) is null ? HabitSchedule.OneTime : HabitSchedule.Recurring, UserId, title, freq, qty, DueDate: dueDate)).Value;

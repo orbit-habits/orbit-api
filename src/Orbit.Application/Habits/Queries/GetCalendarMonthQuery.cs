@@ -157,7 +157,7 @@ public class GetCalendarMonthQueryHandler(
         var qty = habit.FrequencyQuantity ?? 1;
         var lookbackDays = HabitScheduleService.GetLookbackDays(habit.FrequencyUnit, qty);
         var lookbackStart = dateFrom.AddDays(-lookbackDays);
-        if (habit.NextDueDate > lookbackStart) lookbackStart = habit.NextDueDate;
+        if (HabitScheduleService.OpenFrom(habit) > lookbackStart) lookbackStart = HabitScheduleService.OpenFrom(habit);
         var pastDates = HabitScheduleService.GetScheduledDates(
             habit,
             lookbackStart,
@@ -211,7 +211,7 @@ public class GetCalendarMonthQueryHandler(
             habit.FrequencyUnit, habit.FrequencyQuantity,
             habit.IsBadHabit, habit.IsCompleted, habit.Schedule == HabitSchedule.General, habit.Schedule == HabitSchedule.Flexible,
             habit.Days.ToList(), habit.Position, habit.CreatedAtUtc,
-            habit.NextDueDate, habit.DueTime, habit.DueEndTime, habit.EndDate,
+            HabitScheduleService.DisplayDueDate(habit), habit.DueTime, habit.DueEndTime, habit.EndDate,
             scheduledDates, isOverdue,
             habit.ReminderEnabled, habit.ReminderTimes, habit.GetScheduledRemindersForLegacyClients(),
             habit.SlipAlertEnabled, habit.ChecklistItems,
@@ -286,7 +286,7 @@ public class GetCalendarMonthQueryHandler(
             child.Id, child.Title, child.Description,
             child.FrequencyUnit, child.FrequencyQuantity,
             child.IsBadHabit, child.IsCompleted, child.Schedule == HabitSchedule.General, child.Schedule == HabitSchedule.Flexible,
-            child.Days.ToList(), child.NextDueDate, child.DueTime, child.DueEndTime, child.EndDate, scheduledDates, isOverdue,
+            child.Days.ToList(), HabitScheduleService.DisplayDueDate(child), child.DueTime, child.DueEndTime, child.EndDate, scheduledDates, isOverdue,
             child.Position, child.ChecklistItems,
             child.Tags.Select(t => new HabitTagItem(t.Id, t.Name, t.Color)).ToList(),
             grandchildren, grandchildren.Count > 0,
