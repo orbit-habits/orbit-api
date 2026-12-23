@@ -64,12 +64,14 @@ public class AuthorizationFallbackPolicyTests
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
-    [Fact]
-    public async Task AnonymousRequest_ToSignedInRoute_StillReturns401()
+    [Theory]
+    [InlineData("/api/habits")]
+    [InlineData("/appsettings.json")]
+    public async Task AnonymousRequest_ToSignedInRouteOrPathOutsideApi_StillReturns401(string path)
     {
         await using var app = await StartAsync();
 
-        var response = await app.GetTestClient().GetAsync("/api/habits");
+        var response = await app.GetTestClient().GetAsync(path);
 
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
