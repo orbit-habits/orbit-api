@@ -10,9 +10,18 @@
         ],
         "before": null,
         "after": {
+          "autoscaling": null,
+          "custom_domains": null,
+          "disk": null,
+          "env_vars": null,
+          "environment_id": "evm-redacted",
+          "health_check_path": "/api/health",
+          "ip_allow_list": null,
+          "max_shutdown_delay_seconds": 300,
           "name": "orbit-web",
           "plan": "0.5c-512mb",
-          "health_check_path": "/api/health",
+          "pre_deploy_command": null,
+          "region": "ohio",
           "runtime_source": {
             "docker": null,
             "image": {
@@ -21,14 +30,27 @@
               "registry_credential_id": null
             },
             "native_runtime": null
-          }
+          },
+          "secret_files": null,
+          "start_command": null
         },
         "after_unknown": {
+          "active_custom_domains": true,
+          "id": true,
+          "log_stream_override": true,
+          "maintenance_mode": true,
+          "notification_override": true,
+          "num_instances": true,
+          "previews": true,
+          "pull_request_previews_enabled": true,
+          "root_directory": true,
           "runtime_source": {
             "image": {
               "tag": true
             }
-          }
+          },
+          "slug": true,
+          "url": true
         }
       }
     }
