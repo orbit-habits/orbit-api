@@ -121,6 +121,7 @@ public partial class HabitDueDateAdvancementService(
                                 .SetProperty(row => row.NextDueDate, habit.NextDueDate)
                                 .SetProperty(row => row.IsCompleted, habit.IsCompleted)
                                 .SetProperty(row => row.ScheduledStartDate, habit.ScheduledStartDate)
+                                .SetProperty(row => row.MovedOccurrenceDate, habit.MovedOccurrenceDate)
                                 .SetProperty(row => row.UpdatedAtUtc, clock.GetUtcNow().UtcDateTime)
                                 .SetProperty(row => row.ReminderProbeVersion, row => row.ReminderProbeVersion + 1), ct);
                         if (updated > 0)

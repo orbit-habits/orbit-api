@@ -113,7 +113,8 @@ public class QueryHabitsTool(
         foreach (var root in allHabits.Where(h => h.ParentHabitId is null || !returnedIds.Contains(h.ParentHabitId.Value))
             .OrderBy(h => query.AppListRank.GetValueOrDefault(h.Id, int.MaxValue)))
             AppendReadRows(root, 0, rows, children, query.Schedule, today, includeSubs, parentTitles);
-        var (page, pageHabits) = await ReadPageAsync(args, userId, rows, filters.Search, today, includeMetrics, limit, ct);
+        var earliestMoved = allHabits.Min(habit => habit.MovedOccurrenceDate);
+        var (page, pageHabits) = await ReadPageAsync(args, userId, rows, filters.Search, today, includeMetrics, limit, ct, earliestMoved);
         var output = pageHabits.Count == 0 && query.Schedule is null
             ? "No habits found matching the given filters."
             : BuildOutput(pageHabits, today, user.WeekStartDay, includeMetrics, query.Schedule, parentTitles, query);
@@ -136,7 +137,7 @@ public class QueryHabitsTool(
 
     private async Task<(List<HabitListCardItem> Rows, List<Habit> Habits)> ReadPageAsync(
         JsonElement args, Guid userId, List<HabitListCardItem> rows, string? search, DateOnly today,
-        bool includeMetrics, int limit, CancellationToken ct)
+        bool includeMetrics, int limit, CancellationToken ct, DateOnly? earliestMoved = null)
     {
         var offset = Math.Max(0, JsonArgumentParser.GetOptionalInt(args, "offset") ?? 0);
         var page = rows.Skip(offset).Take(limit).ToList();
@@ -150,7 +151,7 @@ public class QueryHabitsTool(
         var pageIds = page.Select(row => Guid.Parse(row.Id)).ToArray();
         var hydrated = pageIds.Length == 0 ? Array.Empty<Habit>() : await habitRepository.FindAsync(
             habit => habit.UserId == userId && pageIds.Contains(habit.Id),
-            q => IncludeCandidates(q.OrderBy(habit => habit.Id).Take(limit), today, includeMetrics), ct);
+            q => IncludeCandidates(q.OrderBy(habit => habit.Id).Take(limit), today, includeMetrics, earliestMoved), ct);
         var hydratedById = hydrated.ToDictionary(habit => habit.Id);
         page = page.Select(row => hydratedById.TryGetValue(Guid.Parse(row.Id), out var habit)
             ? row with { Emoji = habit.Emoji, Tags = habit.Tags.Select(tag => new HabitTagItem(tag.Id, tag.Name, tag.Color)).ToList() } : row).ToList();
@@ -179,8 +180,8 @@ public class QueryHabitsTool(
                 : HabitListCardBuilder.StatusToday
             : habit.IsCompleted ? HabitListCardBuilder.StatusDone
                 : habit.Schedule == HabitSchedule.General ? HabitListCardBuilder.StatusGeneral
-                : habit.NextDueDate < today ? HabitListCardBuilder.StatusOverdue
-                : habit.NextDueDate == today ? HabitListCardBuilder.StatusToday : HabitListCardBuilder.StatusNone;
+                : HabitScheduleService.DisplayDueDate(habit) < today ? HabitListCardBuilder.StatusOverdue
+                : HabitScheduleService.DisplayDueDate(habit) == today ? HabitListCardBuilder.StatusToday : HabitListCardBuilder.StatusNone;
         rows.Add(new(habit.Id.ToString(), habit.Title, habit.Emoji, depth, habit.IsBadHabit, status, habit.StartDate, habit.ParentHabitId,
             habit.ParentHabitId is { } parentId ? parentTitles.GetValueOrDefault(parentId) : null,
             habit.Tags.Select(t => new HabitTagItem(t.Id, t.Name, t.Color)).ToList(),
@@ -322,10 +323,17 @@ public class QueryHabitsTool(
                 && (!f.Date.HasValue || h.Schedule != HabitSchedule.General)).ToArray(), scope?.CompletedTodayIds ?? doneToday);
     }
 
-    private static IQueryable<Habit> IncludeCandidates(IQueryable<Habit> query, DateOnly today, bool includeMetrics)
+    /// <summary>
+    /// Loads the logs that the listed fields read. The logs start at the earliest moved occurrence too, because its log tells
+    /// whether the due day to show is that occurrence.
+    /// </summary>
+    private static IQueryable<Habit> IncludeCandidates(IQueryable<Habit> query, DateOnly today, bool includeMetrics,
+        DateOnly? earliestMoved = null)
     {
         var withRelations = query.Include(h => h.Tags).Include(h => h.Goals).AsSplitQuery();
         var from = includeMetrics ? HabitMetricsCalculator.GetStreakLogCutoff(today) : today;
+        if (earliestMoved < from)
+            from = earliestMoved.Value;
         return withRelations.Include(h => h.Logs.Where(l => !l.IsDeleted && l.Date >= from && l.Date <= today));
     }
 
@@ -392,7 +400,7 @@ public class QueryHabitsTool(
         var details = HabitFieldSummary.From(habit, habit.ParentHabitId is { } parentId ? parentTitles.GetValueOrDefault(parentId) : null).Format();
         var detailSuffix = details.Length == 0 ? string.Empty : $" | {details}";
         var emojiLabel = string.IsNullOrWhiteSpace(habit.Emoji) ? "No emoji" : $"Emoji: {habit.Emoji}";
-        return string.Create(CultureInfo.InvariantCulture, $"- \"{habit.Title}\"{dupSuffix} | ID: {habit.Id} | {emojiLabel} | {freqLabel} | Due: {habit.NextDueDate:yyyy-MM-dd}{labelStr}{detailSuffix}");
+        return string.Create(CultureInfo.InvariantCulture, $"- \"{habit.Title}\"{dupSuffix} | ID: {habit.Id} | {emojiLabel} | {freqLabel} | Due: {HabitScheduleService.DisplayDueDate(habit):yyyy-MM-dd}{labelStr}{detailSuffix}");
     }
 
     private static List<string> BuildLabels(Habit habit, DateOnly today, int weekStartDay, bool includeMetrics, ScheduleContext? schedule)
@@ -411,8 +419,9 @@ public class QueryHabitsTool(
         }
         else
         {
-            if (habit.Schedule != HabitSchedule.General && !isCompleted && habit.NextDueDate < today) labels.Add("OVERDUE");
-            if (habit.Schedule != HabitSchedule.General && !isCompleted && habit.NextDueDate == today) labels.Add("DUE TODAY");
+            var due = HabitScheduleService.DisplayDueDate(habit);
+            if (habit.Schedule != HabitSchedule.General && !isCompleted && due < today) labels.Add("OVERDUE");
+            if (habit.Schedule != HabitSchedule.General && !isCompleted && due == today) labels.Add("DUE TODAY");
         }
         AddNotDueLabel(labels, habit, today);
         if (habit.IsBadHabit) labels.Add("BAD HABIT");
@@ -434,8 +443,8 @@ public class QueryHabitsTool(
 
     private static void AddNotDueLabel(List<string> labels, Habit habit, DateOnly today)
     {
-        if (habit.Schedule != HabitSchedule.General && !habit.IsCompleted && habit.NextDueDate > today)
-            labels.Add(string.Create(CultureInfo.InvariantCulture, $"NOT DUE: {habit.NextDueDate:yyyy-MM-dd}"));
+        if (habit.Schedule != HabitSchedule.General && !habit.IsCompleted && HabitScheduleService.DisplayDueDate(habit) > today)
+            labels.Add(string.Create(CultureInfo.InvariantCulture, $"NOT DUE: {HabitScheduleService.DisplayDueDate(habit):yyyy-MM-dd}"));
     }
 
     private static void AddMetricLabels(

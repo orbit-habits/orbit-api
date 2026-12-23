@@ -125,6 +125,9 @@ public class GetHabitByIdQueryHandler(
             userToday,
             cancellationToken);
         var children = HabitDetailChildMapper.MapChildren(habit, userToday, weekStartDay, descendantLogsByHabitId);
+        var movedResolved = HabitScheduleService.OpenFrom(habit) is var open && open != habit.NextDueDate
+            && (await habitLogRepository.FindAsync(log => log.HabitId == habit.Id && log.Date == open
+                && !log.IsDeleted && log.Value >= 0, cancellationToken)).Count > 0;
         var parentTitle = habit.ParentHabitId is { } parentId
             ? (await habitRepository.FindAsync(h => h.Id == parentId && h.UserId == request.UserId, cancellationToken)).FirstOrDefault()?.Title
             : null;
@@ -139,7 +142,7 @@ public class GetHabitByIdQueryHandler(
             habit.IsCompleted,
             habit.Schedule == HabitSchedule.General,
             habit.Schedule == HabitSchedule.Flexible,
-            habit.NextDueDate,
+            HabitScheduleService.DisplayDueDate(habit, _ => movedResolved),
             habit.DueTime,
             habit.DueEndTime,
             habit.EndDate,
@@ -236,7 +239,8 @@ internal static class HabitDetailChildMapper
         child.Schedule == HabitSchedule.General,
         child.Schedule == HabitSchedule.Flexible,
         child.Days.ToList(),
-        child.NextDueDate,
+        HabitScheduleService.DisplayDueDate(child, date => GetLogs(child, descendantLogsByHabitId)
+            .Any(log => !log.IsDeleted && log.Date == date && log.Value >= 0)),
         child.DueTime,
         child.DueEndTime,
         child.EndDate,
@@ -291,8 +295,8 @@ internal static class HabitDetailChildMapper
         var lookbackDays = HabitScheduleService.GetLookbackDays(habit.FrequencyUnit, qty);
         var lookbackStart = userToday.AddDays(-lookbackDays);
 
-        if (habit.NextDueDate > lookbackStart)
-            lookbackStart = habit.NextDueDate;
+        if (HabitScheduleService.OpenFrom(habit) > lookbackStart)
+            lookbackStart = HabitScheduleService.OpenFrom(habit);
 
         var pastDates = HabitScheduleService.GetScheduledDates(
             habit,

@@ -21,7 +21,8 @@ internal static class SkipHabitArgumentChecks
             return Result.Failure(ErrorMessages.BeyondOverdueWindow);
         if (habit.Schedule == HabitSchedule.OneTime)
             return Result.Success();
-        if (habit.Schedule != HabitSchedule.Flexible && habit.NextDueDate > targetDate)
+        if (habit.Schedule != HabitSchedule.Flexible && habit.NextDueDate > targetDate
+            && !(habit.MovedOccurrenceDate <= targetDate))
             return Result.Failure(ErrorMessages.HabitNotYetDue);
         if (!HabitScheduleService.IsHabitDueOnDate(habit, targetDate, weekStartDay))
         {
@@ -33,5 +34,20 @@ internal static class SkipHabitArgumentChecks
         if (habit.Schedule == HabitSchedule.Flexible && HabitScheduleService.GetRemainingCompletions(habit, targetDate, habit.Logs, weekStartDay) <= 0)
             return Result.Failure(ErrorMessages.AllInstancesDone);
         return Result.Success();
+    }
+
+    /// <summary>The checks of a move of the next occurrence to <paramref name="toDate"/>, a day after today.</summary>
+    public static Result CheckMove(Habit habit, DateOnly toDate, DateOnly today)
+    {
+        var eligibility = habit.CheckSkipEligibility();
+        if (eligibility.IsFailure)
+            return eligibility;
+        if (habit.IsCompleted)
+            return Result.Failure(ErrorMessages.CannotSkipCompletedHabit);
+        if (toDate <= today)
+            return Result.Failure(DomainErrors.MoveDateNotFuture);
+        if (toDate > today.AddDays(AppConstants.MaxReadRangeDays))
+            return Result.Failure(DomainErrors.MoveDateTooFar);
+        return habit.CheckMoveOccurrence(toDate);
     }
 }

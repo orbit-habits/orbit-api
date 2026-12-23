@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Orbit.Api.Extensions;
 using Orbit.Application.Common;
+using Orbit.Application.Habits.Services;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Infrastructure.Persistence;
@@ -142,6 +143,12 @@ public partial class SyncController(OrbitDbContext dbContext, ILogger<SyncContro
             .ToListAsync(cancellationToken);
 
         var habitIds = habits.Select(h => h.Id).ToList();
+        var movedIds = habits.Where(h => h.MovedOccurrenceDate != null).Select(h => h.Id).ToList();
+        var resolvedMovedIds = movedIds.Count == 0 ? [] : (await dbContext.HabitLogs
+            .Where(l => movedIds.Contains(l.HabitId) && !l.IsDeleted && l.Value >= 0
+                && dbContext.Habits.Any(h => h.Id == l.HabitId && h.MovedOccurrenceDate == l.Date))
+            .Select(l => l.HabitId)
+            .ToListAsync(cancellationToken)).ToHashSet();
 
         var habitLogs = await dbContext.HabitLogs
             .IgnoreQueryFilters()
@@ -184,7 +191,7 @@ public partial class SyncController(OrbitDbContext dbContext, ILogger<SyncContro
 
         var response = new SyncChangesV2Response(
             Habits: new SyncEntitySetV2<SyncHabitDto>(
-                habits.Where(h => !h.IsDeleted).Select(MapHabit).ToList(),
+                habits.Where(h => !h.IsDeleted).Select(h => MapHabit(h, resolvedMovedIds.Contains(h.Id))).ToList(),
                 habits.Where(h => h.IsDeleted).Select(h => new SyncDeletedRef(h.Id, h.DeletedAtUtc!.Value)).ToList()),
             HabitLogs: new SyncEntitySetV2<SyncHabitLogDto>(
                 habitLogs.Where(l => !l.IsDeleted).Select(MapHabitLog).ToList(),
@@ -210,7 +217,7 @@ public partial class SyncController(OrbitDbContext dbContext, ILogger<SyncContro
         return Ok(response);
     }
 
-    private static SyncHabitDto MapHabit(Habit habit)
+    private static SyncHabitDto MapHabit(Habit habit, bool movedResolved)
     {
         return new SyncHabitDto(
             habit.Id,
@@ -220,7 +227,7 @@ public partial class SyncController(OrbitDbContext dbContext, ILogger<SyncContro
             habit.FrequencyQuantity,
             habit.IsBadHabit,
             habit.IsCompleted,
-            habit.NextDueDate,
+            HabitScheduleService.DisplayDueDate(habit, _ => movedResolved),
             habit.DueTime,
             habit.DueEndTime,
             habit.ReminderEnabled,

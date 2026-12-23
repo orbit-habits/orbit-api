@@ -446,8 +446,9 @@ public sealed partial class PendingOperationChangePreviewer(
         {
             var habit = byId[item.HabitId];
             var date = item.Date.ToString(DateFormat, CultureInfo.InvariantCulture);
-            var change = new PendingOperationChange(habit.Id, habit.Title, "date", null, date,
-                "date", JsonSerializer.SerializeToElement(date), true, EntityEmoji: habit.Emoji);
+            var change = (operationId == "bulk_skip_habits" ? MoveChange(habit, arguments) : null)
+                ?? new PendingOperationChange(habit.Id, habit.Title, "date", null, date,
+                    "date", JsonSerializer.SerializeToElement(date), true, EntityEmoji: habit.Emoji);
             var itemId = stableIds.TryGetValue((item.HabitId, item.Date), out var stableId)
                 ? stableId : multipleDates ? $"{habit.Id}:{date}" : habit.Id.ToString();
             return new PendingOperationItem(itemId,
@@ -618,9 +619,22 @@ public sealed partial class PendingOperationChangePreviewer(
     private static IEnumerable<PendingOperationChange> BuildActionChanges(Habit habit, string operationId,
         JsonElement arguments, JsonElement revisedItems, bool isRevised, DateOnly today)
     {
-        yield return BuildActionChange(habit, operationId, arguments, revisedItems, isRevised, today);
+        yield return operationId == "bulk_skip_habits" && MoveChange(habit, arguments) is { } move
+            ? move
+            : BuildActionChange(habit, operationId, arguments, revisedItems, isRevised, today);
         if (operationId == "bulk_skip_habits")
             yield return AgentArgumentPreview.SkipAction(habit.Id, habit.Title, habit.Emoji);
+    }
+
+    /// <summary>The chosen day of a bulk skip with to_date, shown as the new due date of the habit.</summary>
+    private static PendingOperationChange? MoveChange(Habit habit, JsonElement arguments)
+    {
+        if (BulkSkipHabitsTool.ParseToDate(arguments).ToDate is not { } toDate)
+            return null;
+        var value = toDate.ToString(DateFormat, CultureInfo.InvariantCulture);
+        return new PendingOperationChange(habit.Id, habit.Title, DueDate,
+            Orbit.Application.Habits.Services.HabitScheduleService.DisplayDueDate(habit).ToString(DateFormat, CultureInfo.InvariantCulture),
+            value, "date", JsonSerializer.SerializeToElement(value), IsEditable: false, EntityEmoji: habit.Emoji);
     }
 
     private static PendingOperationChange BuildActionChange(Habit habit, string operationId,

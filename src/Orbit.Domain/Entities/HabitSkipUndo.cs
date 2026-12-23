@@ -8,6 +8,7 @@ public class HabitSkipUndo : Entity
     public Guid HabitId { get; private set; }
     public DateOnly PreviousDueDate { get; private set; }
     public DateOnly? PreviousScheduledStartDate { get; private set; }
+    public DateOnly? PreviousMovedOccurrenceDate { get; private set; }
     public bool PreviousIsCompleted { get; private set; }
     public Guid? SkipLogId { get; private set; }
     public DateTime ExpectedUpdatedAtUtc { get; private set; }
@@ -28,6 +29,7 @@ public class HabitSkipUndo : Entity
             UserId = habit.UserId,
             PreviousDueDate = habit.NextDueDate,
             PreviousScheduledStartDate = habit.ScheduledStartDate,
+            PreviousMovedOccurrenceDate = habit.MovedOccurrenceDate,
             PreviousIsCompleted = habit.IsCompleted
         });
     }

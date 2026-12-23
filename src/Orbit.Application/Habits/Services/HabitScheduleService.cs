@@ -61,6 +61,7 @@ public static class HabitScheduleService
             return target == habit.NextDueDate;
         }
 
+        if (IsMovedOccurrence(habit, target)) return true;
         if (target < anchor) return false;
 
         return MatchesFrequency(habit, target, anchor, unit, qty, weekStartDay);
@@ -284,6 +285,8 @@ public static class HabitScheduleService
         var unit = habit.FrequencyUnit;
         if (habit.Schedule is HabitSchedule.OneTime or HabitSchedule.General)
             return target == habit.NextDueDate;
+        if (IsMovedOccurrence(habit, target))
+            return true;
 
         return MatchesFrequency(
             habit,
@@ -318,6 +321,7 @@ public static class HabitScheduleService
         var unit = habit.FrequencyUnit;
         if (habit.Schedule is HabitSchedule.OneTime or HabitSchedule.General)
             return target == habit.NextDueDate;
+        if (IsMovedOccurrence(habit, target)) return true;
 
         if (target < habitCreationDate) return false;
 
@@ -357,6 +361,12 @@ public static class HabitScheduleService
     {
         if (habit.Schedule != HabitSchedule.Recurring || habit.IsBadHabit)
             return false;
+        if (habit.MovedOccurrenceDate is { } moved
+            && moved < today
+            && moved >= today.AddDays(-AppConstants.DefaultOverdueWindowDays)
+            && (!habit.EndDate.HasValue || moved <= habit.EndDate.Value)
+            && !IsOccurrenceResolved(habit, moved, resolvedDates))
+            return true;
         if (habit.NextDueDate >= today)
             return false;
         if ((!habit.EndDate.HasValue || habit.NextDueDate <= habit.EndDate.Value)
@@ -391,6 +401,35 @@ public static class HabitScheduleService
             !log.IsDeleted
             && log.Date == date
             && (log.Value == 0 || log.Value > 0));
+
+    /// <summary>
+    /// True on the one day outside the pattern to which a move sent the next occurrence of a recurring habit.
+    /// The habit is due on that day also when its pattern does not match it.
+    /// </summary>
+    public static bool IsMovedOccurrence(Habit habit, DateOnly target) =>
+        habit.Schedule == HabitSchedule.Recurring && habit.MovedOccurrenceDate == target;
+
+    /// <summary>
+    /// The first day on which the habit can still be due: the moved occurrence when it has one, else <see cref="Habit.NextDueDate"/>.
+    /// A lookback for a missed occurrence starts here.
+    /// </summary>
+    public static DateOnly OpenFrom(Habit habit) =>
+        habit.Schedule == HabitSchedule.Recurring && habit.MovedOccurrenceDate is { } moved && moved < habit.NextDueDate
+            ? moved
+            : habit.NextDueDate;
+
+    /// <summary>
+    /// The due day to show: the moved occurrence while no live log resolves it, else <see cref="Habit.NextDueDate"/>.
+    /// This reads the loaded logs of the habit.
+    /// </summary>
+    public static DateOnly DisplayDueDate(Habit habit) =>
+        DisplayDueDate(habit, date => habit.Logs.Any(log => !log.IsDeleted && log.Date == date && log.Value >= 0));
+
+    /// <summary>The due day to show, with <paramref name="isResolved"/> telling whether a live log exists on a day.</summary>
+    public static DateOnly DisplayDueDate(Habit habit, Func<DateOnly, bool> isResolved) =>
+        OpenFrom(habit) is var open && open != habit.NextDueDate && !isResolved(open)
+            ? open
+            : habit.NextDueDate;
 
     public static bool HasCompletedLogInRange(Habit habit, DateOnly dateFrom, DateOnly dateTo) =>
         HasCompletedLogInRange(habit.Logs, dateFrom, dateTo);
@@ -546,8 +585,8 @@ public static class HabitScheduleService
         int weekStartDay)
     {
         var lookbackStart = dateFrom.AddDays(-overdueWindowDays);
-        if (lookbackStart < habit.NextDueDate)
-            lookbackStart = habit.NextDueDate;
+        if (lookbackStart < OpenFrom(habit))
+            lookbackStart = OpenFrom(habit);
 
         var scheduledDates = GetScheduledDates(habit, lookbackStart, dateTo, weekStartDay);
         var completedLogDatesInRange = habit.Logs

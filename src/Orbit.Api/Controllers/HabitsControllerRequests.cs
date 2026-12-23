@@ -130,7 +130,7 @@ public partial class HabitsController
     public record BulkUndoSkipHabitItem(Guid HabitId, Guid SkipId);
     public record BulkUndoSkipHabitsRequest(IReadOnlyList<BulkUndoSkipHabitItem> Items);
 
-    public record BulkSkipHabitItem(Guid HabitId, DateOnly? Date = null, Guid? SkipId = null);
+    public record BulkSkipHabitItem(Guid HabitId, DateOnly? Date = null, Guid? SkipId = null, DateOnly? ToDate = null);
     public record BulkSkipHabitsRequest(IReadOnlyList<BulkSkipHabitItem> Items);
 
     public record ReorderHabitsRequest(IReadOnlyList<HabitPositionRequest> Positions);

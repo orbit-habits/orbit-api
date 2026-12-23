@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Orbit.Domain.Common;
@@ -21,19 +22,45 @@ public sealed class BulkSkipHabitsTool(
         + "This does not log completion or delete habits. Resolve their IDs or filter, then call this write; a lookup alone does not skip. "
         + "Keep unrelated requested edits in their matching tools in the same round.";
 
-    public object GetParameterSchema() => BulkHabitToolArguments.ActionFilterSchema(
-        "Habit IDs to skip instead of filter.",
-        "Date to skip in YYYY-MM-DD format. Defaults to today.");
+    internal const string ToDateField = "to_date";
+
+    public object GetParameterSchema()
+    {
+        var schema = JsonSerializer.SerializeToNode(BulkHabitToolArguments.ActionFilterSchema(
+            "Habit IDs to skip instead of filter.",
+            "Date to skip in YYYY-MM-DD format. Defaults to today."))!.AsObject();
+        schema["properties"]![ToDateField] = JsonSerializer.SerializeToNode(new
+        {
+            type = new[] { JsonSchemaTypes.String, "null" },
+            description = "YYYY-MM-DD day to send them to once, keeping their pattern. bulk_reschedule_habits moves for good."
+        });
+        return schema;
+    }
+
+    /// <summary>The chosen day of a move, null when the call sends no day, or an error for a value that is not a day.</summary>
+    internal static (DateOnly? ToDate, string? Error) ParseToDate(JsonElement args)
+    {
+        if (args.ValueKind != JsonValueKind.Object || !args.TryGetProperty(ToDateField, out var value)
+            || value.ValueKind == JsonValueKind.Null)
+            return (null, null);
+        return value.ValueKind == JsonValueKind.String
+            && DateOnly.TryParseExact(value.GetString(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var toDate)
+            ? (toDate, null)
+            : (null, "to_date must use YYYY-MM-DD format.");
+    }
 
     public async Task<Orbit.Domain.Common.Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct)
     {
+        var (toDate, toDateError) = ParseToDate(args);
+        if (toDateError is not null)
+            return Orbit.Domain.Common.Result.Failure(toDateError);
         IReadOnlyList<BulkSkipItem> items;
         if (args.TryGetProperty("revised_items", out _))
         {
             var (revised, error) = BulkHabitToolArguments.ParseRevisedDatedItems(args);
             if (error is not null)
                 return Orbit.Domain.Common.Result.Failure(error);
-            items = revised!.Select(value => new BulkSkipItem(value.HabitId, value.Date)).ToList();
+            items = revised!.Select(value => new BulkSkipItem(value.HabitId, value.Date, ToDate: toDate)).ToList();
         }
         else
         {
@@ -42,7 +69,7 @@ public sealed class BulkSkipHabitsTool(
                 return Orbit.Domain.Common.Result.Failure(error);
             var habits = await BulkHabitSelection.LoadAsync(habitRepository, userId, filter!, ct);
             var date = JsonArgumentParser.ParseDateOnly(args, "date") ?? await userDateService.GetUserTodayAsync(userId, ct);
-            items = habits.Select(h => new BulkSkipItem(h.Id, date)).ToList();
+            items = habits.Select(h => new BulkSkipItem(h.Id, date, ToDate: toDate)).ToList();
         }
         if (items.Count == 0)
             return Orbit.Domain.Common.Result.Failure("No matching habits found.");
@@ -64,6 +91,9 @@ public sealed class BulkSkipHabitsTool(
 
     public async Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct)
     {
+        var (toDate, toDateError) = ParseToDate(args);
+        if (toDateError is not null)
+            return new ToolResult(false, Error: toDateError);
         var outcomes = new List<BulkSkipItemResult>();
         if (args.TryGetProperty("revised_items", out _))
         {
@@ -71,7 +101,7 @@ public sealed class BulkSkipHabitsTool(
             if (revisedError is not null)
                 return new ToolResult(false, Error: revisedError);
             var revisedResult = await BulkUpdateHabitsTool.ExecuteInChunksAsync(
-                revised!.Select(item => new BulkSkipItem(item.HabitId, item.Date)).ToList(),
+                revised!.Select(item => new BulkSkipItem(item.HabitId, item.Date, ToDate: toDate)).ToList(),
                 (items, token) => ExecuteChunkAsync(userId, items, outcomes, token),
                 result => result.Results.Count(item => item.Status == BulkItemStatus.Success),
                 "Skipped", ct);
@@ -80,7 +110,7 @@ public sealed class BulkSkipHabitsTool(
 
         var result = await replayPlanner.ExecuteAsync(
             args, userId, habitRepository, userDateService, typeof(BulkSkipHabitsCommand).FullName!,
-            (id, date) => new BulkSkipItem(id, date),
+            (id, date) => new BulkSkipItem(id, date, ToDate: toDate),
             (items, cancellationToken) => ExecuteChunkAsync(userId, items, outcomes, cancellationToken),
             result => result.Results.Count(item => item.Status == BulkItemStatus.Success),
             "Skipped",
