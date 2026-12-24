@@ -6,7 +6,7 @@ import {
 resource "render_web_service" "production_api" {
   environment_id = render_project.orbit.environments["Production"].id
   name           = "orbit-api"
-  # https://github.com/thomasluizon/orbit-tickets/issues/1956: the account event bus requires one API instance.
+  # https://github.com/orbit-habits/orbit-tickets/issues/1956: the account event bus requires one API instance.
   num_instances              = 1
   plan                       = "starter"
   region                     = "ohio"
@@ -101,7 +101,6 @@ resource "render_static_site" "landing" {
     { path = "/*", name = "Referrer-Policy", value = "strict-origin-when-cross-origin" },
     { path = "/*", name = "Permissions-Policy", value = "camera=(), microphone=(), geolocation=()" },
     { path = "/*", name = "Strict-Transport-Security", value = "max-age=63072000; includeSubDomains; preload" },
-    { path = "/*", name = "Cache-Control", value = "public, max-age=0, must-revalidate" },
     { path = "/_astro/*", name = "Cache-Control", value = "public, max-age=31536000, immutable" },
   ]
 
