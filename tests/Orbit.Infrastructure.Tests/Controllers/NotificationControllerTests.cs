@@ -13,6 +13,8 @@ using Orbit.Application.Notifications.Commands;
 using Orbit.Application.Notifications.Queries;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
+using Orbit.Infrastructure.Persistence;
+using Orbit.Infrastructure.Tests.Persistence;
 
 namespace Orbit.Infrastructure.Tests.Controllers;
 
@@ -76,6 +78,34 @@ public sealed class NotificationControllerTests : IDisposable
         var body = result.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeOfType<GetNotificationsResponse>().Subject;
         body.Items.Should().ContainSingle(item => item.Id == row.Id);
         body.UnreadCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task GetNotifications_OffsetAndLimit_ReturnTheRowsAfterTheFirstPage()
+    {
+        using var factory = new SqliteOrbitDbContextFactory();
+        var rows = Enumerable.Range(0, 60).Select(index =>
+        {
+            var row = Notification.Create(UserId, $"Notice {index}", "Body");
+            typeof(Notification).GetProperty(nameof(Notification.CreatedAtUtc))!
+                .SetValue(row, new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc).AddMinutes(-index));
+            return row;
+        }).ToList();
+        factory.Context.Notifications.AddRange(rows);
+        await factory.Context.SaveChangesAsync();
+        await using var services = RealMediator.Create(collection => collection
+            .AddSingleton<IGenericRepository<Notification>>(new GenericRepository<Notification>(factory.Context))
+            .AddSingleton<INotificationInboxAggregateReader>(new NotificationInboxAggregateReader(factory.Context)));
+        var controller = new NotificationController(RealMediator.Of(services), _logger) { ControllerContext = _controller.ControllerContext };
+
+        var older = await controller.GetNotifications(CancellationToken.None, offset: 50, limit: 50);
+        var first = await controller.GetNotifications(CancellationToken.None);
+
+        Items(older).Should().Equal(rows.Skip(50).Select(row => row.Id));
+        Items(first).Should().Equal(rows.Take(50).Select(row => row.Id));
+
+        static IEnumerable<Guid> Items(IActionResult result) => result.Should().BeOfType<OkObjectResult>()
+            .Which.Value.Should().BeOfType<GetNotificationsResponse>().Subject.Items.Select(item => item.Id);
     }
 
     [Fact]
