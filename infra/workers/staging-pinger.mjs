@@ -2,7 +2,7 @@ const healthUrl = "https://api-staging.useorbit.org/health"
 
 function insideWindow(timestamp) {
   const hour = new Date(timestamp).getUTCHours()
-  return hour >= 11 || hour < 3
+  return hour >= 17 || hour < 3
 }
 
 export default {
