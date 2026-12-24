@@ -45,6 +45,23 @@ public class PeriodCloseNotificationServiceTests
             Arg.Any<CancellationToken>());
     }
 
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(7, 0)]
+    [InlineData(8, 1)]
+    public async Task CheckAndSendNotifications_LocalNight_WaitsForEightInTheMorning(int hour, int expected)
+    {
+        await using var dbContext = CreateDbContext();
+        await SeedUserAsync(dbContext, withActivity: true, withSubscription: true);
+        var userDateService = Substitute.For<IUserDateService>();
+        ConfigureToday(userDateService, FirstDayAfterClosedMonth);
+
+        await CreateService(dbContext, CreatePushService(), userDateService, hour)
+            .CheckAndSendNotificationsAsync(CancellationToken.None);
+
+        (await dbContext.Notifications.CountAsync()).Should().Be(expected);
+    }
+
     [Fact]
     public async Task CheckAndSendNotifications_RunTwice_RecordsAndPushesOnce()
     {
@@ -353,7 +370,8 @@ public class PeriodCloseNotificationServiceTests
     private static PeriodCloseNotificationService CreateService(
         OrbitDbContext dbContext,
         IPushNotificationService pushService,
-        IUserDateService userDateService)
+        IUserDateService userDateService,
+        int hourUtc = 12)
     {
         var serviceProvider = new ServiceCollection()
             .AddSingleton(dbContext)
@@ -363,6 +381,12 @@ public class PeriodCloseNotificationServiceTests
         return new PeriodCloseNotificationService(
             serviceProvider.GetRequiredService<IServiceScopeFactory>(),
             NullLogger<PeriodCloseNotificationService>.Instance,
-            new ConfigurationBuilder().Build());
+            new ConfigurationBuilder().Build(),
+            new FixedClock(new DateTimeOffset(2026, 2, 1, hourUtc, 0, 0, TimeSpan.Zero)));
+    }
+
+    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
     }
 }

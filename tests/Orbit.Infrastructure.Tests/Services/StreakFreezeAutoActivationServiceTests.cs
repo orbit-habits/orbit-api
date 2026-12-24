@@ -1,4 +1,7 @@
 using FluentAssertions;
+using Hangfire;
+using Hangfire.Common;
+using Hangfire.States;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -77,6 +80,63 @@ public class StreakFreezeAutoActivationServiceTests
         title.Should().Be("Sequência protegida");
         body.Should().Contain("14 dias");
         body.Should().Contain("congelamento");
+    }
+
+    [Theory]
+    [InlineData(1, "de 1 dia depois")]
+    [InlineData(2, "de 2 dias depois")]
+    public void BuildNotification_Portuguese_AgreesWithTheNumberOfDays(int streak, string expected) =>
+        StreakFreezeAutoActivationService.BuildNotification(streak, "pt-BR").Body.Should().Contain(expected);
+
+    [Fact]
+    public async Task ActivateMissedDayFreezes_LocalNight_KeepsTheFreezeAndSendsThePushAtEight()
+    {
+        await using var dbContext = CreateDbContext();
+        var pushService = Substitute.For<IPushNotificationService>();
+        var userDateService = Substitute.For<IUserDateService>();
+        ConfigureToday(userDateService, Today);
+        var user = await SeedEligibleUserAsync(dbContext, Today);
+        user.SetTimeZone("America/Sao_Paulo").IsSuccess.Should().BeTrue();
+        await dbContext.SaveChangesAsync();
+        Job? queued = null;
+        IState? state = null;
+        var jobs = Substitute.For<IBackgroundJobClient>();
+        jobs.Create(Arg.Do<Job>(job => queued = job), Arg.Do<IState>(value => state = value)).Returns("1");
+        var midnight = new DateTimeOffset(2026, 6, 4, 3, 0, 0, TimeSpan.Zero);
+
+        await CreateService(dbContext, pushService, userDateService, new FixedClock(midnight), jobs)
+            .ActivateMissedDayFreezes(CancellationToken.None);
+
+        (await dbContext.StreakFreezes.CountAsync()).Should().Be(1);
+        var notification = await dbContext.Notifications.SingleAsync();
+        await pushService.DidNotReceiveWithAnyArgs().SendToUserAsync(default, default!, default!, default, default);
+        queued.Should().NotBeNull();
+        queued!.Type.Should().Be(typeof(DeferredNotificationPushJob));
+        queued.Args[0].Should().Be(notification.Id);
+        state.Should().BeOfType<ScheduledState>().Which.EnqueueAt.Should().Be(new DateTime(2026, 6, 4, 11, 0, 0, DateTimeKind.Utc));
+    }
+
+    [Theory]
+    [InlineData(false, 1)]
+    [InlineData(true, 0)]
+    public async Task DeferredPush_SendsOnlyANoticeThatIsStillUnread(bool read, int expected)
+    {
+        await using var dbContext = CreateDbContext();
+        var pushService = Substitute.For<IPushNotificationService>();
+        var notification = Notification.Create(UserId, "Streak protected", "Body", NotificationUrls.Progress);
+        if (read) notification.MarkAsRead();
+        dbContext.Notifications.Add(notification);
+        await dbContext.SaveChangesAsync();
+
+        await new DeferredNotificationPushJob(dbContext, pushService).ExecuteAsync(notification.Id, CancellationToken.None);
+
+        await pushService.Received(expected).SendToUserAsync(
+            UserId, "Streak protected", "Body", NotificationUrls.Progress, Arg.Any<CancellationToken>());
+    }
+
+    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
     }
 
     [Fact]
@@ -503,7 +563,9 @@ public class StreakFreezeAutoActivationServiceTests
     private static StreakFreezeAutoActivationService CreateService(
         OrbitDbContext dbContext,
         IPushNotificationService pushService,
-        IUserDateService userDateService)
+        IUserDateService userDateService,
+        TimeProvider? clock = null,
+        IBackgroundJobClient? jobs = null)
     {
         var serviceProvider = new ServiceCollection()
             .AddMemoryCache()
@@ -513,11 +575,13 @@ public class StreakFreezeAutoActivationServiceTests
             .AddSingleton(dbContext)
             .AddSingleton(pushService)
             .AddSingleton(userDateService)
+            .AddSingleton(jobs ?? Substitute.For<IBackgroundJobClient>())
             .BuildServiceProvider();
         return new StreakFreezeAutoActivationService(
             serviceProvider.GetRequiredService<IServiceScopeFactory>(),
             NullLogger<StreakFreezeAutoActivationService>.Instance,
-            new ConfigurationBuilder().Build());
+            new ConfigurationBuilder().Build(),
+            clock ?? new FixedClock(Instant));
     }
 
     private sealed class ConflictOnFirstFreezeSaveInterceptor(Action onConflict) : SaveChangesInterceptor

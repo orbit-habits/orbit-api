@@ -13,18 +13,28 @@ public class TestPushNotificationCommandHandlerTests
 {
     private readonly IGenericRepository<PushSubscription> _pushSubRepo = Substitute.For<IGenericRepository<PushSubscription>>();
     private readonly IPushNotificationService _pushService = Substitute.For<IPushNotificationService>();
+    private readonly IGenericRepository<User> _users = Substitute.For<IGenericRepository<User>>();
     private readonly TestPushNotificationCommandHandler _handler;
 
     private static readonly Guid UserId = Guid.NewGuid();
 
     public TestPushNotificationCommandHandlerTests()
     {
-        _handler = new TestPushNotificationCommandHandler(_pushSubRepo, _pushService);
+        _handler = new TestPushNotificationCommandHandler(_pushSubRepo, _pushService, _users);
+        SetPushAnswer().Returns(true);
     }
 
-    [Fact]
-    public async Task Handle_HasSubscriptions_SendsTestPush()
+    private Task<bool> SetPushAnswer() => _pushService.TrySendToUserAsync(
+        Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+
+    [Theory]
+    [InlineData("pt-BR", "Teste do Orbit", "As notificações push estão funcionando.")]
+    [InlineData("en", "Orbit test", "Push notifications are working.")]
+    public async Task Handle_HasSubscriptions_SendsTestPushInTheLanguageOfTheAccount(string language, string title, string body)
     {
+        var user = User.Create("Alex", "alex@test.com").Value;
+        user.SetLanguage(language);
+        _users.GetByIdAsync(UserId, Arg.Any<CancellationToken>()).Returns(user);
         _pushSubRepo.CountAsync(
             Arg.Any<Expression<Func<PushSubscription, bool>>>(),
             Arg.Any<CancellationToken>())
@@ -37,12 +47,24 @@ public class TestPushNotificationCommandHandlerTests
         result.IsSuccess.Should().BeTrue();
         result.Value.SubscriptionCount.Should().Be(2);
         result.Value.Status.Should().Be("sent");
-        await _pushService.Received(1).SendToUserAsync(
+        await _pushService.Received(1).TrySendToUserAsync(
             UserId,
-            "Teste do Orbit",
-            "As notificações push estão funcionando.",
+            title,
+            body,
             "/",
             Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Handle_NoDeviceTakesThePush_AnswersFailed()
+    {
+        _pushSubRepo.CountAsync(Arg.Any<Expression<Func<PushSubscription, bool>>>(), Arg.Any<CancellationToken>()).Returns(1);
+        SetPushAnswer().Returns(false);
+
+        var result = await _handler.Handle(new TestPushNotificationCommand(UserId), CancellationToken.None);
+
+        result.Value.Status.Should().Be("failed");
+        result.Value.Error.Should().Contain("Failed to send");
     }
 
     [Fact]
@@ -69,7 +91,7 @@ public class TestPushNotificationCommandHandlerTests
             Arg.Any<CancellationToken>())
             .Returns(1);
 
-        _pushService.SendToUserAsync(
+        _pushService.TrySendToUserAsync(
             Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .ThrowsAsync(new InvalidOperationException("Push failed"));
 
@@ -90,7 +112,7 @@ public class TestPushNotificationCommandHandlerTests
             Arg.Any<CancellationToken>())
             .Returns(1);
 
-        _pushService.SendToUserAsync(
+        _pushService.TrySendToUserAsync(
             Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .ThrowsAsync(new OperationCanceledException());
 

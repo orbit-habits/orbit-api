@@ -13,6 +13,7 @@ using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
 using Orbit.Infrastructure.Persistence;
 using Orbit.Infrastructure.Services;
+using Orbit.Infrastructure.Tests.Persistence;
 
 namespace Orbit.Infrastructure.Tests.Services;
 
@@ -220,7 +221,7 @@ public class GoalDeadlineNotificationServiceTests
         var goalId = Guid.NewGuid();
         var daysBefore = 3;
 
-        var key = GoalDeadlineNotificationService.BuildDedupeKey(goalId, daysBefore);
+        var key = GoalDeadlineNotificationService.BuildDedupeKey(goalId, Today.AddDays(7), daysBefore);
 
         key.Should().StartWith("goal-deadline-");
         key.Should().EndWith("3d");
@@ -233,8 +234,8 @@ public class GoalDeadlineNotificationServiceTests
         var goal1 = Guid.NewGuid();
         var goal2 = Guid.NewGuid();
 
-        var key1 = GoalDeadlineNotificationService.BuildDedupeKey(goal1, 3);
-        var key2 = GoalDeadlineNotificationService.BuildDedupeKey(goal2, 3);
+        var key1 = GoalDeadlineNotificationService.BuildDedupeKey(goal1, Today.AddDays(7), 3);
+        var key2 = GoalDeadlineNotificationService.BuildDedupeKey(goal2, Today.AddDays(7), 3);
 
         key1.Should().NotBe(key2);
     }
@@ -244,9 +245,9 @@ public class GoalDeadlineNotificationServiceTests
     {
         var goalId = Guid.NewGuid();
 
-        var key7 = GoalDeadlineNotificationService.BuildDedupeKey(goalId, 7);
-        var key3 = GoalDeadlineNotificationService.BuildDedupeKey(goalId, 3);
-        var key1 = GoalDeadlineNotificationService.BuildDedupeKey(goalId, 1);
+        var key7 = GoalDeadlineNotificationService.BuildDedupeKey(goalId, Today.AddDays(7), 7);
+        var key3 = GoalDeadlineNotificationService.BuildDedupeKey(goalId, Today.AddDays(7), 3);
+        var key1 = GoalDeadlineNotificationService.BuildDedupeKey(goalId, Today.AddDays(7), 1);
 
         key7.Should().NotBe(key3);
         key3.Should().NotBe(key1);
@@ -373,15 +374,15 @@ public class GoalDeadlineNotificationServiceTests
             user.Id, Arg.Any<string>(), Arg.Is<string>(b => b.Contains("7 days")), NotificationUrls.Progress, Arg.Any<CancellationToken>());
         var notification = await dbContext.Notifications.SingleAsync();
         notification.Url.Should().Be(NotificationUrls.Progress);
-        notification.DedupeKey.Should().Be($"goal-deadline-{goal.Id}-7d");
+        notification.DedupeKey.Should().Be($"goal-deadline-{goal.Id}-{Today.AddDays(7):yyyyMMdd}-7d");
     }
 
     [Theory]
-    [InlineData(1, "due tomorrow")]
-    [InlineData(2, "due in 2 days")]
-    [InlineData(5, "due in 5 days")]
-    public async Task CheckAndSendDeadlineNotifications_MissedSevenDayTick_StillSendsHighestCrossedMilestone(
-        int deadlineInDays, string expectedTimeLeft)
+    [InlineData(1, 1, "due tomorrow")]
+    [InlineData(2, 3, "due in 2 days")]
+    [InlineData(5, 7, "due in 5 days")]
+    public async Task CheckAndSendDeadlineNotifications_MissedMilestoneTick_StillSendsTheMilestoneOfTheDay(
+        int deadlineInDays, int milestone, string expectedTimeLeft)
     {
         await using var dbContext = CreateInMemoryDbContext();
         var pushService = Substitute.For<IPushNotificationService>();
@@ -395,7 +396,7 @@ public class GoalDeadlineNotificationServiceTests
             NotificationUrls.Progress, Arg.Any<CancellationToken>());
         var notification = await dbContext.Notifications.SingleAsync();
         notification.Body.Should().Contain(expectedTimeLeft);
-        notification.DedupeKey.Should().Be($"goal-deadline-{goal.Id}-7d");
+        notification.DedupeKey.Should().Be($"goal-deadline-{goal.Id}-{Today.AddDays(deadlineInDays):yyyyMMdd}-{milestone}d");
     }
 
     [Fact]
@@ -409,7 +410,7 @@ public class GoalDeadlineNotificationServiceTests
         await service.CheckAndSendDeadlineNotifications(CancellationToken.None);
 
         (await dbContext.Notifications.CountAsync(
-            n => n.DedupeKey == $"goal-deadline-{goal.Id}-7d")).Should().Be(1);
+            n => n.DedupeKey == $"goal-deadline-{goal.Id}-{Today.AddDays(2):yyyyMMdd}-3d")).Should().Be(1);
     }
 
     [Fact]
@@ -418,7 +419,7 @@ public class GoalDeadlineNotificationServiceTests
         await using var dbContext = CreateInMemoryDbContext();
         var pushService = Substitute.For<IPushNotificationService>();
         var (user, goal) = await SeedDeadlineGoalAsync(dbContext, deadlineInDays: 5);
-        var dedupeKey = $"goal-deadline-{goal.Id}-7d";
+        var dedupeKey = GoalDeadlineNotificationService.BuildDedupeKey(goal.Id, goal.Deadline!.Value, 7);
         dbContext.Notifications.Add(Notification.Create(
             user.Id, goal.Title, "already sent", NotificationUrls.Progress, dedupeKey: dedupeKey));
         await dbContext.SaveChangesAsync();
@@ -451,7 +452,7 @@ public class GoalDeadlineNotificationServiceTests
         await using var dbContext = CreateInMemoryDbContext();
         var pushService = Substitute.For<IPushNotificationService>();
         var (user, goal) = await SeedDeadlineGoalAsync(dbContext, deadlineInDays: 7);
-        var dedupKey = $"goal-deadline-{goal.Id}-7d";
+        var dedupKey = GoalDeadlineNotificationService.BuildDedupeKey(goal.Id, goal.Deadline!.Value, 7);
 
         var notificationExistedAtPushTime = false;
         pushService
@@ -479,7 +480,7 @@ public class GoalDeadlineNotificationServiceTests
             conflictUser.Id, "Run Marathon", 10, "km", Deadline: Today.AddDays(7))).Value;
         var healthyGoal = Goal.Create(new Goal.CreateGoalParams(
             healthyUser.Id, "Read Books", 10, "books", Deadline: Today.AddDays(7))).Value;
-        var conflictKey = GoalDeadlineNotificationService.BuildDedupeKey(conflictGoal.Id, 7);
+        var conflictKey = GoalDeadlineNotificationService.BuildDedupeKey(conflictGoal.Id, Today.AddDays(7), 7);
 
         var interceptor = new ThrowUniqueViolationForDedupeKeyInterceptor(conflictKey);
         await using var dbContext = CreateInterceptingDbContext(interceptor);
@@ -499,7 +500,7 @@ public class GoalDeadlineNotificationServiceTests
 
         (await dbContext.Notifications.CountAsync(n => n.DedupeKey == conflictKey)).Should().Be(0);
         (await dbContext.Notifications.CountAsync(
-            n => n.DedupeKey == GoalDeadlineNotificationService.BuildDedupeKey(healthyGoal.Id, 7))).Should().Be(1);
+            n => n.DedupeKey == GoalDeadlineNotificationService.BuildDedupeKey(healthyGoal.Id, Today.AddDays(7), 7))).Should().Be(1);
     }
 
     [Fact]
@@ -523,7 +524,7 @@ public class GoalDeadlineNotificationServiceTests
         await pushService.Received(1).SendToUserAsync(
             user.Id, Arg.Any<string>(), Arg.Is<string>(b => b.Contains("7 days")), Arg.Any<string?>(), Arg.Any<CancellationToken>());
         (await dbContext.Notifications.CountAsync(
-            n => n.DedupeKey == $"goal-deadline-{goal.Id}-7d")).Should().Be(1);
+            n => n.DedupeKey == GoalDeadlineNotificationService.BuildDedupeKey(goal.Id, goal.Deadline!.Value, 7))).Should().Be(1);
         service.ExecuteTask.Should().NotBeNull();
         service.ExecuteTask!.IsCompleted.Should().BeTrue();
         service.ExecuteTask!.IsFaulted.Should().BeFalse();
@@ -553,9 +554,125 @@ public class GoalDeadlineNotificationServiceTests
         await pushService.Received(1).SendToUserAsync(
             healthyUser.Id, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
         (await dbContext.Notifications.CountAsync(
-            n => n.DedupeKey == GoalDeadlineNotificationService.BuildDedupeKey(healthyGoal.Id, 7))).Should().Be(1);
+            n => n.DedupeKey == GoalDeadlineNotificationService.BuildDedupeKey(healthyGoal.Id, Today.AddDays(7), 7))).Should().Be(1);
         (await dbContext.Notifications.CountAsync(
-            n => n.DedupeKey == GoalDeadlineNotificationService.BuildDedupeKey(throwingGoal.Id, 7))).Should().Be(1);
+            n => n.DedupeKey == GoalDeadlineNotificationService.BuildDedupeKey(throwingGoal.Id, Today.AddDays(7), 7))).Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task CheckAndSendDeadlineNotifications_NearDeadline_SendsOneNoticeInOneDay(int deadlineInDays)
+    {
+        using var factory = new SqliteOrbitDbContextFactory();
+        var pushService = Substitute.For<IPushNotificationService>();
+        var (user, _) = await SeedDeadlineGoalAsync(factory.Context, deadlineInDays);
+
+        var service = CreateService(factory.Context, pushService);
+        for (var tick = 0; tick < 4; tick++)
+            await service.CheckAndSendDeadlineNotifications(CancellationToken.None);
+
+        await pushService.Received(1).SendToUserAsync(
+            user.Id, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+        (await factory.Context.Notifications.CountAsync()).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task CheckAndSendDeadlineNotifications_DeletedSevenDayNotice_StillSendsThreeAndOneDayNotices()
+    {
+        using var factory = new SqliteOrbitDbContextFactory();
+        var pushService = Substitute.For<IPushNotificationService>();
+        await SeedDeadlineGoalAsync(factory.Context, deadlineInDays: 7);
+        var clock = new SettableClock(Noon);
+        var service = CreateService(factory.Context, pushService, clock);
+
+        await service.CheckAndSendDeadlineNotifications(CancellationToken.None);
+        (await factory.Context.Notifications.SingleAsync()).SoftDelete();
+        await factory.Context.SaveChangesAsync();
+        await service.CheckAndSendDeadlineNotifications(CancellationToken.None);
+        (await factory.Context.Notifications.CountAsync()).Should().Be(0);
+
+        clock.Now = Noon.AddDays(4);
+        await service.CheckAndSendDeadlineNotifications(CancellationToken.None);
+        clock.Now = Noon.AddDays(6);
+        await service.CheckAndSendDeadlineNotifications(CancellationToken.None);
+
+        (await factory.Context.Notifications.Select(notification => notification.Body).ToListAsync())
+            .Should().HaveCount(2)
+            .And.Contain(body => body.Contains("due in 3 days"))
+            .And.Contain(body => body.Contains("due tomorrow"));
+    }
+
+    [Fact]
+    public async Task CheckAndSendDeadlineNotifications_DeadlineMoved_SendsTheNoticesOfTheNewDeadline()
+    {
+        using var factory = new SqliteOrbitDbContextFactory();
+        var pushService = Substitute.For<IPushNotificationService>();
+        var (user, goal) = await SeedDeadlineGoalAsync(factory.Context, deadlineInDays: 7);
+        var clock = new SettableClock(Noon);
+        var service = CreateService(factory.Context, pushService, clock);
+        await service.CheckAndSendDeadlineNotifications(CancellationToken.None);
+
+        var tracked = await factory.Context.Goals.SingleAsync(candidate => candidate.Id == goal.Id);
+        tracked.Update(tracked.Title, null, tracked.TargetValue, tracked.Unit, Today.AddDays(37)).IsSuccess.Should().BeTrue();
+        await factory.Context.SaveChangesAsync();
+        clock.Now = Noon.AddDays(30);
+        await service.CheckAndSendDeadlineNotifications(CancellationToken.None);
+
+        await pushService.Received(2).SendToUserAsync(
+            user.Id, Arg.Any<string>(), Arg.Is<string>(body => body.Contains("due in 7 days")), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(-31, 1)]
+    public async Task CheckAndSendDeadlineNotifications_NoticeOfThePreviousVersion_CountsOnlyForTheSameDeadline(
+        int noticeAgeInDays, int expectedPushes)
+    {
+        using var factory = new SqliteOrbitDbContextFactory();
+        var pushService = Substitute.For<IPushNotificationService>();
+        var (user, goal) = await SeedDeadlineGoalAsync(factory.Context, deadlineInDays: 7);
+        var previous = Notification.Create(user.Id, goal.Title, "already sent", NotificationUrls.Progress,
+            dedupeKey: $"goal-deadline-{goal.Id}-7d");
+        typeof(Notification).GetProperty(nameof(Notification.CreatedAtUtc))!
+            .SetValue(previous, Noon.UtcDateTime.AddDays(noticeAgeInDays));
+        factory.Context.Notifications.Add(previous);
+        await factory.Context.SaveChangesAsync();
+
+        await CreateService(factory.Context, pushService).CheckAndSendDeadlineNotifications(CancellationToken.None);
+
+        await pushService.Received(expectedPushes).SendToUserAsync(
+            user.Id, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(3, 0, 0)]
+    [InlineData(10, 59, 0)]
+    [InlineData(11, 0, 1)]
+    public async Task CheckAndSendDeadlineNotifications_LocalNight_WaitsForEightInTheMorning(int hourUtc, int minute, int expectedPushes)
+    {
+        await using var dbContext = CreateInMemoryDbContext();
+        var pushService = Substitute.For<IPushNotificationService>();
+        var (user, _) = await SeedDeadlineGoalAsync(dbContext, deadlineInDays: 7);
+        user.SetTimeZone("America/Sao_Paulo").IsSuccess.Should().BeTrue();
+        await dbContext.SaveChangesAsync();
+        var clock = new SettableClock(new DateTimeOffset(Today.ToDateTime(new TimeOnly(hourUtc, minute)), TimeSpan.Zero));
+
+        await CreateService(dbContext, pushService, clock).CheckAndSendDeadlineNotifications(CancellationToken.None);
+
+        (await dbContext.Notifications.CountAsync()).Should().Be(expectedPushes);
+        await pushService.Received(expectedPushes).SendToUserAsync(
+            user.Id, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+    }
+
+    private static readonly DateTimeOffset Noon = new(Today.ToDateTime(new TimeOnly(12, 0)), TimeSpan.Zero);
+
+    private sealed class SettableClock(DateTimeOffset now) : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = now;
+
+        public override DateTimeOffset GetUtcNow() => Now;
     }
 
     private static async Task<(User User, Goal Goal)> SeedDeadlineGoalAsync(
@@ -595,7 +712,7 @@ public class GoalDeadlineNotificationServiceTests
             .Options);
 
     private static GoalDeadlineNotificationService CreateService(
-        OrbitDbContext dbContext, IPushNotificationService pushService)
+        OrbitDbContext dbContext, IPushNotificationService pushService, TimeProvider? clock = null)
     {
         var serviceProvider = new ServiceCollection()
             .AddSingleton(dbContext)
@@ -605,7 +722,8 @@ public class GoalDeadlineNotificationServiceTests
         return new GoalDeadlineNotificationService(
             scopeFactory,
             NullLogger<GoalDeadlineNotificationService>.Instance,
-            new ConfigurationBuilder().Build());
+            new ConfigurationBuilder().Build(),
+            clock ?? new SettableClock(Noon));
     }
 
     private sealed class ThrowUniqueViolationForDedupeKeyInterceptor(string conflictKey) : SaveChangesInterceptor

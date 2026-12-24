@@ -12,7 +12,8 @@ public record TestPushNotificationCommand(Guid UserId) : IRequest<Result<TestPus
 
 public class TestPushNotificationCommandHandler(
     IGenericRepository<PushSubscription> pushSubscriptionRepository,
-    IPushNotificationService pushService) : IRequestHandler<TestPushNotificationCommand, Result<TestPushNotificationResponse>>
+    IPushNotificationService pushService,
+    IGenericRepository<User> userRepository) : IRequestHandler<TestPushNotificationCommand, Result<TestPushNotificationResponse>>
 {
     public async Task<Result<TestPushNotificationResponse>> Handle(TestPushNotificationCommand request, CancellationToken cancellationToken)
     {
@@ -25,17 +26,20 @@ public class TestPushNotificationCommandHandler(
 
         try
         {
-            await pushService.SendToUserAsync(
-                request.UserId,
-                "Teste do Orbit",
-                "As notificações push estão funcionando.",
-                NotificationUrls.Home,
-                cancellationToken);
-            return Result.Success(new TestPushNotificationResponse(subscriptionCount, "sent"));
+            var user = await userRepository.GetByIdAsync(request.UserId, cancellationToken);
+            var (title, body) = LocaleHelper.IsPortuguese(user?.Language)
+                ? ("Teste do Orbit", "As notificações push estão funcionando.")
+                : ("Orbit test", "Push notifications are working.");
+            var accepted = await pushService.TrySendToUserAsync(
+                request.UserId, title, body, NotificationUrls.Home, cancellationToken);
+            return Result.Success(accepted ? new TestPushNotificationResponse(subscriptionCount, "sent") : Failed(subscriptionCount));
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            return Result.Success(new TestPushNotificationResponse(subscriptionCount, "failed", "Failed to send push notification"));
+            return Result.Success(Failed(subscriptionCount));
         }
     }
+
+    private static TestPushNotificationResponse Failed(int subscriptionCount) =>
+        new(subscriptionCount, "failed", "Failed to send push notification");
 }

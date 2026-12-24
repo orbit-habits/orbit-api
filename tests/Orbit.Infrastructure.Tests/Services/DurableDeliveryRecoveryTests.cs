@@ -74,12 +74,49 @@ public class DurableDeliveryRecoveryTests
             using var db = factory.CreateContext();
             var job = new SendMarketingEmailJob(emails, new GenericRepository<MarketingDelivery>(db),
                 new UnitOfWork(db, new DatabaseConnectionSettings()), tokens,
-                Options.Create(new MarketingSettings { ApiBaseUrl = "https://api.useorbit.org", SendDelayMilliseconds = 0 }));
+                Options.Create(new MarketingSettings { ApiBaseUrl = "https://api.useorbit.org", SendDelayMilliseconds = 0 }), new GenericRepository<User>(db), new GenericRepository<MarketingContact>(db));
             await job.ExecuteRecipientAsync(delivery.BroadcastId, delivery.RecipientId, delivery.Email, delivery.Language);
         }
         await emails.Received(1).SendMarketingEmailAsync(delivery.Email, "Assunto", "<p>Corpo</p>", "pt-BR",
             "https://api.useorbit.org/api/marketing/unsubscribe?token=unsubscribe-token&lang=pt", Arg.Any<CancellationToken>());
         (await factory.Context.MarketingDeliveries.AsNoTracking().SingleAsync()).SentAtUtc.Should().NotBeNull();
+    }
+
+    [Theory]
+    [InlineData("unsubscribed")]
+    [InlineData("consent-removed")]
+    [InlineData("account-closed")]
+    [InlineData("suppressed")]
+    public async Task RecipientJob_OptOutAfterTheBroadcastWasQueued_SendsNothingAndClosesTheRow(string state)
+    {
+        using var factory = new SqliteOrbitDbContextFactory();
+        var user = User.Create("Alex", "alex@example.com").Value;
+        user.SetMarketingConsent(true);
+        var delivery = MarketingDelivery.Create(Guid.NewGuid(), user.Id, user.Email, "en",
+            "Subject", "Assunto", "<p>Body</p>", "<p>Corpo</p>", DateTime.UtcNow.AddMinutes(-1));
+        factory.Context.AddRange(user, delivery);
+        if (state == "consent-removed") user.SetMarketingConsent(false);
+        if (state == "account-closed") user.Deactivate(DateTime.UtcNow.AddDays(30));
+        if (state == "unsubscribed") factory.Context.Add(MarketingContact.RecordUserOptOut(user.Email));
+        if (state == "suppressed")
+        {
+            var contact = MarketingContact.ConfirmWaitlist(user.Email, "en");
+            contact.Suppress();
+            factory.Context.Add(contact);
+        }
+        await factory.Context.SaveChangesAsync();
+        var emails = Substitute.For<IEmailService>();
+        using var db = factory.CreateContext();
+        var job = new SendMarketingEmailJob(emails, new GenericRepository<MarketingDelivery>(db),
+            new UnitOfWork(db, new DatabaseConnectionSettings()), Substitute.For<IMarketingUnsubscribeTokenService>(),
+            Options.Create(new MarketingSettings { ApiBaseUrl = "https://api.useorbit.org", SendDelayMilliseconds = 0 }),
+            new GenericRepository<User>(db), new GenericRepository<MarketingContact>(db));
+
+        await job.ExecuteRecipientAsync(delivery.BroadcastId, delivery.RecipientId, delivery.Email, delivery.Language);
+
+        await emails.DidNotReceiveWithAnyArgs().SendMarketingEmailAsync(default!, default!, default!, default!, default!, default);
+        (await factory.Context.MarketingDeliveries.AsNoTracking().CountAsync()).Should().Be(0,
+            "the recovery job must not queue this person again");
     }
 
     [PostgresFact]
@@ -121,7 +158,7 @@ public class DurableDeliveryRecoveryTests
                 queuedJob.Method.Name.Should().Be(nameof(SendMarketingEmailJob.ExecuteRecipientAsync));
                 await using var db = NewContext();
                 await new SendMarketingEmailJob(emails, new GenericRepository<MarketingDelivery>(db),
-                    new UnitOfWork(db, new DatabaseConnectionSettings()), tokens, settings)
+                    new UnitOfWork(db, new DatabaseConnectionSettings()), tokens, settings, new GenericRepository<User>(db), new GenericRepository<MarketingContact>(db))
                     .ExecuteRecipientAsync((Guid)queuedJob.Args[0], (Guid)queuedJob.Args[1],
                         (string)queuedJob.Args[2], (string)queuedJob.Args[3]);
             }
@@ -171,7 +208,7 @@ public class DurableDeliveryRecoveryTests
         {
             var job = new SendMarketingEmailJob(emails, new GenericRepository<MarketingDelivery>(db),
                 new UnitOfWork(db, new DatabaseConnectionSettings()), Substitute.For<IMarketingUnsubscribeTokenService>(),
-                Options.Create(new MarketingSettings { ApiBaseUrl = "https://api.useorbit.org", SendDelayMilliseconds = 0 }));
+                Options.Create(new MarketingSettings { ApiBaseUrl = "https://api.useorbit.org", SendDelayMilliseconds = 0 }), new GenericRepository<User>(db), new GenericRepository<MarketingContact>(db));
             await FluentActions.Invoking(() => job.ExecuteRecipientAsync(delivery.BroadcastId, delivery.RecipientId, delivery.Email, delivery.Language))
                 .Should().ThrowAsync<InvalidOperationException>();
         }

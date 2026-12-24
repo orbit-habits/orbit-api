@@ -10,7 +10,8 @@ namespace Orbit.Application.Marketing.Jobs;
 
 public sealed class SendMarketingEmailJob(IEmailService emailService,
     IGenericRepository<MarketingDelivery> deliveries, IUnitOfWork unitOfWork,
-    IMarketingUnsubscribeTokenService tokens, IOptions<MarketingSettings> settings)
+    IMarketingUnsubscribeTokenService tokens, IOptions<MarketingSettings> settings,
+    IGenericRepository<User> users, IGenericRepository<MarketingContact> contacts)
 {
     public Task ExecuteAsync(string toEmail, string subject, string bodyHtml, string language, string unsubscribeUrl) =>
         emailService.SendMarketingEmailAsync(toEmail, subject, bodyHtml, language, unsubscribeUrl);
@@ -33,6 +34,12 @@ public sealed class SendMarketingEmailJob(IEmailService emailService,
             var nowAtUtc = DateTime.UtcNow;
             if (delivery.NotBeforeAtUtc > nowAtUtc)
                 await Task.Delay(delivery.NotBeforeAtUtc - nowAtUtc, cancellationToken);
+            if (await HasOptedOutAsync(delivery, cancellationToken))
+            {
+                deliveries.Remove(delivery);
+                await unitOfWork.SaveChangesAsync(cancellationToken);
+                return;
+            }
             var portuguese = LocaleHelper.IsPortuguese(delivery.Language);
             var url = $"{settings.Value.ApiBaseUrl.TrimEnd('/')}/api/marketing/unsubscribe" +
                 $"?token={Uri.EscapeDataString(tokens.CreateToken(delivery.RecipientId))}&lang={(portuguese ? "pt" : "en")}";
@@ -46,5 +53,18 @@ public sealed class SendMarketingEmailJob(IEmailService emailService,
                 1000d / Math.Clamp(settings.Value.MaxSendsPerSecond, 1, 14)));
             await Task.Delay(delay, cancellationToken);
         });
+    }
+
+    private async Task<bool> HasOptedOutAsync(MarketingDelivery delivery, CancellationToken cancellationToken)
+    {
+        var email = delivery.Email.Trim().ToLowerInvariant();
+        var blocked = await contacts.FindAsync(contact => contact.Email == email
+            && (contact.UnsubscribedAtUtc != null || contact.SuppressedAtUtc != null), cancellationToken);
+        if (blocked.Count > 0)
+            return true;
+
+        var closed = await users.FindIgnoringFiltersAsync(user => user.Id == delivery.RecipientId
+            && (user.IsDeactivated || user.MarketingEmailConsent != true), cancellationToken: cancellationToken);
+        return closed.Count > 0;
     }
 }

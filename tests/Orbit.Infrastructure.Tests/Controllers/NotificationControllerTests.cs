@@ -35,7 +35,7 @@ public sealed class NotificationControllerTests : IDisposable
     {
         _services = RealMediator.Create(services => services
             .AddSingleton(_notifications).AddSingleton(_pushSubscriptions).AddSingleton(_aggregate)
-            .AddSingleton(_pushService).AddSingleton(_unitOfWork));
+            .AddSingleton(_pushService).AddSingleton(Substitute.For<IGenericRepository<User>>()).AddSingleton(_unitOfWork));
         _controller = new NotificationController(RealMediator.Of(_services), _logger);
         var claims = new[] { new Claim(ClaimTypes.NameIdentifier, UserId.ToString()) };
         var identity = new ClaimsIdentity(claims, "Test");
@@ -315,11 +315,12 @@ public sealed class NotificationControllerTests : IDisposable
     public async Task TestPush_Success_ReturnsOk()
     {
         _pushSubscriptions.CountAsync(Arg.Any<Expression<Func<PushSubscription, bool>>>(), Arg.Any<CancellationToken>()).Returns(2);
+        _pushService.TrySendToUserAsync(UserId, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns(true);
 
         var result = await _controller.TestPush(CancellationToken.None);
 
         result.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeEquivalentTo(new TestPushNotificationResponse(2, "sent"));
-        await _pushService.Received(1).SendToUserAsync(UserId, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+        await _pushService.Received(1).TrySendToUserAsync(UserId, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -328,15 +329,15 @@ public sealed class NotificationControllerTests : IDisposable
         var result = await _controller.TestPush(CancellationToken.None);
 
         result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(400);
-        await _pushService.DidNotReceiveWithAnyArgs().SendToUserAsync(default, default!, default!, default, default);
+        await _pushService.DidNotReceiveWithAnyArgs().TrySendToUserAsync(default, default!, default!, default, default);
     }
 
     [Fact]
     public async Task TestPush_FailedStatus_StillReturnsOk()
     {
         _pushSubscriptions.CountAsync(Arg.Any<Expression<Func<PushSubscription, bool>>>(), Arg.Any<CancellationToken>()).Returns(1);
-        _pushService.SendToUserAsync(UserId, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
-            .Returns<Task>(_ => throw new HttpRequestException("Send error"));
+        _pushService.TrySendToUserAsync(UserId, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns<Task<bool>>(_ => throw new HttpRequestException("Send error"));
 
         var result = await _controller.TestPush(CancellationToken.None);
 

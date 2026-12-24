@@ -1,3 +1,4 @@
+using Hangfire;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -8,6 +9,7 @@ using Orbit.Application.Habits.Services;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
+using Orbit.Domain.Models;
 using Orbit.Infrastructure.BackgroundJobs;
 using Orbit.Infrastructure.Persistence;
 using Orbit.Infrastructure.Services.Hosting;
@@ -20,10 +22,13 @@ namespace Orbit.Infrastructure.Services;
 public partial class StreakFreezeAutoActivationService(
     IServiceScopeFactory scopeFactory,
     ILogger<StreakFreezeAutoActivationService> logger,
-    IConfiguration configuration) : ScheduledServiceBase, IScheduledJob
+    IConfiguration configuration,
+    TimeProvider? timeProvider = null) : ScheduledServiceBase, IScheduledJob
 {
     private readonly TimeSpan _interval = TimeSpan.FromMinutes(
         configuration.GetValue("BackgroundServices:StreakFreezeIntervalMinutes", 60));
+
+    private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
 
     public string Name => "streak-freeze-auto-activation";
 
@@ -112,7 +117,7 @@ public partial class StreakFreezeAutoActivationService(
         }
     }
 
-    private sealed record StagedFreeze(User User, DateOnly MissedDate, string Title, string Body);
+    private sealed record StagedFreeze(User User, DateOnly MissedDate, Notification Notification);
 
     private sealed record RepairBatch(
         IReadOnlyDictionary<Guid, DateOnly> UserTodayById,
@@ -148,9 +153,10 @@ public partial class StreakFreezeAutoActivationService(
         dbContext.StreakFreezes.Add(StreakFreeze.Create(user.Id, missedDate, StreakFreezeOrigin.Automatic));
 
         var (title, body) = BuildNotification(user.CurrentStreak, user.Language ?? "en");
-        dbContext.Notifications.Add(Notification.Create(user.Id, title, body, NotificationUrls.Progress));
+        var notification = Notification.Create(user.Id, title, body, NotificationUrls.Progress);
+        dbContext.Notifications.Add(notification);
 
-        return new StagedFreeze(user, missedDate, title, body);
+        return new StagedFreeze(user, missedDate, notification);
     }
 
     private static async Task<RepairBatch> LoadRepairBatchAsync(
@@ -252,13 +258,19 @@ public partial class StreakFreezeAutoActivationService(
         try
         {
             using var deliveryScope = scopeFactory.CreateScope();
-            var pushService = deliveryScope.ServiceProvider.GetRequiredService<IPushNotificationService>();
-            await pushService.SendToUserAsync(
-                freeze.User.Id,
-                freeze.Title,
-                freeze.Body,
-                NotificationUrls.Progress,
-                cancellationToken);
+            var timeZone = TimeZoneHelper.FindTimeZone(freeze.User.TimeZone, logger, freeze.User.Id);
+            var localNow = TimeZoneInfo.ConvertTimeFromUtc(_time.GetUtcNow().UtcDateTime, timeZone);
+            if (ProactiveRules.IsQuiet(localNow.Hour))
+            {
+                var sendAtUtc = TimeZoneInfo.ConvertTimeToUtc(ProactiveRules.QuietEnd(localNow), timeZone);
+                deliveryScope.ServiceProvider.GetRequiredService<IBackgroundJobClient>().Schedule<DeferredNotificationPushJob>(
+                    job => job.ExecuteAsync(freeze.Notification.Id, CancellationToken.None), new DateTimeOffset(sendAtUtc));
+            }
+            else
+            {
+                await deliveryScope.ServiceProvider.GetRequiredService<IPushNotificationService>().SendToUserAsync(
+                    freeze.User.Id, freeze.Notification.Title, freeze.Notification.Body, freeze.Notification.Url, cancellationToken);
+            }
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -345,7 +357,7 @@ public partial class StreakFreezeAutoActivationService(
     {
         var isPortuguese = LocaleHelper.IsPortuguese(language);
         return isPortuguese
-            ? ("Sequência protegida", $"Usamos um congelamento para manter sua sequência de {currentStreak} dias depois de um dia sem registro.")
+            ? ("Sequência protegida", $"Usamos um congelamento para manter sua sequência de {currentStreak} {(currentStreak == 1 ? "dia" : "dias")} depois de um dia sem registro.")
             : ("Streak protected", $"We used a freeze to keep your {currentStreak}-day streak alive after a day with no check-ins.");
     }
 

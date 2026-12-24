@@ -51,5 +51,11 @@ public static class ProactiveRules
     public static bool MayPush(ProactiveTrigger trigger) => trigger is
         ProactiveTrigger.RestartAfterMiss or ProactiveTrigger.EveningCheckin or ProactiveTrigger.BusyCalendarDay;
 
+    /// <summary>
+    /// The first local time after the quiet hours that contain <paramref name="localNow"/>.
+    /// </summary>
+    public static DateTime QuietEnd(DateTime localNow) =>
+        (localNow.Hour >= QuietStartHour ? localNow.Date.AddDays(1) : localNow.Date).AddHours(QuietEndHour);
+
     public static bool IsQuiet(int hour) => hour >= QuietStartHour || hour < QuietEndHour;
 }

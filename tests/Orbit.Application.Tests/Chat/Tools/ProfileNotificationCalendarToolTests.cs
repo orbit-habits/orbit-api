@@ -479,7 +479,7 @@ public sealed class ProfileNotificationCalendarToolTests : IDisposable
         result.Success.Should().BeTrue();
         result.EntityName.Should().Be("Test push requested");
         result.Payload.Should().BeOfType<TestPushNotificationResponse>().Which.SubscriptionCount.Should().Be(1);
-        await app.Push.ReceivedWithAnyArgs(1).SendToUserAsync(default, default!, default!, default, default);
+        await app.Push.ReceivedWithAnyArgs(1).TrySendToUserAsync(default, default!, default!, default, default);
     }
 
     [Fact]

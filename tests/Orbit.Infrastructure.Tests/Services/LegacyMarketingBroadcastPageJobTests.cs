@@ -120,6 +120,8 @@ public class LegacyMarketingBroadcastPageJobTests
         services.AddScoped<SendMarketingBroadcastPageJob>();
         services.AddScoped<SendMarketingEmailJob>();
         services.AddScoped<IGenericRepository<MarketingDelivery>, GenericRepository<MarketingDelivery>>();
+        services.AddScoped<IGenericRepository<User>, GenericRepository<User>>();
+        services.AddScoped<IGenericRepository<MarketingContact>, GenericRepository<MarketingContact>>();
         services.AddSingleton<TimeProvider>(new FixedClock(DateTime.UnixEpoch));
         services.AddSingleton(jobs);
         services.AddSingleton(storage);

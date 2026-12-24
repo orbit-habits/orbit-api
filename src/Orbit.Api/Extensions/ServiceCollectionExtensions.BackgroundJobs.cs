@@ -87,6 +87,7 @@ public static partial class ServiceCollectionExtensions
         builder.Services.AddScoped<SendMarketingEmailJob>();
         builder.Services.AddScoped<SendMarketingBroadcastPageJob>();
         builder.Services.AddScoped<ProactivePushJob>();
+        builder.Services.AddScoped<DeferredNotificationPushJob>();
         builder.Services.AddScoped<DeliverReferralRewardJob>();
     }
 

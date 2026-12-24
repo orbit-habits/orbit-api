@@ -9,6 +9,7 @@ using Orbit.Application.Notifications;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
+using Orbit.Domain.Models;
 using Orbit.Infrastructure.BackgroundJobs;
 using Orbit.Infrastructure.Persistence;
 using Orbit.Infrastructure.Services.Hosting;
@@ -18,12 +19,15 @@ namespace Orbit.Infrastructure.Services;
 public partial class GoalDeadlineNotificationService(
     IServiceScopeFactory scopeFactory,
     ILogger<GoalDeadlineNotificationService> logger,
-    IConfiguration configuration) : ScheduledServiceBase, IScheduledJob
+    IConfiguration configuration,
+    TimeProvider? timeProvider = null) : ScheduledServiceBase, IScheduledJob
 {
     private static readonly int[] NotifyDaysBefore = [7, 3, 1];
 
     private readonly TimeSpan _interval = TimeSpan.FromMinutes(
         configuration.GetValue("BackgroundServices:GoalDeadlineIntervalMinutes", 30));
+
+    private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
 
     public string Name => "goal-deadline-notification";
 
@@ -53,7 +57,7 @@ public partial class GoalDeadlineNotificationService(
         Guid? cursor = null;
         while (true)
         {
-            var streakWindowStart = DateOnly.FromDateTime(TimeProvider.System.GetUtcNow().UtcDateTime)
+            var streakWindowStart = DateOnly.FromDateTime(_time.GetUtcNow().UtcDateTime)
                 .AddDays(-AppConstants.MaxStreakLookbackDays - 1);
             var page = await dbContext.Goals.AsNoTracking()
                 .Where(goal => goal.Status == GoalStatus.Active && goal.Deadline != null)
@@ -83,15 +87,13 @@ public partial class GoalDeadlineNotificationService(
                 var goal = row.Goal;
                 foreach (var habit in goal.Habits) habit.LoadScheduleLogsForRead(logs[habit.Id]);
                 if (!users.TryGetValue(goal.UserId, out var user)) continue;
-                var userToday = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(TimeProvider.System.GetUtcNow().UtcDateTime,
+                var userToday = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(_time.GetUtcNow().UtcDateTime,
                     TimeZoneHelper.FindTimeZone(user.TimeZone, logger, user.Id)));
                 var fresh = goal.Type == GoalType.Standard && goal.Habits.Count > 0
                     ? row.StandardCount : GoalProgressSyncService.ComputeReadValue(goal, userToday, user.WeekStartDay);
                 if (fresh.HasValue) freshDerivedValues[goal.Id] = fresh.Value;
             }
-            var allKeys = goals.SelectMany(goal => NotifyDaysBefore.Select(days => BuildDedupeKey(goal.Id, days))).ToList();
-            var sentKeys = (await dbContext.Notifications.Where(notification => allKeys.Contains(notification.DedupeKey!))
-                .Select(notification => notification.DedupeKey!).ToListAsync(ct)).ToHashSet();
+            var sentKeys = await LoadSentKeysAsync(dbContext, goals, ct);
             foreach (var goal in goals.Where(goal => EffectiveCurrentValue(goal, freshDerivedValues) < goal.TargetValue))
             {
                 try
@@ -108,6 +110,29 @@ public partial class GoalDeadlineNotificationService(
         }
     }
 
+    /// <summary>
+    /// The keys of the notices already recorded, deleted ones too, because the unique index still holds them.
+    /// A key of an earlier version names no deadline, so it counts only when its notice is as recent as the milestone.
+    /// </summary>
+    private static async Task<HashSet<string>> LoadSentKeysAsync(OrbitDbContext dbContext, List<Goal> goals, CancellationToken ct)
+    {
+        var milestones = goals.SelectMany(goal => NotifyDaysBefore.Select(days => (
+            Key: BuildDedupeKey(goal.Id, goal.Deadline!.Value, days),
+            PreviousKey: $"goal-deadline-{goal.Id}-{days}d",
+            OpensAtUtc: goal.Deadline.Value.AddDays(-days - 1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc)))).ToList();
+        var allKeys = milestones.SelectMany(milestone => new[] { milestone.Key, milestone.PreviousKey }).ToList();
+        var recorded = await dbContext.Notifications.IgnoreQueryFilters().AsNoTracking()
+            .Where(notification => allKeys.Contains(notification.DedupeKey!))
+            .Select(notification => new { Key = notification.DedupeKey!, notification.CreatedAtUtc })
+            .ToDictionaryAsync(notification => notification.Key, notification => notification.CreatedAtUtc, ct);
+
+        return milestones
+            .Where(milestone => recorded.ContainsKey(milestone.Key)
+                || recorded.TryGetValue(milestone.PreviousKey, out var createdAtUtc) && createdAtUtc >= milestone.OpensAtUtc)
+            .Select(milestone => milestone.Key)
+            .ToHashSet();
+    }
+
     private static decimal EffectiveCurrentValue(Goal goal, Dictionary<Guid, int> freshStreakValues) =>
         freshStreakValues.TryGetValue(goal.Id, out var fresh) ? fresh : goal.CurrentValue;
 
@@ -119,31 +144,23 @@ public partial class GoalDeadlineNotificationService(
         if (!goal.Deadline.HasValue) return;
 
         var tz = TimeZoneHelper.FindTimeZone(user.TimeZone, logger, user.Id);
-        var userNow = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz);
+        var userNow = TimeZoneInfo.ConvertTimeFromUtc(_time.GetUtcNow().UtcDateTime, tz);
         var userToday = DateOnly.FromDateTime(userNow);
         var daysUntilDeadline = goal.Deadline.Value.DayNumber - userToday.DayNumber;
 
-        if (daysUntilDeadline < 1) return;
+        if (daysUntilDeadline < 1 || ProactiveRules.IsQuiet(userNow.Hour)) return;
 
-        foreach (var milestoneDaysBefore in NotifyDaysBefore)
-        {
-            if (daysUntilDeadline > milestoneDaysBefore) continue;
+        var milestones = NotifyDaysBefore.Where(days => days >= daysUntilDeadline).ToList();
+        if (milestones.Count == 0) return;
 
-            var notificationKey = BuildDedupeKey(goal.Id, milestoneDaysBefore);
-            if (sentKeys.Contains(notificationKey)) continue;
+        var milestoneDaysBefore = milestones.Min();
+        var notificationKey = BuildDedupeKey(goal.Id, goal.Deadline.Value, milestoneDaysBefore);
+        if (!sentKeys.Add(notificationKey)) return;
 
-            var body = FormatDeadlineBody(goal, currentValue, daysUntilDeadline, user.Language ?? "en");
-
-            sentKeys.Add(notificationKey);
-
-            if (!await TryRecordAndSendAsync(goal, body, notificationKey, pushService, dbContext, ct))
-                return;
-
-            if (logger.IsEnabled(LogLevel.Debug))
-                LogSentDeadlineNotification(logger, milestoneDaysBefore, goal.Id, goal.UserId);
-
-            return;
-        }
+        var body = FormatDeadlineBody(goal, currentValue, daysUntilDeadline, user.Language ?? "en");
+        if (await TryRecordAndSendAsync(goal, body, notificationKey, pushService, dbContext, ct)
+            && logger.IsEnabled(LogLevel.Debug))
+            LogSentDeadlineNotification(logger, milestoneDaysBefore, goal.Id, goal.UserId);
     }
 
     private async Task<bool> TryRecordAndSendAsync(
@@ -182,8 +199,8 @@ public partial class GoalDeadlineNotificationService(
         return true;
     }
 
-    internal static string BuildDedupeKey(Guid goalId, int daysBefore) =>
-        $"goal-deadline-{goalId}-{daysBefore}d";
+    internal static string BuildDedupeKey(Guid goalId, DateOnly deadline, int daysBefore) =>
+        string.Create(CultureInfo.InvariantCulture, $"goal-deadline-{goalId}-{deadline:yyyyMMdd}-{daysBefore}d");
 
     private static void DetachPendingEntries(OrbitDbContext dbContext)
     {
