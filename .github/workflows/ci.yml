@@ -47,12 +47,29 @@ jobs:
           OASDIFF_VERSION: 1.36.0
           OASDIFF_SHA256: dba65661f6d0f178a3e4884c309f19527a849388bb9df0e81545db76dbb697d6
         run: bash .github/scripts/openapi-breaking.sh "$BASE"
-      - name: Domain, application and analyzer tests
+      - name: Domain and analyzer tests
         run: |
           status=0
-          for name in Domain Application Analyzers; do dotnet test "tests/Orbit.$name.Tests" --no-build --nologo -v q & done
+          for name in Domain Analyzers; do dotnet test "tests/Orbit.$name.Tests" --no-build --nologo -v q & done
           for job in $(jobs -p); do wait "$job" || status=1; done
           exit "$status"
+
+  # The job above builds the same code with the analyzers, so the jobs below build without them. MSBuild reads RunAnalyzers as a property.
+  application:
+    name: Tests of the application
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { RunAnalyzers: "false" }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with: { dotnet-version: "10.0.x" }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props', 'Directory.Build.props', 'global.json', '.config/dotnet-tools.json') }}
+          restore-keys: nuget-${{ runner.os }}-
+      - run: dotnet test tests/Orbit.Application.Tests --nologo -v q
 
   infrastructure:
     name: Tests of ${{ matrix.part }}
@@ -72,8 +89,9 @@ jobs:
         image: postgres:17
         env: { POSTGRES_USER: orbit_test, POSTGRES_HOST_AUTH_METHOD: trust, POSTGRES_DB: postgres }
         ports: ["5432:5432"]
-        options: --health-cmd "pg_isready -U orbit_test -d postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+        options: --tmpfs /var/lib/postgresql/data --health-cmd "pg_isready -U orbit_test -d postgres" --health-interval 5s --health-timeout 5s --health-retries 10
     env:
+      RunAnalyzers: "false"
       ORBIT_POSTGRES_TEST_CONNECTION: Host=localhost;Port=5432;Database=postgres;Username=orbit_test
       ORBIT_MIGRATION_GUARD_BASE: origin/${{ github.base_ref || 'main' }}
     steps:
@@ -92,8 +110,8 @@ jobs:
   ci:
     name: CI
     if: always()
-    needs: [rules, infrastructure]
+    needs: [rules, application, infrastructure]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - run: test "${{ needs.rules.result }} ${{ needs.infrastructure.result }}" = "success success"
+      - run: test "${{ needs.rules.result }} ${{ needs.application.result }} ${{ needs.infrastructure.result }}" = "success success success"

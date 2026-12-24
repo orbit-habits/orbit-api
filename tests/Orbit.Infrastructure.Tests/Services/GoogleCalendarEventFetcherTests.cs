@@ -536,9 +536,18 @@ public class GoogleCalendarEventFetcherTests
     public async Task ListCalendarsAsync_ProviderFailure_DoesNotInvalidateGrant(
         System.Net.HttpStatusCode status, string reason)
     {
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        using var fetcher = new GoogleCalendarEventFetcher(_api, _logger, null, clock);
         StubGoogleFailure("list", GoogleError(status, reason, "Provider unavailable"));
 
-        var act = async () => await _fetcher.ListCalendarsAsync(Token, default);
+        var list = fetcher.ListCalendarsAsync(Token, default);
+        while (!list.IsCompleted)
+        {
+            clock.Advance(TimeSpan.FromSeconds(1));
+            await Task.Delay(1);
+        }
+
+        var act = async () => await list;
 
         var failure = await act.Should().ThrowAsync<CalendarProviderException>();
         failure.Which.Kind.Should().Be(CalendarFetchErrorKind.Transient);

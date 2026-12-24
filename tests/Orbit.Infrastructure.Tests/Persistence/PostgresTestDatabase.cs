@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using FluentAssertions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.EntityFrameworkCore;
@@ -16,22 +17,31 @@ internal static class PostgresTestDatabase
 {
     internal const string ConnectionVariable = "ORBIT_POSTGRES_TEST_CONNECTION";
 
+    private const string TemplatePrefix = "orbit_template_";
+    private static readonly string Run = $"{TemplatePrefix}{Guid.NewGuid():N}";
+    private static readonly Lazy<Task<NpgsqlConnection>> Owner = new(OpenOwnerAsync);
+    private static readonly ConcurrentDictionary<string, Lazy<Task<string>>> Templates = new();
+    private static int _templateCount;
+
+    /// <summary>
+    /// Creates the database of one test as a copy of a template that ran the migrations one time in this process.
+    /// A run of all the migrations takes seconds, and a copy takes a fraction of one second.
+    /// </summary>
+    internal static async Task CreateAsync(string connectionString, string? targetMigration = null)
+    {
+        var template = await Templates
+            .GetOrAdd(targetMigration ?? "", _ => new Lazy<Task<string>>(() => CreateTemplateAsync(targetMigration))).Value;
+        var database = new NpgsqlConnectionStringBuilder(connectionString).Database;
+        await using var connection = new NpgsqlConnection(ServerConnection().ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand($"CREATE DATABASE \"{database}\" TEMPLATE \"{template}\"", connection);
+        await command.ExecuteNonQueryAsync();
+    }
+
     internal static async Task WithDatabase(Func<OrbitDbContext, Task> operation, string? targetMigration = null)
     {
-        var connection = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(ConnectionVariable))
-        {
-            Database = $"orbit_oauth_test_{Guid.NewGuid():N}",
-            Pooling = false
-        };
-        var builder = WebApplication.CreateBuilder();
-        builder.Configuration.Sources.Clear();
-        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["ConnectionStrings:DefaultConnection"] = connection.ConnectionString
-        });
-        builder.Services.AddHttpContextAccessor();
-        builder.AddOrbitDatabase();
-        await using var provider = builder.Services.BuildServiceProvider();
+        var connection = ServerConnection($"orbit_oauth_test_{Guid.NewGuid():N}").ConnectionString;
+        await using var provider = DatabaseServices(connection);
         await using var scope = provider.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<OrbitDbContext>();
         var strategy = db.Database.CreateExecutionStrategy().Should().BeOfType<NpgsqlRetryingExecutionStrategy>().Subject;
@@ -40,13 +50,76 @@ internal static class PostgresTestDatabase
 
         try
         {
-            await db.GetService<IMigrator>().MigrateAsync(targetMigration);
+            await CreateAsync(connection, targetMigration);
             await operation(db);
         }
         finally
         {
             await db.Database.EnsureDeletedAsync();
         }
+    }
+
+    private static NpgsqlConnectionStringBuilder ServerConnection(string? database = null)
+    {
+        var connection = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(ConnectionVariable)) { Pooling = false };
+        if (database is not null) connection.Database = database;
+        return connection;
+    }
+
+    private static ServiceProvider DatabaseServices(string connectionString)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Configuration.Sources.Clear();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:DefaultConnection"] = connectionString
+        });
+        builder.Services.AddHttpContextAccessor();
+        builder.AddOrbitDatabase();
+        return builder.Services.BuildServiceProvider();
+    }
+
+    private static async Task<string> CreateTemplateAsync(string? targetMigration)
+    {
+        await Owner.Value;
+        var template = $"{Run}_{Interlocked.Increment(ref _templateCount)}";
+        await using var provider = DatabaseServices(ServerConnection(template).ConnectionString);
+        await using var scope = provider.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<OrbitDbContext>().GetService<IMigrator>().MigrateAsync(targetMigration);
+        return template;
+    }
+
+    /// <summary>
+    /// Holds one connection with the name of this run until the process ends, and drops the templates of the runs that have none.
+    /// The test host gives no reliable moment at its end to drop its own templates.
+    /// </summary>
+    private static async Task<NpgsqlConnection> OpenOwnerAsync()
+    {
+        var connection = ServerConnection();
+        connection.ApplicationName = Run;
+        var owner = new NpgsqlConnection(connection.ConnectionString);
+        await owner.OpenAsync();
+        var abandoned = new List<string>();
+        await using (var command = new NpgsqlCommand(
+            """
+            SELECT template.datname FROM pg_database template
+            WHERE starts_with(template.datname, @prefix) AND NOT EXISTS (
+                SELECT 1 FROM pg_stat_activity run
+                WHERE starts_with(run.application_name, @prefix) AND starts_with(template.datname, run.application_name))
+            """, owner))
+        {
+            command.Parameters.AddWithValue("prefix", TemplatePrefix);
+            await using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync()) abandoned.Add(reader.GetString(0));
+        }
+
+        foreach (var template in abandoned)
+        {
+            await using var drop = new NpgsqlCommand($"DROP DATABASE IF EXISTS \"{template}\"", owner);
+            await drop.ExecuteNonQueryAsync();
+        }
+
+        return owner;
     }
 }
 
