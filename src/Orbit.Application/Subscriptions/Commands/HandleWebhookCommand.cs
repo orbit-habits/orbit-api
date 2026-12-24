@@ -25,6 +25,12 @@ public partial class HandleWebhookCommandHandler(
     IProductAnalytics productAnalytics,
     ILogger<HandleWebhookCommandHandler> logger) : IRequestHandler<HandleWebhookCommand, Result>
 {
+    /// <summary>
+    /// The Stripe account also sells products that are not Orbit, and each endpoint receives the events of all of them.
+    /// Orbit opens only subscription checkouts, and the other products open only payment checkouts.
+    /// </summary>
+    private const string OtherProductCheckoutMode = "payment";
+
     private readonly StripeSettings _settings = stripeSettings.Value;
 
     public async Task<Result> Handle(HandleWebhookCommand request, CancellationToken cancellationToken)
@@ -123,6 +129,9 @@ public partial class HandleWebhookCommandHandler(
         var session = stripeEvent.Data.Object as Session;
         LogCheckoutSession(logger, session?.Id, session?.SubscriptionId ?? session?.Subscription?.Id,
             session?.Metadata != null ? string.Join(",", session.Metadata.Keys) : "null");
+
+        if (session?.Mode == OtherProductCheckoutMode)
+            return false;
 
         var subscriptionId = session?.SubscriptionId ?? session?.Subscription?.Id;
 

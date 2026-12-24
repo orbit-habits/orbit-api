@@ -31,6 +31,7 @@ public class HandleWebhookCommandHandlerTests
     private readonly SubscriptionService _subscriptionService = Substitute.For<SubscriptionService>();
     private readonly IGenericRepository<ProcessedStripeEvent> _processedRepo = Substitute.For<IGenericRepository<ProcessedStripeEvent>>();
     private readonly IProductAnalytics _analytics = Substitute.For<IProductAnalytics>();
+    private readonly ILogger<HandleWebhookCommandHandler> _logger = Substitute.For<ILogger<HandleWebhookCommandHandler>>();
     private readonly HandleWebhookCommandHandler _handler;
 
     private static readonly Guid UserId = Guid.NewGuid();
@@ -44,9 +45,10 @@ public class HandleWebhookCommandHandlerTests
             WebhookSecret = WebhookSecret
         });
 
+        _logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+
         _handler = new HandleWebhookCommandHandler(
-            _userRepo, _unitOfWork, settings, _subscriptionService, _processedRepo, _analytics,
-            Substitute.For<ILogger<HandleWebhookCommandHandler>>());
+            _userRepo, _unitOfWork, settings, _subscriptionService, _processedRepo, _analytics, _logger);
     }
 
     [Fact]
@@ -173,6 +175,41 @@ public class HandleWebhookCommandHandlerTests
     }
 
     [Theory]
+    [InlineData("checkout.session.completed")]
+    [InlineData("checkout.session.async_payment_succeeded")]
+    public async Task Handle_PaymentCheckoutOfAnotherProduct_SucceedsAndTouchesNoUser(string eventType)
+    {
+        var user = CreateCheckoutUser();
+
+        await SendAsync(eventType, BuildCheckoutSessionJson(null, null, "cus_other_product", mode: "payment"));
+
+        AssertNothingGranted(user);
+        await _userRepo.DidNotReceiveWithAnyArgs().FindOneTrackedIgnoringFiltersAsync(default!, default);
+        await _processedRepo.Received(1).AddAsync(Arg.Any<ProcessedStripeEvent>(), Arg.Any<CancellationToken>());
+        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+        LoggedLevels().Should().NotBeEmpty().And.OnlyContain(level => level < LogLevel.Warning);
+    }
+
+    [Theory]
+    [InlineData("checkout.session.completed", null)]
+    [InlineData("checkout.session.completed", "not-a-guid")]
+    [InlineData("checkout.session.async_payment_succeeded", null)]
+    [InlineData("checkout.session.async_payment_succeeded", "not-a-guid")]
+    public async Task Handle_SubscriptionCheckoutWithoutValidUserId_Fails(string eventType, string? userId)
+    {
+        var user = CreateCheckoutUser();
+        var (json, signature) = BuildSignedEvent(eventType, BuildCheckoutSessionJson(userId, "sub_test", "cus_test"));
+
+        var result = await _handler.Handle(new(Encoding.UTF8.GetBytes(json), signature), default);
+
+        result.IsFailure.Should().BeTrue();
+        result.Error.Should().Be(ErrorMessages.WebhookProcessingFailed.Message);
+        AssertNothingGranted(user);
+        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+        LoggedLevels().Should().Contain(LogLevel.Error);
+    }
+
+    [Theory]
     [InlineData("unpaid")]
     [InlineData("no_payment_required")]
     [InlineData("")]
@@ -251,6 +288,10 @@ public class HandleWebhookCommandHandlerTests
         var result = await _handler.Handle(new(Encoding.UTF8.GetBytes(json), signature), default);
         result.IsSuccess.Should().BeTrue();
     }
+
+    private IEnumerable<LogLevel> LoggedLevels() => _logger.ReceivedCalls()
+        .Where(call => call.GetMethodInfo().Name == nameof(ILogger.Log))
+        .Select(call => (LogLevel)call.GetArguments()[0]!);
 
     private void AssertNothingGranted(User user)
     {
@@ -1348,7 +1389,7 @@ public class HandleWebhookCommandHandlerTests
         };
 
     private static string BuildCheckoutSessionJson(
-        string? userId, string subscriptionId, string customerId, string paymentStatus = "paid")
+        string? userId, string? subscriptionId, string customerId, string paymentStatus = "paid", string mode = "subscription")
     {
         var metadata = userId is not null
             ? $$"""{"userId":"{{userId}}"}"""
@@ -1358,8 +1399,9 @@ public class HandleWebhookCommandHandlerTests
         {
             "id": "cs_test_123",
             "object": "checkout.session",
+            "mode": "{{mode}}",
             "payment_status": "{{paymentStatus}}",
-            "subscription": "{{subscriptionId}}",
+            "subscription": {{(subscriptionId is null ? "null" : $"\"{subscriptionId}\"")}},
             "customer": "{{customerId}}",
             "metadata": {{metadata}}
         }
