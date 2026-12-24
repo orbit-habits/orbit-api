@@ -1,5 +1,6 @@
 using MediatR;
 using Orbit.Application.Common;
+using Orbit.Application.Habits.Services;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
@@ -42,10 +43,9 @@ public class GetHabitLogsQueryHandler(
         else
         {
             var userToday = await userDateService.GetUserTodayAsync(request.UserId, cancellationToken);
-            var cutoff = userToday.AddDays(-AppConstants.HabitLogsLookbackDays);
             logs = await habitLogReader.ReadRecentLogsAsync(
                 request.HabitId,
-                cutoff,
+                HabitTurns.LogsFrom(habit, userToday),
                 AppConstants.MaxHabitLogsReturned,
                 cancellationToken);
         }

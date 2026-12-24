@@ -55,25 +55,15 @@ public static class HabitMetricsCalculator
         out DateOnly? currentStreakLogStart)
     {
         var logDates = logs.Where(l => l.Value > 0).Select(l => l.Date).Distinct().ToHashSet();
-        var habitStartDate = ResolveHabitStartDate(habit, logs, userTimeZone);
-        var expectedDates = GenerateExpectedDates(habit, today, habitStartDate, weekStartDay).ToList();
-        var streakCompletionDates = habit.Schedule == HabitSchedule.Flexible
-            ? GenerateCompletedFlexibleWindowDates(
-                habit,
-                logs,
-                expectedDates,
-                today,
-                habitStartDate,
-                weekStartDay)
-            : logDates;
+        var habitStartDate = ResolveHabitStartDate(habit, logs, weekStartDay, userTimeZone);
+        var turns = HabitTurns.NewestFirst(
+            habit,
+            logs.Where(log => !log.IsDeleted && log.Value > 0).Select(log => log.Date),
+            today,
+            habitStartDate,
+            weekStartDay);
 
-        var currentStreak = CalculateCurrentStreak(
-            habit, expectedDates, streakCompletionDates, today, out currentStreakLogStart);
-        if (habit.Schedule == HabitSchedule.Flexible && currentStreakLogStart is { } marker)
-        {
-            var windowStart = HabitScheduleService.GetWindowStart(habit, marker, weekStartDay);
-            currentStreakLogStart = windowStart > habitStartDate ? windowStart : habitStartDate;
-        }
+        var currentStreak = CalculateCurrentStreak(turns, out currentStreakLogStart);
         if (habit.ScheduledStartDate is null
             && (habit.Schedule is HabitSchedule.Recurring or HabitSchedule.Flexible) && !habit.IsBadHabit)
         {
@@ -86,9 +76,9 @@ public static class HabitMetricsCalculator
                 && (currentStreakLogStart is null || legacyHistoryStart < currentStreakLogStart))
                 currentStreakLogStart = legacyHistoryStart;
         }
-        var longestStreak = CalculateLongestStreak(habit, expectedDates, streakCompletionDates);
-        var weeklyCompletionRate = CalculateCompletionRate(habit, expectedDates, streakCompletionDates, today, 7);
-        var monthlyCompletionRate = CalculateCompletionRate(habit, expectedDates, streakCompletionDates, today, 30);
+        var longestStreak = CalculateLongestStreak(turns);
+        var weeklyCompletionRate = CalculateCompletionRate(turns, today, 7);
+        var monthlyCompletionRate = CalculateCompletionRate(turns, today, 30);
         var totalCompletions = logDates.Count;
         var lastCompletedDate = logDates.Count > 0 ? logDates.Max() : (DateOnly?)null;
 
@@ -111,315 +101,85 @@ public static class HabitMetricsCalculator
         return DateOnly.FromDateTime(userNow);
     }
 
-    private static List<DateOnly> GenerateExpectedDates(
-        Habit habit,
-        DateOnly today,
-        DateOnly habitStartDate,
-        int weekStartDay)
-    {
-        if ((habit.Schedule is HabitSchedule.OneTime or HabitSchedule.General) || habit.FrequencyQuantity is null)
-            return [habitStartDate];
-
-        if (habit.Schedule == HabitSchedule.Flexible)
-            return GenerateFlexibleWindowDates(habit, today, habitStartDate, weekStartDay);
-
-        if (habit.IntervalWeeks is > 1 || habit.MonthDays.Count > 0)
-            return GenerateIntervalExpectedDates(habit, today, habitStartDate, weekStartDay);
-
-        if (habit.Days.Count > 0 && habit.FrequencyQuantity == 1)
-            return GenerateDayFilteredDates(habit, today, habitStartDate);
-
-        return GenerateFrequencyBasedDates(habit, today, habitStartDate);
-    }
-
-    private static List<DateOnly> GenerateIntervalExpectedDates(
-        Habit habit,
-        DateOnly today,
-        DateOnly startDate,
-        int weekStartDay)
-    {
-        var expectedDates = new List<DateOnly>();
-        var current = today;
-        var iterations = 0;
-
-        while (iterations < AppConstants.StreakLogWindowDays && current >= startDate)
-        {
-            if (HabitScheduleService.IsHabitDueOnDateForStreakLookback(
-                    habit,
-                    current,
-                    startDate,
-                    weekStartDay))
-            {
-                expectedDates.Add(current);
-            }
-
-            current = current.AddDays(-1);
-            iterations++;
-        }
-
-        return expectedDates;
-    }
-
-    private static List<DateOnly> GenerateFlexibleWindowDates(
-        Habit habit,
-        DateOnly today,
-        DateOnly startDate,
-        int weekStartDay)
-    {
-        var expectedDates = new List<DateOnly>();
-        var horizonStart = today.AddDays(-(AppConstants.StreakLogWindowDays - 1));
-        var firstDate = startDate > horizonStart ? startDate : horizonStart;
-        var cursor = today;
-
-        while (cursor >= firstDate)
-        {
-            var windowStart = HabitScheduleService.GetWindowStart(habit, cursor, weekStartDay);
-            var windowEnd = HabitScheduleService.GetWindowEnd(habit, cursor, weekStartDay);
-            if (windowEnd > today)
-                windowEnd = today;
-
-            var scanStart = windowStart > firstDate ? windowStart : firstDate;
-            if (HasActiveIntervalDate(habit, scanStart, windowEnd, weekStartDay, startDate))
-                expectedDates.Add(windowEnd);
-
-            cursor = windowStart.AddDays(-1);
-        }
-
-        return expectedDates;
-    }
-
-    private static HashSet<DateOnly> GenerateCompletedFlexibleWindowDates(
-        Habit habit,
-        IReadOnlyCollection<HabitMetricLog> logs,
-        IReadOnlyCollection<DateOnly> windowMarkers,
-        DateOnly today,
-        DateOnly startDate,
-        int weekStartDay)
-    {
-        var completedWindows = new HashSet<DateOnly>();
-        var target = habit.FrequencyQuantity ?? 1;
-
-        foreach (var marker in windowMarkers)
-        {
-            var start = HabitScheduleService.GetWindowStart(habit, marker, weekStartDay);
-            if (start < startDate)
-                start = startDate;
-            var end = HabitScheduleService.GetWindowEnd(habit, marker, weekStartDay);
-            if (end > today)
-                end = today;
-            var completed = logs.Count(log =>
-                !log.IsDeleted
-                && log.Value > 0
-                && log.Date >= start
-                && log.Date <= end
-                && HabitScheduleService.IsActiveIntervalWeek(
-                    habit,
-                    log.Date,
-                    weekStartDay,
-                    startDate));
-            if (completed >= target)
-                completedWindows.Add(marker);
-        }
-
-        return completedWindows;
-    }
-
-    private static bool HasActiveIntervalDate(
-        Habit habit,
-        DateOnly start,
-        DateOnly end,
-        int weekStartDay,
-        DateOnly recurrenceAnchor)
-    {
-        for (var date = start; date <= end; date = date.AddDays(1))
-        {
-            if (HabitScheduleService.IsActiveIntervalWeek(habit, date, weekStartDay, recurrenceAnchor))
-                return true;
-        }
-
-        return false;
-    }
-
     private static DateOnly ResolveHabitStartDate(
         Habit habit,
         IReadOnlyCollection<HabitMetricLog> logs,
+        int weekStartDay,
         TimeZoneInfo? userTimeZone)
     {
-        var tz = userTimeZone ?? TimeZoneInfo.Utc;
-        var createdDate = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(habit.CreatedAtUtc, tz));
-        return habit.ScheduledStartDate
-            ?? ResolveLegacyStartDate(habit, logs, createdDate);
-    }
+        if (habit.ScheduledStartDate is { } scheduledStart)
+            return scheduledStart;
 
-    private static DateOnly ResolveLegacyStartDate(
-        Habit habit,
-        IReadOnlyCollection<HabitMetricLog> logs,
-        DateOnly createdDate)
-    {
-        var hasProgressingHistory = HasProgressingLegacyHistory(
-            habit,
-            logs,
-            createdDate);
-        return hasProgressingHistory ? createdDate : habit.NextDueDate;
+        var createdDate = DateOnly.FromDateTime(
+            TimeZoneInfo.ConvertTimeFromUtc(habit.CreatedAtUtc, userTimeZone ?? TimeZoneInfo.Utc));
+        return HasProgressingLegacyHistory(habit, logs, createdDate, weekStartDay) ? createdDate : habit.NextDueDate;
     }
 
     private static bool HasProgressingLegacyHistory(
         Habit habit,
         IReadOnlyCollection<HabitMetricLog> logs,
-        DateOnly createdDate)
+        DateOnly createdDate,
+        int weekStartDay)
     {
         if ((habit.Schedule is HabitSchedule.OneTime or HabitSchedule.General) || habit.IsBadHabit)
             return false;
 
-        var resolvedDates = logs
-            .Where(log => !log.IsDeleted)
-            .Select(log => log.Date)
-            .ToHashSet();
-        var firstCandidate = createdDate < habit.NextDueDate.AddDays(-AppConstants.StreakLogWindowDays)
-            ? habit.NextDueDate.AddDays(-AppConstants.StreakLogWindowDays)
-            : createdDate;
-        var candidateCount = habit.NextDueDate.DayNumber - firstCandidate.DayNumber;
-        if (candidateCount <= 0)
-            return false;
-
-        var expectedBeforeDue = Enumerable.Range(0, candidateCount)
-            .Select(firstCandidate.AddDays)
-            .Where(date => HabitScheduleService.IsHabitDueOnDateForStreakLookback(habit, date, createdDate))
+        var horizon = habit.NextDueDate.AddDays(-AppConstants.StreakLogWindowDays);
+        var settledTurns = HabitTurns.NewestFirst(
+                habit,
+                logs.Where(log => !log.IsDeleted).Select(log => log.Date),
+                habit.NextDueDate.AddDays(-1),
+                createdDate < horizon ? horizon : createdDate,
+                weekStartDay)
+            .Where(turn => turn.State != HabitTurnState.Open)
             .ToList();
 
-        return expectedBeforeDue.Count > 0 && expectedBeforeDue.All(resolvedDates.Contains);
+        return settledTurns.Count > 0 && settledTurns.All(turn => turn.State == HabitTurnState.Done);
     }
 
-    private static List<DateOnly> GenerateDayFilteredDates(Habit habit, DateOnly today, DateOnly startDate)
-    {
-        var expectedDates = new List<DateOnly>();
-        var current = today;
-        var iterations = 0;
-
-        while (iterations < AppConstants.StreakLogWindowDays && current >= startDate)
-        {
-            if (habit.Days.Contains(current.DayOfWeek))
-                expectedDates.Add(current);
-
-            current = current.AddDays(-1);
-            iterations++;
-        }
-
-        return expectedDates;
-    }
-
-    private static List<DateOnly> GenerateFrequencyBasedDates(Habit habit, DateOnly today, DateOnly startDate)
-    {
-        var expectedDates = new List<DateOnly>();
-        var current = today;
-        var iterations = 0;
-
-        while (iterations < AppConstants.StreakLogWindowDays && current >= startDate)
-        {
-            expectedDates.Add(current);
-
-            current = habit.FrequencyUnit switch
-            {
-                FrequencyUnit.Day => current.AddDays(-habit.FrequencyQuantity!.Value),
-                FrequencyUnit.Week => current.AddDays(-7 * habit.FrequencyQuantity!.Value),
-                FrequencyUnit.Month => current.AddMonths(-habit.FrequencyQuantity!.Value),
-                FrequencyUnit.Year => current.AddYears(-habit.FrequencyQuantity!.Value),
-                _ => throw new InvalidOperationException($"Unknown frequency unit: {habit.FrequencyUnit}")
-            };
-
-            iterations++;
-        }
-
-        return expectedDates;
-    }
-
-    private static int CalculateCurrentStreak(
-        Habit habit,
-        List<DateOnly> expectedDates,
-        HashSet<DateOnly> logDates,
-        DateOnly today,
-        out DateOnly? currentStreakLogStart)
+    private static int CalculateCurrentStreak(List<HabitTurn> turns, out DateOnly? currentStreakLogStart)
     {
         currentStreakLogStart = null;
-        if (expectedDates.Count == 0)
-            return 0;
-
         var streak = 0;
 
-        foreach (var date in expectedDates)
+        foreach (var turn in turns)
         {
-            currentStreakLogStart = date;
-            var isLogged = logDates.Contains(date);
-
-            if (habit.IsBadHabit)
-            {
-                if (isLogged)
-                    break;
+            currentStreakLogStart = turn.Start;
+            if (turn.State == HabitTurnState.Missed)
+                break;
+            if (turn.State == HabitTurnState.Done)
                 streak++;
-            }
-            else
-            {
-                if (date == today && !isLogged && streak == 0)
-                    continue;
-
-                if (!isLogged)
-                    break;
-                streak++;
-            }
         }
 
         return streak;
     }
 
-    private static int CalculateLongestStreak(
-        Habit habit,
-        List<DateOnly> expectedDates,
-        HashSet<DateOnly> logDates)
+    private static int CalculateLongestStreak(List<HabitTurn> turns)
     {
-        if (expectedDates.Count == 0)
-            return 0;
+        var longest = 0;
+        var run = 0;
 
-        var maxStreak = 0;
-        var currentStreak = 0;
-
-        foreach (var date in expectedDates)
+        foreach (var turn in turns.Where(turn => turn.State != HabitTurnState.Open))
         {
-            var isLogged = logDates.Contains(date);
-            var breaksStreak = habit.IsBadHabit ? isLogged : !isLogged;
-
-            if (breaksStreak)
-            {
-                maxStreak = Math.Max(maxStreak, currentStreak);
-                currentStreak = 0;
-            }
-            else
-            {
-                currentStreak++;
-            }
+            run = turn.State == HabitTurnState.Done ? run + 1 : 0;
+            longest = Math.Max(longest, run);
         }
 
-        return Math.Max(maxStreak, currentStreak);
+        return longest;
     }
 
-    private static decimal CalculateCompletionRate(
-        Habit habit,
-        List<DateOnly> allExpectedDates,
-        HashSet<DateOnly> logDates,
-        DateOnly today,
-        int daysBack)
+    /// <summary>
+    /// The share of the turns that end in the last days and are done. A done turn counts at once, and an open turn
+    /// counts for nothing until it ends.
+    /// </summary>
+    private static decimal CalculateCompletionRate(List<HabitTurn> turns, DateOnly today, int daysBack)
     {
-        var startDate = today.AddDays(-daysBack);
-        var expectedInRange = allExpectedDates
-            .Where(d => d >= startDate && d <= today)
+        var settled = turns
+            .Where(turn => turn.State != HabitTurnState.Open && turn.End >= today.AddDays(-daysBack))
             .ToList();
 
-        if (expectedInRange.Count == 0)
-            return 0;
-
-        var completedCount = habit.IsBadHabit
-            ? expectedInRange.Count(d => !logDates.Contains(d))
-            : expectedInRange.Count(d => logDates.Contains(d));
-
-        return Math.Round((decimal)completedCount / expectedInRange.Count * 100, 2);
+        return settled.Count == 0
+            ? 0
+            : Math.Round((decimal)settled.Count(turn => turn.State == HabitTurnState.Done) / settled.Count * 100, 2);
     }
 }
