@@ -92,6 +92,7 @@ public class GetHabitFullDetailQueryHandler(
             Schedule: habit.Schedule,
             StartDate: habit.StartDate,
             ScheduledStartDate: habit.ScheduledStartDate,
+            MovedOccurrenceDate: habit.MovedOccurrenceDate,
             OriginalDayOfMonth: habit.OriginalDayOfMonth,
             ParentId: habit.ParentHabitId,
             ParentHabitId: habit.ParentHabitId,

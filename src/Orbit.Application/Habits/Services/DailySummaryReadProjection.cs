@@ -9,10 +9,10 @@ public static class DailySummaryReadProjection
 {
     public static (DaySummaryCard Card, string Revision) Project(IReadOnlyList<Habit> habits,
         DateOnly from, DateOnly to, TimeZoneInfo zone, int weekStartDay, int currentStreak,
-        IReadOnlyList<HabitScheduleItem> scheduleItems)
+        IReadOnlyList<HabitScheduleItem> scheduleItems, DateOnly? today = null)
     {
         var (period, _) = PeriodAnalyticsCalculator.Calculate(habits.Where(h => h.ParentHabitId is null).ToList(),
-            new(from, to), zone, weekStartDay);
+            new(from, to), zone, weekStartDay, today);
         var rows = new List<HabitListCardItem>();
         foreach (var item in scheduleItems)
         {

@@ -1,6 +1,7 @@
 using Orbit.Application.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
+using Orbit.Domain.Models;
 
 namespace Orbit.Application.Habits.Services;
 
@@ -21,36 +22,100 @@ public static class HabitTurns
 
     /// <summary>
     /// The turns from the one of <paramref name="today"/> back to the one that holds <paramref name="habitStart"/>.
-    /// A turn is done when enough logs fall inside it, or when no slip does for a habit to avoid. The turn that can
-    /// still be done is open. A turn after the end date does not exist.
+    /// A turn is done when enough logs fall inside it. For a habit to avoid, it is done while the slips stay under the
+    /// target. The turn that can still be done is open. A log after <paramref name="today"/> does not count, and a turn
+    /// after the end date does not exist.
     /// </summary>
     public static List<HabitTurn> NewestFirst(
         Habit habit,
         IEnumerable<DateOnly> logDates,
         DateOnly today,
         DateOnly habitStart,
+        int weekStartDay) =>
+        Judge(habit, logDates, today, habitStart, weekStartDay, Periods(habit, today, habitStart, weekStartDay, counted: false));
+
+    /// <summary>
+    /// The turns that the streaks and the rates count. They are the turns of <see cref="NewestFirst"/>, and also the ones
+    /// after the end date of a habit whose streak ends when the habit does.
+    /// </summary>
+    public static List<HabitTurn> CountedNewestFirst(
+        Habit habit,
+        IEnumerable<DateOnly> logDates,
+        DateOnly today,
+        DateOnly habitStart,
+        int weekStartDay) =>
+        Judge(habit, logDates, today, habitStart, weekStartDay, Periods(habit, today, habitStart, weekStartDay, counted: true));
+
+    /// <summary>True when one turn is a block of days, weeks, months or years, and a log on any of its days keeps it.</summary>
+    public static bool CountsByPeriod(Habit habit) => habit.Schedule == HabitSchedule.Recurring && !HasChosenDays(habit);
+
+    /// <summary>True when that block is made of calendar weeks, months or years, and not of days.</summary>
+    public static bool CountsByCalendarPeriod(Habit habit) => CountsByPeriod(habit) && habit.FrequencyUnit != FrequencyUnit.Day;
+
+    /// <summary>
+    /// The settled turns of a window, for a habit that <see cref="CountsByCalendarPeriod"/>: each turn that ends in the window,
+    /// and the turn after it when a log of the window already keeps it. The day is where a chart draws the turn.
+    /// </summary>
+    public static IEnumerable<(DateOnly Day, bool Done)> SettledIn(
+        ReadWindow window,
+        Habit habit,
+        IReadOnlyCollection<DateOnly> logDates,
+        DateOnly today,
+        DateOnly habitStart,
         int weekStartDay)
     {
+        var anchor = habit.ScheduledStartDate ?? habit.NextDueDate;
+        foreach (var turn in NewestFirst(habit, logDates, window.To, habitStart, weekStartDay)
+            .TakeWhile(turn => turn.End >= window.From))
+        {
+            var from = turn.Start > window.From ? turn.Start : window.From;
+            var to = turn.End < window.To ? turn.End : window.To;
+            if (turn.State == HabitTurnState.Done)
+            {
+                var logged = logDates.Where(date => date >= from && date <= to).Select(date => (DateOnly?)date).Max();
+                if (turn.End <= window.To || logged is not null)
+                    yield return (logged ?? to, true);
+            }
+            else if (turn.State == HabitTurnState.Missed || (turn.End <= window.To && turn.End < today))
+            {
+                yield return (PatternDay(habit, from, to, anchor, weekStartDay) ?? to, false);
+            }
+        }
+    }
+
+    /// <summary>The first day of the turn that holds <paramref name="date"/>.</summary>
+    public static DateOnly StartOf(Habit habit, DateOnly date, int weekStartDay) =>
+        PeriodOf(habit, date, habit.ScheduledStartDate ?? habit.NextDueDate, weekStartDay).Start;
+
+    private static List<HabitTurn> Judge(
+        Habit habit,
+        IEnumerable<DateOnly> logDates,
+        DateOnly today,
+        DateOnly habitStart,
+        int weekStartDay,
+        IEnumerable<(DateOnly Start, DateOnly End)> periods)
+    {
+        var flexible = habit.Schedule == HabitSchedule.Flexible;
         var days = logDates
-            .Where(date => habit.Schedule != HabitSchedule.Flexible
-                || HabitScheduleService.IsActiveIntervalWeek(habit, date, weekStartDay))
+            .Where(date => date <= today
+                && (!flexible || HabitScheduleService.IsActiveIntervalWeek(habit, date, weekStartDay, habitStart)))
             .Select(date => date.DayNumber)
             .Order()
             .ToList();
-        var target = habit.Schedule == HabitSchedule.Flexible ? habit.FrequencyQuantity ?? 1 : 1;
+        var target = flexible ? habit.FrequencyQuantity ?? 1 : 1;
 
-        return Periods(habit, today, habitStart, weekStartDay)
+        return periods
             .Take(AppConstants.StreakLogWindowDays)
             .Select(period => new HabitTurn(period.Start, period.End, StateOf(period.Start, period.End)))
             .ToList();
 
         HabitTurnState StateOf(DateOnly start, DateOnly end)
         {
+            var from = (flexible || habit.IsBadHabit) && start < habitStart ? habitStart : start;
+            var reached = CountBetween(days, from, end) >= target;
             if (habit.IsBadHabit)
-                return CountBetween(days, start > habitStart ? start : habitStart, end) == 0
-                    ? HabitTurnState.Done
-                    : HabitTurnState.Missed;
-            if (CountBetween(days, start, end) >= target)
+                return reached ? HabitTurnState.Missed : HabitTurnState.Done;
+            if (reached)
                 return HabitTurnState.Done;
             return end >= today ? HabitTurnState.Open : HabitTurnState.Missed;
         }
@@ -71,48 +136,76 @@ public static class HabitTurns
     }
 
     private static IEnumerable<(DateOnly Start, DateOnly End)> Periods(
-        Habit habit, DateOnly today, DateOnly habitStart, int weekStartDay)
+        Habit habit, DateOnly today, DateOnly habitStart, int weekStartDay, bool counted)
     {
-        if (habitStart > today)
-            yield break;
-
         if (habit.Schedule is HabitSchedule.OneTime or HabitSchedule.General || habit.FrequencyQuantity is null)
         {
-            yield return (habitStart, habitStart);
+            if (counted || habitStart <= today)
+                yield return (habitStart, habitStart);
             yield break;
         }
 
         var anchor = habit.ScheduledStartDate ?? habit.NextDueDate;
         var chosenDays = HasChosenDays(habit);
-        var cursor = habit.EndDate is { } lastDay && lastDay < today ? lastDay : today;
-        var oldestChosenDay = cursor.DayNumber - AppConstants.StreakLogWindowDays;
-        while (cursor >= habitStart && (!chosenDays || cursor.DayNumber > oldestChosenDay))
+        var flexible = habit.Schedule == HabitSchedule.Flexible;
+        var newestDay = !counted || StopsAtItsEnd(habit) ? Earlier(habit.EndDate, today) : today;
+        var horizon = (counted ? today : newestDay).AddDays(1 - AppConstants.StreakLogWindowDays);
+        var oldestDay = (chosenDays || flexible) && horizon > habitStart ? horizon : habitStart;
+        var cursor = newestDay;
+        while (cursor >= oldestDay)
         {
             var (start, end) = chosenDays ? (cursor, cursor) : PeriodOf(habit, cursor, anchor, weekStartDay);
-            if (HoldsOccurrence(habit, start < habitStart && habit.Schedule == HabitSchedule.Flexible ? habitStart : start, end, anchor, weekStartDay))
-                yield return (start, habit.EndDate is { } endDate && endDate < end ? endDate : end);
+            var held = flexible
+                ? HoldsActiveWeek(habit, start < oldestDay ? oldestDay : start, Earlier(end, today), habitStart, weekStartDay)
+                : IsTurn(habit, start, end, anchor, habitStart, weekStartDay);
+            if (held)
+                yield return (start, start > habit.EndDate || (counted && flexible) ? end : Earlier(habit.EndDate, end));
             cursor = start.AddDays(-1);
         }
     }
+
+    private static DateOnly Earlier(DateOnly? first, DateOnly second) => first < second ? first.Value : second;
+
+    private static bool IsTurn(Habit habit, DateOnly start, DateOnly end, DateOnly anchor, DateOnly habitStart, int weekStartDay) =>
+        HasChosenDays(habit)
+            ? IsChosenDay(habit, start, habitStart, weekStartDay)
+            : (habit.IntervalWeeks ?? 1) == 1 || PatternDay(habit, start, end, anchor, weekStartDay) is not null;
 
     private static bool HasChosenDays(Habit habit) =>
         habit.Schedule == HabitSchedule.Recurring
         && (habit.MonthDays.Count > 1 || (habit.FrequencyUnit == FrequencyUnit.Day && habit.FrequencyQuantity == 1));
 
-    private static bool HoldsOccurrence(Habit habit, DateOnly start, DateOnly end, DateOnly anchor, int weekStartDay)
+    private static bool StopsAtItsEnd(Habit habit) =>
+        habit.Schedule == HabitSchedule.Recurring && (habit.IntervalWeeks is > 1 || habit.MonthDays.Count > 0);
+
+    private static bool IsChosenDay(Habit habit, DateOnly date, DateOnly habitStart, int weekStartDay) =>
+        StopsAtItsEnd(habit)
+            ? HabitScheduleService.IsHabitDueOnDateForStreakLookback(habit, date, habitStart, weekStartDay)
+            : habit.Days.Count == 0 || habit.Days.Contains(date.DayOfWeek);
+
+    private static bool HoldsActiveWeek(Habit habit, DateOnly start, DateOnly end, DateOnly habitStart, int weekStartDay)
     {
-        if (!HasChosenDays(habit) && (habit.IntervalWeeks ?? 1) == 1)
+        if ((habit.IntervalWeeks ?? 1) == 1)
             return true;
 
         for (var date = start; date <= end; date = date.AddDays(1))
         {
-            if (habit.Schedule == HabitSchedule.Flexible
-                ? HabitScheduleService.IsActiveIntervalWeek(habit, date, weekStartDay)
-                : HabitScheduleService.IsPatternDay(habit, date, anchor, weekStartDay))
+            if (HabitScheduleService.IsActiveIntervalWeek(habit, date, weekStartDay, habitStart))
                 return true;
         }
 
         return false;
+    }
+
+    private static DateOnly? PatternDay(Habit habit, DateOnly start, DateOnly end, DateOnly anchor, int weekStartDay)
+    {
+        for (var date = start; date <= end; date = date.AddDays(1))
+        {
+            if (HabitScheduleService.IsPatternDay(habit, date, anchor, weekStartDay))
+                return date;
+        }
+
+        return null;
     }
 
     private static (DateOnly Start, DateOnly End) PeriodOf(Habit habit, DateOnly date, DateOnly anchor, int weekStartDay)

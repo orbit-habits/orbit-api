@@ -69,7 +69,7 @@ public class HabitScheduleEnumReaderTests
         var divergent = Rehydrate(habit);
         divergent.LoadScheduleLogsForRead(habit.Logs);
 
-        var expected = new HabitMetrics(0, 0, 0m, 0m, 1, Start.AddDays(2));
+        var expected = new HabitMetrics(0, 0, 0m, 0m, 1, Start.AddDays(2), HasRate: false);
 
         HabitMetricsCalculator.Calculate(divergent, Start.AddDays(2), 1, TimeZoneInfo.Utc).Should().Be(expected);
         HabitMetricsCalculator.Calculate(habit, Start.AddDays(2), 1, TimeZoneInfo.Utc).Should().Be(expected);

@@ -43,7 +43,8 @@ public static class GoalMetricsCalculator
                 h.Id, h.Title,
                 metrics.WeeklyCompletionRate,
                 metrics.MonthlyCompletionRate,
-                metrics.CurrentStreak);
+                metrics.CurrentStreak,
+                metrics.HasRate);
         }).ToList();
 
         return new GoalMetrics(

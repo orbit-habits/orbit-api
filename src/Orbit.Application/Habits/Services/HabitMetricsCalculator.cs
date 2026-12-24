@@ -56,7 +56,7 @@ public static class HabitMetricsCalculator
     {
         var logDates = logs.Where(l => l.Value > 0).Select(l => l.Date).Distinct().ToHashSet();
         var habitStartDate = ResolveHabitStartDate(habit, logs, weekStartDay, userTimeZone);
-        var turns = HabitTurns.NewestFirst(
+        var turns = HabitTurns.CountedNewestFirst(
             habit,
             logs.Where(log => !log.IsDeleted && log.Value > 0).Select(log => log.Date),
             today,
@@ -64,6 +64,8 @@ public static class HabitMetricsCalculator
             weekStartDay);
 
         var currentStreak = CalculateCurrentStreak(turns, out currentStreakLogStart);
+        if (habit.Schedule == HabitSchedule.Flexible && currentStreakLogStart < habitStartDate)
+            currentStreakLogStart = habitStartDate;
         if (habit.ScheduledStartDate is null
             && (habit.Schedule is HabitSchedule.Recurring or HabitSchedule.Flexible) && !habit.IsBadHabit)
         {
@@ -77,8 +79,8 @@ public static class HabitMetricsCalculator
                 currentStreakLogStart = legacyHistoryStart;
         }
         var longestStreak = CalculateLongestStreak(turns);
-        var weeklyCompletionRate = CalculateCompletionRate(turns, today, 7);
-        var monthlyCompletionRate = CalculateCompletionRate(turns, today, 30);
+        var weeklyCompletionRate = CalculateCompletionRate(habit, turns, today, 7);
+        var monthlyCompletionRate = CalculateCompletionRate(habit, turns, today, 30);
         var totalCompletions = logDates.Count;
         var lastCompletedDate = logDates.Count > 0 ? logDates.Max() : (DateOnly?)null;
 
@@ -88,7 +90,8 @@ public static class HabitMetricsCalculator
             weeklyCompletionRate,
             monthlyCompletionRate,
             totalCompletions,
-            lastCompletedDate);
+            lastCompletedDate,
+            HasRate: SettledTurns(habit, turns, today).Any());
     }
 
     public static DateOnly GetUserToday(User user)
@@ -101,7 +104,11 @@ public static class HabitMetricsCalculator
         return DateOnly.FromDateTime(userNow);
     }
 
-    private static DateOnly ResolveHabitStartDate(
+    /// <summary>
+    /// The first day that the numbers of a habit count. A legacy habit has no stored start: it began on its creation day
+    /// when each turn before its due date holds a log, and on its due date in any other case.
+    /// </summary>
+    public static DateOnly ResolveHabitStartDate(
         Habit habit,
         IReadOnlyCollection<HabitMetricLog> logs,
         int weekStartDay,
@@ -124,17 +131,23 @@ public static class HabitMetricsCalculator
         if ((habit.Schedule is HabitSchedule.OneTime or HabitSchedule.General) || habit.IsBadHabit)
             return false;
 
+        var resolvedDates = logs.Where(log => !log.IsDeleted).Select(log => log.Date).ToHashSet();
         var horizon = habit.NextDueDate.AddDays(-AppConstants.StreakLogWindowDays);
-        var settledTurns = HabitTurns.NewestFirst(
-                habit,
-                logs.Where(log => !log.IsDeleted).Select(log => log.Date),
-                habit.NextDueDate.AddDays(-1),
-                createdDate < horizon ? horizon : createdDate,
-                weekStartDay)
-            .Where(turn => turn.State != HabitTurnState.Open)
-            .ToList();
+        var firstCandidate = createdDate < horizon ? horizon : createdDate;
+        if (HabitTurns.CountsByPeriod(habit))
+        {
+            var turnsBeforeDue = HabitTurns
+                .NewestFirst(habit, resolvedDates, habit.NextDueDate.AddDays(-1), firstCandidate, weekStartDay)
+                .Where(turn => turn.State == HabitTurnState.Done || turn.End < habit.NextDueDate)
+                .ToList();
+            return turnsBeforeDue.Count > 0 && turnsBeforeDue.All(turn => turn.State == HabitTurnState.Done);
+        }
 
-        return settledTurns.Count > 0 && settledTurns.All(turn => turn.State == HabitTurnState.Done);
+        var expectedBeforeDue = Enumerable.Range(0, Math.Max(0, habit.NextDueDate.DayNumber - firstCandidate.DayNumber))
+            .Select(firstCandidate.AddDays)
+            .Where(date => HabitScheduleService.IsHabitDueOnDateForStreakLookback(habit, date, createdDate))
+            .ToList();
+        return expectedBeforeDue.Count > 0 && expectedBeforeDue.All(resolvedDates.Contains);
     }
 
     private static int CalculateCurrentStreak(List<HabitTurn> turns, out DateOnly? currentStreakLogStart)
@@ -170,16 +183,23 @@ public static class HabitMetricsCalculator
 
     /// <summary>
     /// The share of the turns that end in the last days and are done. A done turn counts at once, and an open turn
-    /// counts for nothing until it ends.
+    /// counts for nothing until it ends, but after the end date of the habit no turn is open. With no settled turn in these days, the newest settled turn before them speaks.
+    /// With none at all the habit has no rate yet, and
+    /// <see cref="HabitMetrics.HasRate"/> says so.
     /// </summary>
-    private static decimal CalculateCompletionRate(List<HabitTurn> turns, DateOnly today, int daysBack)
+    private static decimal CalculateCompletionRate(Habit habit, List<HabitTurn> turns, DateOnly today, int daysBack)
     {
-        var settled = turns
-            .Where(turn => turn.State != HabitTurnState.Open && turn.End >= today.AddDays(-daysBack))
-            .ToList();
+        var firstDay = today.AddDays(HabitTurns.CountsByCalendarPeriod(habit) ? 1 - daysBack : -daysBack);
+        var settled = SettledTurns(habit, turns, today).ToList();
+        var recent = settled.Where(turn => turn.End >= firstDay).ToList();
+        if (recent.Count == 0)
+            recent = settled.Take(1).ToList();
 
-        return settled.Count == 0
+        return recent.Count == 0
             ? 0
-            : Math.Round((decimal)settled.Count(turn => turn.State == HabitTurnState.Done) / settled.Count * 100, 2);
+            : Math.Round((decimal)recent.Count(turn => turn.State == HabitTurnState.Done) / recent.Count * 100, 2);
     }
+
+    private static IEnumerable<HabitTurn> SettledTurns(Habit habit, List<HabitTurn> turns, DateOnly today) =>
+        turns.Where(turn => turn.Start <= today && (turn.State != HabitTurnState.Open || turn.Start > habit.EndDate));
 }
