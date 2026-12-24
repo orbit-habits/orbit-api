@@ -58,13 +58,15 @@ POSTGRES_ID="$(terraform -chdir=infra/staging-database output -raw staging_postg
 
 The Cloudflare Worker `orbit-staging-pinger` is the only staging keepalive. Its files are `infra/staging-pinger.tf` and `infra/workers/staging-pinger.mjs`. It calls only `https://api-staging.useorbit.org/health`. It has a scheduled handler and needs no route, no DNS change, and no Render dependency.
 
-The two UTC schedules are `*/5 11-23 * * *` and `*/5 0-2 * * *`. They give 192 invocations a day, from 08:00 to 23:55 in America/Sao_Paulo. The Worker skips an event when its scheduled time or its run time is outside 11:00 to 02:59 UTC. A request bypasses the cache and never follows a redirect. 
+The two UTC schedules are `*/5 17-23 * * *` and `*/5 0-2 * * *`. They give 120 invocations a day, from 14:00 to 23:55 in America/Sao_Paulo. The Worker skips an event when its scheduled time or its run time is outside 17:00 to 02:59 UTC. A request bypasses the cache and never follows a redirect. 
 
 The Worker sends `manual`, because Cloudflare accepts only `follow` and `manual`, and a 3xx response fails the invocation. The timeout is 90 seconds, so that the first call can wake a service that sleeps. A non-success response or a network error fails the invocation.
 
 Use a targeted plan to deploy the Worker. The plan must change only `cloudflare_workers_script.staging_pinger` and `cloudflare_workers_cron_trigger.staging_pinger`. Stop if it includes another resource. The token in `CLOUDFLARE_API_TOKEN` needs the account permission Workers Scripts Write.
 
 The Worker writes a persisted log line for each invocation, with a sampling rate of 100 percent. Open **Workers & Pages > orbit-staging-pinger > Observability** and search for `staging-health-ping`. Each line has `scheduledAt`, `startedAt`, `outcome`, `status`, and `durationMs`. The outcome is `healthy`, `failed`, or `skipped-outside-window`. A failed line has an `error` string. A new cron schedule can need up to 15 minutes to take effect.
+
+All free services of the Render workspace share [750 hours a month](https://render.com/docs/free). At the end of the hours, Render suspends each free service until the first day of the next month, and `resume` does not start it. So the pinger must use less than half of the hours: the staging web also wakes for each request that comes from outside.
 
 ## Staging App Links Worker
 
