@@ -72,7 +72,7 @@ Each image build restores the packages again and uses no GitHub Actions layer ca
 
 The staging job builds the selected commit once. It records `payload.image_digest` in a successful GitHub staging deployment. The production job reads that record and does not build the commit again.
 
-Production keeps the main-only selection and the healthy staging admission.
+Production takes a commit of `main`, or of a `hotfix/<name>` branch (see [One repair without the rest of main](#one-repair-without-the-rest-of-main)). Both need the healthy staging admission.
 
 The override `force_unstaged` bypasses the staging admission. It promotes a successful staging digest record when the registry gives that image. Without such a record or image, it builds the commit again. A normal release then stops, so release that commit to staging again.
 
@@ -153,6 +153,17 @@ gh workflow run guards.yml --ref main --repo orbit-habits/orbit-api
 ```
 
 Wait until both runs succeed and their `head_sha` equals the selected SHA. Then run Release API again. If `main` moved on, select the new commit.
+
+### One repair without the rest of main
+
+Use a hotfix when a repair must reach production and the rest of `main` must wait, for example for the evaluation of the AI.
+
+1. Merge the repair into `main` as one pull request.
+2. Make the branch `hotfix/<name>` from the commit that production serves, and cherry-pick the merged commit.
+3. Dispatch `test.yml` and `guards.yml` on that branch.
+4. Run Release API for `staging`, then for `production`, with that branch and its full SHA.
+
+Admission refuses the hotfix when it does not start at the production commit, when a commit of it is not on `main`, or when it changes a migration or the AI code. Keep the branch until the next release of `main`, because that release compares with its commit.
 
 The workflow records the status `api-staging-smoke` only after the health, image, and smoke checks pass. `force_unstaged` needs `override_reason` and does not bypass CI or the export gate.
 
