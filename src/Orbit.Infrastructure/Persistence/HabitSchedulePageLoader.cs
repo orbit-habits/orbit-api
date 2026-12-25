@@ -49,10 +49,12 @@ public sealed class HabitSchedulePageLoader(OrbitDbContext context) : IHabitSche
         var tags = await context.Habits.AsNoTracking()
             .Where(habit => ids.Contains(habit.Id))
             .SelectMany(habit => habit.Tags, (habit, tag) => new { habit.Id, Tag = tag })
+            .OrderBy(row => row.Id)
             .ToListAsync(cancellationToken);
         var goals = await context.Habits.AsNoTracking()
             .Where(habit => ids.Contains(habit.Id))
             .SelectMany(habit => habit.Goals, (habit, goal) => new { habit.Id, Goal = goal })
+            .OrderBy(row => row.Id)
             .ToListAsync(cancellationToken);
         var tagsByHabit = tags.ToLookup(row => row.Id, row => row.Tag);
         var goalsByHabit = goals.ToLookup(row => row.Id, row => row.Goal);
