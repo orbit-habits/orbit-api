@@ -343,7 +343,7 @@ public class UserStreakService(
         var contributingHabits = GetContributingHabits(eligibleHabits);
 
         if (!contributingHabits.Any(habit => habit.Schedule == HabitSchedule.Recurring))
-            return CalendarFallback(completionDateSet, freezeDateSet);
+            return CalendarFallback(completionDateSet, freezeDateSet, userToday);
 
         var userTimeZone = TimeZoneHelper.FindTimeZone(user.TimeZone, userId: user.Id);
         var expectedDates = HabitScheduleService.GetUnionScheduledDatesForStreak(
@@ -398,7 +398,8 @@ public class UserStreakService(
 
     private static UserStreakState CalendarFallback(
         HashSet<DateOnly> completionDateSet,
-        HashSet<DateOnly> freezeDateSet)
+        HashSet<DateOnly> freezeDateSet,
+        DateOnly userToday)
     {
         var orderedDates = completionDateSet
             .Concat(freezeDateSet)
@@ -434,6 +435,8 @@ public class UserStreakService(
             lastActiveDate = date;
         }
 
+        if (lastActiveDate < userToday.AddDays(-1))
+            currentStreak = 0;
         return new UserStreakState(currentStreak, longestStreak, lastActiveDate);
     }
 }

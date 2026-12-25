@@ -610,4 +610,30 @@ public class UserStreakServiceTests
         result!.IsAvailable.Should().BeFalse();
         user.StreakFreezesAccumulated.Should().Be(1);
     }
+
+    [Theory]
+    [InlineData(0, 3)]
+    [InlineData(1, 3)]
+    [InlineData(2, 0)]
+    [InlineData(40, 0)]
+    public async Task RecalculateAsync_OnlyFlexibleHabits_EndsTheStreakAfterAFullDayWithNoLog(int daysAgo, int expected)
+    {
+        var today = new DateOnly(2026, 4, 20);
+        var last = today.AddDays(-daysAgo);
+        var user = User.Create("Alex", "alex@test.com").Value;
+        var habit = Habit.Create(new HabitCreateParams(
+            HabitSchedule.Flexible, UserId, "Swim", FrequencyUnit.Week, 3, DueDate: last.AddDays(-2))).Value;
+        BackdateCreation(habit, last.AddDays(-2));
+        for (var day = last.AddDays(-2); day <= last; day = day.AddDays(1))
+            habit.Log(day, advanceDueDate: false).IsSuccess.Should().BeTrue();
+        SetupUser(user, today);
+        SetupHabits([habit]);
+        SetupFreezes([]);
+
+        var state = await _sut.RecalculateAsync(UserId);
+
+        state!.CurrentStreak.Should().Be(expected);
+        state.LongestStreak.Should().Be(3);
+        state.LastActiveDate.Should().Be(last);
+    }
 }
