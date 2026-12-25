@@ -345,7 +345,7 @@ public partial class StreakFreezeAutoActivationService(
     {
         var isPortuguese = LocaleHelper.IsPortuguese(language);
         return isPortuguese
-            ? ("Sequência protegida", $"Usamos um congelamento para manter sua sequência de {currentStreak} dias depois de um dia sem registro.")
+            ? ("Sequência protegida", $"Usamos um congelamento para manter sua sequência de {currentStreak} {(currentStreak == 1 ? "dia" : "dias")} depois de um dia sem registro.")
             : ("Streak protected", $"We used a freeze to keep your {currentStreak}-day streak alive after a day with no check-ins.");
     }
 

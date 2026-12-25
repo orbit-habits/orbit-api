@@ -542,4 +542,9 @@ public class StreakFreezeAutoActivationServiceTests
             return base.SavingChangesAsync(eventData, result, cancellationToken);
         }
     }
+
+    [Fact]
+    public void BuildNotification_PortugueseWithOneDay_UsesTheSingular() =>
+        StreakFreezeAutoActivationService.BuildNotification(1, "pt-BR").Body
+            .Should().Contain("sequência de 1 dia depois");
 }
