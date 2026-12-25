@@ -168,4 +168,26 @@ public class GetXpHistoryQueryHandlerTests
 
         result.IsFailure.Should().BeTrue();
     }
+
+    [Fact]
+    public async Task Handle_XpOfTheEvening_IsOnTheLocalDay()
+    {
+        var user = CreateProUser();
+        user.SetTimeZone("America/Sao_Paulo").IsSuccess.Should().BeTrue();
+        _userRepo.GetByIdAsync(UserId, Arg.Any<CancellationToken>()).Returns(user);
+        ArrangeBaseline(50);
+        var rows = new[]
+        {
+            RowAt(5, new DateTime(2026, 3, 19, 1, 0, 0, DateTimeKind.Utc)),
+            RowAt(11, new DateTime(2026, 3, 20, 1, 0, 0, DateTimeKind.Utc)),
+            RowAt(100, new DateTime(2026, 3, 21, 1, 0, 0, DateTimeKind.Utc))
+        };
+        _xpRepo.FindAsync(Arg.Any<Expression<Func<XpAwardLog, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => rows.Where(call.Arg<Expression<Func<XpAwardLog, bool>>>().Compile()).ToList());
+
+        var result = await _handler.Handle(new GetXpHistoryQuery(UserId, Today.AddDays(-1), Today), CancellationToken.None);
+
+        result.Value.Points.Select(point => (point.Date, point.DailyXp, point.CumulativeXp)).Should().Equal(
+            (Today.AddDays(-1), 11, 66), (Today, 100, 166));
+    }
 }

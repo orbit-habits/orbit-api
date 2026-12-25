@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Orbit.Application.Goals.Queries;
 using Orbit.Domain.Common;
@@ -13,6 +14,7 @@ public class GetGoalProgressHistoryQueryHandlerTests
 {
     private readonly IGenericRepository<Goal> _goalRepo = Substitute.For<IGenericRepository<Goal>>();
     private readonly IGenericRepository<GoalProgressLog> _progressLogRepo = Substitute.For<IGenericRepository<GoalProgressLog>>();
+    private readonly IUserDateService _userDateService = Substitute.For<IUserDateService>();
     private readonly GetGoalProgressHistoryQueryHandler _handler;
 
     private static readonly Guid UserId = Guid.NewGuid();
@@ -21,7 +23,9 @@ public class GetGoalProgressHistoryQueryHandlerTests
 
     public GetGoalProgressHistoryQueryHandlerTests()
     {
-        _handler = new GetGoalProgressHistoryQueryHandler(_goalRepo, _progressLogRepo);
+        _userDateService.GetUserTimeZoneAsync(UserId, Arg.Any<CancellationToken>()).Returns(TimeZoneInfo.Utc);
+        _handler = ActivatorUtilities.CreateInstance<GetGoalProgressHistoryQueryHandler>(new ServiceCollection()
+            .AddSingleton(_goalRepo).AddSingleton(_progressLogRepo).AddSingleton(_userDateService).BuildServiceProvider());
         _goalRepo.AnyAsync(Arg.Any<Expression<Func<Goal, bool>>>(), Arg.Any<CancellationToken>())
             .Returns(true);
     }
@@ -107,4 +111,17 @@ public class GetGoalProgressHistoryQueryHandlerTests
             Arg.Any<Expression<Func<GoalProgressLog, bool>>>(), Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task Handle_TwoEntriesOfOneEvening_AreOnTheLocalDayInTheOrderOfTheWrites()
+    {
+        _userDateService.GetUserTimeZoneAsync(UserId, Arg.Any<CancellationToken>())
+            .Returns(TimeZoneInfo.FindSystemTimeZoneById("America/Sao_Paulo"));
+        ArrangeLogs(
+            Log(60, 40, new DateTime(2026, 3, 21, 1, 30, 0, DateTimeKind.Utc)),
+            Log(40, 20, new DateTime(2026, 3, 21, 1, 0, 0, DateTimeKind.Utc)));
+
+        var result = await _handler.Handle(new GetGoalProgressHistoryQuery(UserId, GoalId, Today, Today), CancellationToken.None);
+
+        result.Value.Points.Select(point => (point.Date, point.Value)).Should().Equal((Today, 40m), (Today, 60m));
+    }
 }

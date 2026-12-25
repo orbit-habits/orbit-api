@@ -22,7 +22,8 @@ public record GetGoalProgressHistoryQuery(
 /// </summary>
 public class GetGoalProgressHistoryQueryHandler(
     IGenericRepository<Goal> goalRepository,
-    IGenericRepository<GoalProgressLog> progressLogRepository) : IRequestHandler<GetGoalProgressHistoryQuery, Result<GoalProgressHistoryResponse>>
+    IGenericRepository<GoalProgressLog> progressLogRepository,
+    IUserDateService userDateService) : IRequestHandler<GetGoalProgressHistoryQuery, Result<GoalProgressHistoryResponse>>
 {
     public async Task<Result<GoalProgressHistoryResponse>> Handle(GetGoalProgressHistoryQuery request, CancellationToken cancellationToken)
     {
@@ -32,17 +33,20 @@ public class GetGoalProgressHistoryQueryHandler(
         if (!goalExists)
             return Result.Failure<GoalProgressHistoryResponse>(ErrorMessages.GoalNotFound);
 
-        var fromUtc = request.DateFrom.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
-        var toExclusiveUtc = request.DateTo.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+        var timeZone = await userDateService.GetUserTimeZoneAsync(request.UserId, cancellationToken);
+        var fromUtc = TimeZoneHelper.StartOfDayUtc(request.DateFrom, timeZone);
+        var toExclusiveUtc = TimeZoneHelper.StartOfDayUtc(request.DateTo.AddDays(1), timeZone);
 
         var logs = await progressLogRepository.FindAsync(
             l => l.GoalId == request.GoalId && l.CreatedAtUtc >= fromUtc && l.CreatedAtUtc < toExclusiveUtc,
             cancellationToken);
 
         var points = logs
+            .OrderBy(l => l.CreatedAtUtc)
             .Select(l => new GoalProgressHistoryPoint(
-                DateOnly.FromDateTime(l.CreatedAtUtc), l.Value, l.PreviousValue, l.Note))
-            .OrderBy(p => p.Date)
+                DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(
+                    DateTime.SpecifyKind(l.CreatedAtUtc, DateTimeKind.Utc), timeZone)),
+                l.Value, l.PreviousValue, l.Note))
             .ToList();
 
         return Result.Success(new GoalProgressHistoryResponse(request.GoalId, points));
