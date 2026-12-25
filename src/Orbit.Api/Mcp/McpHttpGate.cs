@@ -1,22 +1,14 @@
 using Orbit.Application.FeatureFlags;
-using System.Net;
 using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Diagnostics.HealthChecks;
-using Microsoft.AspNetCore.HttpOverrides;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Diagnostics.HealthChecks;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using Orbit.Api.Extensions;
 using Orbit.Domain.Common;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
-using Orbit.Infrastructure.Configuration;
-using Orbit.Infrastructure.Persistence;
 using Orbit.Infrastructure.Services;
-using Scalar.AspNetCore;
 
 using Orbit.Application.Common;
 
