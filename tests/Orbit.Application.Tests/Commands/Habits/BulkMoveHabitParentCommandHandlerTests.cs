@@ -207,35 +207,17 @@ public sealed class BulkMoveHabitParentCommandHandlerTests : IDisposable
     [InlineData(100)]
     public async Task BatchSize_DoesNotIncreaseHabitReads(int count)
     {
-        var parents = Enumerable.Range(0, 5).Select(_ => Create()).ToArray();
+        var target = Create();
         var habits = Enumerable.Range(0, count).Select(_ => Create()).ToArray();
-        Load([.. parents, .. habits]);
+        Load([target, .. habits]);
 
-        var result = await _handler.Handle(new(_userId, [], null,
-            [.. habits.Select((habit, index) => new BulkMoveHabitParentTarget(habit.Id, parents[index % 5].Id))]), CancellationToken.None);
+        var result = await Move(target.Id, habits.Select(h => h.Id).ToArray());
 
         result.Value.Results.Should().HaveCount(count).And.OnlyContain(r => r.Status == BulkItemStatus.Success);
         await _repository.Received(1).FindTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<CancellationToken>());
         await _repository.DidNotReceive().FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<CancellationToken>());
         await _repository.DidNotReceive().FindOneTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
             Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>>(), Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task FullParent_TakesHabitsOnlyUpToTheSubHabitLimit()
-    {
-        var parent = Create();
-        var children = Enumerable.Range(0, AppConstants.MaxSubHabits - 1).Select(_ => Create(parent.Id)).ToArray();
-        var first = Create();
-        var second = Create();
-        Load([parent, .. children, first, second]);
-
-        var result = await Move(parent.Id, first.Id, second.Id);
-
-        result.Value.Results.Count(r => r.Status == BulkItemStatus.Success).Should().Be(1);
-        result.Value.Results.Single(r => r.Status == BulkItemStatus.Failed).ErrorCode
-            .Should().Be(ValidationErrorCodes.SubHabitLimit);
-        new[] { first, second }.Count(h => h.ParentHabitId == parent.Id).Should().Be(1);
     }
 
     [Fact]

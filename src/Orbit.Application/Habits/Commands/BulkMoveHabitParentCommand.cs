@@ -137,7 +137,7 @@ public class BulkMoveHabitParentCommandHandler(
         /// </summary>
         public void Settle(int maxDepth, int maxHabits)
         {
-            while (RejectCycle() || RejectTooDeep(maxDepth) || RejectFullParent() || RejectOverLimitPromotion(maxHabits))
+            while (RejectCycle() || RejectTooDeep(maxDepth) || RejectOverLimitPromotion(maxHabits))
             {
             }
         }
@@ -162,20 +162,6 @@ public class BulkMoveHabitParentCommandHandler(
                     + HabitHierarchy.GetSubtreeHeight(id, parentsById) <= maxDepth - 1)
                     continue;
                 Reject(id, ErrorMessages.MaxDepthReached.Format(maxDepth));
-                return true;
-            }
-            return false;
-        }
-
-        private bool RejectFullParent()
-        {
-            var childCounts = parentsById.Values.OfType<Guid>().CountBy(id => id).ToDictionary();
-            foreach (var id in Candidates)
-            {
-                if (TargetOf[id] is not { } targetId || HabitsById[id].ParentHabitId == targetId
-                    || childCounts[targetId] <= AppConstants.MaxSubHabits)
-                    continue;
-                Reject(id, new AppError(ValidationErrorCodes.SubHabitLimit, ErrorCopy.English(ValidationErrorCodes.SubHabitLimit)));
                 return true;
             }
             return false;
