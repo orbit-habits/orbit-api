@@ -104,7 +104,8 @@ public partial class GamificationService(
             l.Date == today ? todayRows.FirstOrDefault(row => row.HabitId == l.HabitId)?.Id ?? Guid.Empty : Guid.Empty,
             l.Date, l.Value, false))).ToLookup(l => l.HabitId);
 
-        var context = await LoadLoggedHabitsContext(user, earned, today, ct);
+        var completionAwards = await ReadCompletionAwardsAsync(user.Id, loadedHabitIds, today, ct);
+        var context = await LoadLoggedHabitsContext(user, earned, today, ct) with { CompletionAwards = completionAwards };
 
         var results = new List<HabitLogGamificationResult>();
         var evaluateBatchContext = true;
@@ -129,7 +130,13 @@ public partial class GamificationService(
         TimeZoneInfo UserTimeZone,
         int TotalLogCount,
         TimeOfDayCounts TimeOfDayCounts,
-        bool IsComebackEligible);
+        bool IsComebackEligible)
+    {
+        public IReadOnlyDictionary<Guid, CompletionAward> CompletionAwards { get; init; } =
+            new Dictionary<Guid, CompletionAward>();
+    }
+
+    private readonly record struct CompletionAward(Guid LogId, bool AlreadyAwarded);
 
     private async Task<LoggedHabitsContext> LoadLoggedHabitsContext(
         User user, HashSet<string> earned, DateOnly today, CancellationToken ct)
@@ -228,12 +235,12 @@ public partial class GamificationService(
     {
         var (earned, newAchievements) = accumulator;
         var xp = 10 + currentStreak;
-        var completion = await ReadCompletionAwardAsync(user.Id, habit.Id, today, ct);
-        var habitLogId = completion.LogId ?? logs
+        var completion = context.CompletionAwards.TryGetValue(habit.Id, out var found) ? found : (CompletionAward?)null;
+        var habitLogId = completion?.LogId ?? logs
             .Where(l => l.Date == today && l.Value > 0)
             .Select(l => (Guid?)l.Id)
             .FirstOrDefault();
-        if (completion.AlreadyAwarded)
+        if (completion?.AlreadyAwarded == true)
             xp = 0;
         else
             await AwardXpAsync(user, xp, XpAwardSource.HabitLog, habitLogId, awardedAtUtc: DateTime.UtcNow, ct);
@@ -268,27 +275,33 @@ public partial class GamificationService(
     }
 
     /// <summary>
-    /// Finds the completion just logged and tells if its day was already paid. An unlog keeps the deleted row and its
-    /// award, so a new log of the same habit and day pays only when the live completions outnumber the awards.
+    /// Finds the completion just logged of each habit and tells if its day was already paid. An unlog keeps the deleted
+    /// row and its award, so a new log of the same habit and day pays only when the live completions outnumber the awards.
     /// </summary>
-    private async Task<(Guid? LogId, bool AlreadyAwarded)> ReadCompletionAwardAsync(
-        Guid userId, Guid habitId, DateOnly today, CancellationToken ct)
+    private async Task<IReadOnlyDictionary<Guid, CompletionAward>> ReadCompletionAwardsAsync(
+        Guid userId, Guid[] habitIds, DateOnly today, CancellationToken ct)
     {
         var windowStart = today.AddDays(-AppConstants.DefaultOverdueWindowDays);
         var rows = await repos.HabitLogRepository.FindIgnoringFiltersAsync(
-            log => log.HabitId == habitId && log.Date >= windowStart && log.Value > 0, cancellationToken: ct);
-        var completion = rows.Where(log => !log.IsDeleted).MaxBy(log => log.CreatedAtUtc);
-        if (completion is null)
-            return (null, false);
+            log => habitIds.Contains(log.HabitId) && log.Date >= windowStart && log.Value > 0, cancellationToken: ct);
+        var completionDays = rows.GroupBy(log => log.HabitId)
+            .Select(habitRows => (Rows: habitRows, Latest: habitRows.Where(log => !log.IsDeleted).MaxBy(log => log.CreatedAtUtc)))
+            .Where(day => day.Latest is not null)
+            .Select(day => (Latest: day.Latest!, SameDay: day.Rows.Where(log => log.Date == day.Latest!.Date).ToList()))
+            .ToList();
 
-        var sameDay = rows.Where(log => log.Date == completion.Date).ToList();
-        if (!sameDay.Any(log => log.IsDeleted))
-            return (completion.Id, false);
+        var loggedAgainIds = completionDays.Where(day => day.SameDay.Any(log => log.IsDeleted))
+            .SelectMany(day => day.SameDay).Select(log => (Guid?)log.Id).ToList();
+        var paidIds = loggedAgainIds.Count == 0
+            ? []
+            : (await repos.XpAwardLogRepository.ProjectAsync(
+                award => award.UserId == userId && award.Source == XpAwardSource.HabitLog && loggedAgainIds.Contains(award.SourceId),
+                query => query.Select(award => award.SourceId), ct)).ToHashSet();
 
-        var logIds = sameDay.Select(log => (Guid?)log.Id).ToList();
-        var awards = await repos.XpAwardLogRepository.CountAsync(
-            award => award.UserId == userId && award.Source == XpAwardSource.HabitLog && logIds.Contains(award.SourceId), ct);
-        return (completion.Id, awards >= sameDay.Count(log => !log.IsDeleted));
+        return completionDays.ToDictionary(
+            day => day.Latest.HabitId,
+            day => new CompletionAward(day.Latest.Id,
+                day.SameDay.Count(log => paidIds.Contains(log.Id)) >= day.SameDay.Count(log => !log.IsDeleted)));
     }
 
     public async Task ProcessHabitCreated(Guid userId, CancellationToken ct = default, int createdRoots = 1)

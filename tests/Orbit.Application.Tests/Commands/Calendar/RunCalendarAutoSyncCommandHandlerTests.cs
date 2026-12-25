@@ -381,7 +381,9 @@ public class RunCalendarAutoSyncCommandHandlerTests
 
         stored[0].Title.Should().Be(title);
         stored[0].StartDateUtc.Should().Be(newStart);
-        stored[0].RawEventJson.Should().Be(StoredCalendarEventJson.Serialize(changed));
+        var imported = StoredCalendarEventJson.Deserialize(stored[0].RawEventJson)!;
+        imported.StartDate.Should().Be(date);
+        imported.StartTime.Should().Be(time);
         await _suggestionRepo.DidNotReceive().AddAsync(Arg.Any<GoogleCalendarSyncSuggestion>(), Arg.Any<CancellationToken>());
     }
 

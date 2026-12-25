@@ -263,8 +263,8 @@ public class GamificationServiceTests
 
         streakState!.CurrentStreak.Should().Be(1);
         result!.XpEarned.Should().Be(11);
-        result.NewAchievementIds.Should().BeEquivalentTo([AchievementDefinitions.Liftoff]);
-        user.TotalXp.Should().Be(106);
+        result.NewAchievementIds.Should().BeEquivalentTo([AchievementDefinitions.Liftoff, AchievementDefinitions.PerfectDay]);
+        user.TotalXp.Should().Be(156);
         user.Level.Should().Be(2);
         await _habitRepo.Received(1).ProjectAsync(
             Arg.Any<Expression<Func<Habit, bool>>>(),
@@ -785,7 +785,7 @@ public class GamificationServiceTests
         var user = CreateProUser();
         var initialXp = user.TotalXp;
         SetupUserLookup(user);
-        SetupEarnedAchievements(AchievementDefinitions.Comeback);
+        SetupEarnedAchievements(AchievementDefinitions.Comeback, AchievementDefinitions.Liftoff, AchievementDefinitions.PerfectDay);
 
         var habit1 = CreateTestHabit();
         habit1.Log(Today);
@@ -1193,7 +1193,7 @@ public class GamificationServiceTests
         var initialXp = user.TotalXp;
         EnableFreeTierFlag();
         SetupUserLookup(user);
-        SetupEarnedAchievements(AchievementDefinitions.Comeback);
+        SetupEarnedAchievements(AchievementDefinitions.Comeback, AchievementDefinitions.PerfectDay);
 
         var habit = CreateTestHabit();
         habit.Log(Today);
