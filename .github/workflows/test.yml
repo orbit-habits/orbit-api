@@ -185,15 +185,22 @@ jobs:
 
       # WHY: this job starts together with the parts, so the Sonar build and the parts run at the same time.
       - name: Collect the coverage of the test parts
-        env: { GH_TOKEN: "${{ github.token }}" }
+        # A part or a report that is missing would pass the coverage limit, so the number of parts in test-parts.yml is fixed here.
+        env: { GH_TOKEN: "${{ github.token }}", PARTS: 6 }
         run: |
-          for _ in $(seq 1 90); do
-            parts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" --jq '[.jobs[] | select(.name | startswith("Tests / ")) | .conclusion // "running"] | unique | join(" ")') || parts=running
-            case " $parts " in
-              " success ") exec gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -p "coverage-*" -D TestResults ;;
-              "  " | *" running "*) sleep 10 ;;
-              *) echo "::error::A test part ended with: $parts"; exit 1 ;;
+          for _ in $(seq 1 180); do
+            read -r count results < <(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" --jq '[.jobs[] | select(.name | startswith("Tests / ")) | .conclusion // "running"] | "\(length) \(unique | join(" "))"') || true
+            case " $results " in
+              "  " | *" running "*) sleep 10; continue ;;
+              " success ") ;;
+              *) echo "::error::A test part ended with: $results. To run it again, use Re-run failed jobs, because this job reads the result of the part."; exit 1 ;;
             esac
+            rm -rf TestResults/coverage-*
+            if ! gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -p "coverage-*" -D TestResults; then sleep 10; continue; fi
+            reports=$(find TestResults/coverage-* -name coverage.opencover.xml | wc -l)
+            if [ "$count" -eq "$PARTS" ] && [ "$reports" -eq "$PARTS" ]; then exit 0; fi
+            echo "::error::Expected $PARTS test parts with one coverage report each, and found $count parts and $reports reports"
+            exit 1
           done
           echo "::error::The test parts gave no result in time"
           exit 1
