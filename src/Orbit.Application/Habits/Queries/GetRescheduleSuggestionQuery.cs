@@ -39,7 +39,7 @@ public class GetRescheduleSuggestionQueryHandler(
         if (user is null)
             return Result.Failure<RescheduleSuggestionResponse>(ErrorMessages.UserNotFound);
 
-        var effectiveLanguage = ResolveLanguage(user.Language, request.Language);
+        var effectiveLanguage = LocaleHelper.EffectiveLanguage(user.Language, request.Language);
 
         var userToday = await userDateService.GetUserTodayAsync(request.UserId, cancellationToken);
 
@@ -84,15 +84,6 @@ public class GetRescheduleSuggestionQueryHandler(
         });
 
         return Result.Success(response);
-    }
-
-    private static string ResolveLanguage(string? userLanguage, string requestLanguage)
-    {
-        if (!string.IsNullOrWhiteSpace(userLanguage))
-            return userLanguage;
-        if (!string.IsNullOrWhiteSpace(requestLanguage))
-            return requestLanguage;
-        return "en";
     }
 
     private static string CacheKey(Guid habitId, DateOnly dueDate, DateOnly userToday, string language) =>

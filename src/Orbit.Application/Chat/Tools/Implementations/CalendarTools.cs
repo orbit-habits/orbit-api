@@ -113,12 +113,12 @@ public class GetCalendarOverviewTool(IMediator mediator) : IAiTool
 }
 
 [ExternalEffectTool]
-public class ManageCalendarSyncTool(IMediator mediator) : IPreparedIntentTool
+public class ManageCalendarSyncTool(IMediator mediator) : CheckedAiTool, IPreparedIntentTool
 {
-    public string Name => "manage_calendar_sync";
-    public string Description => "Select calendars (an empty list resets to all owned calendars), enable or disable calendar auto-sync, dismiss imports or suggestions, or trigger a sync run.";
+    public override string Name => "manage_calendar_sync";
+    public override string Description => "Select calendars (an empty list resets to all owned calendars), enable or disable calendar auto-sync, dismiss imports or suggestions, or trigger a sync run.";
 
-    public object GetParameterSchema() => new
+    public override object GetParameterSchema() => new
     {
         type = JsonSchemaTypes.Object,
         properties = new
@@ -142,12 +142,6 @@ public class ManageCalendarSyncTool(IMediator mediator) : IPreparedIntentTool
         required = new[] { "action" }
     };
 
-    public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ExecuteCoreAsync(args, userId, ct, checkOnly: false);
-
-    public Task<Orbit.Domain.Common.Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ChatToolArgumentCheck.CheckAsync(this, args, () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
-
     public Task<PreparedToolIntent?> PrepareIntentAsync(JsonElement args, Guid userId, CancellationToken ct)
     {
         args = OptionalToolArguments.OmitOptionalNulls(args, GetParameterSchema());
@@ -159,7 +153,7 @@ public class ManageCalendarSyncTool(IMediator mediator) : IPreparedIntentTool
             () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
     }
 
-    private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
+    protected override async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
         args = OptionalToolArguments.OmitOptionalNulls(args, GetParameterSchema());
         var action = JsonArgumentParser.GetOptionalString(args, "action");

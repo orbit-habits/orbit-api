@@ -8,14 +8,14 @@ namespace Orbit.Application.Chat.Tools.Implementations;
 
 public class MoveHabitTool(
     IMediator mediator,
-    IGenericRepository<Habit> habitRepository) : IAiTool, IArgumentCheckTool, ITransactionalAiTool
+    IGenericRepository<Habit> habitRepository) : CheckedAiTool, ITransactionalAiTool
 {
-    public string Name => "move_habit";
+    public override string Name => "move_habit";
 
-    public string Description =>
+    public override string Description =>
         "Move a habit to new_parent_id, or to top-level when null.";
 
-    public object GetParameterSchema() => new
+    public override object GetParameterSchema() => new
     {
         type = JsonSchemaTypes.Object,
         properties = new
@@ -27,32 +27,14 @@ public class MoveHabitTool(
         required = Array.Empty<string>()
     };
 
-    public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ExecuteCoreAsync(args, userId, ct, checkOnly: false);
-
-    public Task<Orbit.Domain.Common.Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ChatToolArgumentCheck.CheckAsync(this, args, () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
-
-    private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
+    protected override async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
-        if (MoveHabitItems.HasItems(args))
-        {
-            var (bulk, error) = MoveHabitItems.Parse(args, userId, "new_parent_id");
-            if (bulk is null)
-                return new ToolResult(false, Error: error);
-            return checkOnly
-                ? await ChatToolArgumentCheck.CheckCommandAsync(mediator, bulk, ct)
-                : await MoveHabitItems.ExecuteAsync(mediator, bulk, ct);
-        }
+        if (HabitItemsArgument.Has(args))
+            return await MoveHabitItems.RunAsync(mediator, args, userId, "new_parent_id", ct, checkOnly);
 
-        if (!HabitToolHelpers.TryParseHabitId(args, out var habitId))
-            return HabitToolHelpers.InvalidHabitIdResult();
-
-        Guid? newParentId = null;
-        if (args.TryGetProperty("new_parent_id", out var parentEl)
-            && parentEl.ValueKind == JsonValueKind.String
-            && Guid.TryParse(parentEl.GetString(), out var parsedParentId))
-            newParentId = parsedParentId;
+        var (habitId, newParentId, error) = MoveHabitItems.ParseSingle(args, "new_parent_id");
+        if (error is not null)
+            return error;
 
         var command = new MoveHabitParentCommand(userId, habitId, newParentId);
         if (checkOnly)

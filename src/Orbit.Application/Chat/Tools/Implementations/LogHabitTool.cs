@@ -14,24 +14,18 @@ namespace Orbit.Application.Chat.Tools.Implementations;
 public class LogHabitTool(
     IMediator mediator,
     IGenericRepository<Habit> habitRepository,
-    IUserDateService userDateService) : IAiTool, IArgumentCheckTool, ITransactionalAiTool
+    IUserDateService userDateService) : CheckedAiTool, ITransactionalAiTool
 {
-    public string Name => "log_habit";
+    public override string Name => "log_habit";
 
-    public string Description =>
+    public override string Description =>
         "Log habit completion for a date, defaulting to today. Already logged dates fail; use unlog_habit to undo. Overdue dates work.";
 
-    public object GetParameterSchema() => HabitToolHelpers.SingleHabitDateSchema(
+    public override object GetParameterSchema() => HabitToolHelpers.SingleHabitDateSchema(
         "ID of the habit to log",
         "ISO date (YYYY-MM-DD) to log for a specific date, e.g. an overdue instance. Defaults to today.");
 
-    public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ExecuteCoreAsync(args, userId, ct, checkOnly: false);
-
-    public Task<Orbit.Domain.Common.Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ChatToolArgumentCheck.CheckAsync(this, args, () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
-
-    private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
+    protected override async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
         if (!HabitToolHelpers.TryParseHabitId(args, out var habitId))
             return HabitToolHelpers.InvalidHabitIdResult();

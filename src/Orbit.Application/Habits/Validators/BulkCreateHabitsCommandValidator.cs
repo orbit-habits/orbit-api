@@ -51,16 +51,7 @@ internal sealed class BulkHabitItemValidator : AbstractValidator<BulkHabitItem>
             .Must(children => children is null || children.Count <= AppConstants.MaxSubHabits)
             .WithCopy(ValidationErrorCodes.SubHabitLimit);
 
-        RuleFor(h => h.FrequencyQuantity)
-            .GreaterThan(0)
-            .WithFieldCopy(ValidationCopyKeys.FrequencyPositive)
-            .When(h => h.FrequencyQuantity is not null);
-
-        if (isRoot)
-            RuleFor(h => h.FrequencyQuantity)
-                .NotNull()
-                .WithCopy(ValidationErrorCodes.FrequencyQuantityRequired)
-                .When(h => h.FrequencyUnit is not null);
+        SharedHabitRules.AddFrequencyQuantityRules(this, h => h.FrequencyQuantity, isRoot ? h => h.FrequencyUnit : null);
 
         SharedHabitRules.AddIntervalWeeksRules(RuleFor(h => h.IntervalWeeks));
         if (scheduleRules)

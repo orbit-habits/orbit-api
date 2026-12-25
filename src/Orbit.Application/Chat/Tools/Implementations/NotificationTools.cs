@@ -29,12 +29,12 @@ public class GetNotificationsTool(IMediator mediator) : IAiTool
     }
 }
 
-public class UpdateNotificationsTool(IMediator mediator) : IPreparedIntentTool, ITransactionalAiTool, IExternalShapeTool
+public class UpdateNotificationsTool(IMediator mediator) : CheckedAiTool, IPreparedIntentTool, ITransactionalAiTool, IExternalShapeTool
 {
-    public string Name => "update_notifications";
-    public string Description => "Mark notifications as read, manage push subscriptions, or send a test push notification.";
+    public override string Name => "update_notifications";
+    public override string Description => "Mark notifications as read, manage push subscriptions, or send a test push notification.";
 
-    public object GetParameterSchema() => new
+    public override object GetParameterSchema() => new
     {
         type = JsonSchemaTypes.Object,
         properties = new
@@ -58,12 +58,6 @@ public class UpdateNotificationsTool(IMediator mediator) : IPreparedIntentTool, 
         required = new[] { "action" }
     };
 
-    public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ExecuteCoreAsync(args, userId, ct, checkOnly: false);
-
-    public Task<Orbit.Domain.Common.Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ChatToolArgumentCheck.CheckAsync(this, args, () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
-
     public bool HasExternalShape(JsonElement arguments) =>
         arguments.ValueKind == JsonValueKind.Object && JsonArgumentParser.GetOptionalString(arguments, "action") == "test_push";
 
@@ -76,7 +70,7 @@ public class UpdateNotificationsTool(IMediator mediator) : IPreparedIntentTool, 
             () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
     }
 
-    private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
+    protected override async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
         var action = JsonArgumentParser.GetOptionalString(args, "action");
         if (string.IsNullOrWhiteSpace(action))
@@ -180,12 +174,12 @@ public class UpdateNotificationsTool(IMediator mediator) : IPreparedIntentTool, 
     }
 }
 
-public class DeleteNotificationsTool(IMediator mediator) : IPreparedIntentTool, ITransactionalAiTool
+public class DeleteNotificationsTool(IMediator mediator) : CheckedAiTool, IPreparedIntentTool, ITransactionalAiTool
 {
-    public string Name => "delete_notifications";
-    public string Description => "Delete one notification or clear all notifications.";
+    public override string Name => "delete_notifications";
+    public override string Description => "Delete one notification or clear all notifications.";
 
-    public object GetParameterSchema() => new
+    public override object GetParameterSchema() => new
     {
         type = JsonSchemaTypes.Object,
         properties = new
@@ -197,12 +191,6 @@ public class DeleteNotificationsTool(IMediator mediator) : IPreparedIntentTool, 
         required = new[] { "action" }
     };
 
-    public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ExecuteCoreAsync(args, userId, ct, checkOnly: false);
-
-    public Task<Orbit.Domain.Common.Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ChatToolArgumentCheck.CheckAsync(this, args, () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
-
     public Task<PreparedToolIntent?> PrepareIntentAsync(JsonElement args, Guid userId, CancellationToken ct)
     {
         args = OptionalToolArguments.OmitOptionalNulls(args, GetParameterSchema());
@@ -212,7 +200,7 @@ public class DeleteNotificationsTool(IMediator mediator) : IPreparedIntentTool, 
             () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
     }
 
-    private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
+    protected override async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
         var action = JsonArgumentParser.GetOptionalString(args, "action");
         if (string.IsNullOrWhiteSpace(action))

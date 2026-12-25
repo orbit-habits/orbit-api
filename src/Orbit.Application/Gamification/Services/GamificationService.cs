@@ -200,18 +200,7 @@ public partial class GamificationService(
             AchievementChecks.TryGrant(AchievementDefinitions.BadHabitBreaker, user, earned, newAchievements);
         }
 
-        await PersistNewAchievementsAsync(user, newAchievements, ct);
-
-        LevelDefinitions.SyncLevel(user);
-
-        foreach (var (_, definition) in newAchievements)
-            await QueueAchievementNotification(user.Id, definition, user.Language, pushes, ct);
-
-        if (user.Level > previousLevel)
-        {
-            var newLevel = LevelDefinitions.GetLevelForXp(user.TotalXp);
-            await QueueLevelUpNotification(user.Id, newLevel, user.Language, pushes, ct);
-        }
+        await SettleAchievementsAsync(user.Id, user, previousLevel, newAchievements, pushes, ct);
 
         return new HabitLogGamificationResult(
             xpEarned,
@@ -357,18 +346,7 @@ public partial class GamificationService(
 
         AchievementChecks.CheckOnboardingChecklist(user, earned, newAchievements);
 
-        await PersistNewAchievementsAsync(user, newAchievements, ct);
-
-        LevelDefinitions.SyncLevel(user);
-
-        foreach (var (_, definition) in newAchievements)
-            await QueueAchievementNotification(userId, definition, user.Language, pushes, ct);
-
-        if (user.Level > previousLevel)
-        {
-            var newLevel = LevelDefinitions.GetLevelForXp(user.TotalXp);
-            await QueueLevelUpNotification(userId, newLevel, user.Language, pushes, ct);
-        }
+        await SettleAchievementsAsync(userId, user, previousLevel, newAchievements, pushes, ct);
 
         return true;
     }
@@ -592,18 +570,7 @@ public partial class GamificationService(
         if (newAchievements.Count == 0)
             return [];
 
-        await PersistNewAchievementsAsync(user, newAchievements, ct);
-
-        LevelDefinitions.SyncLevel(user);
-
-        foreach (var (_, definition) in newAchievements)
-            await QueueAchievementNotification(userId, definition, user.Language, pushes, ct);
-
-        if (user.Level > previousLevel)
-        {
-            var newLevel = LevelDefinitions.GetLevelForXp(user.TotalXp);
-            await QueueLevelUpNotification(userId, newLevel, user.Language, pushes, ct);
-        }
+        await SettleAchievementsAsync(userId, user, previousLevel, newAchievements, pushes, ct);
 
         return newAchievements.Select(a => a.Definition.Id).ToList();
     }
@@ -644,18 +611,7 @@ public partial class GamificationService(
 
         await checkAchievements(user, earned, newAchievements);
 
-        await PersistNewAchievementsAsync(user, newAchievements, ct);
-
-        LevelDefinitions.SyncLevel(user);
-
-        foreach (var (_, definition) in newAchievements)
-            await QueueAchievementNotification(userId, definition, user.Language, pushes, ct);
-
-        if (user.Level > previousLevel)
-        {
-            var newLevel = LevelDefinitions.GetLevelForXp(user.TotalXp);
-            await QueueLevelUpNotification(userId, newLevel, user.Language, pushes, ct);
-        }
+        await SettleAchievementsAsync(userId, user, previousLevel, newAchievements, pushes, ct);
 
         return true;
     }
@@ -680,6 +636,28 @@ public partial class GamificationService(
     private Task AwardXpAsync(
         User user, int amount, XpAwardSource source, Guid? sourceId, DateTime awardedAtUtc, CancellationToken ct)
         => xpAwarder.AwardAsync(user, amount, source, sourceId, awardedAtUtc, ct);
+
+    private async Task SettleAchievementsAsync(
+        Guid userId,
+        User user,
+        int previousLevel,
+        List<(UserAchievement Entity, AchievementDefinition Definition)> newAchievements,
+        List<PendingPush> pushes,
+        CancellationToken ct)
+    {
+        await PersistNewAchievementsAsync(user, newAchievements, ct);
+
+        LevelDefinitions.SyncLevel(user);
+
+        foreach (var (_, definition) in newAchievements)
+            await QueueAchievementNotification(userId, definition, user.Language, pushes, ct);
+
+        if (user.Level > previousLevel)
+        {
+            var newLevel = LevelDefinitions.GetLevelForXp(user.TotalXp);
+            await QueueLevelUpNotification(userId, newLevel, user.Language, pushes, ct);
+        }
+    }
 
     private async Task PersistNewAchievementsAsync(
         User user,

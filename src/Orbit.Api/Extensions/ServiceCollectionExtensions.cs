@@ -264,17 +264,7 @@ public static partial class ServiceCollectionExtensions
             };
             options.Events = new JwtBearerEvents
             {
-                OnTokenValidated = async context =>
-                {
-                    var sessionClaim = context.Principal?.FindFirst("orbit_session_id")?.Value;
-                    var userClaim = context.Principal?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-                    if (!Guid.TryParse(sessionClaim, out var sessionId)
-                        || !Guid.TryParse(userClaim, out var userId)
-                        || !await context.HttpContext.RequestServices
-                            .GetRequiredService<IAuthSessionService>()
-                            .IsSessionActiveAsync(sessionId, userId, context.HttpContext.RequestAborted))
-                        context.Fail("Session is no longer active.");
-                }
+                OnTokenValidated = RequireActiveSessionAsync
             };
         })
         .AddJwtBearer("EventTicket", options => ConfigureEventTicket(options, jwtSettings))
@@ -328,18 +318,20 @@ public static partial class ServiceCollectionExtensions
                     context.Token = context.Request.Query["ticket"].ToString();
                 return Task.CompletedTask;
             },
-            OnTokenValidated = async context =>
-            {
-                var sessionClaim = context.Principal?.FindFirst("orbit_session_id")?.Value;
-                var userClaim = context.Principal?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-                if (!Guid.TryParse(sessionClaim, out var sessionId)
-                    || !Guid.TryParse(userClaim, out var userId)
-                    || !await context.HttpContext.RequestServices
-                        .GetRequiredService<IAuthSessionService>()
-                        .IsSessionActiveAsync(sessionId, userId, context.HttpContext.RequestAborted))
-                    context.Fail("Session is no longer active.");
-            }
+            OnTokenValidated = RequireActiveSessionAsync
         };
+    }
+
+    private static async Task RequireActiveSessionAsync(TokenValidatedContext context)
+    {
+        var sessionClaim = context.Principal?.FindFirst("orbit_session_id")?.Value;
+        var userClaim = context.Principal?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        if (!Guid.TryParse(sessionClaim, out var sessionId)
+            || !Guid.TryParse(userClaim, out var userId)
+            || !await context.HttpContext.RequestServices
+                .GetRequiredService<IAuthSessionService>()
+                .IsSessionActiveAsync(sessionId, userId, context.HttpContext.RequestAborted))
+            context.Fail("Session is no longer active.");
     }
 
     public static WebApplicationBuilder AddOrbitAiServices(this WebApplicationBuilder builder)

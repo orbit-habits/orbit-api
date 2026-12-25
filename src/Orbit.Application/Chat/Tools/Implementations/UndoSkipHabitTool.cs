@@ -5,12 +5,12 @@ using Orbit.Domain.Common;
 
 namespace Orbit.Application.Chat.Tools.Implementations;
 
-public sealed class UndoSkipHabitTool(IMediator mediator) : IAiTool, IArgumentCheckTool, ITransactionalAiTool
+public sealed class UndoSkipHabitTool(IMediator mediator) : CheckedAiTool, ITransactionalAiTool
 {
-    public string Name => "undo_skip_habit";
-    public string Description => "Undo skip_id, restoring its schedule and removing its log. Refuses if the habit changed afterward. Safe to repeat.";
+    public override string Name => "undo_skip_habit";
+    public override string Description => "Undo skip_id, restoring its schedule and removing its log. Refuses if the habit changed afterward. Safe to repeat.";
 
-    public object GetParameterSchema()
+    public override object GetParameterSchema()
     {
         var habitId = new { type = JsonSchemaTypes.String };
         var skipId = new { type = JsonSchemaTypes.String, description = "Skip ID returned by skip_habit" };
@@ -28,13 +28,7 @@ public sealed class UndoSkipHabitTool(IMediator mediator) : IAiTool, IArgumentCh
         };
     }
 
-    public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ExecuteCoreAsync(args, userId, ct, checkOnly: false);
-
-    public Task<Orbit.Domain.Common.Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ChatToolArgumentCheck.CheckAsync(this, args, () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
-
-    private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
+    protected override async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
         if (HabitItemsArgument.Has(args))
             return await ExecuteItemsAsync(args, userId, ct, checkOnly);

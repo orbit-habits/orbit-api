@@ -2,7 +2,6 @@ using System.Text.Json;
 using MediatR;
 using Orbit.Application.Common;
 using Orbit.Application.Habits.Commands;
-using Orbit.Domain.Common;
 
 namespace Orbit.Application.Chat.Tools.Implementations;
 
@@ -12,8 +11,6 @@ namespace Orbit.Application.Chat.Tools.Implementations;
 /// </summary>
 internal static class MoveHabitItems
 {
-    public const string ItemsField = "items";
-
     public static object ItemsSchema(string parentField) => new
     {
         type = JsonSchemaTypes.Array,
@@ -30,77 +27,51 @@ internal static class MoveHabitItems
         }
     };
 
-    public static bool HasItems(JsonElement args) =>
-        args.ValueKind == JsonValueKind.Object && args.TryGetProperty(ItemsField, out _);
+    /// <summary>Checks or runs the <c>items</c> form of a call.</summary>
+    public static async Task<ToolResult> RunAsync(
+        IMediator mediator, JsonElement args, Guid userId, string parentField, CancellationToken ct, bool checkOnly)
+    {
+        var (command, error) = Parse(args, userId, parentField);
+        if (command is null)
+            return new ToolResult(false, Error: error);
+        return checkOnly
+            ? await ChatToolArgumentCheck.CheckCommandAsync(mediator, command, ct)
+            : await BulkItemsToolResult.ExecuteAsync<BulkMoveHabitParentCommand, BulkMoveHabitParentResult>(
+                mediator, command, result => result.Results, "Moved", ct);
+    }
 
-    public static (BulkMoveHabitParentCommand? Command, string? Error) Parse(JsonElement args, Guid userId, string parentField)
+    /// <summary>Reads the form that names one habit. A missing or null parent means top-level.</summary>
+    public static (Guid HabitId, Guid? ParentId, ToolResult? Error) ParseSingle(JsonElement args, string parentField)
+    {
+        if (!HabitToolHelpers.TryParseHabitId(args, out var habitId))
+            return (habitId, null, HabitToolHelpers.InvalidHabitIdResult());
+        if (!args.TryGetProperty(parentField, out var parentElement) || parentElement.ValueKind != JsonValueKind.String)
+            return (habitId, null, null);
+        return Guid.TryParse(parentElement.GetString(), out var parentId)
+            ? (habitId, parentId, null)
+            : (habitId, null, new ToolResult(false, Error: $"{parentField} must be a valid GUID when provided."));
+    }
+
+    private static (BulkMoveHabitParentCommand? Command, string? Error) Parse(JsonElement args, Guid userId, string parentField)
     {
         if (args.TryGetProperty("habit_id", out _) || args.TryGetProperty(parentField, out _))
             return (null, $"Send either habit_id with {parentField}, or items, never both.");
-        if (!args.TryGetProperty(ItemsField, out var items) || items.ValueKind != JsonValueKind.Array
-            || items.GetArrayLength() == 0)
-            return (null, "items must be a non-empty array.");
-        if (items.GetArrayLength() > AppConstants.MaxBulkOperationSize)
-            return (null, $"Send at most {AppConstants.MaxBulkOperationSize} items in one call.");
+        var (items, error) = HabitItemsArgument.Read(args, uniqueHabits: true);
+        if (items is null)
+            return (null, error);
 
         var targets = new List<BulkMoveHabitParentTarget>();
-        var seen = new HashSet<Guid>();
-        foreach (var item in items.EnumerateArray())
+        foreach (var (habitId, item) in items)
         {
-            if (item.ValueKind != JsonValueKind.Object
-                || !item.TryGetProperty("habit_id", out var habitElement) || habitElement.ValueKind != JsonValueKind.String
-                || !Guid.TryParse(habitElement.GetString(), out var habitId) || habitId == Guid.Empty)
-                return (null, "Each item needs a valid habit_id.");
-            if (!seen.Add(habitId))
-                return (null, $"Each habit_id may appear once in items. {habitId} repeats.");
             Guid? parentId = null;
             if (item.TryGetProperty(parentField, out var parentElement) && parentElement.ValueKind != JsonValueKind.Null)
             {
-                if (parentElement.ValueKind != JsonValueKind.String
-                    || !Guid.TryParse(parentElement.GetString(), out var parsed) || parsed == Guid.Empty)
+                if (!HabitItemsArgument.TryGuid(item, parentField, out var parsed))
                     return (null, $"{parentField} must be a valid habit ID or null.");
                 parentId = parsed;
             }
             targets.Add(new BulkMoveHabitParentTarget(habitId, parentId));
         }
         return (new BulkMoveHabitParentCommand(userId, [.. targets.Select(target => target.HabitId)], null, targets), null);
-    }
-
-    public static async Task<ToolResult> ExecuteAsync(IMediator mediator, BulkMoveHabitParentCommand command, CancellationToken ct)
-    {
-        Result<BulkMoveHabitParentResult> result;
-        try
-        {
-            result = await mediator.Send(command, ct);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception)
-        {
-            return new ToolResult(false, Error: "Bulk habit operation failed before any changes were applied.");
-        }
-        if (result.IsFailure)
-            return ToolResult.FromFailure(result);
-
-        var results = result.Value.Results;
-        var failed = results.Where(item => item.Status != BulkItemStatus.Success).ToList();
-        var counts = BulkUpdateHabitsTool.BuildResult(
-            new BulkHabitMutationResult(results.Count - failed.Count, results.Count, failed.Count, failed.Count > 0), "Moved");
-        if (failed.Count == 0)
-            return counts;
-        return counts with
-        {
-            Payload = new
-            {
-                applied_count = results.Count - failed.Count,
-                total_matched = results.Count,
-                skipped_count = failed.Count,
-                partial = true,
-                unchanged_count = 0,
-                failed = failed.Select(item => new { habit_id = item.HabitId, error_code = item.ErrorCode, error = item.Error })
-            }
-        };
     }
 }
