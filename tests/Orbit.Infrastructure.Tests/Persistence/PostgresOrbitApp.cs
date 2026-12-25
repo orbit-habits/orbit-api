@@ -4,8 +4,6 @@ using Hangfire.States;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -83,8 +81,7 @@ internal sealed class PostgresOrbitApp : IAsyncDisposable
         builder.Services.Replace(ServiceDescriptor.Singleton<IBackgroundJobClient>(jobs));
         var provider = builder.Services.BuildServiceProvider();
         var started = new PostgresOrbitApp(provider, connection, bus, jobs);
-        await using var scope = provider.CreateAsyncScope();
-        await scope.ServiceProvider.GetRequiredService<OrbitDbContext>().GetService<IMigrator>().MigrateAsync();
+        await PostgresTestDatabase.CreateAsync(connection);
         return started;
     }
 
