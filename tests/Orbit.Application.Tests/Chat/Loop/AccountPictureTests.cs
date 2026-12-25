@@ -1,6 +1,8 @@
+using System.Text.RegularExpressions;
 using FluentAssertions;
 using Orbit.Application.Chat.Loop;
 using Orbit.Domain.Entities;
+using Orbit.Domain.Enums;
 
 namespace Orbit.Application.Tests.Chat.Loop;
 
@@ -13,6 +15,13 @@ public class AccountPictureTests
 
     private static string Item(AccountRecords account, string title) => Section(account, "## Items").SelectMany(block => block.Split('\n')).Single(line => line.Contains("] " + title, StringComparison.Ordinal));
 
+    private const string Tasks = "## Open one-time tasks by date";
+
+    private static string[] WithoutIds(string[] blocks) => [.. blocks.Select(block => Regex.Replace(block, @"\[[0-9a-f-]+\] ", string.Empty))];
+
+    private static Habit Reminded(string title, int hour, int minutes) => Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, LoopAccount.Person, title,
+        FrequencyUnit.Day, 1, Today, DueTime: new TimeOnly(hour, 0), ReminderEnabled: true, ReminderTimes: [minutes])).Value;
+
     private static string Text(AccountRecords account) => string.Join('\n', AccountPicture.Read(account, new ShortIds()).SelectMany(section => section.Blocks.Prepend(section.Title)));
 
     [Fact]
@@ -22,7 +31,8 @@ public class AccountPictureTests
         var account = LoopAccount.Of([LoopAccount.Task("Rent", new(2026, 10, 13)), LoopAccount.Task("Passport", new(2026, 9, 30)),
             LoopAccount.Task("Dentist", Today), done]);
 
-        Section(account, "## The next 21 days")[0].Should().Be("overdue tasks: 2: Passport (09-30), Rent (10-13)");
+        WithoutIds(Section(account, Tasks)).Should().Equal("all open tasks: 3", "overdue, the oldest first: 2\n  Passport | Wed 09-30\n  Rent | Tue 10-13",
+            "today Wed 10-14: 1\n  Dentist", "tomorrow Thu 10-15: 0", "no date: 0");
     }
 
     [Fact]
@@ -31,7 +41,7 @@ public class AccountPictureTests
         var gym = LoopAccount.Daily("Gym", due: new(2026, 10, 12), days: [DayOfWeek.Monday]);
         var ahead = Section(LoopAccount.Of([gym, LoopAccount.Task("Rent", new(2026, 10, 13))], overdue: [gym]), "## The next 21 days");
 
-        ahead[..2].Should().Equal("overdue tasks: 1: Rent (10-13)", "repeating habits with a missed day: 1: Gym (10-12)");
+        ahead[0].Should().Be("repeating habits with a missed day: 1: Gym (10-12)");
     }
 
     [Fact]
@@ -46,9 +56,9 @@ public class AccountPictureTests
     [Fact]
     public void AnEmptyAccount_HasOnlyTheCountOfEachDay() =>
         Section(LoopAccount.Of([]), "## The next 21 days").Should().Equal(
-            "number of items on each day from Wed 10-14, the habits with no time included: Wed 0, Thu 0, Fri 0, Sat 0, Sun 0, Mon 0, Tue 0",
-            "number of items on each day from Wed 10-21, the habits with no time included: Wed 0, Thu 0, Fri 0, Sat 0, Sun 0, Mon 0, Tue 0",
-            "number of items on each day from Wed 10-28, the habits with no time included: Wed 0, Thu 0, Fri 0, Sat 0, Sun 0, Mon 0, Tue 0");
+            "items on each day from Wed 10-14: Wed 0, Thu 0, Fri 0, Sat 0, Sun 0, Mon 0, Tue 0",
+            "items on each day from Wed 10-21: Wed 0, Thu 0, Fri 0, Sat 0, Sun 0, Mon 0, Tue 0",
+            "items on each day from Wed 10-28: Wed 0, Thu 0, Fri 0, Sat 0, Sun 0, Mon 0, Tue 0");
 
     [Fact]
     public void EachDay_CountsItsItemsInTheOrderOfTheClock()
@@ -60,9 +70,9 @@ public class AccountPictureTests
 
         var ahead = Section(account, "## The next 21 days");
 
-        ahead[..4].Should().Equal("each of these days has: 21:00 Read", "Thu 10-15, Thu 10-22, Thu 10-29 repeat: 07:00 Gym",
-            "Thu 10-15 tasks with a time: 09:30 Dentist", "Thu 10-15 tasks with no time: 1: Rent");
-        ahead[^3].Should().EndWith("included: Wed 2, Thu 5, Fri 2, Sat 2, Sun 2, Mon 2, Tue 2");
+        ahead[..2].Should().Equal("each of these days has: 21:00 Read", "every Thu repeat: 07:00 Gym");
+        WithoutIds(Section(account, Tasks)).Should().Contain("tomorrow Thu 10-15: 2\n  Dentist | at 09:30\n  Rent").And.Contain("no date: 1\n  Paint");
+        ahead[^3].Should().EndWith("from Wed 10-14: Wed 2, Thu 5, Fri 2, Sat 2, Sun 2, Mon 2, Tue 2");
     }
 
     [Fact]
@@ -71,13 +81,13 @@ public class AccountPictureTests
         var read = LoopAccount.Daily("Read").DoneOn(new(2026, 9, 15), new(2026, 9, 16), new(2026, 10, 5), new(2026, 10, 13), Today);
 
         Item(LoopAccount.Of([read], done: [read]), "Read").Should().EndWith(
-            "| every day | done today | 3 of 28 (11%): Mon 1 Tue 1 Wed 1 Thu 0 Fri 0 Sat 0 Sun 0 of 4 each; weeks 1/5 0/7 0/7 1/7 1/2; last done Tue 10-13");
+            "| every day | done today | no reminder | 3 of 28 (11%): Mon 1 Tue 1 Wed 1 Thu 0 Fri 0 Sat 0 Sun 0 of 4 each; weeks 1/5 0/7 0/7 1/7 1/2; last Tue 10-13");
     }
 
     [Fact]
     public void AFlexibleHabit_CountsAgainstItsTimesAWeek()
     {
-        Item(LoopAccount.Of([LoopAccount.Flexible("Swim", 3).DoneOn(new(2026, 10, 5), new(2026, 10, 7), new(2026, 10, 12))]), "Swim").Should().Contain("| 3 times a week on any day | ").And.Contain("| 3 of 12 (25%): Mon 2 Wed 1; ");
+        Item(LoopAccount.Of([LoopAccount.Flexible("Swim", 3).DoneOn(new(2026, 10, 5), new(2026, 10, 7), new(2026, 10, 12))]), "Swim").Should().Contain("| 3 times a week on any day | no reminder | ").And.Contain("| 3 of 12 (25%): Mon 2 Wed 1; ");
         Item(LoopAccount.Of([LoopAccount.Flexible("Row", 3)]), "Row").Should().EndWith("| 0 of 12 (0%), never done");
     }
 
@@ -98,6 +108,63 @@ public class AccountPictureTests
             LoopAccount.Task("Rent", new(2026, 10, 5))]);
 
         Section(account, "## Items")[^1].Should().StartWith("All repeating habits together").And.Contain(": 1 of 56 (2%); Mon 1 Tue 0");
+    }
+
+    [Fact]
+    public void TheDoneRecords_AreAddedUpForTheTwentyEightAndForTheSevenDaysBeforeToday()
+    {
+        var read = LoopAccount.Daily("Read").DoneOn(new(2026, 9, 15), new(2026, 9, 16), new(2026, 10, 6), new(2026, 10, 7), new(2026, 10, 13), Today);
+        var swim = LoopAccount.Flexible("Swim", 3).DoneOn(new(2026, 9, 20), new(2026, 10, 12));
+        var smoke = LoopAccount.Daily("Smoke", bad: true).DoneOn(new DateOnly(2026, 10, 12));
+
+        Section(LoopAccount.Of([read, swim, smoke, LoopAccount.Task("Rent", new(2026, 10, 5))]), "## Items").Should().ContainSingle(line =>
+            line.StartsWith("Done records of all repeating habits", StringComparison.Ordinal)).Which.Should().EndWith(": 6 in the 28 days before today, 3 in the 7 days before today");
+        Section(LoopAccount.Of([smoke]), "## Items").Should().NotContain(line => line.StartsWith("Done records", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(7, 15, "| reminder 06:45 (15 min before) |")]
+    [InlineData(0, 30, "| reminder 23:30 the day before (30 min before) |")]
+    [InlineData(9, 2880, "| reminder 09:00 2 days before (2880 min before) |")]
+    public void AReminder_ShowsItsClockTime(int hour, int before, string expected) => Item(LoopAccount.Of([Reminded("Stretch", hour, before)]), "Stretch").Should().Contain(expected);
+
+    [Fact]
+    public void ARepeatingHabitWithNoReminder_SaysSoAndATaskDoesNot()
+    {
+        var account = LoopAccount.Of([LoopAccount.Daily("Read", time: new(21, 0)), LoopAccount.Daily("Smoke", bad: true), LoopAccount.Task("Rent", new(2026, 10, 20))]);
+
+        Item(account, "Read").Should().Contain("| no reminder |");
+        Text(account).Split('\n').Where(line => line.Contains("no reminder |", StringComparison.Ordinal)).Should().ContainSingle();
+    }
+
+    [Fact]
+    public void AnOpenTaskThatStandsAlone_HasOneFullLineInTheListByDate()
+    {
+        var rent = LoopAccount.Task("Rent", new(2027, 6, 1), new(9, 0));
+        var account = LoopAccount.Of([LoopAccount.Task("Dentist", new(2026, 10, 20)), rent, LoopAccount.Task("Bank", new(2026, 10, 20), new(10, 0))]);
+
+        Text(account).Split('\n').Where(line => line.Contains("] Rent", StringComparison.Ordinal)).Should().ContainSingle();
+        WithoutIds(Section(account, Tasks))[4..].Should().Equal("Tue 10-20: 2\n  Bank | at 10:00\n  Dentist", "Tue 2027-06-01: 1\n  Rent | at 09:00", "no date: 0");
+    }
+
+    [Fact]
+    public void ABadHabitWithOneDate_IsNoTaskAndKeepsItsMark()
+    {
+        var party = Habit.Create(new HabitCreateParams(HabitSchedule.OneTime, LoopAccount.Person, "Smoke at the party", null, null, Today, IsBadHabit: true)).Value;
+
+        Item(LoopAccount.Of([party]), "Smoke").Should().Contain("| bad habit, task for today");
+        Section(LoopAccount.Of([party]), Tasks)[0].Should().Be("all open tasks: 0");
+    }
+
+    [Fact]
+    public void ATaskInsideARoutine_KeepsItsFullLineThereAndAShortLineInTheListByDate()
+    {
+        var work = LoopAccount.Daily("Work");
+        var report = Habit.Create(new HabitCreateParams(HabitSchedule.OneTime, LoopAccount.Person, "Report", null, null, Today, "For the board", ParentHabitId: work.Id)).Value;
+        var account = LoopAccount.Of([work, report]);
+
+        WithoutIds(Section(account, Tasks))[2].Should().Be("today Wed 10-14: 1\n  Report | see the items");
+        Item(account, "Report").Should().StartWith("  [").And.EndWith("] Report | task for today | note: For the board");
     }
 
     [Fact]
