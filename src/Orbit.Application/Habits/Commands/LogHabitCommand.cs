@@ -253,6 +253,7 @@ public partial class LogHabitCommandHandler(
         Habit habit, DateOnly targetDate, DateOnly today, CancellationToken cancellationToken)
     {
         var previousStreak = await services.UserStreakService.CalculateAsync(habit.UserId, cancellationToken);
+        var weekStartDay = await services.UserDateService.GetUserWeekStartDayAsync(habit.UserId, cancellationToken);
         var habitMissing = false;
         var unlogAttempt = await ConcurrencyRetry.RunAsync(async ct =>
         {
@@ -260,7 +261,7 @@ public partial class LogHabitCommandHandler(
             var completion = HabitCompletionLogResolver.Resolve(habit, targetDate);
             if (completion is null)
                 return Result.Failure<(HabitLog Log, LinkedGoalSyncResult Goals)>(DomainErrors.LogNotFoundForDate);
-            var unlogResult = habit.Unlog(completion.Date, completion.Id);
+            var unlogResult = habit.Unlog(completion.Date, completion.Id, weekStartDay);
             if (unlogResult.IsFailure)
                 return unlogResult.PropagateError<(HabitLog Log, LinkedGoalSyncResult Goals)>();
             var unlogEntity = unlogResult.Value;

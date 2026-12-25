@@ -802,13 +802,13 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
         return result;
     }
 
-    public Result<HabitLog> Unlog(DateOnly date) =>
-        Unlog(date, _logs.Find(l => l.Date == date && l.Value > 0 && !l.IsDeleted));
+    public Result<HabitLog> Unlog(DateOnly date, int weekStartDay = 1) =>
+        Unlog(date, _logs.Find(l => l.Date == date && l.Value > 0 && !l.IsDeleted), weekStartDay);
 
-    public Result<HabitLog> Unlog(DateOnly date, Guid logId) =>
-        Unlog(date, _logs.Find(l => l.Id == logId && l.Date == date && l.Value > 0 && !l.IsDeleted));
+    public Result<HabitLog> Unlog(DateOnly date, Guid logId, int weekStartDay = 1) =>
+        Unlog(date, _logs.Find(l => l.Id == logId && l.Date == date && l.Value > 0 && !l.IsDeleted), weekStartDay);
 
-    private Result<HabitLog> Unlog(DateOnly date, HabitLog? log)
+    private Result<HabitLog> Unlog(DateOnly date, HabitLog? log, int weekStartDay)
     {
         if (log is null)
             return Result.Failure<HabitLog>(DomainErrors.LogNotFoundForDate);
@@ -822,13 +822,68 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
         else if (Schedule == HabitSchedule.Recurring)
         {
             if (date != MovedOccurrenceDate)
-                NextDueDate = date;
+                NextDueDate = LatestPatternDayThrough(date, weekStartDay);
             if (IsCompleted)
                 IsCompleted = false;
         }
 
         UpdatedAtUtc = DateTime.UtcNow;
         return Result.Success(log);
+    }
+
+    /// <summary>
+    /// The last day of the pattern on or before <paramref name="date"/>, found by stepping back from <see cref="NextDueDate"/>.
+    /// An overdue occurrence can be completed on a day outside the pattern, so the day of the completion is not a due date.
+    /// A due date that is still on or before <paramref name="date"/> was not advanced by the completion and stays.
+    /// The first occurrence can stand outside the weekdays of the habit, so the search ends at the start date.
+    /// </summary>
+    private DateOnly LatestPatternDayThrough(DateOnly date, int weekStartDay)
+    {
+        if (NextDueDate <= date)
+            return NextDueDate;
+
+        var anchor = ScheduledStartDate ?? NextDueDate;
+        for (var steps = 1; StepBack(steps) is { } candidate; steps++)
+        {
+            if (candidate <= ScheduledStartDate)
+                return ScheduledStartDate.Value;
+            if (candidate <= date && IsPatternDayOfStep(candidate)
+                && IsInActiveWeek(candidate, anchor, IntervalWeeks ?? 1, weekStartDay) is { IsSuccess: true, Value: true })
+                return candidate;
+        }
+        return date;
+    }
+
+    private bool IsPatternDayOfStep(DateOnly candidate)
+    {
+        if (MonthDays.Count == 0)
+            return Days.Count == 0 || Days.Contains(candidate.DayOfWeek);
+        var months = (NextDueDate.Year - candidate.Year) * 12 + NextDueDate.Month - candidate.Month;
+        return MonthDaySchedule.Matches(MonthDays, candidate) && months % (FrequencyQuantity ?? 1) == 0;
+    }
+
+    private DateOnly? StepBack(int steps)
+    {
+        long quantity = FrequencyQuantity ?? 1;
+        if (FrequencyUnit is Enums.FrequencyUnit.Month or Enums.FrequencyUnit.Year && MonthDays.Count == 0)
+        {
+            var monthsBack = steps * quantity * (FrequencyUnit == Enums.FrequencyUnit.Year ? 12 : 1);
+            var monthIndex = NextDueDate.Year * 12L + NextDueDate.Month - 1 - monthsBack;
+            if (monthIndex < 12)
+                return null;
+            var (year, month) = ((int)(monthIndex / 12), (int)(monthIndex % 12) + 1);
+            return new DateOnly(year, month,
+                Math.Min(OriginalDayOfMonth ?? NextDueDate.Day, DateTime.DaysInMonth(year, month)));
+        }
+
+        var daysPerStep = FrequencyUnit switch
+        {
+            Enums.FrequencyUnit.Day => quantity,
+            Enums.FrequencyUnit.Week => DaysInWeek * quantity,
+            _ => 1
+        };
+        var dayNumber = NextDueDate.DayNumber - steps * daysPerStep;
+        return dayNumber < 0 ? null : DateOnly.FromDayNumber((int)dayNumber);
     }
 
     public Result Update(HabitUpdateParams p, IReadOnlyCollection<Tag>? tags, int maxTags)
