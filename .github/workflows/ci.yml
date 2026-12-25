@@ -79,11 +79,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: services A, filter: "FullyQualifiedName~Tests.Services.A" }
-          - { part: services B to Z, filter: "FullyQualifiedName~Tests.Services.&FullyQualifiedName!~Tests.Services.A" }
+          # The tests of Hosting and one test of Configuration wait for more than a minute on purpose, so they are in different parts.
+          - { part: services A to G, filter: "FullyQualifiedName~Tests.Hosting.|FullyQualifiedName~Tests.Services.A|FullyQualifiedName~Tests.Services.B|FullyQualifiedName~Tests.Services.C|FullyQualifiedName~Tests.Services.D|FullyQualifiedName~Tests.Services.E|FullyQualifiedName~Tests.Services.F|FullyQualifiedName~Tests.Services.G" }
+          - { part: services H to Z, filter: "FullyQualifiedName~Tests.Services.&FullyQualifiedName!~Tests.Services.A&FullyQualifiedName!~Tests.Services.B&FullyQualifiedName!~Tests.Services.C&FullyQualifiedName!~Tests.Services.D&FullyQualifiedName!~Tests.Services.E&FullyQualifiedName!~Tests.Services.F&FullyQualifiedName!~Tests.Services.G" }
           - { part: persistence, filter: "FullyQualifiedName~Tests.Persistence." }
-          - { part: controllers, filter: "FullyQualifiedName~Tests.Controllers.|FullyQualifiedName~Tests.Mcp." }
-          - { part: the rest, filter: "FullyQualifiedName!~Tests.Services.&FullyQualifiedName!~Tests.Persistence.&FullyQualifiedName!~Tests.Controllers.&FullyQualifiedName!~Tests.Mcp." }
+          - { part: controllers, filter: "FullyQualifiedName~Tests.Controllers." }
+          - { part: the rest, filter: "FullyQualifiedName!~Tests.Services.&FullyQualifiedName!~Tests.Hosting.&FullyQualifiedName!~Tests.Persistence.&FullyQualifiedName!~Tests.Controllers." }
     services:
       postgres:
         image: postgres:17
