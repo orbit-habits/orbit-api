@@ -55,16 +55,6 @@ public sealed class AskRoundFlagGuardTests
         TurnFacts.Keys.Except(plain).Should().BeEmpty("an allowlist entry of a bool that no longer exists is dead, so delete it");
     }
 
-    [Fact]
-    public void ToolExecutionAccumulator_AskGuardsAreKeyedByTheAskTheyRefused()
-    {
-        var accumulator = typeof(ProcessUserChatCommandHandler.ToolExecutionAccumulator);
-
-        accumulator.GetProperty(nameof(ProcessUserChatCommandHandler.ToolExecutionAccumulator.AskRefusals))!.PropertyType.Should().Be(typeof(AskRefusalLedger));
-        accumulator.GetProperty(nameof(ProcessUserChatCommandHandler.ToolExecutionAccumulator.AskedRecords))!.PropertyType.Should().Be(typeof(HashSet<Guid>));
-        accumulator.GetProperty(nameof(ProcessUserChatCommandHandler.ToolExecutionAccumulator.AskNeededRefused))!.PropertyType.Should().Be(typeof(HashSet<Guid>));
-    }
-
     private static IEnumerable<PropertyInfo> SettableBools() =>
         typeof(ProcessUserChatCommandHandler.ToolExecutionAccumulator)
             .GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)

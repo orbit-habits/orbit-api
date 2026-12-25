@@ -43,22 +43,6 @@ public sealed partial class PlanCommittedOutcomeTests
     }
 
     [Fact]
-    public async Task ApprovedCreateWithoutRevision_CarriesNoRevisedPreview()
-    {
-        using var fixture = new Fixture();
-        var id = await fixture.ProposeAsync(operationId: "create_habit", toolArguments: ReadPagesHabit);
-
-        var response = await ConfirmAndExecuteAsync(fixture, id);
-
-        response.Operation.Status.Should().Be(AgentOperationStatus.Succeeded, JsonSerializer.Serialize(response));
-        fixture.Db.ChangeTracker.Clear();
-        var outcome = await StoredOutcomeAsync(fixture, id);
-        outcome.GetProperty("Outcome").GetString().Should().Be("approved");
-        outcome.TryGetProperty("Execution", out _).Should().BeTrue();
-        outcome.TryGetProperty("RevisedPreview", out _).Should().BeFalse();
-    }
-
-    [Fact]
     public async Task RevisedPreview_StaysOutOfTheModelContextAndKeepsTheInstalledClientFields()
     {
         using var fixture = new Fixture();

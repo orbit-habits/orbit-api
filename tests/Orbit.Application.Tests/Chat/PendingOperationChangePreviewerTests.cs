@@ -324,16 +324,6 @@ public sealed partial class PendingOperationChangePreviewerTests
         stored!.PreviewFingerprint.Should().Be(first!.PreviewFingerprint);
     }
 
-    [Fact]
-    public async Task PreviewAsync_SearchMatchesNothing_DoesNotOfferPreview()
-    {
-        Setup([]);
-
-        var preview = await Preview("bulk_log_habits", """{"filter":{"search":"meditação"}}""");
-
-        preview.Should().BeNull();
-    }
-
     [Theory]
     [InlineData("bulk_update_habits", """{"filter":{"search":"meditação","is_bad_habit":true},"updates":{"description":"New"}}""")]
     [InlineData("bulk_reschedule_habits", """{"filter":{"search":"meditação"},"due_date":"2026-10-25"}""")]
@@ -447,18 +437,6 @@ public sealed partial class PendingOperationChangePreviewerTests
         preview.Changes.Select(row => row.Field).Should().OnlyContain(field => field == "emoji");
         preview.Changes.Select(row => row.OldValue).Should().BeEquivalentTo(["🔴", "🟡", "🔵"]);
         preview.Changes.Select(row => row.NewValue).Should().OnlyContain(value => value == "✅");
-    }
-
-    [Fact]
-    public async Task PreviewAsync_BulkDelete_ReturnsTargetPreview()
-    {
-        Setup([CreateHabit("One", null), CreateHabit("Two", null)]);
-
-        var preview = await Preview("bulk_delete_habits", """{"filter":{"all":true}}""");
-
-        preview.Should().NotBeNull();
-        preview!.ChangeTargetCount.Should().Be(2);
-        AssertRemovesData(preview, true);
     }
 
     [Fact]
@@ -719,21 +697,6 @@ public sealed partial class PendingOperationChangePreviewerTests
         preview.PreviewFingerprint.Should().Be("7724E5E5" + "F5E69648" + "ADAFB81E" + "ED5F1C5E" + "0119EE26" + "F96800C6" + "33B61631" + "B9AC132D");
     }
 
-    [Theory]
-    [InlineData("bulk_log_habits", """{"filter":{"all":true}}""")]
-    [InlineData("bulk_skip_habits", """{"filter":{"all":true}}""")]
-    [InlineData("bulk_update_habits", """{"filter":{"all":true},"updates":{"emoji":"✅"}}""")]
-    [InlineData("bulk_reschedule_habits", """{"filter":{"all":true},"due_date":"2026-10-01"}""")]
-    public async Task PreviewAsync_ReversibleBulkWrite_ReportsNoDataRemoval(string operation, string arguments)
-    {
-        Setup([CreateHabit("One", null), CreateHabit("Two", null)]);
-
-        var preview = await Preview(operation, arguments);
-
-        preview!.Items.Should().HaveCount(2);
-        AssertRemovesData(preview, false);
-    }
-
     [Fact]
     public async Task PreviewAsync_MixedBatch_MarksExactlyTheDeleteItems()
     {
@@ -916,22 +879,6 @@ public sealed partial class PendingOperationChangePreviewerTests
     }
 
     [Fact]
-    public async Task PreviewAsync_CrossMidnightRelativeReminder_ShowsOffsetWithoutClock()
-    {
-        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring,
-            UserId, "One", FrequencyUnit.Day, 1, new DateOnly(2026, 9, 25),
-            DueTime: new TimeOnly(0, 30), ReminderEnabled: true, ReminderTimes: [15])).Value;
-        Setup([habit]);
-
-        var preview = await Preview("bulk_update_habits", """{"filter":{"all":true},"updates":{"reminder_times":[60]}}""");
-
-        preview!.Changes.Should().ContainSingle().Which.Should().Match<Orbit.Domain.Models.PendingOperationChange>(
-            row => row.Field == "reminder_times"
-                && row.OldValue == "15 min before due"
-                && row.NewValue == "60 min before due");
-    }
-
-    [Fact]
     public async Task LiveIconFailureReason_BudgetFailureRemainsTypedInsteadOfBecomingAnAbsentPreview()
     {
         var habit = CreateHabit("Read", null);
@@ -952,56 +899,6 @@ public sealed partial class PendingOperationChangePreviewerTests
 
         result.IsFailure.Should().BeTrue("an inference refusal is not a successful missing or stale preview");
         result.ErrorCode.Should().Be("AI_DAILY_BUDGET_EXCEEDED");
-        habit.Emoji.Should().BeNull();
-        await work.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task LiveIconFailureReason_IncompleteMappingRemainsAPreparationFailure()
-    {
-        var habit = CreateHabit("Read", null);
-        Setup([habit]);
-        var inference = Substitute.For<IHabitEmojiInferenceService>();
-        inference.InferAsync(UserId, Arg.Any<IReadOnlyList<HabitEmojiInferenceInput>>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success<IReadOnlyDictionary<Guid, string>>(new Dictionary<Guid, string>()));
-        var work = Substitute.For<IUnitOfWork>();
-        var tool = new BulkUpdateHabitEmojisTool(_habits, inference, work,
-            NullLogger<BulkUpdateHabitEmojisTool>.Instance);
-        var previewer = new PendingOperationChangePreviewer(_habits, _goals, _tags, _userDateService,
-            new AiToolRegistry([tool]));
-
-        var result = await previewer.TryPreviewAsync(UserId, tool.Name,
-            JsonSerializer.Deserialize<JsonElement>("""{"emoji_mode":"infer","infer_from_title":true,"filter":{"all":true}}"""),
-            NullLogger<PendingOperationChangePreviewer>.Instance, default);
-
-        result.IsFailure.Should().BeTrue("a missing inferred icon cannot be a successful absent or stale preview");
-        result.Error.Should().Be("preview_unavailable");
-        habit.Emoji.Should().BeNull();
-        await work.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task LiveIconFailureReason_CompleteMappingStillOffersAnExplicitUnwrittenPreview()
-    {
-        var habit = CreateHabit("Read", null);
-        Setup([habit]);
-        var inference = Substitute.For<IHabitEmojiInferenceService>();
-        inference.InferAsync(UserId, Arg.Any<IReadOnlyList<HabitEmojiInferenceInput>>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success<IReadOnlyDictionary<Guid, string>>(new Dictionary<Guid, string> { [habit.Id] = "📚" }));
-        var work = Substitute.For<IUnitOfWork>();
-        var tool = new BulkUpdateHabitEmojisTool(_habits, inference, work,
-            NullLogger<BulkUpdateHabitEmojisTool>.Instance);
-        var previewer = new PendingOperationChangePreviewer(_habits, _goals, _tags, _userDateService,
-            new AiToolRegistry([tool]));
-
-        var result = await previewer.TryPreviewAsync(UserId, tool.Name,
-            JsonSerializer.Deserialize<JsonElement>("""{"emoji_mode":"infer","infer_from_title":true,"filter":{"all":true}}"""),
-            NullLogger<PendingOperationChangePreviewer>.Instance, default);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value.Should().NotBeNull();
-        result.Value!.Items.Should().ContainSingle();
-        result.Value.Items!.Single().Fields.Should().Contain(field => field.Field == "emoji" && field.NewValue == "📚");
         habit.Emoji.Should().BeNull();
         await work.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }

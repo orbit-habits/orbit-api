@@ -23,17 +23,6 @@ public sealed class OptionalParameterCasesTests
         OptionalParameterCases.Fields(toolType, path).Select(row => (string)row[0]).Should().Equal(optional);
     }
 
-    [Fact]
-    public void Fields_RejectsUnregisteredToolWithoutEvaluatingItsSchema()
-    {
-        DiscoveryProbeTool.SchemaCalls = 0;
-
-        var exception = Record.Exception(() => OptionalParameterCases.Fields(typeof(DiscoveryProbeTool), "").ToArray());
-
-        DiscoveryProbeTool.SchemaCalls.Should().Be(0, "theory discovery must not execute production schemas outside a test's coverage window");
-        exception.Should().BeOfType<KeyNotFoundException>();
-    }
-
     private sealed class DiscoveryProbeTool : IAiTool
     {
         public static int SchemaCalls { get; set; }

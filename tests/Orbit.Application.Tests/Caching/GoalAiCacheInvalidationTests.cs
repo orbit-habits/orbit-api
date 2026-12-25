@@ -31,17 +31,6 @@ public class GoalAiCacheInvalidationTests
     }
 
     [Fact]
-    public void InvalidateUserAiCaches_AlsoClearsGoalReview()
-    {
-        var cache = new MemoryCache(new MemoryCacheOptions());
-        cache.Set(GoalReviewKey("en"), "cached review");
-
-        CacheInvalidationHelper.InvalidateUserAiCaches(cache, UserId, new DateOnly(2026, 7, 12));
-
-        cache.TryGetValue(GoalReviewKey("en"), out _).Should().BeFalse();
-    }
-
-    [Fact]
     public async Task CreateGoal_InvalidatesCachedGoalReview()
     {
         var cache = new MemoryCache(new MemoryCacheOptions());

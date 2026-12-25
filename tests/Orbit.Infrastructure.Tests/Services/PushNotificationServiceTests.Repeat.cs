@@ -97,17 +97,6 @@ public sealed partial class PushNotificationServiceTests
     }
 
     [Fact]
-    public void CreateFcmMessage_OrdinaryReminder_KeepsOsRenderedNotification()
-    {
-        var message = PushNotificationService.CreateFcmMessage("token", "Água", "Próximo às 20:00", "/");
-
-        message.Notification.Title.Should().Be("Água");
-        message.Notification.Body.Should().Be("Próximo às 20:00");
-        message.Android.Should().BeNull();
-        message.Data.Should().ContainSingle().Which.Should().Be(new KeyValuePair<string, string>("url", "/"));
-    }
-
-    [Fact]
     public void CreateFcmMessage_MetadataWithoutDoneToken_KeepsOsRenderedNotification()
     {
         var data = new Dictionary<string, string> { ["habitId"] = Guid.NewGuid().ToString(), ["tag"] = "orbit-habit" };

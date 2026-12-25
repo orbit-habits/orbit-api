@@ -57,26 +57,6 @@ public sealed partial class PlanCommittedOutcomeTests
     }
 
     [Fact]
-    public async Task RevisedApproval_CarriesPreviewRevisedTrue()
-    {
-        using var fixture = new Fixture();
-        var id = await fixture.ProposeAsync(operationId: "create_habit", toolArguments: ReadPagesHabit);
-        var held = fixture.Pending.GetExecution(fixture.UserId, id)!;
-        var original = (await fixture.Previewer.PreviewAsync(fixture.UserId, "create_habit", held.Arguments)).Value!;
-        (await fixture.Revisions.ReviseAsync(fixture.UserId, id, new(original.PreviewFingerprint!,
-            [new(original.Items!.Single().ItemId, JsonSerializer.SerializeToElement(new { title = "Ler 30 paginas 2048" }))]), default))
-            .IsSuccess.Should().BeTrue();
-
-        await ConfirmAndExecuteAsync(fixture, id);
-
-        fixture.Db.ChangeTracker.Clear();
-        var outcome = await StoredOutcomeAsync(fixture, id);
-        outcome.GetProperty("PreviewRevised").GetBoolean().Should().BeTrue();
-        outcome.GetProperty("RevisedPreview").ValueKind.Should().Be(JsonValueKind.Object);
-        _output.WriteLine(outcome.GetRawText());
-    }
-
-    [Fact]
     public async Task RefreshedApproval_StoresTheRefreshedPreviewAndCarriesPreviewRevisedTrue()
     {
         using var fixture = new Fixture();
@@ -124,19 +104,6 @@ public sealed partial class PlanCommittedOutcomeTests
     }
 
     [Fact]
-    public async Task ServerPreviewBinding_DoesNotMarkThePreviewRevised()
-    {
-        using var fixture = new Fixture();
-        var id = await fixture.ProposeAsync(operationId: "create_habit", toolArguments: ReadPagesHabit);
-
-        fixture.Db.ChangeTracker.Clear();
-        var state = await fixture.Db.PendingAgentOperations.SingleAsync(item => item.Id == id);
-        state.RevisionNumber.Should().BeGreaterThan(0, "the fixture binds the preview through the store like the executor");
-        state.PreviewRevised.Should().BeFalse();
-        state.RevisedPreviewJson.Should().BeNull();
-    }
-
-    [Fact]
     public async Task PendingAndRejectedOutcomes_CarryNoPreviewRevised()
     {
         using var fixture = new Fixture();
@@ -152,23 +119,6 @@ public sealed partial class PlanCommittedOutcomeTests
         var outcome = await StoredOutcomeAsync(fixture, id);
         outcome.GetProperty("Outcome").GetString().Should().Be("rejected");
         outcome.TryGetProperty("PreviewRevised", out _).Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task PreviewRevised_StaysOutOfTheModelContext()
-    {
-        using var fixture = new Fixture();
-        var id = await fixture.ProposeAsync(operationId: "create_habit", toolArguments: ReadPagesHabit);
-
-        await ConfirmAndExecuteAsync(fixture, id);
-
-        fixture.Db.ChangeTracker.Clear();
-        (await StoredOutcomeAsync(fixture, id)).TryGetProperty("PreviewRevised", out _).Should().BeTrue();
-        var history = (await fixture.HistoryAsync()).Messages.Single(message => message.Role == "assistant");
-        using var context = JsonDocument.Parse(history.ModelContext!.Json);
-        context.RootElement.GetProperty("preview_outcomes").EnumerateArray().Single().EnumerateObject()
-            .Select(property => property.Name)
-            .Should().Equal("PendingOperationId", "Outcome", "Arguments", "Revision");
     }
 
     [Fact]

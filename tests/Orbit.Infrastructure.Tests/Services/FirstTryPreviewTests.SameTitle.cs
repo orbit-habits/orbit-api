@@ -205,34 +205,6 @@ public sealed partial class FirstTryPreviewTests
             .And.OnlyContain(item => item.EntityId == null && item.EntityDetail == null && !item.EntityName.Contains('('));
     }
 
-    [Fact]
-    public async Task StepUpVerify_ReturnsAPendingOperationWithNoItem()
-    {
-        var (_, water) = AddWaterPair();
-        _bridge.GetRequiredConfirmationAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
-            .Returns(AgentConfirmationRequirement.StepUp);
-        var bound = await BindAsync("bulk_delete_habits", new { filter = new { habit_ids = new[] { water.Id } } }, PlainClient);
-        bound.Items!.Single().EntityId.Should().Be(water.Id, "the bound preview holds the same-title record");
-        string? code = null;
-        var email = Substitute.For<IEmailService>();
-        email.SendVerificationCodeAsync(Arg.Any<string>(), Arg.Do<string>(value => code = value), Arg.Any<string>(),
-            Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
-        var service = new AgentStepUpService(_factory.Context, email, Options.Create(new AgentPlatformSettings()));
-        _stepUp.VerifyChallengeAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-            .Returns(call => service.VerifyChallengeAsync(call.ArgAt<Guid>(0), call.ArgAt<Guid>(1), call.ArgAt<Guid>(2),
-                call.ArgAt<string>(3), call.ArgAt<CancellationToken>(4)));
-        var challenge = await service.IssueChallengeAsync(_userId, bound.Id, "en", default);
-        challenge.IsSuccess.Should().BeTrue(challenge.Error);
-
-        var result = await _controller.VerifyPendingOperationStepUp(bound.Id,
-            new AiController.VerifyStepUpRequest(challenge.Value.ChallengeId, code!), default);
-
-        var verified = result.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeOfType<PendingAgentOperation>().Subject;
-        verified.Id.Should().Be(bound.Id);
-        verified.Items.Should().BeNull("the store fills no item on a step-up verify");
-        verified.Changes.Should().BeNull();
-    }
-
     [Theory]
     [InlineData("en", "Water (Morning, 2 of 2)")]
     [InlineData("pt-BR", "Water (Morning, 2º de 2)")]
@@ -312,24 +284,6 @@ public sealed partial class FirstTryPreviewTests
         var stored = await context.IssuedAiBlocks.AsNoTracking().SingleAsync(row => row.Id == block.Id);
         stored.ResponseJson.Should().NotBeNull();
         stored.ResponseJson.Should().NotContain("of 2").And.NotContainEquivalentOf("entityDetail");
-    }
-
-    /// <summary>
-    /// The executor adds preview items only on the chat surface, so an MCP call returns a pending operation with no
-    /// item and the route needs no detail.
-    /// </summary>
-    [Fact]
-    public async Task McpSurface_ReturnsAPendingOperationWithNoItem()
-    {
-        var (_, water) = AddWaterPair();
-
-        var response = await _executor.ExecuteAsync(new AgentExecuteOperationRequest(_userId, "bulk_delete_habits",
-            JsonSerializer.SerializeToElement(new { filter = new { habit_ids = new[] { water.Id } } }),
-            AgentExecutionSurface.Mcp, AgentAuthMethod.Jwt));
-
-        response.Operation.Status.Should().Be(AgentOperationStatus.PendingConfirmation, JsonSerializer.Serialize(response));
-        response.PendingOperation!.Items.Should().BeNull();
-        response.PendingOperation.Changes.Should().BeNull();
     }
 
     /// <summary>

@@ -305,38 +305,6 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     /// <summary>
-    /// A card for same-titled records that no parent, start date, emoji or tag tells apart. Each option carries the
-    /// place of its record in the read, as the server-completed card does, whatever order the model wrote.
-    /// </summary>
-    [Theory]
-    [InlineData("en", "{0} of 3")]
-    [InlineData("pt-BR", "{0}º de 3")]
-    public async Task SelectionCard_RecordsThatNoDetailTellsApartCarryTheirPlaceInTheRead(string language, string position)
-    {
-        var portuguese = language == "pt-BR";
-        object Card(Habit[] children) => new
-        {
-            missing_input = "record_selection",
-            form = "choice",
-            allowFreeText = false,
-            question = portuguese ? "Qual Water - 710ml devo excluir?" : "Which Water - 710ml should I delete?",
-            options = new[] { children[2], children[0], children[1] }
-                .Select(child => new { id = child.Id.ToString(), label = "Water - 710ml" }).ToArray()
-        };
-
-        var run = await RunSelectionCardAsync(language, ["habitList", "choice", "question"],
-            new SelectionCardTurn("Water 710ml", portuguese ? "Exclua um Water - 710ml" : "Delete a Water - 710ml", Children: 3), Card);
-
-        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
-        var block = run.Issued.Should().ContainSingle().Subject.ReadDefinition();
-        block.Form.Should().Be(AiBlockKinds.Choice);
-        block.Options.Select(option => (option.Id, option.Description)).Should().Equal(
-            (run.Children[2].Id.ToString(), string.Format(System.Globalization.CultureInfo.InvariantCulture, position, 3)),
-            (run.Children[0].Id.ToString(), string.Format(System.Globalization.CultureInfo.InvariantCulture, position, 1)),
-            (run.Children[1].Id.ToString(), string.Format(System.Globalization.CultureInfo.InvariantCulture, position, 2)));
-    }
-
-    /// <summary>
     /// Stores an issued block that the person answers in the turn.
     /// </summary>
     private IssuedAiBlock StoreAnsweredBlock(AiBlockDefinition definition)

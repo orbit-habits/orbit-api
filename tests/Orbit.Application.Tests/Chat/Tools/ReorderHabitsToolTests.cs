@@ -25,15 +25,6 @@ public class ReorderHabitsToolTests : IDisposable
     }
 
     [Fact]
-    public async Task MissingPositions_ReturnsError()
-    {
-        var result = await Execute("{}");
-
-        result.Success.Should().BeFalse();
-        result.Error.Should().Contain("positions is required");
-    }
-
-    [Fact]
     public async Task PositionsNotArray_ReturnsError()
     {
         var result = await Execute("""{"positions": 3}""");

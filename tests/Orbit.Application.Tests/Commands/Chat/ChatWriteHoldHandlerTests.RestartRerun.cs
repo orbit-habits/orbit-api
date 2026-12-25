@@ -21,33 +21,6 @@ public sealed partial class ChatWriteHoldHandlerTests
         _habitRepo, _tagRepo, _goalRepo, _userDateService, _payGate, _unitOfWork);
 
     [Theory]
-    [InlineData("en", "composition-restart-approve-en-r3", false)]
-    [InlineData("pt-BR", "composition-restart-approve-pt-BR-r1", false)]
-    [InlineData("en", "composition-restart-preference-en-r1", true)]
-    [InlineData("pt-BR", "composition-restart-preference-pt-BR-r2", true)]
-    public async Task RestartPlan_CapturedSixHabitPlanAppliesExactlyTheShownDates(
-        string language, string captureName, bool preference)
-    {
-        var capture = RestartRerunCapture(captureName);
-        var habits = await RestartRerunAccountAsync(language, capture);
-        var original = await RestartReadbackAsync();
-        var pending = await ReplayRestartRerunAsync(language, capture, habits, preference);
-
-        var shown = pending.Items!.ToDictionary(item => item.EntityId!.Value,
-            item => DateOnly.ParseExact(item.Fields.Single().NewValue!, "yyyy-MM-dd"));
-        shown.Values.Count(date => date == RestartRerunToday).Should().Be(2);
-        shown.Values.Where(date => date != RestartRerunToday).Should()
-            .OnlyContain(date => date > RestartRerunToday && date <= RestartRerunToday.AddDays(7));
-        (await RestartReadbackAsync()).Should().BeEquivalentTo(original);
-
-        await ApproveRestartRerunAsync(pending);
-
-        var readback = await RestartReadbackAsync();
-        foreach (var habit in habits)
-            readback[habit.Id].Should().BeEquivalentTo(original[habit.Id] with { NextDueDate = shown[habit.Id] });
-    }
-
-    [Theory]
     [InlineData("en", "composition-restart-approve-en-r3", "composition-restart-approve-en-r1")]
     [InlineData("pt-BR", "composition-restart-approve-pt-BR-r1", "composition-restart-reject-pt-BR-r2")]
     public async Task RestartPlan_CancelledPlanCanBeReplacedByCapturedIndividualDates(

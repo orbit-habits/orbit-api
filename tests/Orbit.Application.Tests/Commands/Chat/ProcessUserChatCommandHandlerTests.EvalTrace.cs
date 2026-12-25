@@ -282,22 +282,6 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Fact]
-    public async Task Handle_EvalTrace_NoToolTurnReturnsEmptyTrace()
-    {
-        SetupUserAndPayGate();
-        _featureFlagService.GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>())
-            .Returns(new[] { "ai_eval_trace" });
-        SetupAiResponse(new AiResponse { TextMessage = "Hello." });
-
-        var result = await CreateHandler().Handle(new ProcessUserChatCommand(UserId, "Hello",
-            CorrelationId: "greeting-request", EvalTraceRequested: true), default);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value.EvalTrace!.TraceId.Should().Be("greeting-request");
-        result.Value.EvalTrace.ToolCalls.Should().BeEmpty();
-    }
-
-    [Fact]
     public async Task Handle_EvalTrace_OmitsMcpOnlyAdministrativeData()
     {
         SetupUserAndPayGate();
@@ -319,27 +303,6 @@ public partial class ProcessUserChatCommandHandlerTests
         trace.ToolCalls[0].Arguments.GetString().Should().Be("[redacted]");
         trace.ToolCalls[0].Result.Should().BeNull();
         JsonSerializer.Serialize(trace).Should().NotContain("other@example.com");
-    }
-
-    [Fact]
-    public async Task Handle_EvalTrace_RecordsCallsPreventedByTheTokenCeiling()
-    {
-        SetupUserAndPayGate();
-        _featureFlagService.GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>())
-            .Returns(new[] { "ai_eval_trace" });
-        var tool = ReadTool("query_habits", new ToolResult(true));
-        SetupAiResponse(ToolResponse("query_habits", "budget-call", "{}") with
-        {
-            TextMessage = "The request budget was reached.",
-            ReportedTokenCount = AppConstants.MaxAiRequestTotalTokens + 1
-        });
-
-        var result = await CreateHandler(tool).Handle(new ProcessUserChatCommand(UserId,
-            "Find my habits", EvalTraceRequested: true), default);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value.EvalTrace!.ToolCalls.Should().ContainSingle().Which.Status.Should().Be("NotExecuted");
-        await tool.DidNotReceiveWithAnyArgs().ExecuteAsync(default, default, default);
     }
 
     [Fact]

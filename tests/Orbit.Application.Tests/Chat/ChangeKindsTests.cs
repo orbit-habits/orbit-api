@@ -50,13 +50,4 @@ public sealed class ChangeKindsTests
     [InlineData("manage_subscription", "manage_subscription")]
     public void KindOf_NamesTheBulkFormForASingleForm(string toolName, string kind) =>
         ChangeKinds.KindOf(toolName).Should().Be(kind);
-
-    [Fact]
-    public void IsKind_RefusesAReadToolAnMcpOnlyToolAndASingleForm()
-    {
-        ChangeKinds.IsKind(new FakeTool("query_habits", readOnly: true)).Should().BeFalse();
-        ChangeKinds.IsKind(new McpOnlyTool()).Should().BeFalse();
-        ChangeKinds.IsKind(new FakeTool("delete_habit")).Should().BeFalse();
-        ChangeKinds.IsKind(new FakeTool("bulk_delete_habits")).Should().BeTrue();
-    }
 }

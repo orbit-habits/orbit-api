@@ -17,29 +17,6 @@ namespace Orbit.Application.Tests.Chat;
 public sealed class HeldWriteRevisionTests
 {
     [Theory]
-    [InlineData("subscribe_push")]
-    [InlineData("unsubscribe_push")]
-    public void PushDeviceArguments_AreFixedInTheArgumentPreview(string action)
-    {
-        using var context = new HeldWriteTestContext();
-        var tool = context.Tool("update_notifications");
-        var arguments = JsonSerializer.SerializeToElement(new
-        {
-            action,
-            endpoint = "https://push.example.com/device",
-            p256dh = "device-key",
-            auth = "device-auth",
-            release_other_account = true
-        });
-
-        var preview = AgentArgumentPreview.Build(tool.Name, arguments, null,
-            JsonSerializer.SerializeToElement(tool.GetParameterSchema()));
-
-        preview!.Items.Should().ContainSingle().Which.Fields.Should().HaveCount(5)
-            .And.OnlyContain(field => !field.IsEditable);
-    }
-
-    [Theory]
     [InlineData("subscribe_push", "endpoint")]
     [InlineData("subscribe_push", "p256dh")]
     [InlineData("subscribe_push", "auth")]

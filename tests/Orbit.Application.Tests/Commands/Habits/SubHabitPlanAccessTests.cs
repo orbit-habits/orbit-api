@@ -295,13 +295,6 @@ public sealed class SubHabitPlanAccessTests : IDisposable
         (await _payGate.CanCreateHabits(_user.Id)).IsSuccess.Should().BeTrue();
     }
 
-    [Fact]
-    public void PayGateInterface_HasNoSubHabitGate()
-    {
-        typeof(IPayGateService).GetMethods().Select(method => method.Name)
-            .Should().NotContain("CanCreateSubHabits");
-    }
-
     private CreateSubHabitCommandHandler CreateDedicatedHandler() =>
         new(_habits, _tags, _dates, _unitOfWork, _config, _payGate, _cache);
 

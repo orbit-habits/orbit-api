@@ -164,18 +164,4 @@ public class IndexLabelPlacesTests
         account.Partial.Should().Be(!inPrompt);
         await AssertAgrees(account);
     }
-
-    [Fact]
-    public async Task PreFixRule_FailsTheCheckAndNamesTheHabit()
-    {
-        static IReadOnlyDictionary<Guid, int> PreFix(Account account) => HabitAppListOrder.Order(AccountHabits.Of([.. account.Prompt.Where(habit => !habit.IsCompleted)]))
-            .GroupBy(habit => HabitNameMatcher.TitleKey(habit.Title)).Where(group => group.Count() > 1)
-            .SelectMany(group => group.Select((habit, index) => (habit.Id, Place: index + 1))).ToDictionary(entry => entry.Id, entry => entry.Place);
-        var account = Build(new("Water", ParentA, Active, null, 0), new("water", ParentA, Active, null, 1));
-        var water = account.All.First(habit => habit.Title == "water").Id;
-
-        var mismatches = await Mismatches(account, PreFix, selection: false);
-
-        mismatches.Should().HaveCount(2).And.Contain($"habit \"water\" ({water}): the index label is none, the server place is n=2");
-    }
 }

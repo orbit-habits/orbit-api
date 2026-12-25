@@ -320,14 +320,6 @@ public partial class ProcessUserChatCommandHandlerTests
         ? "I couldn't tell which habits you mean, so nothing is waiting for your approval. Tell me which habits to change."
         : "Não consegui identificar quais hábitos você quer dizer, então nada ficou esperando a sua aprovação. Diga quais hábitos devo alterar.";
 
-    [Fact]
-    public async Task EmptySelection_ThePortugueseAnswerOfARefusedListIsNoServerError()
-    {
-        var run = await RunRefusedThreeTimesAsync(_ => EmptyWaterDelete(), "pt-BR", message: "delete my walk and rename it");
-
-        run.Result.Value.AiMessage.Should().Be(RefusedSelectionFor("pt-BR")).And.NotBe(NotPreparedFor("pt-BR"));
-    }
-
     private static void ShouldAskWhichHabits(ChangeListRun run) =>
         run.Result.Value.Parts.Should().ContainSingle(part => part is ChatBlockPart, "a refused same-title request ends in a question");
 

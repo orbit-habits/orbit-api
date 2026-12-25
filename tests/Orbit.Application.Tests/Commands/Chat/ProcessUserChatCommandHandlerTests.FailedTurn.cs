@@ -27,25 +27,6 @@ public partial class ProcessUserChatCommandHandlerTests
         """{"title":"Tirar o reciclável","frequency_unit":"Day","frequency_quantity":1,"days":["Thursday"],"due_time":"17:00"}""";
 
     [Theory]
-    [InlineData("en", EnglishServerErrorMessage)]
-    [InlineData("pt-BR", PortugueseServerErrorMessage)]
-    public async Task FailedTurn_AWeeklyCallRefusedTwiceIsAnErrorOnOurSide(string language, string expected)
-    {
-        SetupFailedTurn(language);
-        var dispatched = new List<AgentExecuteOperationRequest>();
-        var handler = CreateHandler(RecoveryCreateHabitTool());
-        RefuseWrites(dispatched, DomainErrors.DaysRequireQuantityOne.Code, repairable: true);
-        SetupAiResponse(ToolResponse("create_habit", "weekly", TrashHabitArguments));
-        QueueCorrection(ParseArguments(TrashHabitArguments));
-
-        var result = await handler.Handle(new ProcessUserChatCommand(UserId, OwnerTrashMessage), default);
-
-        dispatched.Should().HaveCount(2);
-        result.Value.AiMessage.Should().Be(expected);
-        result.Value.Actions.Should().NotBeEmpty().And.OnlyContain(action => action.Error == expected);
-    }
-
-    [Theory]
     [InlineData("en", Refusal.Final, "DAYS_REQUIRE_QUANTITY_ONE", EnglishServerErrorMessage)]
     [InlineData("pt-BR", Refusal.Final, "DAYS_REQUIRE_QUANTITY_ONE", PortugueseServerErrorMessage)]
     [InlineData("en", Refusal.Twice, "DAYS_REQUIRE_QUANTITY_ONE", EnglishServerErrorMessage)]

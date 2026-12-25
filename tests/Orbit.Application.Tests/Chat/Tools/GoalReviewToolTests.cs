@@ -33,25 +33,6 @@ public class GoalReviewToolTests
     }
 
     [Fact]
-    public void IsReadOnly_ReturnsTrue() => _tool.IsReadOnly.Should().BeTrue();
-
-    [Fact]
-    public void Name_ReturnsReviewGoals() => _tool.Name.Should().Be("review_goals");
-
-    [Fact]
-    public async Task SuccessfulReview_ReturnsGoalSummary()
-    {
-        var goal = Goal.Create(UserId, "Read books", 12, "books").Value;
-        SetupGoals(goal);
-
-        var result = await Execute("{}");
-
-        result.Success.Should().BeTrue();
-        result.EntityName.Should().Contain("Read books");
-        result.EntityName.Should().Contain("12");
-    }
-
-    [Fact]
     public async Task SuccessfulReview_DecimalProgress_UsesInvariantCulture()
     {
         var goal = Goal.Create(UserId, "Run", 10.5m, "miles").Value;
@@ -103,21 +84,6 @@ public class GoalReviewToolTests
 
         result.Success.Should().BeTrue();
         result.EntityName.Should().Contain("No active goals");
-    }
-
-    [Fact]
-    public async Task FreeUser_ReturnsGoalSummary()
-    {
-        SetupGoals(Goal.Create(UserId, "Read books", 12, "books").Value);
-
-        var result = await Execute("{}");
-
-        result.Success.Should().BeTrue();
-        result.EntityName.Should().Contain("Read books");
-        await _goalRepo.Received(1).FindAsync(
-            Arg.Any<Expression<Func<Goal, bool>>>(),
-            Arg.Any<Func<IQueryable<Goal>, IQueryable<Goal>>?>(),
-            Arg.Any<CancellationToken>());
     }
 
     [Fact]

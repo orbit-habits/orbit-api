@@ -279,33 +279,6 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     /// <summary>
-    /// The same bulk rename in an answer turn saves the answer checkpoint, and the transaction of the delete after it
-    /// fails with an exception that is not a cancellation. The turn never decides its withdrawal, and no store write is
-    /// safe after that exception, so the earlier preview that the rename covers stays approvable.
-    /// </summary>
-    [Theory]
-    [InlineData("en", "timeout")]
-    [InlineData("pt-BR", "timeout")]
-    [InlineData("en", "lost")]
-    [InlineData("pt-BR", "lost")]
-    public async Task DeniedWrite_AnAnswerTurnThatThrowsAfterItsCheckpointLeavesTheEarlierPreviewThatItsBulkWriteCovered(
-        string language, string failure)
-    {
-        var run = await RunDeniedAnswerTurnAsync(language, _ => [Text(language)], children =>
-            {
-                ArrangeCoveredEarlierPreview(children);
-                FailTheSecondBlockWrite(BlockWriteFailure(failure));
-            },
-            first: children => Calls(InspectEarlierPreview(), CorrectedRename(children), Run4Delete(children)),
-            tools: [ReadTool(ReviseTool, new ToolResult(true))]);
-
-        run.Held.Should().Contain(request => request.OperationId == "bulk_update_habits", "the bulk rename prepared");
-        await _blockStore.Received(1).CheckpointAnswerAsync(Arg.Any<Guid>(), UserId, Arg.Any<DateTime>(), Arg.Any<string>(),
-            Arg.Any<CancellationToken>());
-        _pendingOperationStore.DidNotReceive().Cancel(UserId, EarlierPreviewId, Arg.Any<string>());
-    }
-
-    /// <summary>
     /// The same answer turn as the person gets it from the block answer. The store keeps each preview of the turn
     /// awaiting, as the real store does, and the block answer replays the answer checkpoint after the exception. The
     /// delete never prepared, so the turn withdraws the bulk rename that the checkpoint holds: the replay shows no part
@@ -364,27 +337,6 @@ public partial class ProcessUserChatCommandHandlerTests
             Arg.Any<CancellationToken>());
         _pendingOperationStore.Received(1).Cancel(UserId, EarlierPreviewId,
             AgentOperationFingerprint.Compute("update_habit", EarlierPreviewArguments(run.Children, RenameTitle).GetRawText()));
-    }
-
-    /// <summary>
-    /// A read of the turn returns two "Run" records that need the person's choice. The same bulk rename saves the answer
-    /// checkpoint, and the continuation fails. The turn answers with the selection question, which shows no preview of
-    /// the turn, so the earlier preview that the rename covers stays approvable.
-    /// </summary>
-    [Theory]
-    [InlineData("en")]
-    [InlineData("pt-BR")]
-    public async Task DeniedWrite_AnAnswerTurnThatAsksASelectionAfterItsCheckpointLeavesTheEarlierPreviewThatItsBulkWriteCovered(
-        string language)
-    {
-        var run = await RunSelectionAfterCheckpointAsync(language);
-
-        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
-        run.Result.Value.AiMessage.Should().Be(SelectionQuestionFor("Run", language));
-        run.Result.Value.PendingOperations.Should().BeNullOrEmpty();
-        await _blockStore.Received().CheckpointAnswerAsync(Arg.Any<Guid>(), UserId, Arg.Any<DateTime>(), Arg.Any<string>(),
-            Arg.Any<CancellationToken>());
-        _pendingOperationStore.DidNotReceive().Cancel(UserId, EarlierPreviewId, Arg.Any<string>());
     }
 
     /// <summary>

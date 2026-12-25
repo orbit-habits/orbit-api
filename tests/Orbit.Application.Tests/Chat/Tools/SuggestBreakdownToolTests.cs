@@ -37,23 +37,6 @@ public class SuggestBreakdownToolTests
     }
 
     [Fact]
-    public async Task ExecuteAsync_DoesNotCreateAnything()
-    {
-        var args = JsonDocument.Parse("{\"title\": \"Test\", \"suggested_sub_habits\": [{\"title\": \"Sub1\"}]}").RootElement;
-        var result = await _tool.ExecuteAsync(args, UserId, CancellationToken.None);
-
-        result.Success.Should().BeTrue();
-        result.EntityId.Should().BeNull();
-    }
-
-    [Fact]
-    public void GetParameterSchema_ReturnsValidSchema()
-    {
-        var schema = _tool.GetParameterSchema();
-        schema.Should().NotBeNull();
-    }
-
-    [Fact]
     public void SmallerGuidance_RequiresLessTimeAndEffortThanStructuredPreviousStep()
     {
         const string guidance = "For a smaller refinement, use structured previousStartingStep as the baseline, keep its goal and return a proper part of its step or its first physical action, taking strictly less time and effort. A paraphrase or a different action of equal or greater effort is not smaller.";

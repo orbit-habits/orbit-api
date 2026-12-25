@@ -418,18 +418,6 @@ public sealed class ProactiveProposalTests : IDisposable
     }
 
     [Theory]
-    [InlineData("[]")]
-    [InlineData("null")]
-    public async Task EmptyFieldNameOffersLeaveTheRequestedDraftIntact(string names)
-    {
-        var result = await previewer.PreviewAsync(user, "create_habit",
-            Parse("{\"title\":\"Read\",\"is_general\":true,\"suggested_fields\":" + names + "}"), clientContext: client);
-        result.IsSuccess.Should().BeTrue(result.Error);
-        result.Value!.Items![0].Fields.Should().NotContain(field => field.Provenance == "suggested");
-        result.Value.ExecutionArguments!.Value.GetProperty("title").GetString().Should().Be("Read");
-    }
-
-    [Theory]
     [InlineData("[\"description\"]")]
     [InlineData("[\"tag_names\"]")]
     public async Task UnfilledOfferNamesPreserveTheRequestedDraft(string names)

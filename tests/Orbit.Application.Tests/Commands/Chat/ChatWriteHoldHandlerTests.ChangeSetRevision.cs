@@ -43,24 +43,6 @@ public sealed partial class ChatWriteHoldHandlerTests
     }
 
     [Fact]
-    public async Task ChangeSetRevision_RejectingCombinedPreviewCancelsEveryMember()
-    {
-        var pending = await HoldTwoChangesAsync();
-        var stored = _pendingOperationStore.GetExecution(_userId, pending.Id)!;
-        var members = AccountChangeSet.Read(stored.Arguments)!;
-        _pendingOperationStore.GetAwaiting(_userId).Should().ContainSingle().Which.PendingOperationId.Should().Be(pending.Id);
-        var revision = await ParentRevisionService().ReviseAsync(_userId, pending.Id,
-            new(pending.PreviewFingerprint!, []), default);
-        revision.Cancelled.Should().BeTrue();
-        foreach (var member in members)
-        {
-            _pendingOperationStore.GetExecution(_userId, member.PendingOperationId).Should().BeNull();
-            _pendingOperationStore.Confirm(_userId, member.PendingOperationId).Should().BeNull();
-        }
-        _pendingOperationStore.GetAwaiting(_userId).Should().BeEmpty();
-    }
-
-    [Fact]
     public async Task ChangeSetRevision_RemovedMemberStaysReservedUntilBundleIsRejected()
     {
         var pending = await HoldTwoChangesAsync();

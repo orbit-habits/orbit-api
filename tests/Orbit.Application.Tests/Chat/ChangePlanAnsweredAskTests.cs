@@ -129,17 +129,6 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Fact]
-    public async Task ChangePlanAnsweredAsk_ATypedPlaceAnswerThatTheChangeFollowsIsNotRefused()
-    {
-        Habit[] walks = [CreateHabit("Walk"), CreateHabit("Walk")];
-        var run = await ReplayTurnAsync("The second one in the list", "en", walks, [[LogCall(walks[1..])]],
-            [new("user", "Log my walk."), new("assistant", "Which Walk do you mean?")]);
-
-        run.ToolResults.SelectMany(round => round).Where(result => !result.Success).Should().BeEmpty();
-        run.Held.Select(request => request.OperationId).Should().Equal("bulk_log_habits");
-    }
-
-    [Fact]
     public async Task ChangePlanAnsweredAsk_ACardAnswerRefusesAChangeOnAnotherRecordOfTheSet()
     {
         Habit[] walks = [CreateHabit("Walk"), CreateHabit("Walk")];

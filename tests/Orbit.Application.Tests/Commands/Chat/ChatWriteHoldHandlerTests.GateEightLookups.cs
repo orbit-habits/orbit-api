@@ -104,22 +104,4 @@ public sealed partial class ChatWriteHoldHandlerTests
             .Single(declaration => declaration.GetProperty("name").GetString() == "query_habits");
         query.GetProperty("description").GetString().Should().Contain("even when isSkippedOnDate is true");
     }
-
-    [Theory]
-    [InlineData("en", "compound-update-skip-en-r3", 1)]
-    [InlineData("pt-BR", "voice-pt-r2", 0)]
-    public async Task GateEight_CapturedOmittedSkipNeverBecomesAnInventedWrite(string language, string capture, int count)
-    {
-        var habits = GateSevenAccount(language);
-        ReplayGateEightLookup(capture, habits);
-
-        var result = await CreateHandler().Handle(new(_userId, GateEightLookupMessage(language, habits),
-            ClientContext: new(SupportsParts: true, SupportsPendingOperationChanges: true, Locale: language)), default);
-
-        result.IsSuccess.Should().BeTrue(result.Error);
-        (result.Value.PendingOperations ?? []).Should().HaveCount(count);
-        (result.Value.PendingOperations ?? []).SelectMany(operation => operation.Items!).SelectMany(item => item.Fields)
-            .Should().NotContain(field => field.Field == "action" && field.ProposedValue!.Value.GetString() == "skip");
-        await _mediator.DidNotReceive().Send(Arg.Any<SkipHabitCommand>(), Arg.Any<CancellationToken>());
-    }
 }

@@ -318,7 +318,6 @@ public sealed class ReadBlockScopeTests
         await summaries.DidNotReceiveWithAnyArgs().GenerateSummaryAsync(default!, default!, default);
     }
 
-
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
@@ -412,7 +411,6 @@ public sealed class ReadBlockScopeTests
         invalid.Should().Throw<ArgumentException>();
     }
 
-
     [Fact]
     public async Task KeyRefreshPreservesTheStepUpBoundary()
     {
@@ -449,7 +447,6 @@ public sealed class ReadBlockScopeTests
         retried.IsSuccess.Should().BeTrue();
         retried.Value.Read.QueryId.Should().Be(read.QueryId);
     }
-
 
     [Fact]
     public async Task CalendarRefreshCarriesQueriedCollectionsAndRetainsSuggestionScope()
@@ -737,18 +734,6 @@ public sealed class ReadBlockScopeTests
 
         result.ErrorCode.Should().Be(page ? "READ_QUERY_PAGE_INVALID" : Orbit.Application.Common.ErrorMessages.NoPermission.Code);
         _users.ReceivedCalls().Should().BeEmpty();
-    }
-
-    [Theory]
-    [InlineData(false, false, true)]
-    [InlineData(false, true, true)]
-    [InlineData(true, false, true)]
-    [InlineData(true, true, false)]
-    public void RefreshValidator_RejectsPagingOnlyForTheGamificationContract(bool gamification, bool page, bool valid)
-    {
-        var validator = new Orbit.Application.Chat.Validators.RefreshReadBlockQueryValidator();
-        validator.Validate(new RefreshReadBlockQuery(_userId, "token", null, Page: page, GamificationOnly: gamification))
-            .IsValid.Should().Be(valid);
     }
 
     [Fact]

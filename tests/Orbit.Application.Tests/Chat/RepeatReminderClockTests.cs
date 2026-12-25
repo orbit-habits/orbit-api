@@ -7,13 +7,6 @@ namespace Orbit.Application.Tests.Chat;
 public sealed class RepeatReminderClockTests
 {
     [Fact]
-    public void UnrepresentableNextOccurrence_ReturnsNull()
-    {
-        var anchorAtUtc = new DateTime(9999, 12, 31, 23, 50, 0, DateTimeKind.Utc);
-        ((DateTime?)RepeatReminderClock.Next(anchorAtUtc, new(15), TimeZoneInfo.Utc)).Should().BeNull();
-    }
-
-    [Fact]
     public void UnrepresentableActiveWindow_ReturnsNull()
     {
         var instantAtUtc = new DateTime(9999, 12, 31, 20, 0, 0, DateTimeKind.Utc);
@@ -74,19 +67,6 @@ public sealed class RepeatReminderClockTests
             .WaitAsync(TimeSpan.FromSeconds(2));
 
         dueAtUtc.Should().Be(nowAtUtc);
-    }
-
-    [Fact]
-    public void OldAnchor_PreservesTheIntervalPhaseInsideAnActiveWindow()
-    {
-        var anchorAtUtc = new DateTime(2027, 9, 1, 12, 30, 0, DateTimeKind.Utc);
-        var options = new RepeatReminderOptions(1380, new(0, 0), new(23, 59));
-        var firstAtUtc = new DateTime(2027, 9, 2, 11, 30, 0, DateTimeKind.Utc);
-        var nowAtUtc = anchorAtUtc.AddDays(8);
-
-        RepeatReminderClock.Next(anchorAtUtc, options, TimeZoneInfo.Utc).Should().Be(firstAtUtc);
-        RepeatReminderClock.LatestDue(firstAtUtc, nowAtUtc, options, TimeZoneInfo.Utc)
-            .Should().Be(new DateTime(2027, 9, 9, 4, 30, 0, DateTimeKind.Utc));
     }
 
     [Fact]

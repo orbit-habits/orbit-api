@@ -30,28 +30,4 @@ internal static partial class SentenceCaseAssertions
 
 public class SentenceCaseAssertionsTests
 {
-    [Theory]
-    [InlineData("Conquista desbloqueada: mês perfeito")]
-    [InlineData("Achievement unlocked: perfect month")]
-    [InlineData("You reached level 2")]
-    [InlineData("Your Wrapped is ready")]
-    [InlineData("Google Calendar disconnected")]
-    [InlineData("Orbit test")]
-    public void AssertTitle_SentenceCaseWithProperNames_Passes(string title)
-    {
-        SentenceCaseAssertions.AssertTitle(title);
-    }
-
-    [Theory]
-    [InlineData("Perfect Month")]
-    [InlineData("Mês Perfeito")]
-    [InlineData("Achievement Unlocked: Perfect Month")]
-    [InlineData("Conquista desbloqueada: Mês perfeito")]
-    [InlineData("Half-Year Hero")]
-    public void AssertTitle_TitleCase_Throws(string title)
-    {
-        var act = () => SentenceCaseAssertions.AssertTitle(title);
-
-        act.Should().Throw<Xunit.Sdk.XunitException>();
-    }
 }

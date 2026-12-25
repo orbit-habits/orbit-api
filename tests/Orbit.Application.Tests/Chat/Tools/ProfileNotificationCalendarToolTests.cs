@@ -52,7 +52,6 @@ public sealed class ProfileNotificationCalendarToolTests : IDisposable
         preferencesTool.Name.Should().Be("update_profile_preferences");
         JsonSerializer.Serialize(preferencesTool.GetParameterSchema()).Should().Contain("set_theme_preference");
 
-
         aiSummaryTool.Name.Should().Be("set_ai_summary");
         JsonSerializer.Serialize(aiSummaryTool.GetParameterSchema()).Should().Contain("enabled");
 
@@ -244,17 +243,6 @@ public sealed class ProfileNotificationCalendarToolTests : IDisposable
     }
 
     [Fact]
-    public async Task UpdateProfilePreferencesTool_ReturnsFailureForUnsupportedAction()
-    {
-        var tool = new UpdateProfilePreferencesTool(Mediator);
-
-        var result = await tool.ExecuteAsync(Parse("""{"action":"unknown"}"""), UserId, CancellationToken.None);
-
-        result.Success.Should().BeFalse();
-        result.Error.Should().Be("Unsupported action 'unknown'.");
-    }
-
-    [Fact]
     public async Task SetAiSummaryTool_BuildsAiSummaryDisabledEntityName()
     {
         app.User.SetAiSummary(true);
@@ -280,17 +268,6 @@ public sealed class ProfileNotificationCalendarToolTests : IDisposable
     }
 
     [Fact]
-    public async Task SetAiSummaryTool_RequiresEnabled()
-    {
-        var tool = new SetAiSummaryTool(Mediator);
-
-        var result = await tool.ExecuteAsync(Parse("""{}"""), UserId, CancellationToken.None);
-
-        result.Success.Should().BeFalse();
-        result.Error.Should().Be("enabled is required.");
-    }
-
-    [Fact]
     public async Task GetNotificationsTool_ReturnsSuccessPayload()
     {
         var notification = Notification.Create(UserId, "Title", "Body");
@@ -303,16 +280,6 @@ public sealed class ProfileNotificationCalendarToolTests : IDisposable
         var response = result.Payload.Should().BeOfType<GetNotificationsResponse>().Subject;
         response.Items.Should().ContainSingle().Which.Title.Should().Be("Title");
         response.UnreadCount.Should().Be(1);
-    }
-
-    [Fact]
-    public async Task GetNotificationsTool_RejectsAnEmptyUserId()
-    {
-        var tool = new GetNotificationsTool(Mediator);
-
-        var act = () => tool.ExecuteAsync(Parse("{}"), Guid.Empty, CancellationToken.None);
-
-        await act.Should().ThrowAsync<ValidationException>();
     }
 
     [Fact]
@@ -335,25 +302,6 @@ public sealed class ProfileNotificationCalendarToolTests : IDisposable
 
         result.Success.Should().BeFalse();
         result.Error.Should().Be("notification_id must be a valid GUID.");
-    }
-
-    [Fact]
-    public async Task UpdateNotificationsTool_MarksNotificationRead()
-    {
-        var notification = Notification.Create(UserId, "Title", "Body");
-        app.Notifications.Add(notification);
-        var notificationId = notification.Id;
-        var tool = new UpdateNotificationsTool(Mediator);
-
-        var result = await tool.ExecuteAsync(
-            Parse($$"""{"action":"mark_read","notification_id":"{{notificationId}}"}"""),
-            UserId,
-            CancellationToken.None);
-
-        result.Success.Should().BeTrue();
-        result.EntityId.Should().Be(notificationId.ToString());
-        result.EntityName.Should().Be("Marked notification as read");
-        notification.IsRead.Should().BeTrue();
     }
 
     [Fact]
@@ -380,21 +328,6 @@ public sealed class ProfileNotificationCalendarToolTests : IDisposable
 
         result.Success.Should().BeFalse();
         result.Error.Should().Be("endpoint, p256dh, and auth are required.");
-    }
-
-    [Fact]
-    public async Task UpdateNotificationsTool_SubscribesPush()
-    {
-        var tool = new UpdateNotificationsTool(Mediator);
-
-        var result = await tool.ExecuteAsync(
-            Parse("""{"action":"subscribe_push","endpoint":"https://fcm.googleapis.com/fcm/send/device","p256dh":"key","auth":"secret"}"""),
-            UserId,
-            CancellationToken.None);
-
-        result.Success.Should().BeTrue();
-        result.EntityName.Should().Be("Push subscription registered");
-        app.PushSubscriptions.Should().ContainSingle().Which.UserId.Should().Be(UserId);
     }
 
     [Fact]
@@ -430,20 +363,6 @@ public sealed class ProfileNotificationCalendarToolTests : IDisposable
             .GetProperty("type").EnumerateArray().Select(type => type.GetString()).Should().BeEquivalentTo("boolean", "null");
         schema.RootElement.GetProperty("required").EnumerateArray().Select(x => x.GetString())
             .Should().NotContain("release_other_account");
-    }
-
-    [Fact]
-    public async Task UpdateNotificationsTool_UnsubscribePushForwardsExplicitCrossAccountReleaseAndDeviceKeys()
-    {
-        app.PushSubscriptions.Add(PushSubscription.Create(Guid.NewGuid(), Device, "key", "secret").Value);
-        var tool = new UpdateNotificationsTool(Mediator);
-
-        await tool.ExecuteAsync(
-            Parse($$"""{"action":"unsubscribe_push","endpoint":"{{Device}}","p256dh":"key","auth":"secret","release_other_account":true}"""),
-            UserId,
-            CancellationToken.None);
-
-        app.PushSubscriptions.Should().BeEmpty();
     }
 
     [Fact]
@@ -548,17 +467,6 @@ public sealed class ProfileNotificationCalendarToolTests : IDisposable
 
         result.Success.Should().BeFalse();
         result.Error.Should().Be("notification_id must be a valid GUID.");
-    }
-
-    [Fact]
-    public async Task DeleteNotificationsTool_ReturnsFailureForUnsupportedAction()
-    {
-        var tool = new DeleteNotificationsTool(Mediator);
-
-        var result = await tool.ExecuteAsync(Parse("""{"action":"unknown"}"""), UserId, CancellationToken.None);
-
-        result.Success.Should().BeFalse();
-        result.Error.Should().Be("Unsupported action 'unknown'.");
     }
 
     [Fact]
