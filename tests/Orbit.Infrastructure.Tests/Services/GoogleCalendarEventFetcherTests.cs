@@ -530,11 +530,11 @@ public class GoogleCalendarEventFetcherTests
     }
 
     [Theory]
-    [InlineData(System.Net.HttpStatusCode.Forbidden, "rateLimitExceeded")]
-    [InlineData(System.Net.HttpStatusCode.Forbidden, "userRateLimitExceeded")]
-    [InlineData(System.Net.HttpStatusCode.InternalServerError, "backendError")]
+    [InlineData(System.Net.HttpStatusCode.Forbidden, "rateLimitExceeded", 7)]
+    [InlineData(System.Net.HttpStatusCode.Forbidden, "userRateLimitExceeded", 7)]
+    [InlineData(System.Net.HttpStatusCode.InternalServerError, "backendError", 1)]
     public async Task ListCalendarsAsync_ProviderFailure_DoesNotInvalidateGrant(
-        System.Net.HttpStatusCode status, string reason)
+        System.Net.HttpStatusCode status, string reason, int calls)
     {
         var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
         using var fetcher = new GoogleCalendarEventFetcher(_api, _logger, null, clock);
@@ -551,6 +551,7 @@ public class GoogleCalendarEventFetcherTests
 
         var failure = await act.Should().ThrowAsync<CalendarProviderException>();
         failure.Which.Kind.Should().Be(CalendarFetchErrorKind.Transient);
+        await _api.Received(calls).ListCalendarsAsync(Token, Arg.Any<CancellationToken>());
     }
 
     private void StubGoogleFailure(string operation, Google.GoogleApiException error)
