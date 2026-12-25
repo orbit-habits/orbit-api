@@ -91,6 +91,7 @@ resource "render_static_site" "landing" {
   env_vars = {
     PUBLIC_TURNSTILE_SITE_KEY = { value = cloudflare_turnstile_widget.orbit.sitekey }
     PUBLIC_POSTHOG_KEY        = { value = local.landing_posthog_key }
+    PUBLIC_IOS_APP_STORE_URL  = { value = "https://apps.apple.com/app/id6831372835" }
   }
 
   headers = [
