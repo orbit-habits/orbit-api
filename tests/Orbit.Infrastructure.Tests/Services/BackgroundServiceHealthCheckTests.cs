@@ -42,6 +42,26 @@ public sealed class BackgroundServiceHealthCheckTests
         (await second.CheckHealthAsync(new())).Status.Should().Be(HealthStatus.Healthy);
     }
 
+    [Theory]
+    [InlineData("durable-delivery-recovery")]
+    [InlineData("owed-subscription-cancellation")]
+    public async Task RecoveryJob_IsHealthyFourteenMinutesAfterItsTickAndStaleAfterSixteen(string name)
+    {
+        using var db = new SqliteOrbitDbContextFactory();
+        using var services = new ServiceCollection().AddScoped(_ => db.CreateContext()).BuildServiceProvider();
+        var clock = new Clock();
+        var job = Substitute.For<IScheduledJob>();
+        job.Name.Returns(name);
+        var check = Create(services, clock, job);
+        await check.RecordTick(name);
+        clock.Now = clock.Now.AddMinutes(14);
+        (await check.CheckHealthAsync(new())).Status.Should().Be(HealthStatus.Healthy);
+        clock.Now = clock.Now.AddMinutes(2);
+        var result = await check.CheckHealthAsync(new());
+        result.Status.Should().Be(HealthStatus.Unhealthy);
+        result.Description.Should().Contain(name);
+    }
+
     [Fact]
     public async Task RecordTick_WriteFails_DoesNotFailTheJob()
     {
