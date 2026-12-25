@@ -236,10 +236,7 @@ internal sealed class BulkHabitUpdateLinks
     internal IReadOnlyCollection<Guid> ReplaceGoals(Habit habit, IReadOnlyList<Guid> goalIds)
     {
         var affected = habit.Goals.Select(goal => goal.Id).Concat(goalIds).ToHashSet();
-        foreach (var existing in habit.Goals.ToList())
-            habit.RemoveGoal(existing);
-        foreach (var id in goalIds.Distinct())
-            habit.AddGoal(_goals[id]);
+        habit.ReplaceGoals(goalIds.Distinct().Select(id => _goals[id]).ToList());
         return affected;
     }
 }

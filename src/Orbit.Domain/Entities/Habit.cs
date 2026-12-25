@@ -1345,6 +1345,18 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
     }
 
     /// <summary>
+    /// Makes <paramref name="goals"/> the linked goals. A goal that stays linked is not touched,
+    /// so a save of the same list keeps its progress.
+    /// </summary>
+    public void ReplaceGoals(IReadOnlyCollection<Goal> goals)
+    {
+        foreach (var existing in _goals.Where(existing => !goals.Contains(existing)).ToList())
+            RemoveGoal(existing);
+        foreach (var goal in goals)
+            AddGoal(goal);
+    }
+
+    /// <summary>
     /// Removes every goal link through the bidirectional entity methods so each affected goal can
     /// restore manual progress or preserve an earned completion according to its own invariants.
     /// </summary>

@@ -69,10 +69,7 @@ public class BulkLinkGoalsToHabitsCommandHandler(
             }
             foreach (var goalId in habit.Goals.Select(goal => goal.Id).Concat(item.GoalIds))
                 affected.Add(goalId);
-            foreach (var existing in habit.Goals.ToList())
-                habit.RemoveGoal(existing);
-            foreach (var goal in requested)
-                habit.AddGoal(goal);
+            habit.ReplaceGoals(requested);
             results.Add(new(index, BulkItemStatus.Success, item.HabitId));
         }
 

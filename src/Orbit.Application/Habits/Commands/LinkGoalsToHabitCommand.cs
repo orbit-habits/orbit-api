@@ -40,11 +40,7 @@ public class LinkGoalsToHabitCommandHandler(
         if (goalsResolved.IsFailure)
             return goalsResolved;
 
-        foreach (var existing in habit.Goals.ToList())
-            habit.RemoveGoal(existing);
-
-        foreach (var goal in requestedGoals)
-            habit.AddGoal(goal);
+        habit.ReplaceGoals(requestedGoals);
 
         var today = await userDateService.GetUserTodayAsync(request.UserId, cancellationToken);
         await goalCompletionService.SyncDerivedGoalsAsync(

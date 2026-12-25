@@ -293,10 +293,7 @@ public class UpdateHabitCommandHandler(
 
         if (state.GoalLinks is { } goalLinks)
         {
-            foreach (var existingGoal in habit.Goals.ToList())
-                habit.RemoveGoal(existingGoal);
-            foreach (var goal in goalLinks.Requested)
-                habit.AddGoal(goal);
+            habit.ReplaceGoals(goalLinks.Requested);
 
             await goalCompletionService.SyncDerivedGoalsAsync(
                 request.UserId,

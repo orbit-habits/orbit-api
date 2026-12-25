@@ -47,11 +47,7 @@ public class LinkHabitsToGoalCommandHandler(
         if (habitsResolved.IsFailure)
             return habitsResolved;
 
-        foreach (var existing in goal.Habits.ToList())
-            goal.RemoveHabit(existing);
-
-        foreach (var habit in habits)
-            goal.AddHabit(habit);
+        goal.ReplaceHabits(habits);
 
         await goalCompletionService.SyncDerivedGoalsAsync(
             request.UserId,

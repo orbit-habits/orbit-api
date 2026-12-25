@@ -924,4 +924,62 @@ public class GoalTests
         goal.ResetStreakProgress().Should().BeFalse();
         goal.CurrentValue.Should().Be(30);
     }
+
+    [Fact]
+    public void Update_TitleOfAGoalCompletedByHand_KeepsItCompleted()
+    {
+        var goal = CreateValidGoal(targetValue: 10);
+        goal.UpdateProgress(3).IsSuccess.Should().BeTrue();
+        goal.MarkCompleted().IsSuccess.Should().BeTrue();
+        var completedAtUtc = goal.CompletedAtUtc;
+
+        var result = goal.Update("Renamed", null, 10, "pages", null);
+
+        result.Value.Should().Be(GoalEditTransition.None);
+        goal.Status.Should().Be(GoalStatus.Completed);
+        goal.CompletedAtUtc.Should().Be(completedAtUtc);
+    }
+
+    [Fact]
+    public void Update_TitleOfAGoalMadeActiveAgainAtItsTarget_KeepsItActive()
+    {
+        var goal = CreateValidGoal(targetValue: 10);
+        goal.UpdateProgress(10).IsSuccess.Should().BeTrue();
+        goal.Reactivate().IsSuccess.Should().BeTrue();
+
+        var result = goal.Update("Renamed", null, 10, "pages", null);
+
+        result.Value.Should().Be(GoalEditTransition.None);
+        goal.Status.Should().Be(GoalStatus.Active);
+    }
+
+    [Fact]
+    public void RemoveHabit_LastHabitOnCompletedStreakGoal_KeepsTheEarnedValue()
+    {
+        var goal = CreateStreakGoal(targetValue: 7);
+        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, ValidUserId, "Meditate",
+            FrequencyUnit.Day, 1, DueDate: new DateOnly(2026, 8, 22))).Value;
+        goal.AddHabit(habit);
+        goal.SyncStreakProgress(7).Value.Should().BeTrue();
+
+        goal.RemoveHabit(habit);
+
+        goal.Status.Should().Be(GoalStatus.Completed);
+        goal.CurrentValue.Should().Be(7);
+    }
+
+    [Fact]
+    public void RemoveHabit_LastHabitOnAbandonedStandardGoal_KeepsTheValue()
+    {
+        var goal = CreateValidGoal(targetValue: 10);
+        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, ValidUserId, "Exercise",
+            FrequencyUnit.Day, 1, DueDate: new DateOnly(2026, 8, 22))).Value;
+        goal.AddHabit(habit);
+        goal.SyncStandardProgress(4);
+        goal.MarkAbandoned().IsSuccess.Should().BeTrue();
+
+        goal.RemoveHabit(habit);
+
+        goal.CurrentValue.Should().Be(4);
+    }
 }
