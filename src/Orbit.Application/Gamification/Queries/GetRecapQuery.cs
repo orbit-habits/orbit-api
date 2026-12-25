@@ -218,7 +218,7 @@ public class GetRecapQueryHandler(
             q => q.Include(h => h.Logs.Where(l => !l.IsDeleted
                 && l.Date >= request.DateFrom
                 && l.Date <= request.DateTo));
-        var periodStartUtc = ToUtcStart(request.DateFrom, userTimeZone);
+        var periodStartUtc = TimeZoneHelper.StartOfDayUtc(request.DateFrom, userTimeZone);
         return isClosedPeriod
             ? await habitRepository.FindIgnoringFiltersAsync(
                 h => h.UserId == request.UserId
@@ -265,8 +265,8 @@ public class GetRecapQueryHandler(
         TimeZoneInfo userTimeZone,
         CancellationToken cancellationToken)
     {
-        var dateFromUtc = ToUtcStart(request.DateFrom, userTimeZone);
-        var dateToExclusiveUtc = ToUtcStart(request.DateTo.AddDays(1), userTimeZone);
+        var dateFromUtc = TimeZoneHelper.StartOfDayUtc(request.DateFrom, userTimeZone);
+        var dateToExclusiveUtc = TimeZoneHelper.StartOfDayUtc(request.DateTo.AddDays(1), userTimeZone);
         return await goalRepository.CountAsync(
             goal => goal.UserId == request.UserId
                 && !goal.IsDeleted
@@ -274,11 +274,5 @@ public class GetRecapQueryHandler(
                 && goal.CompletedAtUtc.Value >= dateFromUtc
                 && goal.CompletedAtUtc.Value < dateToExclusiveUtc,
             cancellationToken);
-    }
-
-    private static DateTime ToUtcStart(DateOnly date, TimeZoneInfo userTimeZone)
-    {
-        var localStart = DateTime.SpecifyKind(date.ToDateTime(TimeOnly.MinValue), DateTimeKind.Unspecified);
-        return TimeZoneInfo.ConvertTimeToUtc(localStart, userTimeZone);
     }
 }
