@@ -60,7 +60,8 @@ public class GetHabitFullDetailQueryHandler(
             habit,
             userToday,
             user.WeekStartDay,
-            descendantLogsByHabitId);
+            descendantLogsByHabitId,
+            tagsLoaded: false);
         var cutoff = HabitTurns.LogsFrom(habit, userToday);
         var allRootLogs = await habitLogRepository.ProjectAsync(
             log => log.HabitId == request.HabitId,

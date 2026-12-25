@@ -227,15 +227,19 @@ internal static class HabitDetailMapper
 
 internal static class HabitDetailChildMapper
 {
+    /// <param name="tagsLoaded">
+    /// False when the read did not load the tags. Each child then sends null, which a client reads as not loaded.
+    /// </param>
     public static List<HabitChildResponse> MapChildren(
         Habit parent,
         DateOnly userToday,
         int weekStartDay,
-        IReadOnlyDictionary<Guid, IReadOnlyCollection<HabitLog>>? descendantLogsByHabitId = null) =>
+        IReadOnlyDictionary<Guid, IReadOnlyCollection<HabitLog>>? descendantLogsByHabitId = null,
+        bool tagsLoaded = true) =>
         parent.Children
             .OrderBy(c => c.Position ?? int.MaxValue)
             .ThenBy(c => c.CreatedAtUtc)
-            .Select(c => MapChild(c, parent.Title, userToday, weekStartDay, descendantLogsByHabitId))
+            .Select(c => MapChild(c, parent.Title, userToday, weekStartDay, descendantLogsByHabitId, tagsLoaded))
             .ToList();
 
     private static HabitChildResponse MapChild(
@@ -243,7 +247,8 @@ internal static class HabitDetailChildMapper
         string parentTitle,
         DateOnly userToday,
         int weekStartDay,
-        IReadOnlyDictionary<Guid, IReadOnlyCollection<HabitLog>>? descendantLogsByHabitId) => new(
+        IReadOnlyDictionary<Guid, IReadOnlyCollection<HabitLog>>? descendantLogsByHabitId,
+        bool tagsLoaded) => new(
         child.Id,
         child.Title,
         child.Description,
@@ -262,14 +267,14 @@ internal static class HabitDetailChildMapper
         child.Position,
         child.ChecklistItems,
         DetermineOverdueStatus(child, userToday, weekStartDay, descendantLogsByHabitId),
-        MapChildren(child, userToday, weekStartDay, descendantLogsByHabitId),
+        MapChildren(child, userToday, weekStartDay, descendantLogsByHabitId, tagsLoaded),
         Emoji: child.Emoji,
         IntervalWeeks: child.IntervalWeeks,
         MonthDays: child.MonthDays,
         CreatedAtUtc: child.CreatedAtUtc,
         Schedule: child.Schedule,
         StartDate: child.StartDate,
-        Tags: child.Tags.Select(t => new HabitTagItem(t.Id, t.Name, t.Color)).ToList(),
+        Tags: tagsLoaded ? child.Tags.Select(t => new HabitTagItem(t.Id, t.Name, t.Color)).ToList() : null,
         ReminderEnabled: child.ReminderEnabled,
         ReminderTimes: child.ReminderTimes,
         ScheduledReminders: child.GetScheduledRemindersForLegacyClients(),
