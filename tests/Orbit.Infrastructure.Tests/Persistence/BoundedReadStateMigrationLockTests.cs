@@ -15,42 +15,81 @@ public class BoundedReadStateMigrationLockTests
 {
     private const string Before = "20261102102120_PersistStripeCustomerErasureRecovery";
 
-    [PostgresFact]
-    public Task ContendedMigration_ReleasesQueuedLegacyWrites() =>
-        PostgresTestDatabase.WithDatabase(async db =>
-        {
-            var userId = await InsertLegacyUser(db);
-            await using var blocker = new NpgsqlConnection(db.Database.GetConnectionString());
-            await blocker.OpenAsync();
-            await using var transaction = await blocker.BeginTransactionAsync();
-            await using (var command = new NpgsqlCommand("LOCK TABLE \"XpAwardLogs\" IN ROW EXCLUSIVE MODE", blocker, transaction))
-                await command.ExecuteNonQueryAsync();
-            await using var migrating = MigrationContext(db);
-            var migration = migrating.GetService<IMigrator>().MigrateAsync();
-            Exception? failure;
-            try
-            {
-                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                while (!await db.Database.SqlQueryRaw<bool>("""
-                    SELECT EXISTS(SELECT 1 FROM pg_locks
-                        WHERE relation = '"XpAwardLogs"'::regclass AND NOT granted) AS "Value"
-                    """).SingleAsync(deadline.Token))
-                    await Task.Delay(20, deadline.Token);
-                db.Database.SetCommandTimeout(3);
-                var write = () => InsertLegacyAward(db, userId);
-                await write.Should().NotThrowAsync("a waiting migration must yield before an old writer times out");
-            }
-            finally
-            {
-                await transaction.DisposeAsync();
-                failure = await Record.ExceptionAsync(() => migration);
-            }
+    /// <summary>
+    /// Each test database is a copy of one template, so its tables keep the template's object ids, and pg_locks lists the locks of every database.
+    /// A lock wait of a parallel test on its own copy of "XpAwardLogs" must not count as the wait of this migration.
+    /// </summary>
+    [PostgresTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task ContendedMigration_ReleasesQueuedLegacyWrites(bool parallelTestWaits) => parallelTestWaits
+        ? PostgresTestDatabase.WithDatabase(other => WhileLockWaits(other,
+            () => PostgresTestDatabase.WithDatabase(ContendedMigrationReleasesQueuedLegacyWrites, Before)), Before)
+        : PostgresTestDatabase.WithDatabase(ContendedMigrationReleasesQueuedLegacyWrites, Before);
 
-            (failure?.GetBaseException()).Should().BeOfType<PostgresException>().Which.SqlState.Should().Be("55P03");
-            await migrating.GetService<IMigrator>().MigrateAsync();
-            await new BoundedReadStateBackfill(migrating, Substitute.For<IUserDateService>()).RunAsync();
-            (await db.XpDailyTotals.Select(total => total.CumulativeXp).SingleAsync()).Should().Be(7);
-        }, Before);
+    private static async Task WhileLockWaits(OrbitDbContext other, Func<Task> operation)
+    {
+        await using var holder = new NpgsqlConnection(other.Database.GetConnectionString());
+        await using var waiter = new NpgsqlConnection(other.Database.GetConnectionString());
+        await holder.OpenAsync();
+        await waiter.OpenAsync();
+        await using var held = await holder.BeginTransactionAsync();
+        await using var queued = await waiter.BeginTransactionAsync();
+        await using (var lockTable = new NpgsqlCommand("LOCK TABLE \"XpAwardLogs\" IN ACCESS EXCLUSIVE MODE", holder, held))
+            await lockTable.ExecuteNonQueryAsync();
+        await using var wait = new NpgsqlCommand("LOCK TABLE \"XpAwardLogs\" IN ACCESS EXCLUSIVE MODE", waiter, queued);
+        var waiting = wait.ExecuteNonQueryAsync();
+        try
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while (!await HasWaitingLock(other, deadline.Token)) await Task.Delay(20, deadline.Token);
+            await operation();
+        }
+        finally
+        {
+            await held.RollbackAsync();
+            await waiting;
+            await queued.RollbackAsync();
+        }
+    }
+
+    private static async Task ContendedMigrationReleasesQueuedLegacyWrites(OrbitDbContext db)
+    {
+        var userId = await InsertLegacyUser(db);
+        await using var blocker = new NpgsqlConnection(db.Database.GetConnectionString());
+        await blocker.OpenAsync();
+        await using var transaction = await blocker.BeginTransactionAsync();
+        await using (var command = new NpgsqlCommand("LOCK TABLE \"XpAwardLogs\" IN ROW EXCLUSIVE MODE", blocker, transaction))
+            await command.ExecuteNonQueryAsync();
+        await using var migrating = MigrationContext(db);
+        var migration = migrating.GetService<IMigrator>().MigrateAsync();
+        Exception? failure;
+        try
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while (!await HasWaitingLock(db, deadline.Token))
+                await Task.Delay(20, deadline.Token);
+            db.Database.SetCommandTimeout(3);
+            var write = () => InsertLegacyAward(db, userId);
+            await write.Should().NotThrowAsync("a waiting migration must yield before an old writer times out");
+        }
+        finally
+        {
+            await transaction.DisposeAsync();
+            failure = await Record.ExceptionAsync(() => migration);
+        }
+
+        (failure?.GetBaseException()).Should().BeOfType<PostgresException>().Which.SqlState.Should().Be("55P03");
+        await migrating.GetService<IMigrator>().MigrateAsync();
+        await new BoundedReadStateBackfill(migrating, Substitute.For<IUserDateService>()).RunAsync();
+        (await db.XpDailyTotals.Select(total => total.CumulativeXp).SingleAsync()).Should().Be(7);
+    }
+
+    private static Task<bool> HasWaitingLock(OrbitDbContext db, CancellationToken ct) => db.Database.SqlQueryRaw<bool>("""
+        SELECT EXISTS(SELECT 1 FROM pg_locks
+            WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database())
+                AND relation = '"XpAwardLogs"'::regclass AND NOT granted) AS "Value"
+        """).SingleAsync(ct);
 
     [PostgresFact]
     public Task SlowUserBackfill_CommitsEarlierUsersAndYieldsToLegacyWritesBeforeRetry() =>
