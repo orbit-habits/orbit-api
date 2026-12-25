@@ -10,6 +10,22 @@ public sealed record PendingAccountChangeSet(PendingAgentOperation PendingOperat
 public sealed class AccountChangeSetService(IPendingAgentOperationStore store,
     IPendingOperationChangePreviewer previewer, IAgentCatalogService catalog, AiToolRegistry registry)
 {
+    /// <summary>The most members that one approval runs, after the members of one kind joined: one for each write tool.</summary>
+    public static int MostRuns(AiToolRegistry registry) => registry.GetAll().Count(tool => !tool.IsReadOnly);
+
+    /// <summary>
+    /// The changes in parts that one approval can save. All of them are one part, unless too many of them cannot join: a card
+    /// of these would never save.
+    /// </summary>
+    public IEnumerable<PendingAgentOperation[]> Parts(PendingAgentOperation[] operations,
+        IReadOnlyDictionary<Guid, PendingAgentOperationExecution> stored)
+    {
+        var calls = operations.Where(operation => stored.ContainsKey(operation.Id)).Select(operation => stored[operation.Id])
+            .Select(member => new AiToolCall(member.OperationId, member.PendingOperationId.ToString(), member.Arguments)).ToArray();
+        return operations.Length - WriteArrayForms.Merge(calls).Absorbed.Count <= MostRuns(registry)
+            ? [operations] : operations.Chunk(MostRuns(registry));
+    }
+
     /// <summary>
     /// Combines <paramref name="operations"/> into one change set that reserves each of them. When the store refuses to
     /// bind the preview of the change set, the change set is withdrawn and releases every member: the caller created or

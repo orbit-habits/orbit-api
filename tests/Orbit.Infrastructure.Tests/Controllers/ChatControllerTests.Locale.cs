@@ -4,7 +4,6 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Orbit.Api.Middleware;
-using Orbit.Application.Chat;
 using Orbit.Application.Chat.Commands;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
@@ -47,7 +46,7 @@ public partial class ChatControllerTests
 
         hasParts.Should().Be(context is not null);
         await Port<IAiIntentService>().Received(1).SendWithToolsAsync(Arg.Is<AiToolRequest>(request =>
-                request.AccountContext!.Contains(HabitModelInstructions.TitleLanguage(expected ?? profile))),
+                request.AccountContext!.Contains($"Language of the app: {expected ?? profile}.")),
             Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>());
         ChatErrorLocalization.PreferredLocale(_controller.HttpContext).Should().Be(expected);
     }

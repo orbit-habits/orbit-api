@@ -17,12 +17,10 @@ Review checks each of these defects.
 - DEFECT-2 A user-facing date that the code computes from a UTC instant.
 - DEFECT-3 A background job that assumes the server-local "today".
 - DEFECT-4 A field, a flag, an exit code or a response shape from an external interface, with no evidence in the pull request body. Confirm it against a real response or the installed source. A Cloudflare GraphQL query in a `.md` file is checked by `infra/graphql-docs.test.mjs` against `infra/evidence/cloudflare-graphql-agent-queries.json`. A scheduled probe of a path that such a query counts is checked by `infra/probe-user-agent.test.mjs` (class `probe-user-agent-excluded`). A saved Terraform plan fixture is checked by `infra/plan-fixtures.test.mjs` against `infra/evidence/terraform-provider-schema.json`. A Markdown fence is read only by `tools/markdown-fences.mjs`, and `tools/__tests__/markdown-fences.test.mjs` fails on a second reader (class `graphql-fence-container-nesting`).
-- DEFECT-5 A full-title match (`HabitNameMatcher.MentionsTitle`, `NamesTitleAfter`, `HabitSetRequestScope.Names*`) against assistant or card text. The server cuts a long title in a card label, so the match answers "no". Use `CardLabel.Mentions`. Check: `CardLabelTitleMatchGuardTests`.
 
 ## Tests
 
 - TEST-1 A handler test uses the real Application and Domain code. It mocks only the Infrastructure ports with NSubstitute.
-- TEST-2 **No stale round ask flag** (class `stale-round-ask-flag`): A guard of the `ai_change_plan` ask path is state keyed by the ask it refused (`AskRefusalLedger`, `AskedRecords`, `AskNeededRefused`), never a plain bool of `ToolExecutionAccumulator` that one round sets and a later round reads. Check: `AskRoundFlagGuardTests` reflects over the accumulator and fails on a settable bool that is not in its allowlist of whole-turn facts.
 
 ## Tests that lie
 

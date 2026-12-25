@@ -8,7 +8,6 @@ public interface IAiTool
     string Name { get; }
     string Description { get; }
     bool IsReadOnly => false;
-    int Order => int.MaxValue;
     /// <summary>
     /// Parameters marked sensitive = true are omitted recursively by field name from evaluation
     /// trace arguments and results. Execution receives the original arguments.
@@ -18,8 +17,6 @@ public interface IAiTool
     object? GetResultSchema() => null;
     Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct);
 }
-
-public interface IChatOnlyAiTool : IAiTool;
 
 public interface IMcpOnlyAiTool;
 

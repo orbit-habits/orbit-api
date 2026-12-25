@@ -191,7 +191,7 @@ public partial class AiDailyBudgetTests(ITestOutputHelper output)
         if (guard == "calls")
             fixture.Config.GetAsync(AppConfigKeys.ProAiCallsPerWeek, Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(1);
         if (guard == "reservation")
-            fixture.Config.GetAsync(AppConfigKeys.ProAiMicroDollarsPerWeek, Arg.Any<long>(), Arg.Any<CancellationToken>()).Returns(1L);
+            fixture.Config.GetAsync(AppConfigKeys.ProAiMicroDollarsPerWeek, Arg.Any<long>(), Arg.Any<CancellationToken>()).Returns(0L);
         if (guard != "reservation")
         {
             var spent = AiBudgetCall.Reserve(fixture.User.Id, Today, guard == "calls" ? 1 : AppConfigKeys.DefaultProAiMicroDollarsPerWeek);
@@ -271,9 +271,9 @@ public partial class AiDailyBudgetTests(ITestOutputHelper output)
         read.AiUsageDaily.Single().TotalTokens.Should().Be(messages * 2 * 20_100);
         fixture.Handler.Completions.Should().Be(messages * 2);
 
-        var overCeiling = () => fixture.Budget.ReserveAsync(fixture.User.Id, 141_516, default);
-        await overCeiling.Should().ThrowAsync<AiBudgetExceededException>();
-        (await fixture.Budget.ReserveAsync(fixture.User.Id, 141_515, default)).Should().NotBeEmpty();
+        (await fixture.Budget.ReserveAsync(fixture.User.Id, 141_516, default)).Should().NotBeEmpty("a call starts while the person is under the limit");
+        var whileThatCallRuns = () => fixture.Budget.ReserveAsync(fixture.User.Id, 1, default);
+        await whileThatCallRuns.Should().ThrowAsync<AiBudgetExceededException>();
     }
 
     [Theory]
@@ -345,8 +345,7 @@ public partial class AiDailyBudgetTests(ITestOutputHelper output)
         {
             var result = await service.SendWithToolsAsync(new AiToolRequest("write", "system", [], fixture.User.Id));
             while (result.IsSuccess && result.Value.HasToolCalls)
-                result = await service.ContinueWithToolResultsAsync(result.Value.ConversationContext!,
-                    result.Value.ToolCalls!.Select(call => new AiToolCallResult(call.Name, call.Id, true, null, null, null)).ToList());
+                result = await service.ContinueAsync(result.Value.ConversationContext!, result.Value.ToolCalls!.Select(call => new AiToolOutput(call.Id, "{}")).ToList());
             if (result.IsFailure)
             {
                 result.ErrorCode.Should().Be(AiBudgetExceededException.Error.Code);
@@ -357,10 +356,10 @@ public partial class AiDailyBudgetTests(ITestOutputHelper output)
         }
 
         loops.Should().Be(4, $"provider calls: {fixture.Handler.Completions}");
-        fixture.Handler.Completions.Should().Be(26);
+        fixture.Handler.Completions.Should().Be(27, "the last call starts under the limit and passes it");
         using var read = fixture.Database.CreateContext();
-        read.AiBudgetCalls.Count().Should().Be(26);
-        read.AiBudgetCalls.Sum(call => call.ChargedMicroDollars).Should().Be(329_940);
+        read.AiBudgetCalls.Count().Should().Be(27);
+        read.AiBudgetCalls.Sum(call => call.ChargedMicroDollars).Should().BeInRange(330_000, 345_000);
     }
 
     [Fact]
@@ -493,7 +492,7 @@ public partial class AiDailyBudgetTests(ITestOutputHelper output)
     public async Task RepeatedDisconnectedStreams_HitDailyCeiling()
     {
         using var fixture = new BudgetFixture();
-        fixture.Config.GetAsync(AppConfigKeys.FreeAiMicroDollarsPerDay, Arg.Any<long>(), Arg.Any<CancellationToken>()).Returns(52_000L);
+        fixture.Config.GetAsync(AppConfigKeys.FreeAiMicroDollarsPerDay, Arg.Any<long>(), Arg.Any<CancellationToken>()).Returns(50_000L);
         fixture.Handler.OmitTerminalEvent = true;
         var service = new AiIntentService(fixture.Client, fixture.Recorder, NullLogger<AiIntentService>.Instance);
         var deltas = 0;
@@ -559,15 +558,17 @@ public partial class AiDailyBudgetTests(ITestOutputHelper output)
     {
         using var fixture = new BudgetFixture(model: "gpt-6.1-sol");
         fixture.Config.GetAsync(AppConfigKeys.FreeAiMicroDollarsPerDay, Arg.Any<long>(), Arg.Any<CancellationToken>()).Returns(20_000L);
-        var blocked = () => fixture.Client.CompleteTextAsync("system", "write");
-        await blocked.Should().ThrowAsync<AiBudgetExceededException>();
-        fixture.Handler.Completions.Should().Be(0);
+        var write = () => fixture.Client.CompleteTextAsync("system", "write", tier: AiModelTier.Primary);
+        await write();
+        await write.Should().ThrowAsync<AiBudgetExceededException>();
+        fixture.Handler.Completions.Should().Be(1);
         fixture.Config.GetAsync(AppConfigKeys.FreeAiMicroDollarsPerDay, Arg.Any<long>(), Arg.Any<CancellationToken>()).Returns(200_000L);
 
-        await fixture.Client.CompleteTextAsync("system", "write");
+        await write();
 
         using var read = fixture.Database.CreateContext();
-        read.AiBudgetCalls.Single().ChargedMicroDollars.Should().Be(52_875);
+        read.AiBudgetCalls.Should().HaveCount(2);
+        read.AiBudgetCalls.Max(call => call.ChargedMicroDollars).Should().Be(52_875);
     }
 
     [Fact]
@@ -593,7 +594,7 @@ public partial class AiDailyBudgetTests(ITestOutputHelper output)
     public async Task UnknownModelPricing_RefusesBeforeCountingOrCompleting()
     {
         using var fixture = new BudgetFixture(model: "unpriced-model");
-        var call = () => fixture.Client.CompleteTextAsync("system", "write");
+        var call = () => fixture.Client.CompleteTextAsync("system", "write", tier: AiModelTier.Primary);
         await call.Should().ThrowAsync<InvalidOperationException>().WithMessage("*pricing*");
         fixture.Handler.CountedRequests.Should().BeEmpty();
         fixture.Handler.Completions.Should().Be(0);

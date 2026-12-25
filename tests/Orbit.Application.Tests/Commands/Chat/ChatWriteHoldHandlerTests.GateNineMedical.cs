@@ -1,9 +1,7 @@
-using System.Globalization;
-using System.Text.Json;
-using System.Text.Json.Nodes;
 using FluentAssertions;
 using NSubstitute;
 using Orbit.Application.Chat;
+using Orbit.Application.Chat.Commands;
 using Orbit.Application.Common;
 using Orbit.Application.Habits.Commands;
 using Orbit.Application.Tags.Commands;
@@ -11,9 +9,10 @@ using Orbit.Application.Tags.Queries;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
-using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
-using Orbit.Infrastructure.Services;
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Orbit.Application.Tests.Commands.Chat;
 
@@ -41,8 +40,6 @@ public sealed partial class ChatWriteHoldHandlerTests
         _userDateService.GetUserTodayAsync(_userId, Arg.Any<CancellationToken>()).Returns(eventDate.AddDays(-1));
         _featureFlagService.GetEnabledKeysForUserAsync(_userId, Arg.Any<CancellationToken>())
             .Returns([FeatureFlagKeys.AiBlockFirst]);
-        _promptBuilder.BuildStatic(Arg.Any<PromptBuildRequest>())
-            .Returns(request => new SystemPromptBuilder().BuildStatic(request.Arg<PromptBuildRequest>()));
         _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(new AiResponse
             {
@@ -62,8 +59,8 @@ public sealed partial class ChatWriteHoldHandlerTests
             ClientContext: new(SupportsParts: true, SupportsPendingOperationChanges: true, Locale: language)), default);
 
         result.IsSuccess.Should().BeTrue(result.Error);
-        result.Value.AiMessage.Should().BeNullOrEmpty();
-        result.Value.Parts.Should().BeNullOrEmpty();
+        result.Value.AiMessage.Should().Be(ModelAnswer);
+        result.Value.Parts.Should().Equal(new ChatTextPart(ModelAnswer));
         var pending = result.Value.PendingOperations.Should().ContainSingle().Which;
         pending.Items.Should().HaveCount(5);
         var execution = _pendingOperationStore.GetExecution(_userId, pending.Id)!;
@@ -87,8 +84,6 @@ public sealed partial class ChatWriteHoldHandlerTests
             }
         written.Should().BeEmpty();
         await _habitRepo.DidNotReceive().AddAsync(Arg.Any<Habit>(), Arg.Any<CancellationToken>());
-        AssertPreparationGuidance(_aiIntentService.ReceivedCalls().SelectMany(request => request.GetArguments())
-            .OfType<AiToolRequest>().Single());
 
         var confirmation = _pendingOperationStore.Confirm(_userId, pending.Id)!;
         var executed = await _executor.ExecuteAsync(new(_userId, execution.OperationId, execution.Arguments,

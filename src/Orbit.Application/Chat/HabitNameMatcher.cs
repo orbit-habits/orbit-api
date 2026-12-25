@@ -1,7 +1,5 @@
 using System.Globalization;
 using System.Text;
-using System.Text.RegularExpressions;
-using Orbit.Domain.Entities;
 
 namespace Orbit.Application.Chat;
 
@@ -30,37 +28,6 @@ public static class HabitNameMatcher
         : Normalize(title) is { Length: > 0 } normalized ? normalized
         : SymbolText(title) is { Length: > 0 } symbols ? symbols
         : PunctuationText(title);
-
-    /// <summary>
-    /// The message names the title. A title with words is found in the normalized message. A title with no letter or
-    /// digit, such as one of emoji only, is found as whole emoji in the <see cref="SymbolText"/> of the message.
-    /// Punctuation in a message only separates words, so a title of only punctuation is named by no message.
-    /// </summary>
-    public static bool MentionsTitle(string message, string title)
-    {
-        var words = Normalize(title);
-        if (words.Length > 0)
-            return Normalize(message).Contains(words, StringComparison.Ordinal);
-        var symbols = SymbolText(title);
-        return symbols.Length > 0 && Regex.IsMatch(SymbolText(message), WholeTokens(symbols), RegexOptions.None, TimeSpan.FromSeconds(1));
-    }
-
-    /// <summary>
-    /// The message names the title right after a lead, a pattern over normalized words such as "under ". The title is
-    /// found as <see cref="MentionsTitle"/> finds it, and no letter, digit or other emoji joins it. A title of only
-    /// punctuation is named by no message.
-    /// </summary>
-    public static bool NamesTitleAfter(string message, string lead, string title)
-    {
-        var words = Normalize(title);
-        if (words.Length > 0)
-            return Regex.IsMatch(Normalize(message), lead + Regex.Escape(words) + @"(?!\w)", RegexOptions.None, TimeSpan.FromSeconds(1));
-        var symbols = SymbolText(title);
-        return symbols.Length > 0
-            && Regex.IsMatch(SymbolText(message), lead + WholeTokens(symbols), RegexOptions.None, TimeSpan.FromSeconds(1));
-    }
-
-    private static string WholeTokens(string symbols) => "(?<![^ ])" + Regex.Escape(symbols) + "(?![^ ])";
 
     /// <summary>
     /// The text as tokens one space apart: each word of letters and digits, folded as <see cref="Normalize"/> folds it,
@@ -124,15 +91,5 @@ public static class HabitNameMatcher
             return false;
         var titleWords = Normalize(title).Split(' ', StringSplitOptions.RemoveEmptyEntries);
         return normalized.Split(' ').All(word => titleWords.Any(candidate => candidate.StartsWith(word, StringComparison.Ordinal)));
-    }
-
-    public static Habit? Resolve(IEnumerable<Habit> habits, string name)
-    {
-        var candidates = habits.ToList();
-        var exact = candidates.Where(habit => TitleKey(habit.Title) == TitleKey(name)).ToList();
-        if (exact.Count > 0)
-            return exact.Count == 1 ? exact[0] : null;
-        var matches = candidates.Where(habit => Matches(habit.Title, name)).ToList();
-        return matches.Count == 1 ? matches[0] : null;
     }
 }

@@ -53,7 +53,7 @@ public partial class AiBlockAnswerServiceTests
         _featureFlags.GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>()).Returns([]);
         var pendingOperations = Substitute.For<IPendingAgentOperationStore>();
         var service = new AiBlockAnswerService(_store, _work, _quota, _executor, _users, _analytics, _featureFlags,
-            pendingOperations, _dates, NullLogger.Instance, previewer, clarifications: _clarifications);
+            pendingOperations, _dates, NullLogger.Instance, previewer);
         var conversation = new PendingOperationConversation(Guid.NewGuid(), new DateTime(2026, 4, 3, 9, 0, 0, DateTimeKind.Utc));
         var answer = Request(block.Id, items.Select(item => item.Id).ToArray()) with
         {
@@ -61,7 +61,7 @@ public partial class AiBlockAnswerServiceTests
             PendingOperationConversation = conversation
         };
 
-        var first = await service.PrepareAsync(answer, default);
+        var first = await service.PrepareAsync(answer, Clean, Clean, default);
 
         first.IsSuccess.Should().BeTrue(first.Error);
         SkipValues(first.Value.Response!).Should().HaveCount(2).And.OnlyContain(value => value == skip);
@@ -78,7 +78,7 @@ public partial class AiBlockAnswerServiceTests
             captured.OperationId, captured.Arguments, AgentExecutionSurface.Chat, AgentConfirmationRequirement.FreshConfirmation,
             first.Value.Response!.PendingOperations![0].PreviewFingerprint));
 
-        var replay = await service.PrepareAsync(answer, default);
+        var replay = await service.PrepareAsync(answer, Clean, Clean, default);
 
         replay.IsSuccess.Should().BeTrue(replay.Error);
         SkipValues(replay.Value.Response!).Should().HaveCount(2).And.OnlyContain(value => value == skip);

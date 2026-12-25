@@ -86,19 +86,4 @@ internal sealed record HabitTodaySnapshot(
                 .Select(day => day.HabitId).ToHashSet()
         };
     }
-
-    internal static HabitTodaySnapshot FromLoadedHabits(IReadOnlyList<Habit> habits, DateOnly today)
-    {
-        var days = habits.SelectMany(habit => habit.Logs
-                .Where(log => !log.IsDeleted && log.Date == today)
-                .GroupBy(log => log.Date)
-                .Select(group => new HabitScheduleLogDay(
-                    habit.Id,
-                    group.Key,
-                    group.Count(log => log.Value > 0 && log.IsSlip != true),
-                    group.Count(log => log.Value == 0),
-                    true)))
-            .ToList();
-        return Build(habits, today, 1, days, new HashSet<Guid>());
-    }
 }

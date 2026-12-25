@@ -5,7 +5,6 @@ using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 using NSubstitute;
 using Orbit.Application.Common;
-using Orbit.Application.Chat;
 using Orbit.Application.Profile.Queries;
 using Orbit.Application.Subscriptions.Queries;
 using Orbit.Domain.Common;
@@ -20,13 +19,13 @@ public class WeeklyAiAllowanceTests
     [Theory]
     [InlineData(0, "America/Sao_Paulo", "2026-08-02T03:00:00Z", 50)]
     [InlineData(1, "Pacific/Auckland", "2026-08-02T12:00:00Z", 50)]
-    [InlineData(0, "America/Sao_Paulo", "2026-08-02T03:00:00Z", 250)]
-    [InlineData(1, "Pacific/Auckland", "2026-08-02T12:00:00Z", 250)]
+    [InlineData(0, "America/Sao_Paulo", "2026-08-02T03:00:00Z", 100)]
+    [InlineData(1, "Pacific/Auckland", "2026-08-02T12:00:00Z", 100)]
     [InlineData(0, "America/Sao_Paulo", "2026-08-02T03:00:00Z", 50, 1, 6, 8)]
     [InlineData(1, "Pacific/Auckland", "2026-08-02T12:00:00Z", 50, 0, 6, 13)]
-    [InlineData(0, "America/Sao_Paulo", "2026-08-02T03:00:00Z", 250, 1, 7, 8)]
-    [InlineData(1, "Pacific/Auckland", "2026-08-02T12:00:00Z", 250, 0, 7, 13)]
-    public async Task Pro_Allows250AcrossLocalWeekThenPayGateUntilNextWeek(int weekStartDay, string zone, string start,
+    [InlineData(0, "America/Sao_Paulo", "2026-08-02T03:00:00Z", 100, 1, 7, 8)]
+    [InlineData(1, "Pacific/Auckland", "2026-08-02T12:00:00Z", 100, 0, 7, 13)]
+    public async Task Pro_Allows100AcrossLocalWeekThenPayGateUntilNextWeek(int weekStartDay, string zone, string start,
         int messagesPerDay, int? newWeekStartDay = null, int changeDay = 6, int periodDays = 7)
     {
         var fixture = new AllowanceFixture(weekStartDay, zone, DateTimeOffset.Parse(start));
@@ -38,7 +37,7 @@ public class WeeklyAiAllowanceTests
         var work = fixture.Work;
         var weekStart = clock.Now;
 
-        for (var index = 0; index < 250; index++)
+        for (var index = 0; index < 100; index++)
         {
             clock.Now = weekStart.AddDays(index / messagesPerDay);
             var accepted = await gate.TryConsumeAiMessage(user.Id, work);
@@ -54,16 +53,16 @@ public class WeeklyAiAllowanceTests
         {
             clock.Now = weekStart.AddDays(day);
             (await gate.TryConsumeAiMessage(user.Id, work)).ErrorCode.Should().Be(ErrorCodes.PayGate);
-            user.GetAiMessagesUsedForQuota(await dates.GetUserTodayAsync(user.Id)).Should().Be(250);
+            user.GetAiMessagesUsedForQuota(await dates.GetUserTodayAsync(user.Id)).Should().Be(100);
         }
         clock.Now = weekStart.AddDays(periodDays).AddTicks(-1);
         var refused = await gate.TryConsumeAiMessage(user.Id, work);
         refused.ErrorCode.Should().Be(ErrorCodes.PayGate);
-        (await gate.GetAiMessageLimit(user.Id)).Should().Be(250);
+        (await gate.GetAiMessageLimit(user.Id)).Should().Be(100);
         var statusHandler = new GetSubscriptionStatusQueryHandler(users, gate, dates);
         var status = (await statusHandler.Handle(new(user.Id), default)).Value;
-        status.AiMessagesUsed.Should().Be(250);
-        status.AiMessagesLimit.Should().Be(250);
+        status.AiMessagesUsed.Should().Be(100);
+        status.AiMessagesLimit.Should().Be(100);
         status.AiMessagesPeriod.Should().Be("week");
         status.AiMessagesResetsAt.Should().Be(weekStart.AddDays(periodDays).UtcDateTime);
         var freezes = Substitute.For<IGenericRepository<StreakFreeze>>();
@@ -73,13 +72,10 @@ public class WeeklyAiAllowanceTests
             Substitute.For<IHabitLogReader>(), new(dates, Substitute.For<IUserStreakService>()),
             Substitute.For<IFeatureFlagService>(), gate);
         var profile = (await profileHandler.Handle(new(user.Id), default)).Value;
-        profile.AiMessagesUsed.Should().Be(250);
-        profile.AiMessagesLimit.Should().Be(250);
+        profile.AiMessagesUsed.Should().Be(100);
+        profile.AiMessagesLimit.Should().Be(100);
         profile.AiMessagesPeriod.Should().Be("week");
         profile.AiMessagesResetsAt.Should().Be(weekStart.AddDays(periodDays).UtcDateTime);
-        var planCard = AccountRowsCardBuilder.Plan(profile);
-        planCard.AiMessagesPeriod.Should().Be("week");
-        planCard.AiMessagesResetsAt.Should().Be(profile.AiMessagesResetsAt);
         clock.Now = weekStart.AddDays(periodDays);
         (await gate.TryConsumeAiMessage(user.Id, work)).IsSuccess.Should().BeTrue();
         user.GetAiMessagesUsedForQuota(await dates.GetUserTodayAsync(user.Id)).Should().Be(1);
@@ -91,7 +87,7 @@ public class WeeklyAiAllowanceTests
         var zoneInfo = TimeZoneInfo.FindSystemTimeZoneById(zone);
         nextStatus.AiMessagesResetsAt.Should().Be(TimeZoneInfo.ConvertTimeToUtc(
             nextPeriod.End.ToDateTime(TimeOnly.MinValue), zoneInfo));
-        await work.Received(251).SaveChangesAsync(Arg.Any<CancellationToken>());
+        await work.Received(101).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -117,7 +113,7 @@ public class WeeklyAiAllowanceTests
                     (weekStart.DayNumber - previousWeekStart.Value.DayNumber).Should().BeGreaterThanOrEqualTo(7);
                 previousWeekStart = weekStart;
                 pools++;
-                for (var message = 1; message < 250; message++)
+                for (var message = 1; message < 100; message++)
                     (await fixture.Gate.TryConsumeAiMessage(fixture.User.Id, fixture.Work)).IsSuccess.Should().BeTrue();
             }
             else
@@ -128,7 +124,7 @@ public class WeeklyAiAllowanceTests
             var period = AiAllowancePeriod.ActiveFor(today, true, fixture.User.WeekStartDay, fixture.User.AiMessagesWeekStart);
             (period.End.DayNumber - period.Start.DayNumber).Should().BeGreaterThanOrEqualTo(7);
             period.End.Should().BeAfter(today);
-            fixture.User.GetAiMessagesUsedForQuota(today).Should().Be(250);
+            fixture.User.GetAiMessagesUsedForQuota(today).Should().Be(100);
             (await fixture.Gate.TryConsumeAiMessage(fixture.User.Id, fixture.Work)).ErrorCode.Should().Be(ErrorCodes.PayGate);
         }
 
@@ -155,7 +151,7 @@ public class WeeklyAiAllowanceTests
                 Arg.Any<Func<IQueryable<User>, IQueryable<User>>?>(), Arg.Any<CancellationToken>()).Returns(User);
             var config = Substitute.For<IAppConfigService>();
             config.GetAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(call => call.ArgAt<int>(1));
-            config.GetAsync("ProAiMessagesPerWeek", 250, Arg.Any<CancellationToken>()).Returns(250);
+            config.GetAsync("ProAiMessagesPerWeek", 100, Arg.Any<CancellationToken>()).Returns(100);
             Clock = new AllowanceClock { Now = start };
             Dates = new UserDateService(Users, _cache, Clock, Substitute.For<IUnitOfWork>());
             Gate = new PayGateService(Substitute.For<IGenericRepository<Habit>>(), Users, config, Dates,

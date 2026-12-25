@@ -163,8 +163,6 @@ public static partial class ErrorCopy
     /// <summary>AI, the daily summary and every other model-backed surface.</summary>
     private static readonly (string Code, string En, string PtBr)[] Ai =
     [
-        ("chat.bulk.iconsAlreadyPresent", "All your habits already have an icon.", "Todos os seus hábitos já têm ícone."),
-        ("chat.bulk.noChanges", "No habits need changes.", "Nenhum hábito precisa de alterações."),
         (ErrorCodes.AiUnavailable, "The AI is not answering right now. Try again in a moment.", "A IA não está respondendo agora. Tente de novo em instantes."),
         (ErrorCodes.ContentModerationRefused, "I can't help with that, but I can help with your habits and goals.", "Não posso ajudar com isso, mas posso ajudar com seus hábitos e metas."),
         (ErrorCodes.AiEmptyResponse, "No answer came back. Ask again.", "Não veio resposta. Pergunte de novo."),

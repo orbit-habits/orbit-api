@@ -20,7 +20,7 @@ public partial class ProcessUserChatCommandHandlerTests
     public async Task MetricsReplay_CompletionSeriesMustRepresentTheReportedCompletions(bool backdated)
     {
         SetupUserAndPayGate();
-        EnableComposition();
+        EnableParts();
         _userDateService.GetUserTimeZoneAsync(UserId, Arg.Any<CancellationToken>()).Returns(TimeZoneInfo.Utc);
         var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, "Water",
             FrequencyUnit.Day, 1, Today.AddDays(-6),
@@ -30,7 +30,7 @@ public partial class ProcessUserChatCommandHandlerTests
         habit.Update(new(HabitSchedule.Recurring, habit.Title, null, FrequencyUnit.Day, 1, [], false, Today))
             .IsSuccess.Should().BeTrue();
         Orbit.Tests.Shared.RepositoryProjections.HabitReads(_habitRepo);
-        SetupSelectionHabits(habit);
+        SetupHabits(habit);
         var metricsHandler = new GetHabitMetricsQueryHandler(_habitRepo, _userRepo, _userDateService);
         _mediator.Send(Arg.Any<GetHabitMetricsQuery>(), Arg.Any<CancellationToken>())
             .Returns(call => metricsHandler.Handle(call.Arg<GetHabitMetricsQuery>(), call.Arg<CancellationToken>()));
@@ -39,9 +39,9 @@ public partial class ProcessUserChatCommandHandlerTests
         UseProductionReadExecutor(tool);
         SetupAiResponse(ToolResponse(tool.Name, "metrics", JsonSerializer.Serialize(new
         {
-            habit_id = habit.Id,
-            orbit_read_complete = true
+            habit_id = habit.Id
         })));
+        AnswerAfterTools(FirstCard);
 
         var result = await handler.Handle(new(UserId, "Show the requested metrics.",
             ClientContext: new(SupportsParts: true, PartKinds: ["metrics"], SupportsMetricsCard: true)), default);
@@ -63,7 +63,6 @@ public partial class ProcessUserChatCommandHandlerTests
             card.Series.Should().NotBeNull();
             card.Series!.Points.Sum(point => point.Completed).Should().Be(card.PeriodMetrics.PositiveLogRecords);
         }
-        result.Value.AiMessage.Should().BeNullOrEmpty();
-        await _aiIntentService.DidNotReceiveWithAnyArgs().ContinueWithToolResultsAsync(default!, default!, default, default);
+        result.Value.AiMessage.Should().Contain("Completions: 5");
     }
 }

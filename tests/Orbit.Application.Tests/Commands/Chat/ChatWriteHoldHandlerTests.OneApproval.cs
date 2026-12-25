@@ -1,3 +1,4 @@
+using Orbit.Application.Tests.Chat;
 using System.Text.Json;
 using FluentAssertions;
 using NSubstitute;
@@ -21,7 +22,9 @@ public sealed partial class ChatWriteHoldHandlerTests
     {
         var parents = ParentAccount("en");
         UseRealUpdates();
-        _mediator.Send(Arg.Any<DeleteHabitCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
+        _mediator.Send(Arg.Any<BulkDeleteHabitsCommand>(), Arg.Any<CancellationToken>()).Returns(call =>
+            Result.Success(new BulkDeleteResult(call.Arg<BulkDeleteHabitsCommand>().HabitIds
+                .Select((id, index) => new BulkDeleteItemResult(index, BulkItemStatus.Success, id)).ToArray())));
         ScriptToolCalls(
             new("update_habit", "rename", JsonSerializer.SerializeToElement(new { habit_id = parents[0].Id, title = "After Lunch" })),
             new("delete_habit", "delete", JsonSerializer.SerializeToElement(new { habit_id = parents[1].Id })));
@@ -29,13 +32,120 @@ public sealed partial class ChatWriteHoldHandlerTests
         var result = await CreateHandler().Handle(new(_userId, "Rename Post Lunch to After Lunch and delete Before Bed"), default);
 
         result.IsSuccess.Should().BeTrue(result.Error);
+        SentOutputs().Select(output => output.Error()).Should().OnlyContain(error => error == null);
         var preview = result.Value.PendingOperations.Should().ContainSingle().Which;
         preview.Items.Should().HaveCount(2);
         var approved = await ApproveAsync(preview.Id);
         approved.Operation.Status.Should().Be(AgentOperationStatus.Succeeded, approved.Operation.PolicyReason);
         parents[0].Title.Should().Be("After Lunch");
-        await _mediator.Received(1).Send(Arg.Is<DeleteHabitCommand>(command => command.HabitId == parents[1].Id),
+        await _mediator.Received(1).Send(Arg.Is<BulkDeleteHabitsCommand>(command => command.HabitIds.Single() == parents[1].Id),
             Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task LogGoalLinkTagAndDelete_ShareOneApproval()
+    {
+        var parents = ParentAccount("en");
+        var goal = Goal.Create(new Goal.CreateGoalParams(_userId, "Sleep better", 10, "nights")).Value;
+        var tag = Tag.Create(_userId, "Health", "#7c3aed").Value;
+        _goalRepo.FindAsync(Arg.Any<System.Linq.Expressions.Expression<Func<Goal, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns([goal]);
+        _goalRepo.FindOneTrackedAsync(Arg.Any<System.Linq.Expressions.Expression<Func<Goal, bool>>>(),
+            Arg.Any<Func<IQueryable<Goal>, IQueryable<Goal>>?>(), Arg.Any<CancellationToken>()).Returns(goal);
+        _goalRepo.FindAsync(Arg.Any<System.Linq.Expressions.Expression<Func<Goal, bool>>>(),
+            Arg.Any<Func<IQueryable<Goal>, IQueryable<Goal>>?>(), Arg.Any<CancellationToken>()).Returns([goal]);
+        _tagRepo.FindAsync(Arg.Any<System.Linq.Expressions.Expression<Func<Tag, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns([tag]);
+        _tagRepo.FindAsync(Arg.Any<System.Linq.Expressions.Expression<Func<Tag, bool>>>(),
+            Arg.Any<Func<IQueryable<Tag>, IQueryable<Tag>>?>(), Arg.Any<CancellationToken>()).Returns([tag]);
+        _mediator.Send(Arg.Any<LogHabitCommand>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Success(new LogHabitResponse(Guid.NewGuid(), true, 1)));
+        _mediator.Send(Arg.Any<LinkGoalsToHabitCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
+        _mediator.Send(Arg.Any<BulkDeleteHabitsCommand>(), Arg.Any<CancellationToken>()).Returns(call =>
+            Result.Success(new BulkDeleteResult(call.Arg<BulkDeleteHabitsCommand>().HabitIds
+                .Select((id, index) => new BulkDeleteItemResult(index, BulkItemStatus.Success, id)).ToArray())));
+        ScriptToolCalls(
+            new("log_habit", "log", JsonSerializer.SerializeToElement(new { habit_id = parents[0].Id })),
+            new("link_habits_to_goal", "link", JsonSerializer.SerializeToElement(new { goal_id = goal.Id, habit_ids = new[] { parents[0].Id } })),
+            new("assign_tags", "tag", JsonSerializer.SerializeToElement(new { habit_id = parents[0].Id, tag_ids = new[] { tag.Id } })),
+            new("delete_habit", "delete", JsonSerializer.SerializeToElement(new { habit_id = parents[1].Id })));
+
+        var result = await CreateHandler().Handle(new(_userId,
+            "Log Post Lunch, link it to Sleep better, tag it Health and delete Before Bed"), default);
+
+        result.IsSuccess.Should().BeTrue(result.Error);
+        SentOutputs().Select(output => output.Error()).Should().OnlyContain(error => error == null);
+        var preview = result.Value.PendingOperations.Should().ContainSingle().Which;
+        _pendingOperationStore.GetExecution(_userId, preview.Id)!.OperationId.Should().Be(AccountChangeSet.OperationName);
+        AccountChangeSet.Read(_pendingOperationStore.GetExecution(_userId, preview.Id)!.Arguments)!
+            .Select(member => member.OperationId).Should()
+            .BeEquivalentTo(["bulk_log_habits", "link_habits_to_goal", "assign_tags", "bulk_delete_habits"]);
+    }
+
+    [Fact]
+    public async Task RenameAndNewGoal_ShareOneApproval()
+    {
+        var parents = ParentAccount("en");
+        UseRealUpdates();
+        _mediator.Send(Arg.Any<CreateGoalCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success(Guid.NewGuid()));
+        ScriptToolCalls(
+            new("update_habit", "rename", JsonSerializer.SerializeToElement(new { habit_id = parents[0].Id, title = "After Lunch" })),
+            new("create_goal", "goal", JsonSerializer.SerializeToElement(new { title = "Sleep better", target_value = 10, unit = "nights" })));
+
+        var result = await CreateHandler().Handle(new(_userId, "Rename Post Lunch to After Lunch and add a goal to sleep better"), default);
+
+        result.IsSuccess.Should().BeTrue(result.Error);
+        SentOutputs().Select(output => output.Error()).Should().OnlyContain(error => error == null);
+        var preview = result.Value.PendingOperations.Should().ContainSingle().Which;
+        MemberKinds(preview.Id).Should().BeEquivalentTo(["update_habit", "create_goal"]);
+        var approved = await ApproveAsync(preview.Id);
+        approved.Operation.Status.Should().Be(AgentOperationStatus.Succeeded, approved.Operation.PolicyReason);
+        parents[0].Title.Should().Be("After Lunch");
+        await _mediator.Received(1).Send(Arg.Is<CreateGoalCommand>(command => command.Title == "Sleep better"),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task NewTagGoalLinkAndDelete_ShareOneApproval()
+    {
+        var parents = ParentAccount("en");
+        var goal = Goal.Create(new Goal.CreateGoalParams(_userId, "Sleep better", 10, "nights")).Value;
+        _goalRepo.FindAsync(Arg.Any<System.Linq.Expressions.Expression<Func<Goal, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns([goal]);
+        _goalRepo.FindOneTrackedAsync(Arg.Any<System.Linq.Expressions.Expression<Func<Goal, bool>>>(),
+            Arg.Any<Func<IQueryable<Goal>, IQueryable<Goal>>?>(), Arg.Any<CancellationToken>()).Returns(goal);
+        _goalRepo.FindAsync(Arg.Any<System.Linq.Expressions.Expression<Func<Goal, bool>>>(),
+            Arg.Any<Func<IQueryable<Goal>, IQueryable<Goal>>?>(), Arg.Any<CancellationToken>()).Returns([goal]);
+        ScriptToolCalls(
+            new("create_tag", "tag", JsonSerializer.SerializeToElement(new { name = "Health", color = "#7c3aed" })),
+            new("link_habits_to_goal", "link", JsonSerializer.SerializeToElement(new { goal_id = goal.Id, habit_ids = new[] { parents[0].Id } })),
+            new("delete_habit", "delete", JsonSerializer.SerializeToElement(new { habit_id = parents[1].Id })));
+
+        var result = await CreateHandler().Handle(new(_userId,
+            "Add a Health tag, link Post Lunch to Sleep better and delete Before Bed"), default);
+
+        result.IsSuccess.Should().BeTrue(result.Error);
+        SentOutputs().Select(output => output.Error()).Should().OnlyContain(error => error == null);
+        var preview = result.Value.PendingOperations.Should().ContainSingle().Which;
+        MemberKinds(preview.Id).Should().BeEquivalentTo(["create_tag", "link_habits_to_goal", "bulk_delete_habits"]);
+    }
+
+    [Fact]
+    public async Task TestPushAndRename_KeepTwoApprovals()
+    {
+        var parents = ParentAccount("en");
+        UseRealUpdates();
+        ScriptToolCalls(
+            new("update_notifications", "push", JsonSerializer.SerializeToElement(new { action = "test_push" })),
+            new("update_habit", "rename", JsonSerializer.SerializeToElement(new { habit_id = parents[0].Id, title = "After Lunch" })));
+
+        var result = await CreateHandler().Handle(new(_userId, "Send me a test push and rename Post Lunch to After Lunch"), default);
+
+        result.IsSuccess.Should().BeTrue(result.Error);
+        SentOutputs().Select(output => output.Error()).Should().OnlyContain(error => error == null);
+        result.Value.PendingOperations.Should().HaveCount(2, "a test push writes no row, so it is not part of a change set");
+        result.Value.PendingOperations!.Select(pending => _pendingOperationStore.GetExecution(_userId, pending.Id)!.OperationId)
+            .Should().BeEquivalentTo(["update_notifications", "update_habit"]);
     }
 
     private IEnumerable<string> MemberKinds(Guid pendingId)

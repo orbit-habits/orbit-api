@@ -199,8 +199,8 @@ public sealed class ChatControllerScopeTests : IDisposable
         var toolCall = new AiToolCall("describe_feature", "feature", arguments.RootElement.Clone());
         _model.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(new AiResponse { ToolCalls = [toolCall], ConversationContext = new AiConversationContext() }));
-        _model.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolCallResult>>(),
-            Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+        _model.ContinueAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolOutput>>(),
+            Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(new AiResponse { TextMessage = Reply }));
         _executor.ExecuteAsync(Arg.Any<AgentExecuteOperationRequest>(), Arg.Any<CancellationToken>())
             .Returns(new AgentExecuteOperationResponse(new AgentOperationResult("describe_feature", "describe_feature",
@@ -210,6 +210,8 @@ public sealed class ChatControllerScopeTests : IDisposable
         var work = Substitute.For<IUnitOfWork>();
         work.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task>>(), Arg.Any<CancellationToken>())
             .Returns(call => call.Arg<Func<CancellationToken, Task>>()(call.Arg<CancellationToken>()));
+        var dates = Substitute.For<IUserDateService>();
+        dates.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(new DateOnly(2026, 4, 3));
         IAiTool[] tools = [new DescribeFeatureTool(new FeatureExplanationService(), new AppSurfaceCatalog())];
         return RealMediator.Create(ports => ports
             .AddSingleton(_users)
@@ -232,9 +234,8 @@ public sealed class ChatControllerScopeTests : IDisposable
             .AddSingleton(Substitute.For<IGenericRepository<XpAwardLog>>())
             .AddSingleton(Substitute.For<IFoundingAchievementReader>())
             .AddSingleton(Substitute.For<IFeatureFlagService>())
-            .AddSingleton(Substitute.For<IUserDateService>())
+            .AddSingleton(dates)
             .AddSingleton(Substitute.For<IUserStreakService>())
-            .AddSingleton(Substitute.For<ISystemPromptBuilder>())
             .AddSingleton(Substitute.For<IPendingClarificationStore>())
             .AddSingleton(Substitute.For<IPendingAgentOperationStore>())
             .AddSingleton(Substitute.For<IIssuedAiBlockStore>())

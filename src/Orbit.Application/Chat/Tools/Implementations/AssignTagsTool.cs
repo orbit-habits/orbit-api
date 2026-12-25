@@ -16,8 +16,6 @@ public class AssignTagsTool(
     public string Description =>
         "Replace requested habit tags using names (reuse or create) or existing IDs. Include current tags when adding; an empty list removes all.";
 
-    public int Order => 2;
-
     public object GetParameterSchema() => new
     {
         type = JsonSchemaTypes.Object,

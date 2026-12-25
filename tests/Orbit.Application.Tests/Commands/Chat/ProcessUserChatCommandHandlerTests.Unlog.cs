@@ -30,8 +30,8 @@ public partial class ProcessUserChatCommandHandlerTests
             ToolCalls = [new AiToolCall("unlog_habit", "undo", JsonSerializer.SerializeToElement(new { }))],
             ConversationContext = TestConversationContext
         });
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
-            Arg.Any<IReadOnlyList<AiToolCallResult>>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+        _aiIntentService.ContinueAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolOutput>>(),
+            Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(Orbit.Domain.Common.Result.Success(new AiResponse { TextMessage = "Pronto." }));
 
         var result = await handler.Handle(new ProcessUserChatCommand(UserId, "Desmarque o de hoje"), default);

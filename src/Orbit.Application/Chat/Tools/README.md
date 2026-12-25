@@ -1,11 +1,12 @@
 # Chat AI Tools
 
-Each chat tool is a small adapter. It exposes one capability to the AI through a JSON schema and calls the application logic, usually a MediatR command or query.
+Each tool is a small adapter. It exposes one capability to the AI through a JSON schema and calls the application logic, usually a MediatR command or query. The chat of the app and the MCP server use the same tools.
 
 ## Contents
 
 - [IAiTool contract](#the-iaitool-contract)
-- [Ordering](#tool-ordering-order)
+- [The chat loop](#the-chat-loop)
+- [Add a tool to the chat](#add-a-tool-to-the-chat)
 - [Catalog mapping](#catalog-mapping-is-mandatory)
 - [MCP bridge](#mcp-routes-through-the-same-tools)
 - [Habit query results](#typed-habit-query-results)
@@ -18,24 +19,42 @@ Each chat tool is a small adapter. It exposes one capability to the AI through a
 A tool implements `IAiTool` (`IAiTool.cs`):
 
 - `string Name`: the stable tool name that the model calls. It is also the agent operation id, so it must be unique across all tools.
-- `string Description`: what the tool does and when to use it.
+- `string Description`: what the tool does and when to use it. The MCP catalog shows this text. The model of the chat does not read it.
 - `bool IsReadOnly` (default `false`): a read-only tool never changes state. The catalog uses it for `IsAgentExecutable` and audit.
-- `int Order` (default `int.MaxValue`): the execution priority in one tool-call iteration.
-- `object GetParameterSchema()`: the JSON schema of the arguments. Build it from the `JsonSchemaTypes` constants.
+- `object GetParameterSchema()`: the JSON schema of the arguments. Build it from the `JsonSchemaTypes` constants. The server checks each call against it.
 - `Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct)`: validate the arguments at the boundary, do the work and return a `ToolResult` (`Success`, `EntityId`, `EntityName`, `Error`, `Payload`).
 
 
-## Tool ordering (`Order`)
+## The chat loop
 
-When the model requests several tool calls in one iteration, `ProcessUserChatCommand.ProcessToolCallsAsync` runs them in ascending `Order`.
+One loop answers each message. The code is in `ProcessUserChatCommand.Loop.cs` and in `Chat/Loop/`.
 
-| Order | Tool               | Why                                              |
-| ----- | ------------------ | ------------------------------------------------ |
-| 0     | `create_habit`     | Parent habits must exist before sub-habits and tags. |
-| 1     | `create_sub_habit` | A sub-habit depends on its parent.               |
-| 2     | `assign_tags`      | Tags attach to a habit that must already exist.  |
+1. The server checks the message, loads the account and closes the open blocks.
+2. The model gets one instruction (`LoopInstructions.cs`), the account as text (`AccountPicture.cs`), the conversation, the state of the earlier changes and the tools.
+3. The model calls tools, reads each result and calls more tools when it needs them.
+4. The loop ends when the model writes text and calls no tool. That text is the answer.
 
-Every other tool keeps `int.MaxValue` and runs last. `OrderBy` is stable, so tools with the same `Order` keep their call order.
+The server adds no rule about the request. It does not search the words of a message for an intent, it does not correct an answer and it does not select a record for the model. The server keeps these controls:
+
+- The owner of each record, the policy of each operation and the limits of the plan.
+- The approval of each change. The changes of one message come in one card with one approval.
+- The moderation, the crisis answer, the daily budget and one charge for each message.
+- The limits of the loop: 24 rounds, and the token limit of one message. At a limit, the model must write its answer with no more tools.
+
+Reads of one round run at the same time, six at most. Writes run one after the other, in the order of the calls. An identical write in the same message does not run again.
+
+The model sees the first 8 characters of each ID, or more groups of it when an earlier ID starts the same (`ShortIds.cs`). The server restores the full ID before a tool reads it. A tool output has at most 24,000 characters.
+
+When a call is wrong, its result holds the error, and the model can correct the call. When the model takes back a change, it calls `withdraw_changes`. This tool exists only in the loop.
+
+A message with a possible sign of self-harm gets a note for the model. When no answer comes, the person gets the help line and pays no message.
+
+## Add a tool to the chat
+
+`Chat/Loop/tools.json` holds the 55 tools that the model of the chat sees. Each entry has a name, a short description and only the fields that the model can send. The names and the fields must exist in the schema of the `IAiTool` with the same name. `LoopToolsTests` checks this.
+
+- Write in the entry what the tool does. Write how to answer in `LoopInstructions.cs`, never in a tool.
+- A tool that is not in `tools.json` stays available for MCP and for the refresh of a stored block. The model of the chat cannot call it. Examples are `get_period_analytics`, `get_habit_ranking`, `suggest_habits` and `revise_pending_changes`.
 
 ## Catalog mapping is mandatory
 
@@ -55,12 +74,12 @@ Habit rows append the optional nullable boolean `isSkippedOnDate`:
 
 - A dated query sets it to true for a skipped occurrence and to false for the others. An undated query omits it.
 - The enclosing `date` stays authoritative after refresh and replay. A skipped row keeps the `status` `none`.
-- A question about the completion or skip state of a day uses `query_habits` with `date` and a null `is_completed`.
+- A read of the completion or skip state of a day uses `query_habits` with `date` and a null `is_completed`.
 - A habit list with a skipped row also requires `clientContext.supportsSkippedHabitRows: true`. Without it, the response keeps the localized typed skip text, also on stored replay.
 
 The normal page size is 50, also for an all-habits request. A result of 51 rows with limit 50 is partial and has a signed next cursor. A complete empty read keeps its `search` in the query metadata and adds one short localized scope sentence after the empty block.
 
-Each read tool call gets its own query identity. The `readDirective` of a continuation result, for example `[[orbit:read:call_1]]`, refers only to that call. An unqualified legacy directive cannot choose between results with different scopes. An ambiguous directive suppresses only its own binding.
+Each read tool call gets its own query identity. In the chat, the result of a read with a block names its card, for example `"card": "card1"`. The model puts the card in its answer with `{"block":"card","id":"card1"}`. An unknown card name shows nothing.
 
 A `habitList` with `scope: "date"` also requires `supportsDatedHabitListCard: true`. Without it, the response holds dated text from the real rows and no live habit controls.
 
@@ -88,13 +107,13 @@ A `habitList` with `scope: "date"` also requires `supportsDatedHabitListCard: tr
 
 `get_habit_metrics` keeps every lifetime field and appends `period`, `periodSeries` and `sourceRevision`. The optional `date_from` and `date_to` select the period. When both are absent, the period is the 30 local days that end today. The query captures `as_of` once for the rolling weekly and monthly rates and the current streak, and refresh keeps it. The revision includes the timezone and the week-start setting of the account.
 
-A period answer holds at most one short sentence without figures, then the block. Figures belong only in the block. MCP exposes the same query through a typed `query` object with camelCase fields and the same dates and metric names.
+The model of the chat does not call `get_period_analytics`. It counts a period with `get_history`, which groups the planned and the done items by habit, weekday, day, week, month, tag or hour. MCP exposes the same query through a typed `query` object with camelCase fields and the same dates and metric names.
 
 ## Total and comparison blocks
 
 Both kinds require `supportsParts: true` and their exact kind in `partKinds`. For `metric` `completedHabits` with `unit` `habits`, both kinds also require `clientContext.supportsCompletedHabitsMetric: true`. When it is absent, null or false, the response holds a readable server text answer instead of the block, also on replay. The other period metrics keep their negotiation.
 
-`AiPeriodBlocksDisabled` suppresses both kinds. They need no legacy directive. When the AI continuation is unavailable, a successful focused analytics query still returns its blocks or deterministic text with the exact windows, counts and units. A failed source query stays a failure.
+`AiPeriodBlocksDisabled` suppresses both kinds. Stored conversations and the refresh of a read hold these kinds. A failed source query stays a failure.
 
 `periodTotal` holds `metric`, `unit`, `value`, `metrics`, `series`, the nullable `habitId` and `read`. `metrics.window` names the resolved dates. The metrics include the met numerator and the scheduled denominator.
 

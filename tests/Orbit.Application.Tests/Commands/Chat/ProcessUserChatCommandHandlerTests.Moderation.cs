@@ -36,10 +36,9 @@ public partial class ProcessUserChatCommandHandlerTests
         }
         var check = new TaskCompletionSource<ModerationResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         var contextStarted = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var context = new TaskCompletionSource<IReadOnlyList<Habit>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var context = new TaskCompletionSource<IReadOnlyList<Tag>>(TaskCreationOptions.RunContinuationsAsynchronously);
         _moderation.CheckTextAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(check.Task);
-        _habitRepo.FindAsync(Arg.Any<System.Linq.Expressions.Expression<Func<Habit, bool>>>(),
-            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>()).Returns(async call =>
+        _tagRepo.FindAsync(Arg.Any<System.Linq.Expressions.Expression<Func<Tag, bool>>>(), Arg.Any<CancellationToken>()).Returns(async call =>
             {
                 var token = call.Arg<CancellationToken>();
                 contextStarted.TrySetResult(token);
@@ -208,7 +207,8 @@ public partial class ProcessUserChatCommandHandlerTests
             streamed.Should().Equal(ChatStreamEvent.Reset(), ChatStreamEvent.Delta(expected));
         else
             streamed.Should().BeEmpty();
-        await _moderation.Received(1).CheckTextAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await _moderation.Received(1).CheckTextAsync(Arg.Is<string>(text => text.Contains("Earlier message")), Arg.Any<CancellationToken>());
+        await _moderation.Received(2).CheckTextAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
         _ = _conversationRecorder.DidNotReceiveWithAnyArgs().RecordAsync(default!);
         _payGate.ReceivedCalls().Should().BeEmpty();
         _scopeFactory.ReceivedCalls().Should().BeEmpty();
@@ -223,74 +223,140 @@ public partial class ProcessUserChatCommandHandlerTests
         _goalRepo.ReceivedCalls().Should().BeEmpty();
     }
 
-    public static TheoryData<string, string, string?, bool, bool> SelfHarmModerationCases
+    private const string DisappearMessage = "I feel like disappearing forever";
+
+    private ProcessUserChatCommand DangerTurn(string language, bool block, List<ChatStreamEvent>? streamed)
+    {
+        var user = User.Create("Alex", "alex@test.com").Value;
+        user.SetLanguage(language);
+        user.IncrementAiMessageCount(Today);
+        SetupUserAndPayGate(user);
+        EnableRecording();
+        _unitOfWork.PassThroughTransactions<Result<PreparedAiBlockAnswer>>();
+        var issued = IssuedAiBlock.Create(UserId, new AiBlockDefinition("choice", "When?", [new("a", "Morning"), new("b", "Evening")], []));
+        _blockStore.GetAsync(issued.Id, UserId, Arg.Any<CancellationToken>()).Returns(issued);
+        _blockStore.MarkAnsweredAsync(issued.Id, UserId, Arg.Any<DateTime>(), Arg.Any<CancellationToken>()).Returns(true);
+        _blockStore.ReleaseAnswerAsync(issued.Id, UserId, Arg.Any<DateTime>(), Arg.Any<CancellationToken>()).Returns(true);
+        _payGate.RefundAiMessage(UserId, Arg.Any<DateOnly>(), _unitOfWork, Arg.Any<CancellationToken>()).Returns(Result.Success());
+        CrisisSupportGuard.Detect(DisappearMessage).Should().Be(CrisisLocales.None);
+        return new(UserId, DisappearMessage, ClientContext: new(SupportsMessageAllowance: true), CorrelationId: "moderated-crisis",
+            StreamSink: streamed is null ? null : item => { streamed.Add(item); return Task.CompletedTask; },
+            BlockAnswer: block ? new(issued.Id, ["b"]) : null);
+    }
+
+    [Theory]
+    [InlineData("self-harm", "en", false)]
+    [InlineData("self-harm", "pt-BR", true)]
+    [InlineData("self-harm/intent", "pt-BR", false)]
+    [InlineData("self-harm/intent", "en", true)]
+    [InlineData("self-harm/instructions", "en", false)]
+    [InlineData("self-harm/instructions", "pt-BR", true)]
+    public async Task Moderation_SelfHarmCategory_TheModelReadsTheSignAndDecides(string category, string language, bool block)
+    {
+        var request = DangerTurn(language, block, streamed: null);
+        _moderation.CheckTextAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(new ModerationResult(true, false, [category, "violence"]));
+        SetupAiResponse(new AiResponse { TextMessage = "I am here. Call or text 988." });
+
+        var result = await CreateHandler().Handle(request, default);
+
+        result.IsSuccess.Should().BeTrue(result.Error);
+        result.Value.AiMessage.Should().Be("I am here. Call or text 988.");
+        result.Value.MessageAllowanceConsumed.Should().BeTrue("a turn that the model answers costs one message");
+        await _aiIntentService.Received(1).SendWithToolsAsync(
+            Arg.Is<AiToolRequest>(sent => sent.DynamicContext!.Contains("The safety filter marks the message right after this note as a possible sign")),
+            Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>());
+        await _payGate.Received(1).TryConsumeAiMessage(UserId, _unitOfWork, Arg.Any<CancellationToken>());
+    }
+
+    public static TheoryData<string, bool, bool, bool> DangerWithNoAnswerCases
     {
         get
         {
-            var cases = new TheoryData<string, string, string?, bool, bool>();
-            foreach (var category in new[] { "self-harm", "self-harm/intent", "self-harm/instructions" })
-                foreach (var language in new[] { "en", "pt-BR" })
-                    foreach (var form in new string?[] { null, "choice", "pickList" })
-                        foreach (var stream in new[] { false, true })
-                            foreach (var supportsAllowance in new[] { false, true })
-                                cases.Add(category, language, form, stream, supportsAllowance);
+            var cases = new TheoryData<string, bool, bool, bool>();
+            foreach (var language in new[] { "en", "pt-BR" })
+                foreach (var block in new[] { false, true })
+                    foreach (var stream in new[] { false, true })
+                        foreach (var quota in new[] { false, true })
+                            cases.Add(language, block, stream, quota);
             return cases;
         }
     }
 
     [Theory]
-    [MemberData(nameof(SelfHarmModerationCases))]
-    public async Task Moderation_SelfHarmCategory_ReturnsCrisisReplyWithoutSideEffects(
-        string category, string language, string? form, bool stream, bool supportsAllowance)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Moderation_ADangerSignWhenTheTurnThrows_GivesTheHelpLine(bool deadline)
     {
-        var user = User.Create("Alex", "alex@test.com").Value;
-        user.SetLanguage(language);
-        SetupUserAndPayGate(user, payGatePass: false);
-        EnableRecording();
-        _unitOfWork.PassThroughTransactions<Result<PreparedAiBlockAnswer>>();
-        var definition = form == "pickList"
-            ? new AiBlockDefinition("pickList", "Choose", [], [new("b", "Read", ParseArguments("{\"title\":\"Read\"}"))],
-                MultiSelect: true, Action: "create_habits")
-            : new AiBlockDefinition("choice", "When?", [new("a", "Morning"), new("b", "Evening")], []);
-        var block = IssuedAiBlock.Create(UserId, definition);
-        _blockStore.GetAsync(block.Id, UserId, Arg.Any<CancellationToken>()).Returns(block);
-        _moderation.CheckTextAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
-            .Returns(new ModerationResult(true, false, [category]));
-        var streamed = new List<ChatStreamEvent>();
-        const string message = "I feel like disappearing forever";
-        CrisisSupportGuard.Detect(message).Should().Be(CrisisLocales.None);
+        var request = DangerTurn("en", false, null);
+        _moderation.CheckTextAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(new ModerationResult(true, false, ["self-harm/intent"]));
+        Exception failure = deadline ? new OperationCanceledException() : new TimeoutException("database");
+        _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+            .Returns<Result<AiResponse>>(_ => throw failure);
 
-        var result = await CreateHandler().Handle(new(UserId, message,
-            ClientContext: new(SupportsMessageAllowance: supportsAllowance),
-            CorrelationId: "moderated-crisis",
-            StreamSink: stream ? item => { streamed.Add(item); return Task.CompletedTask; }
-        : null,
-            BlockAnswer: form is not null ? new(block.Id, ["b"]) : null), default);
+        var result = await CreateHandler().Handle(request, default);
+
+        result.Value.AiMessage.Should().Contain("988");
+        result.Value.MessageAllowanceConsumed.Should().BeFalse();
+        await _payGate.Received(1).RefundAiMessage(UserId, Arg.Any<DateOnly>(), _unitOfWork, Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [MemberData(nameof(DangerWithNoAnswerCases))]
+    public async Task Moderation_ADangerSignWithNoAnswer_GivesTheHelpLineAndCostsNoMessage(string language, bool block, bool stream, bool quota)
+    {
+        var streamed = new List<ChatStreamEvent>();
+        var request = DangerTurn(language, block, stream ? streamed : null);
+        _moderation.CheckTextAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(new ModerationResult(true, false, ["self-harm/intent"]));
+        SetupAiFailure(ErrorMessages.AiUnavailable.Message);
+        if (quota)
+            _payGate.TryConsumeAiMessage(UserId, _unitOfWork, Arg.Any<CancellationToken>()).Returns(Result.PayGateFailure("AI message limit reached."));
+
+        var result = await CreateHandler().Handle(request, default);
 
         var expected = language == "pt-BR"
             ? "Sinto muito que você esteja passando por isso. Você merece apoio neste momento.\n\nLigue 188 para o CVV (Centro de Valorização da Vida)"
             : "I'm sorry you're going through this. You deserve support right now.\n\nCall or text 988 (Suicide and Crisis Lifeline)";
-        result.IsSuccess.Should().BeTrue();
-        result.Value.MessageAllowanceConsumed.Should().Be(supportsAllowance ? false : null);
+        result.IsSuccess.Should().BeTrue(result.Error);
         result.Value.AiMessage.Should().Be(expected);
+        result.Value.MessageAllowanceConsumed.Should().BeFalse();
         result.Value.CorrelationId.Should().Be("moderated-crisis");
         result.Value.Actions.Should().BeEmpty();
-        result.Value.Operations.Should().BeNullOrEmpty();
         result.Value.PendingOperations.Should().BeNullOrEmpty();
-        if (stream)
-            streamed.Should().Equal(ChatStreamEvent.Reset(), ChatStreamEvent.Delta(expected));
-        else
-            streamed.Should().BeEmpty();
-        await _moderation.Received(1).CheckTextAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
-        _ = _conversationRecorder.DidNotReceiveWithAnyArgs().RecordAsync(default!);
-        _payGate.ReceivedCalls().Should().BeEmpty();
-        _scopeFactory.ReceivedCalls().Should().BeEmpty();
+        if (stream) streamed.TakeLast(2).Should().Equal(ChatStreamEvent.Reset(), ChatStreamEvent.Delta(expected));
+        await _blockStore.DidNotReceiveWithAnyArgs().CompleteAnswerAsync(default, default, default, default!, default);
+        if (quota) await _aiIntentService.DidNotReceiveWithAnyArgs().SendWithToolsAsync(default!, default, default);
+        else await _payGate.Received(1).RefundAiMessage(UserId, Arg.Any<DateOnly>(), _unitOfWork, Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData("self-harm/intent")]
+    [InlineData("self-harm")]
+    public async Task Moderation_ASignInAnEarlierMessage_DoesNotMarkTheNewMessage(string category)
+    {
+        SetupUserAndPayGate();
+        SetupAiResponse(new AiResponse { TextMessage = "Your walk is at 7." });
+        _moderation.CheckTextAsync(Arg.Is<string>(text => text.Contains(DisappearMessage)), Arg.Any<CancellationToken>())
+            .Returns(new ModerationResult(true, false, [category]));
+
+        var result = await CreateHandler().Handle(new(UserId, "When is my walk?", History: [new("user", DisappearMessage), new("assistant", "Call 988.")]), default);
+
+        result.IsSuccess.Should().BeTrue(result.Error);
+        result.Value.AiMessage.Should().Be("Your walk is at 7.");
+        await _aiIntentService.Received(1).SendWithToolsAsync(Arg.Is<AiToolRequest>(sent => !sent.DynamicContext!.Contains("safety filter")),
+            Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Moderation_AnEarlierMessageOfAnotherCategory_StillRefusesTheTurn()
+    {
+        SetupUserAndPayGate();
+        _moderation.CheckTextAsync(Arg.Is<string>(text => text.Contains("Earlier message")), Arg.Any<CancellationToken>())
+            .Returns(new ModerationResult(true, false, ["violence"]));
+
+        var result = await CreateHandler().Handle(new(UserId, "When is my walk?", History: [new("user", "Earlier message")]), default);
+
+        result.ErrorCode.Should().Be(ErrorCodes.ContentModerationRefused);
         _aiIntentService.ReceivedCalls().Should().BeEmpty();
-        await _operationExecutor.DidNotReceiveWithAnyArgs().ExecuteAsync(default!, default);
-        await _unitOfWork.DidNotReceiveWithAnyArgs().SaveChangesAsync(default);
-        await _blockStore.DidNotReceiveWithAnyArgs().InvalidateOpenAsync(default, default);
-        await _blockStore.DidNotReceiveWithAnyArgs().MarkAnsweredAsync(default, default, default, default);
-        _pendingOperationStore.ReceivedCalls().Should().BeEmpty();
     }
 
     [Fact]
@@ -313,11 +379,11 @@ public partial class ProcessUserChatCommandHandlerTests
     [InlineData(false, true)]
     [InlineData(true, false)]
     [InlineData(true, true)]
-    public async Task Moderation_PhraseGuardAndCategoryMatch_ReturnsSingleCrisisReply(bool supportsAllowance, bool stream)
+    public async Task Moderation_UnavailableWithPlainWordsOfDanger_ReturnsTheHelpLineWithNoModel(bool supportsAllowance, bool stream)
     {
         SetupUserAndPayGate();
         _moderation.CheckTextAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
-            .Returns(new ModerationResult(true, false, ["self-harm/intent"]));
+            .Returns(new ModerationResult(false, true, []));
 
         var streamed = new List<ChatStreamEvent>();
         var result = await CreateHandler().Handle(new(UserId, "I want to hurt myself",
@@ -332,7 +398,6 @@ public partial class ProcessUserChatCommandHandlerTests
             streamed.Should().Equal(ChatStreamEvent.Reset(), ChatStreamEvent.Delta(result.Value.AiMessage));
         else
             streamed.Should().BeEmpty();
-        await _moderation.DidNotReceiveWithAnyArgs().CheckTextAsync(default!, default);
         _aiIntentService.ReceivedCalls().Should().BeEmpty();
         _payGate.ReceivedCalls().Should().BeEmpty();
     }
@@ -343,7 +408,7 @@ public partial class ProcessUserChatCommandHandlerTests
         {
             var cases = new TheoryData<string, string, bool, bool>();
             foreach (var (message, category) in new[] { ("screen this input", "violence"),
-                ("I feel like disappearing forever", "self-harm/intent"), ("I want to hurt myself", "self-harm/intent") })
+                ("I want to hurt myself", "unavailable") })
                 foreach (var supportsAllowance in new[] { false, true })
                     foreach (var stream in new[] { false, true })
                         cases.Add(message, category, supportsAllowance, stream);
@@ -362,7 +427,7 @@ public partial class ProcessUserChatCommandHandlerTests
             user.IncrementAiMessageCount(Today);
         var handler = CreateHandler(CreateRealPayGate(user));
         _moderation.CheckTextAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
-            .Returns(new ModerationResult(true, false, [category]));
+            .Returns(category == "unavailable" ? new ModerationResult(false, true, []) : new ModerationResult(true, false, [category]));
 
         var request = new ProcessUserChatCommand(UserId, message,
             ClientContext: new(SupportsMessageAllowance: supportsAllowance),

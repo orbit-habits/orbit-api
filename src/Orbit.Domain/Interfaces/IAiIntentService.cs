@@ -10,9 +10,15 @@ public interface IAiIntentService
         Func<AiStreamEvent, Task>? streamSink = null,
         CancellationToken cancellationToken = default);
 
-    Task<Result<AiResponse>> ContinueWithToolResultsAsync(
+    /// <summary>
+    /// Gives the model the outputs of its calls and gets its next step. <paramref name="note"/> is one line of the server.
+    /// <paramref name="answerNow"/> takes the tools away, so the model writes its answer.
+    /// </summary>
+    Task<Result<AiResponse>> ContinueAsync(
         AiConversationContext conversationContext,
-        IReadOnlyList<AiToolCallResult> results,
+        IReadOnlyList<AiToolOutput> outputs,
+        string? note = null,
+        bool answerNow = false,
         Func<AiStreamEvent, Task>? streamSink = null,
         CancellationToken cancellationToken = default);
 }

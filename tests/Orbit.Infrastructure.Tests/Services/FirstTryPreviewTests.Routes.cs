@@ -5,7 +5,6 @@ using Microsoft.EntityFrameworkCore;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Commands;
 using Orbit.Application.Chat.Models;
-using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Models;
 
@@ -85,19 +84,19 @@ public sealed partial class FirstTryPreviewTests
                 }
             case "picklist-create":
                 {
-                    var item = new AiBlockItem("draft", "Journal", JsonSerializer.SerializeToElement(new
+                    var item = new
                     {
                         title = "Journal",
                         frequency_unit = "Day",
                         frequency_quantity = 1
-                    }));
+                    };
                     return Pending(await _executor.ExecuteAsync(new AgentExecuteOperationRequest(_userId, "bulk_create_habits",
-                        AskTool.BuildBulkArguments("create_habits", [item]), AgentExecutionSurface.Chat, AgentAuthMethod.Jwt,
+                        JsonSerializer.SerializeToElement(new { habits = new[] { item } }), AgentExecutionSurface.Chat, AgentAuthMethod.Jwt,
                         IncludeChangePreview: true, PreviewOnly: true)));
                 }
             case "resolve-create":
                 {
-                    var stash = await _clarifications.CreateAsync(_userId, "create_habit",
+                    var stash = await StashAsync(_userId, "create_habit",
                         JsonSerializer.Serialize(new { title = "Journal habit" }), "frequency_unit", "How often?",
                         JsonSerializer.Serialize(new[] { new QuickAction("daily", """{"frequency_unit":"Day","frequency_quantity":1}""") }));
                     var result = await _controller.ResolveClarification(stash,

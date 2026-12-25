@@ -16,9 +16,9 @@ public partial class LocalizedErrorResultFilterTests
 {
     [Theory]
     [InlineData(false, "en", "You've reached your daily AI message limit (5).")]
-    [InlineData(true, "en", "You've reached your weekly AI message limit (250).")]
+    [InlineData(true, "en", "You've reached your weekly AI message limit (100).")]
     [InlineData(false, "pt-BR", "Você atingiu seu limite diário de mensagens de IA (5).")]
-    [InlineData(true, "pt-BR", "Você atingiu seu limite semanal de mensagens de IA (250).")]
+    [InlineData(true, "pt-BR", "Você atingiu seu limite semanal de mensagens de IA (100).")]
     public async Task ExhaustedAiAllowance_LocalizesTheQuotaReasonThroughHttpAndStream(bool pro, string locale, string expected)
     {
         var today = new DateOnly(2026, 10, 27);
@@ -26,7 +26,7 @@ public partial class LocalizedErrorResultFilterTests
         user.SetLanguage(locale);
         user.StartTrial(DateTime.UtcNow.AddDays(-1));
         if (pro) user.SetStripeSubscription("sub_test", DateTime.UtcNow.AddDays(30), SubscriptionInterval.Monthly);
-        var limit = pro ? 250 : 5;
+        var limit = pro ? 100 : 5;
         for (var index = 0; index < limit; index++) user.IncrementAiMessageCount(today);
         var users = Substitute.For<IGenericRepository<User>>();
         users.FindOneTrackedAsync(Arg.Any<Expression<Func<User, bool>>>(),
@@ -35,7 +35,7 @@ public partial class LocalizedErrorResultFilterTests
         dates.GetUserTodayAsync(user.Id, Arg.Any<CancellationToken>()).Returns(today);
         var config = Substitute.For<IAppConfigService>();
         config.GetAsync(AppConfigKeys.FreeAiMessagesPerDay, 5, Arg.Any<CancellationToken>()).Returns(5);
-        config.GetAsync(AppConfigKeys.ProAiMessagesPerWeek, 250, Arg.Any<CancellationToken>()).Returns(250);
+        config.GetAsync(AppConfigKeys.ProAiMessagesPerWeek, 100, Arg.Any<CancellationToken>()).Returns(100);
         var work = Substitute.For<IUnitOfWork>();
         var gate = new PayGateService(Substitute.For<IGenericRepository<Habit>>(), users, config, dates,
             Substitute.For<IFeatureFlagService>());

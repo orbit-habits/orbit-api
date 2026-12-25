@@ -36,11 +36,6 @@ public class ChatToolTraceContractTests
         foreach (var tool in tools)
         {
             var capability = catalog.GetCapabilityByChatTool(tool.Name);
-            if (tool is IChatOnlyAiTool)
-            {
-                capability.Should().BeNull();
-                continue;
-            }
             capability.Should().NotBeNull($"registered tool {tool.Name} needs capability metadata");
             tool.IsReadOnly.Should().Be(!capability!.IsMutation, $"{tool.Name} must have consistent access metadata");
             catalog.GetOperation(tool.Name)!.IsMutation.Should().Be(capability.IsMutation);
@@ -78,7 +73,7 @@ public class ChatToolTraceContractTests
         var tools = scope.ServiceProvider.GetRequiredService<AiToolRegistry>().GetAll();
 
         tools.Should().NotBeEmpty();
-        tools.Select(tool => tool.Name).Should().Contain("ask").And.Contain("update_notifications").And.Contain("manage_api_keys");
+        tools.Select(tool => tool.Name).Should().Contain("get_history").And.Contain("update_notifications").And.Contain("manage_api_keys");
         tools.Select(tool => tool.Name).Should().Contain("update_checklist_template").And.Contain("update_profile_preferences")
             .And.Contain("manage_calendar_sync").And.Contain("bulk_log_habits");
         foreach (var tool in tools)

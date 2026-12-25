@@ -164,11 +164,11 @@ public class AiCompletionClientTests
     }
 
     [Theory]
-    [InlineData("json", AiModelTier.Primary)]
-    [InlineData("json", AiModelTier.SubTask)]
-    [InlineData("text", AiModelTier.Primary)]
-    [InlineData("text", AiModelTier.SubTask)]
-    public async Task DefaultModels_BackgroundCalls_UseLunaWithLowReasoning(string kind, AiModelTier tier)
+    [InlineData("json", AiModelTier.Primary, "gpt-6.1-terra")]
+    [InlineData("json", AiModelTier.SubTask, "gpt-6-luna")]
+    [InlineData("text", AiModelTier.Primary, "gpt-6.1-terra")]
+    [InlineData("text", AiModelTier.SubTask, "gpt-6-luna")]
+    public async Task DefaultModels_BackgroundCalls_UseTheModelOfTheTierWithLowReasoning(string kind, AiModelTier tier, string model)
     {
         var handler = new CapturingHandler();
         var settings = new AiSettings { ApiKey = "test-key", BaseUrl = "https://orbit.test/v1" };
@@ -182,12 +182,12 @@ public class AiCompletionClientTests
             await client.CompleteTextAsync("system", "user", tier: tier);
 
         using var document = JsonDocument.Parse(handler.LastRequestBody!);
-        document.RootElement.GetProperty("model").GetString().Should().Be("gpt-6-luna");
+        document.RootElement.GetProperty("model").GetString().Should().Be(model);
         document.RootElement.GetProperty("reasoning").GetProperty("effort").GetString().Should().Be("low");
         document.RootElement.TryGetProperty("temperature", out _).Should().BeFalse();
         document.RootElement.TryGetProperty("prompt_cache_key", out _).Should().BeFalse();
         document.RootElement.TryGetProperty("safety_identifier", out _).Should().BeFalse();
-        await usage.Received(1).RecordAsync(kind, "gpt-6-luna", 0, 1, 2, 3, Arg.Any<CancellationToken>(), null, Arg.Any<AiCallTelemetry>());
+        await usage.Received(1).RecordAsync(kind, model, 0, 1, 2, 3, Arg.Any<CancellationToken>(), null, Arg.Any<AiCallTelemetry>());
     }
 
     [Fact]
@@ -302,7 +302,7 @@ public class AiCompletionClientTests
         await AssertDeadlineDuringRetryAsync(call, retry, clock,
             kind == "stream" ? client.StreamingCompletionTimeout : client.CompletionTimeout, caller, kind);
         client.CompletionTimeout.Should().Be(TimeSpan.FromSeconds(1));
-        client.StreamingCompletionTimeout.Should().Be(TimeSpan.FromSeconds(75));
+        client.StreamingCompletionTimeout.Should().Be(TimeSpan.FromMinutes(3));
         handler.RequestCount.Should().Be(1);
         clock.ActiveTimers.Should().Be(0);
         AssertFailedUsage(usage);

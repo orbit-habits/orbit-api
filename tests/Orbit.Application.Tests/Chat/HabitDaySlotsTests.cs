@@ -143,16 +143,4 @@ public sealed class HabitDaySlotsTests
         (await Run(HabitDayKind.Log, HabitDayKind.Skip)).Should().HaveCount(1, "a habit that is not a count habit holds no pair");
         reads.Should().Be(1);
     }
-
-    [Fact]
-    public void Refusal_NamesTheHabitAndTheDate()
-    {
-        var id = Guid.NewGuid();
-
-        var error = HabitDaySlots.Refusal("call", [new(id, Today)], _ => "Stretch");
-
-        error.Code.Should().Be(ChangeListCompiler.RecordInTwoChanges);
-        error.Message.Should().Contain("Stretch on 2026-04-03");
-        error.Records.Should().ContainSingle().Which.Id.Should().Be(id.ToString());
-    }
 }

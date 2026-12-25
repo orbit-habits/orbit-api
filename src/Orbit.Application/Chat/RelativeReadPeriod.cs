@@ -11,16 +11,6 @@ namespace Orbit.Application.Chat;
 
 public static class RelativeReadPeriod
 {
-    public const string Instruction = "For every relative period phrase in English or Portuguese on a read, use relative_period and let the server resolve the person's local dates and week start. "
-        + "For these reads, use absolute dates only when the person names dates. Never calculate calendar boundaries yourself. "
-        + "Map this week / esta semana to this_week, last week / semana passada to last_week, "
-        + "this month / este mês to this_month, last month / mês passado to last_month, "
-        + "today / hoje to today, yesterday / ontem to yesterday, last 7 days / últimos 7 dias to last_7_days. "
-        + "For last N days or weeks / últimos N dias ou últimas N semanas use last_n_days or last_n_weeks with period_count=N. "
-        + "For comparisons use baseline_relative_period, with baseline_period_count when counted. "
-        + "Ranking rolling_months and complete_months already resolve relative month counts on the server. "
-        + "Account streak and goal reads are current snapshots, not period totals; use period analytics or habit metrics for period-scoped habit streaks.";
-
     public static object PeriodSchema() => new
     {
         type = JsonSchemaTypes.String,

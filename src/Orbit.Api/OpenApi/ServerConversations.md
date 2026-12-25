@@ -32,7 +32,7 @@ conversation-unavailable message without storing the stale turn. The final reply
 omits stale parts, proposals and eval traces so idempotency cannot cache deleted
 text. Idempotent turn ids do not create duplicate stored pairs.
 
-Tool summaries use the same structural shortening algorithm as live tool results:
+Stored tool summaries use one structural shortening algorithm:
 retained data, original counts, `has_more`, shortened field paths and a truncation
 marker. The stored tool-results field is bounded to 12,002 characters. Preview
 arguments are bounded to 8,000 characters per preview using that algorithm.
@@ -48,13 +48,18 @@ Model messages are ordered static prompt, account context, stored or client
 history, dynamic context, then the new user message. Normal turns reuse the
 recording flag from the existing concurrent moderation/context pipeline;
 conversation preparation does not serialize those reads. Server history selects the
-last ten rows, retaining the newest whole entries within the existing 24,000
-character budget. History is quoted untrusted data. The most recent image is
+last 40 rows, retaining the newest whole entries within the existing 24,000
+character budget. When the conversation is longer, the start moves in steps of ten rows,
+so the provider can keep the same text. The instruction marks earlier messages as data. The most recent image is
 included only if its user row is among the last six rows, including assistant
 rows: three complete exchanges. No text pattern selects an image or a tool.
 The model receives stable image bytes as `input_image`, rather than expiring
-signed URLs that would change the cache prefix. History carries compact response
-parts, tool results, preview arguments and outcomes alongside assistant text.
+signed URLs that would change the cache prefix. The history of the model holds the
+text of each message, with readable text in the place of each block. Before a message of
+the person comes what the server told the model for it: the changes of the account, and
+the prepared changes with their arguments and outcomes. A text that the model read before
+does not change. The server keeps these texts in memory for 30 minutes. Without them, the
+account text starts again with the current data.
 
 Chat images use the existing `Storage:S3` bucket and credentials under
 `{accountId}/conversations/{conversationId}/{turnId}.{extension}`. No public S3

@@ -18,6 +18,7 @@ public class DescribeFeatureToolTests
         "freezes",
         "frequencies",
         "gamification",
+        "google-calendar",
         "notifications",
         "paygate",
         "schedule-math",

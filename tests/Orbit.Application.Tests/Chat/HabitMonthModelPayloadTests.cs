@@ -77,8 +77,6 @@ public sealed class HabitMonthModelPayloadTests
         payload.Habits.Should().NotBeEmpty();
         payload.Habits.Count.Should().BeLessThanOrEqualTo(40);
         payload.OmittedHabits.Should().Be(habits.Count - payload.Habits.Count);
-        payload.Instruction.Should().Contain("Do not infer facts about omitted habits")
-            .And.Contain("retry with narrower dates").And.Contain("complete habits and daily data");
         payload.Habits.Should().OnlyContain(row => row.Title.Length <= 64);
         if (escapedTitles) payload.OmittedHabits.Should().BePositive();
         payload.Habits.Should().OnlyContain(row => row.Scheduled == days && row.Completed == 1);

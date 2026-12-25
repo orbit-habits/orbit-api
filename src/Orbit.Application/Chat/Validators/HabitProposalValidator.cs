@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using FluentValidation;
 using FluentValidation.Results;
@@ -96,65 +95,11 @@ public sealed partial class HabitProposalValidator : AbstractValidator<HabitProp
         }
     }
 
-    public static JsonElement LocalizeTextDates(JsonElement arguments, string? locale, string message = "", bool preserveExistingTitles = false)
-    {
-        var culture = CultureInfo.GetCultureInfo(string.IsNullOrWhiteSpace(locale) ? "en-US" : locale);
-        var node = JsonNode.Parse(arguments.GetRawText());
-        Visit(node);
-        return JsonSerializer.SerializeToElement(node);
-
-        void Visit(JsonNode? current)
-        {
-            if (current is JsonArray array)
-                foreach (var child in array) Visit(child);
-            if (current is not JsonObject obj)
-                return;
-            foreach (var (key, value) in obj.ToList())
-            {
-                if (key is "title" or "description" && value is JsonValue text && text.TryGetValue<string>(out var content))
-                {
-                    if (key == "title" && preserveExistingTitles && Guid.TryParse(obj["habit_id"]?.ToString(), out _))
-                        continue;
-                    if (key == "title" && SourceTitle(content, message) is { } original)
-                    {
-                        obj[key] = original;
-                        continue;
-                    }
-                    obj[key] = IsoDate().Replace(content, match =>
-                        DateOnly.TryParseExact(match.Value, "yyyy-MM-dd", CultureInfo.InvariantCulture,
-                            DateTimeStyles.None, out var date) ? date.ToString("d", culture) : match.Value);
-                }
-                else
-                    Visit(value);
-            }
-        }
-    }
-
-    private static string? SourceTitle(string title, string message)
-    {
-        if (title.Length == 0) return null;
-        var start = 0;
-        while (message.IndexOf(title, start, StringComparison.OrdinalIgnoreCase) is var index && index >= 0)
-        {
-            var end = index + title.Length;
-            if ((index == 0 || !char.IsLetterOrDigit(message[index - 1]))
-                && (end == message.Length || !char.IsLetterOrDigit(message[end])))
-            {
-                var typed = message.Substring(index, title.Length);
-                return char.IsLower(typed[0]) && char.IsUpper(title[0]) ? title[0] + typed[1..] : typed;
-            }
-            start = end;
-        }
-        return null;
-    }
-
     [GeneratedRegex(@"\b(?:\d+|three|two|one|três|tres|dois|um)\s*(?:dias?|days?|horas?|hours?)\s*(?:antes|before)\b|\b(?:até|ate|until|before|antes)\s+(?:(?:o|a|the)\s+)?(?:exame|exam|test|coleta|collection)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex BoundedPeriod();
 
     [GeneratedRegex(@"\b(?:todo\s+(?:santo\s+)?dia|todos\s+os\s+(?:santos\s+)?dias|diari[oa]|diariamente|semanal|mensal|anual|daily|weekly|monthly|yearly|every\s+(?:day|week|month|year|\d+\s+days)|each\s+(?:day|week|month|year)|(?:every|each)\s+(?:morning|afternoon|evening|night)|(?:toda|cada)\s+(?:manh[ãa]|tarde|noite)|todas\s+as\s+(?:manh[ãa]s|tardes|noites)|cada\s+\d+\s+dias|(?:tod[oa]|every|each)\s+(?:(?:as|os)\s+)?(?:segunda|ter[çc]a|quarta|quinta|sexta|s[áa]bado|domingo|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|[2-6][aª]s)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Repetition();
-
-    internal static bool RequestsRepetition(string message) => Repetition().IsMatch(message);
 
     [GeneratedRegex(@"\b(?:one[ -]time|one[ -]off|uma\s+(?:[uú]nica|s[oó])\s+vez|uma\s+vez\s+s[oó])\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SingleOccurrence();
@@ -170,7 +115,4 @@ public sealed partial class HabitProposalValidator : AbstractValidator<HabitProp
 
     [GeneratedRegex(@"\b(?:for|para|pro)\s+(?:(?:o|a|the)\s+)?(?:exame|exam|test)\s+(?:(?:do\s+dia|on|dia)\s+)?(?<date>\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}(?:/\d{4})?|\d{1,2})\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex EventReference();
-
-    [GeneratedRegex(@"\b\d{4}-\d{2}-\d{2}\b", RegexOptions.CultureInvariant)]
-    private static partial Regex IsoDate();
 }

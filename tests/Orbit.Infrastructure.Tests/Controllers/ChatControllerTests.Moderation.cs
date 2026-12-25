@@ -11,6 +11,7 @@ using Orbit.Api.Middleware;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Commands;
 using Orbit.Application.Common;
+using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
@@ -199,7 +200,9 @@ public partial class ChatControllerTests
         db.SaveChanges();
         Port<IContentModerationService>().CheckTextAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(new ModerationResult(true, false, crisis ? ["self-harm/intent"] : ["violence"]));
-        var users = scope.GetRequiredService<IGenericRepository<User>>();
-        return users;
+        if (crisis)
+            Port<IAiIntentService>().SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+                .Returns(Result.Failure<AiResponse>(ErrorMessages.AiUnavailable));
+        return scope.GetRequiredService<IGenericRepository<User>>();
     }
 }

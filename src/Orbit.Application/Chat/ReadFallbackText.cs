@@ -1,4 +1,5 @@
 using System.Globalization;
+using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Common;
 using Orbit.Application.Habits.Queries;
 using Orbit.Domain.Models;
@@ -48,6 +49,7 @@ internal sealed class ReadFallbackText(string? language, string? timeZone, DateO
             .Concat(card.Items.Select(item => $"{item.Title}: {Number(item.Current)}/{Number(item.Target)} {Unit(item.Unit)}"))),
         DaySummaryCard card => $"{Range(card.Date, card.DateTo ?? card.Date)}: {Text("dayDone")}: {Number(card.Done)}/{Number(card.Due)}",
         StreakCard card => $"{Total("streak", card.CurrentStreak)}; {Total("level", card.Level)}; {Total("xp", card.TotalXp)}",
+        GamificationCard card => Gamification(card.State),
         HabitMonthCard card => Month(card),
         CalendarCard card => Lines(new[] { Total("events", card.Events.Count),
                 card.Sync is { } sync ? $"{Text("sync")}: {Text(!sync.Enabled ? "disabled" : sync.Status)}" : null }
@@ -57,6 +59,18 @@ internal sealed class ReadFallbackText(string? language, string? timeZone, DateO
         AccountRowsCard card => Lines(card.Rows.Select(row => $"{Text(row.Key)}: {AccountValue(row)}")),
         _ => string.Empty
     };
+
+    private string Gamification(GamificationOverviewPayload state)
+    {
+        var streak = state.Streak?.CurrentStreak ?? state.Profile?.CurrentStreak;
+        var achievements = state.Achievements?.Achievements;
+        return Lines(new[]
+        {
+            streak is { } days ? Total("streak", days) : null,
+            state.Profile is { } profile ? $"{Total("level", profile.Level)}; {Total("xp", profile.TotalXp)}" : null,
+            achievements is null ? null : $"{Total("achievements", achievements.Count(item => item.IsEarned))}/{Number(achievements.Count)}"
+        });
+    }
 
     private string Record(RecordListItem item) => Lines(new[] { item.Title,
         item.Detail, item.State is { } state ? Text(state) : null,

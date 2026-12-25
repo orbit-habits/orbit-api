@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using FluentAssertions;
 using MediatR;
@@ -31,7 +32,7 @@ public class GoalBulkToolTests
     [InlineData(typeof(DeleteGoalTool))]
     public void GoalTool_DeclaresItemsWithAMaximumOfOneHundred(Type toolType)
     {
-        var schema = JsonSerializer.SerializeToElement(StrictChatToolSchemaTests.CreateTool(toolType).GetParameterSchema());
+        var schema = JsonSerializer.SerializeToElement(((IAiTool)RuntimeHelpers.GetUninitializedObject(toolType)).GetParameterSchema());
 
         var items = schema.GetProperty("properties").GetProperty("items");
         items.GetProperty("maxItems").GetInt32().Should().Be(100);
@@ -40,7 +41,7 @@ public class GoalBulkToolTests
     [Fact]
     public void ReorderGoalsTool_DeclaresAMaximumOfOneHundredPositions()
     {
-        var schema = JsonSerializer.SerializeToElement(StrictChatToolSchemaTests.CreateTool(typeof(ReorderGoalsTool)).GetParameterSchema());
+        var schema = JsonSerializer.SerializeToElement(((IAiTool)RuntimeHelpers.GetUninitializedObject(typeof(ReorderGoalsTool))).GetParameterSchema());
 
         schema.GetProperty("properties").GetProperty("positions").GetProperty("maxItems").GetInt32().Should().Be(100);
     }

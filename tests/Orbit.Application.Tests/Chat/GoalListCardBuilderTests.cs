@@ -19,30 +19,6 @@ public class GoalListCardBuilderTests
     }
 
     [Fact]
-    public void TryExtractDirective_NoDirective_ReturnsFalse()
-    {
-        var found = GoalListCardBuilder.TryExtractDirective("Here are your goals.", out var stripped);
-
-        found.Should().BeFalse();
-        stripped.Should().Be("Here are your goals.");
-    }
-
-    [Fact]
-    public void TryExtractDirective_Directive_ReturnsTrueAndStripsToken()
-    {
-        var found = GoalListCardBuilder.TryExtractDirective("Your goals:\n[[orbit:goals]]", out var stripped);
-
-        found.Should().BeTrue();
-        stripped.Should().Be("Your goals:");
-    }
-
-    [Fact]
-    public void TryExtractDirective_IsCaseInsensitive()
-    {
-        GoalListCardBuilder.TryExtractDirective("[[ORBIT:GOALS]]", out _).Should().BeTrue();
-    }
-
-    [Fact]
     public void Build_MapsProgressAndPreservesPositionOrder()
     {
         var second = CreateGoal("Run 100km", 100, "km", current: 40, position: 1, deadline: new DateOnly(2026, 12, 31));

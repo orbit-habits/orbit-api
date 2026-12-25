@@ -52,12 +52,6 @@ public sealed class IssuedAiBlock : Entity
 
     private static string? DefinitionError(AiBlockDefinition definition)
     {
-        if (definition.DraftClarification is { } draft
-            && (string.IsNullOrWhiteSpace(draft.DraftCallId) || string.IsNullOrWhiteSpace(draft.MissingField)
-                || draft.ClarificationId == Guid.Empty || definition.Form == AiBlockKinds.PickList
-                || definition.Form == AiBlockKinds.Question
-                    && (definition.Questions is not [var question] || question.Id != draft.MissingField)))
-            return "Draft clarification requires a call id, missing field, stored clarification id and a matching question or choice.";
         if (definition.Options is null || definition.Items is null) return "options and items must be arrays.";
         if (definition.Form != AiBlockKinds.Question
             && (definition.Questions is not null || definition.Intro is not null || definition.Progress is not null))
@@ -80,11 +74,6 @@ public sealed class IssuedAiBlock : Entity
             || string.IsNullOrWhiteSpace(option.Label) || option.Label.Length > 20
             || option.Description?.Length > 24))
             return "options require nonempty ids and labels, labels up to 20 characters and descriptions up to 24 characters.";
-        if (definition.Options.Any(option => option.TargetIds is { } targets
-                && (targets.Count is 0 or > AiBlockOption.MaxTargetIds
-                    || targets.Any(target => !Guid.TryParse(target, out var id) || id == Guid.Empty)
-                    || targets.Distinct(StringComparer.OrdinalIgnoreCase).Count() != targets.Count)))
-            return $"target_ids must hold 1 to {AiBlockOption.MaxTargetIds} distinct ids.";
         return definition.Options.Select(option => option.Id).Distinct(StringComparer.Ordinal).Count() == definition.Options.Count
             ? null : "options must have unique ids.";
     }

@@ -6,19 +6,6 @@ namespace Orbit.Application.Chat;
 
 internal static class HabitReadMessages
 {
-    internal static string? FilteredEmpty(HabitListCard card, string? language)
-    {
-        if (card.Items.Count != 0 || card.Read is not
-            { QueryFamily: "query_habits", Completeness: "complete", TotalCount: 0, NextCursor: null, Recovery: null } read
-            || !read.Scope.TryGetProperty("search", out var search) || search.ValueKind != JsonValueKind.String
-            || string.IsNullOrWhiteSpace(search.GetString()))
-            return null;
-        var term = search.GetString()!.Trim().ReplaceLineEndings(" ");
-        if (term.Length > 120) term = term[..117] + "...";
-        return ErrorCopy.TryResolve("chat.read.noMatchingHabit", LocaleHelper.IsPortuguese(language), [term], out var text)
-            ? text : null;
-    }
-
     internal static bool IsMissingMetricsLookup(QueryReadBlock read) => read.Block is HabitListCard { Items.Count: 0 }
         && read.Read is { QueryFamily: "query_habits", Completeness: "complete", TotalCount: 0, NextCursor: null, Recovery: null }
         && read.Read.Scope.TryGetProperty("search", out var search)

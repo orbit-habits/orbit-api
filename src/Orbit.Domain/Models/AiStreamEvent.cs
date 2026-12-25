@@ -8,8 +8,8 @@ public enum AiStreamEventKind
 
 /// <summary>
 /// Incremental output emitted while an AI completion streams. Delta carries a text
-/// fragment of the answer; Reset tells the consumer to discard text emitted so far
-/// because the round turned out to be a tool-call round.
+/// fragment of the answer; Reset tells the consumer to discard the text of this round
+/// because the model starts the round again.
 /// </summary>
 public sealed record AiStreamEvent(AiStreamEventKind Kind, string? Text)
 {

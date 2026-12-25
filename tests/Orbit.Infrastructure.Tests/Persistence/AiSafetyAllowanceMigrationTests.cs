@@ -10,14 +10,20 @@ namespace Orbit.Infrastructure.Tests.Persistence;
 public class AiSafetyAllowanceMigrationTests
 {
     [Fact]
-    public void Migration_UpdatesExistingSafetyRowsAndMatchesRuntimeFallbacks()
+    public void Migrations_UpdateExistingRowsAndMatchRuntimeFallbacks()
     {
-        var migration = new FitAiSafetyBudgetsToAllowances();
-        UpdatedValues(migration.UpOperations).Should().BeEquivalentTo(new Dictionary<string, string>
+        UpdatedValues(new FitAiSafetyBudgetsToAllowances().UpOperations).Should().BeEquivalentTo(new Dictionary<string, string>
         {
             [AppConfigKeys.FreeAiCallsPerDay] = AppConfigKeys.DefaultFreeAiCallsPerDay.ToString(),
-            [AppConfigKeys.FreeAiMicroDollarsPerDay] = AppConfigKeys.DefaultFreeAiMicroDollarsPerDay.ToString(),
+            [AppConfigKeys.FreeAiMicroDollarsPerDay] = "150000",
+            [AppConfigKeys.ProAiCallsPerWeek] = "5500",
+            [AppConfigKeys.ProAiMicroDollarsPerWeek] = "6000000"
+        });
+        UpdatedValues(new FitAiLimitsToTheSubscription().UpOperations).Should().BeEquivalentTo(new Dictionary<string, string>
+        {
+            [AppConfigKeys.ProAiMessagesPerWeek] = AppConstants.DefaultProAiMessages.ToString(),
             [AppConfigKeys.ProAiCallsPerWeek] = AppConfigKeys.DefaultProAiCallsPerWeek.ToString(),
+            [AppConfigKeys.FreeAiMicroDollarsPerDay] = AppConfigKeys.DefaultFreeAiMicroDollarsPerDay.ToString(),
             [AppConfigKeys.ProAiMicroDollarsPerWeek] = AppConfigKeys.DefaultProAiMicroDollarsPerWeek.ToString()
         });
         using var context = new OrbitDbContext(new DbContextOptionsBuilder<OrbitDbContext>()
@@ -36,14 +42,21 @@ public class AiSafetyAllowanceMigrationTests
             [AppConfigKeys.ProAiCallsPerWeek] = "2250",
             [AppConfigKeys.ProAiMicroDollarsPerWeek] = "1750000"
         });
+        UpdatedValues(new FitAiLimitsToTheSubscription().DownOperations).Should().BeEquivalentTo(new Dictionary<string, string>
+        {
+            [AppConfigKeys.ProAiMessagesPerWeek] = "250",
+            [AppConfigKeys.ProAiCallsPerWeek] = "5500",
+            [AppConfigKeys.FreeAiMicroDollarsPerDay] = "150000",
+            [AppConfigKeys.ProAiMicroDollarsPerWeek] = "6000000"
+        });
     }
 
     private static Dictionary<string, string> UpdatedValues(IReadOnlyList<MigrationOperation> operations)
     {
-        operations.Should().HaveCount(4);
-        return operations.Select(operation =>
+        operations.Should().OnlyContain(operation => operation is UpdateDataOperation
+            || operation is SqlOperation && ((SqlOperation)operation).Sql.StartsWith("SET LOCAL lock_timeout", StringComparison.Ordinal));
+        return operations.OfType<UpdateDataOperation>().Select(update =>
         {
-            var update = operation.Should().BeOfType<UpdateDataOperation>().Subject;
             update.Table.Should().Be("AppConfigs");
             update.KeyColumns.Should().Equal("Key");
             update.Columns.Should().Equal("Value");

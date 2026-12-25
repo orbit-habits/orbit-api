@@ -19,13 +19,6 @@ internal static class ChatToolArgumentCheck
 
     private const string WrongMarker = "Wrong: ";
 
-    /// <summary>The first leaf path that an invalid-arguments message names, or an empty text.</summary>
-    internal static string FirstWrongPath(string message)
-    {
-        var start = message.IndexOf(WrongMarker, StringComparison.Ordinal);
-        return start < 0 ? string.Empty : message[(start + WrongMarker.Length)..].Split(' ')[0].TrimEnd('.', ';');
-    }
-
     private static string InvalidShapeMessage(IAiTool tool, JsonElement args)
     {
         var schema = JsonSerializer.SerializeToElement(tool.GetParameterSchema());
@@ -74,14 +67,11 @@ internal static class ChatToolArgumentCheck
         if (!HasValidShape(tool, args))
             return null;
         var result = await prepare();
-        return result is { Success: true, Payload: CommandIntent intent }
-            ? PreparedToolIntent.Create(intent, args) : null;
+        return result is { Success: true, Payload: CommandIntent } ? new PreparedToolIntent(args.Clone()) : null;
     }
 
-    internal sealed record CommandIntent(object Command);
-
-    internal static ToolResult PreparedCommands(IEnumerable<object> commands) =>
-        new(true, Payload: new CommandIntent(PreparedToolIntent.Values(commands)));
+    /// <summary>Says that a tool prepared one command from its arguments and that the command is valid.</summary>
+    internal sealed record CommandIntent;
 
     private static bool PreservesListEntries(string field, JsonElement value)
     {
@@ -98,6 +88,6 @@ internal static class ChatToolArgumentCheck
     public static async Task<ToolResult> CheckCommandAsync(IMediator mediator, object command, CancellationToken ct)
     {
         var result = await mediator.Send(new CheckChatCommandQuery(command), ct);
-        return result.IsSuccess ? new ToolResult(true, Payload: new CommandIntent(command)) : ToolResult.FromFailure(result);
+        return result.IsSuccess ? new ToolResult(true, Payload: new CommandIntent()) : ToolResult.FromFailure(result);
     }
 }

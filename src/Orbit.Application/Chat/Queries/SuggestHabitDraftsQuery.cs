@@ -29,7 +29,7 @@ public sealed class RefineHabitSuggestionQueryHandler(HabitSuggestionService sug
 {
     public async Task<Result<HabitSuggestionDraft>> Handle(RefineHabitSuggestionQuery request, CancellationToken ct)
     {
-        var check = await moderation.CheckTextAsync(JsonSerializer.Serialize(new { request.Draft, request.Instruction }), ct);
+        var check = await moderation.CheckTextAsync(ModerationText.Of(JsonSerializer.SerializeToElement(request.Draft), request.Instruction), ct);
         if (check.Unavailable) return Result.Failure<HabitSuggestionDraft>(ErrorMessages.AiUnavailable);
         if (check.Flagged) return Result.Failure<HabitSuggestionDraft>(ErrorMessages.ContentModerationRefused);
         var reservation = await payGate.TryConsumeAiMessage(request.UserId, unitOfWork, ct);

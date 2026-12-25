@@ -16,17 +16,13 @@ Account reset, erasure, conversation deletion and export cover the stored turns
 and private images according to that contract.
 
 One-time creation previews always expose an editable `due_date` with type `date`.
-A date or clock time supplied by the structured model plan is `requested`; the
+A date or clock time supplied by the call of the model is `requested`; the
 server's date default is `suggested`. Internal metadata preserves that distinction
 after preparation and reopening. Editing the date clears the default marker.
 The model receives account-local today and timezone, and instructions to resolve
 dates implied by words, holidays, weekdays or images. The server does not route
 tools or substitute answers using message patterns.
 
-Every provider tool-result path uses the same payload boundary. Small payloads
-remain intact. Large payloads retain data under `data` with `truncated: true`, the
-original serialized length, shortened field paths and original/returned counts
-for shortened collections with `has_more: true`. Existing query totals remain
-authoritative. The full typed result still feeds server composition and cards.
-Tools with offsets or cursors can retrieve further results; otherwise the model
-can narrow filters. A partial read is never evidence that omitted items do not exist.
+A tool result has at most 24,000 characters. A longer result ends with a note that the
+rest is cut, and the model asks for less. The typed result behind it stays complete and
+feeds the cards. A partial read is never evidence that omitted items do not exist.

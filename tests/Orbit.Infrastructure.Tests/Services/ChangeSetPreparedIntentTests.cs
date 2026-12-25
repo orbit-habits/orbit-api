@@ -227,7 +227,7 @@ public sealed class ChangeSetPreparedIntentTests : IDisposable
             Preparations++;
             var node = JsonNode.Parse(args.GetRawText())!.AsObject();
             node["prepared"] = Preparations;
-            return Task.FromResult<PreparedToolIntent?>(PreparedToolIntent.Create(Preparations, JsonSerializer.SerializeToElement(node)));
+            return Task.FromResult<PreparedToolIntent?>(new PreparedToolIntent(JsonSerializer.SerializeToElement(node)));
         }
 
         public Task<Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct) =>

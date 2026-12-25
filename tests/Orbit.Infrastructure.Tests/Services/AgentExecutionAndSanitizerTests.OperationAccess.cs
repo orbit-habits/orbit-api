@@ -8,8 +8,7 @@ using Orbit.Application.Chat.Commands;
 using Orbit.Application.Chat.Models;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
-using Orbit.Application.Goals.Services;
-using Orbit.Application.Habits.Queries;
+using Orbit.Application.Referrals.Queries;
 using Orbit.Application.Tags.Commands;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
@@ -84,16 +83,17 @@ public partial class AgentExecutionAndSanitizerTests
     [Theory]
     [InlineData(true, "read")]
     [InlineData(false, "write")]
-    public async Task Chat_RealFailedToolAndExecutor_ReturnAccess(bool isReadOnly, string access)
+    public async Task Chat_RealToolAndExecutor_ReturnAccess(bool isReadOnly, string access)
     {
         var dates = Substitute.For<IUserDateService>();
         dates.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(new DateOnly(2026, 10, 24));
         var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<GetRetrospectiveQuery>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<RetrospectiveResponse>("read_failed"));
+        mediator.Send(Arg.Any<CheckChatCommandQuery>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
+        mediator.Send(Arg.Any<GetReferralDashboardQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Failure<ReferralDashboardResponse>("read_failed"), Result.Success<ReferralDashboardResponse>(null!));
         mediator.Send(Arg.Any<CreateTagCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<Guid>("write_failed"));
-        IAiTool tool = isReadOnly ? new GetRetrospectiveTool(mediator, dates) : new CreateTagTool(mediator);
+            .Returns(Result.Failure<Guid>("write_failed"), Result.Success(Guid.NewGuid()));
+        IAiTool tool = isReadOnly ? new GetReferralOverviewTool(mediator) : new CreateTagTool(mediator);
         var tools = new AiToolRegistry([tool]);
         var catalog = new AgentCatalogService([tool]);
         var policy = Substitute.For<IAgentPolicyEvaluator>();
@@ -107,6 +107,20 @@ public partial class AgentExecutionAndSanitizerTests
                 ToolCalls = [new(tool.Name, "failed_call", Parse("""{"name":"Read","color":"#123456"}"""))],
                 ConversationContext = new AiConversationContext()
             }));
+        var outputs = new List<string>();
+        intent.ContinueAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolOutput>>(),
+            Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                outputs.Add(call.Arg<IReadOnlyList<AiToolOutput>>().Single().Text);
+                return Result.Success(outputs.Count == 1
+                    ? new AiResponse
+                    {
+                        ToolCalls = [new(tool.Name, "second_call", Parse("""{"name":"Read","color":"#123456"}"""))],
+                        ConversationContext = new AiConversationContext()
+                    }
+                    : new AiResponse { TextMessage = "Done." });
+            });
         var users = Substitute.For<IGenericRepository<User>>();
         users.GetByIdAsync(UserId, Arg.Any<CancellationToken>()).Returns(User.Create("Test", "test@example.com").Value);
         var work = Substitute.For<IUnitOfWork>();
@@ -118,24 +132,24 @@ public partial class AgentExecutionAndSanitizerTests
             .AddSingleton(Substitute.For<IPendingClarificationStore>()).BuildServiceProvider();
         var handler = new ProcessUserChatCommandHandler(
             new(Substitute.For<IGenericRepository<Habit>>(), Substitute.For<IGenericRepository<Goal>>(), users,
-                Substitute.For<IGenericRepository<Tag>>(), Substitute.For<IGenericRepository<ChecklistTemplate>>(), Substitute.For<IFeatureFlagService>()),
-            new(intent, tools, Substitute.For<ISystemPromptBuilder>(), catalog),
-            new(dates, Substitute.For<IUserStreakService>(), quota, work, services.GetRequiredService<IServiceScopeFactory>(), executor,
-                Substitute.For<IPendingClarificationStore>(), Substitute.For<IGoalProgressReadSyncer>(), Substitute.For<IGamificationService>(),
+                Substitute.For<IGenericRepository<Tag>>(), Substitute.For<IFeatureFlagService>()),
+            new(intent, tools, catalog),
+            new(dates, Substitute.For<IUserStreakService>(), quota, work, services.GetRequiredService<IServiceScopeFactory>(), executor, Substitute.For<IGamificationService>(),
                 mediator, Substitute.For<IProductAnalytics>(), Substitute.For<IHabitScheduleLogReader>(),
                 Substitute.For<IIssuedAiBlockStore>(), Substitute.For<IPendingAgentOperationStore>()),
-            NullLogger<ProcessUserChatCommandHandler>.Instance, Substitute.For<IAppConfigService>(), ModerationTestDouble.Clean());
+            NullLogger<ProcessUserChatCommandHandler>.Instance, ModerationTestDouble.Clean());
 
         var response = await handler.Handle(new(UserId, "Run the requested operation"), default);
 
         response.IsSuccess.Should().BeTrue(response.Error);
+        outputs[0].Should().Contain("error", "the model reads the failure and calls the tool again");
         var operation = response.Value.Operations.Should().ContainSingle().Subject;
-        operation.Status.Should().Be(AgentOperationStatus.Failed);
+        operation.Status.Should().Be(AgentOperationStatus.Succeeded);
         operation.Access.Should().Be(access);
         if (isReadOnly)
-            await mediator.Received(1).Send(Arg.Any<GetRetrospectiveQuery>(), Arg.Any<CancellationToken>());
+            await mediator.Received(2).Send(Arg.Any<GetReferralDashboardQuery>(), Arg.Any<CancellationToken>());
         else
-            await mediator.Received(1).Send(Arg.Any<CreateTagCommand>(), Arg.Any<CancellationToken>());
+            await mediator.Received(2).Send(Arg.Any<CreateTagCommand>(), Arg.Any<CancellationToken>());
         using var json = JsonDocument.Parse(ChatStreamEvent.Final(response.Value).ToJson());
         json.RootElement.GetProperty("response").GetProperty("operations")[0].GetProperty("access").GetString().Should().Be(access);
     }

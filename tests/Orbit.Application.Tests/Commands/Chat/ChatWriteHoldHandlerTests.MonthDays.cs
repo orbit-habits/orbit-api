@@ -20,44 +20,6 @@ public sealed partial class ChatWriteHoldHandlerTests
     private const string TwoHabitMonthDaysRequest =
         "Change only the days of the month of my habits \"Month days A\" and \"Month days B\" to the 5th and the 25th.";
 
-    [Fact]
-    public async Task MonthDays_PlanOnlyRoundAfterRead_PreparesOneBulkPreviewWithAMonthDaysRowPerHabit()
-    {
-        var (first, second) = SetupMonthlyHabits();
-        _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(ModelRound(new AiToolCall("query_habits", "read",
-                JsonSerializer.SerializeToElement(new { search = "Month days" })))));
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolCallResult>>(),
-                Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(MonthDaysPlanRound()), Result.Success(ModelRound(BulkMonthDays(first, second))),
-                Result.Success(new AiResponse { TextMessage = "Review the new days." }));
-
-        var result = await CreateHandler().Handle(new ProcessUserChatCommand(_userId, TwoHabitMonthDaysRequest), default);
-
-        AssertMonthDaysPreview(result, first, second);
-    }
-
-    [Fact]
-    public async Task MonthDays_PlanOnlyFirstRound_PreparesThePreviewAndLogsTheHeldRound()
-    {
-        var (first, second) = SetupMonthlyHabits();
-        _handlerLogger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
-        _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(MonthDaysPlanRound()));
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolCallResult>>(),
-                Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(ModelRound(BulkMonthDays(first, second))),
-                Result.Success(new AiResponse { TextMessage = "Review the new days." }));
-
-        var result = await CreateHandler().Handle(new ProcessUserChatCommand(_userId,
-            $"Use bulk_update_habits so that the habits \"Month days A\" (id {first.Id}) and \"Month days B\" (id {second.Id}) repeat on days 5 and 25 of every month. Change nothing else."), default);
-
-        AssertMonthDaysPreview(result, first, second);
-        _handlerLogger.Received(1).Log(LogLevel.Warning, Arg.Any<EventId>(),
-            Arg.Is<object>(state => state.ToString()!.Contains("present_plan")), Arg.Any<Exception?>(),
-            Arg.Any<Func<object, Exception?, string>>());
-    }
-
     [Theory]
     [InlineData("Yes, do that")]
     [InlineData("Yes, prepare that change for me to approve.")]
@@ -71,25 +33,6 @@ public sealed partial class ChatWriteHoldHandlerTests
             History: [new("user", TwoHabitMonthDaysRequest), new("assistant", "Should I prepare that change?")]), default);
 
         AssertMonthDaysPreview(result, first, second);
-        LoggedRejection().Should().BeFalse();
-    }
-
-    [Theory]
-    [InlineData("Make both positive", TwoHabitMonthDaysRequest)]
-    [InlineData("Yes, do that", "Make both of them positive.")]
-    public async Task MonthDays_CorrectionThatDriftsTheSchedule_IsStillRejected(string message, string previousRequest)
-    {
-        var (first, second) = SetupMonthlyHabits();
-        ScriptBulkMonthDays(first, second, new { is_bad_habit = false, month_days = new[] { 5, 25 } });
-
-        var result = await CreateHandler().Handle(new ProcessUserChatCommand(_userId, message,
-            History: [new("user", previousRequest), new("assistant", "Should I prepare that change?")]), default);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value.PendingOperations.Should().BeEmpty();
-        LoggedRejection().Should().BeTrue();
-        first.MonthDays.Should().Equal(8, 15);
-        second.MonthDays.Should().BeEmpty();
     }
 
     private (Habit First, Habit Second) SetupMonthlyHabits()
@@ -127,8 +70,8 @@ public sealed partial class ChatWriteHoldHandlerTests
     {
         _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(ModelRound(BulkMonthDays(first, second, updates))));
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolCallResult>>(),
-                Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+        _aiIntentService.ContinueAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolOutput>>(),
+            Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(new AiResponse { TextMessage = "Review the new days." }));
     }
 
@@ -145,27 +88,10 @@ public sealed partial class ChatWriteHoldHandlerTests
         ConversationContext = new() { Messages = new List<object>(), Options = new object() }
     };
 
-    private static AiResponse MonthDaysPlanRound() => ModelRound(new AiToolCall("present_plan", "plan",
-        JsonSerializer.SerializeToElement(new
-        {
-            title = "New days of the month",
-            steps = new[]
-            {
-                new { text = "Prepare the new days", tool = "bulk_update_habits", phase = "execution" },
-                new { text = "Save after approval", tool = "bulk_update_habits", phase = "approval" }
-            }
-        })));
-
-    private bool LoggedRejection() => _handlerLogger.ReceivedCalls().Any(call =>
-        call.GetMethodInfo().Name == nameof(ILogger.Log)
-        && call.GetArguments()[2]?.ToString() is { } text
-        && text.Contains("bulk_update_habits", StringComparison.Ordinal)
-        && text.Contains("CORRECTION_PRESERVES_SCHEDULE", StringComparison.Ordinal));
-
     private void AssertMonthDaysPreview(Result<ChatResponse> result, Habit first, Habit second)
     {
         result.IsSuccess.Should().BeTrue();
-        result.Value.AiMessage.Should().NotBe(EnglishToolFailure);
+        result.Value.AiMessage.Should().NotBe("We hit an error on our side. Please try again later.");
         var pending = result.Value.PendingOperations.Should().ContainSingle().Subject;
         _pendingOperationStore.GetExecution(_userId, pending.Id)!.OperationId.Should().Be("bulk_update_habits");
         var rows = pending.Items!.Select(item => (item.EntityId, Row: item.Fields.Single(field => field.Field == "month_days")))

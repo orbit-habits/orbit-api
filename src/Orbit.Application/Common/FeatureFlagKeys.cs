@@ -23,5 +23,4 @@ public static class FeatureFlagKeys
     public const string AiStatusBlocksDisabled = "ai_status_blocks_disabled";
     public const string AiRecordListsDisabled = "ai_record_lists_disabled";
     public const string AiAccountRowsDisabled = "ai_account_rows_disabled";
-    public const string AiChangePlan = "ai_change_plan";
 }

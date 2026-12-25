@@ -274,7 +274,6 @@ public sealed class HeldWriteRevisionTests
     [InlineData("manage_calendar_sync", """{"action":"run_sync","enabled":true}""", "enabled")]
     [InlineData("manage_api_keys", """{"action":"revoke","key_id":"$habit","name":"Key"}""", "name")]
     [InlineData("update_notifications", """{"action":"mark_all_read","endpoint":"https://example.com/a"}""", "endpoint")]
-    [InlineData("suggest_breakdown", """{"title":"Read","suggested_sub_habits":[{"title":"Read"}]}""", "suggested_sub_habits")]
     public async Task IgnoredArgument_RemainsFixed(string name, string arguments, string field)
     {
         using var context = new HeldWriteTestContext();

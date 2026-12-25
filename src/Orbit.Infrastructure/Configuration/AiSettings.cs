@@ -6,25 +6,19 @@ public sealed class AiSettings
     public string ApiKey { get; init; } = string.Empty;
     public string EvalApiKey { get; init; } = string.Empty;
     public decimal EvalDailyBudgetUsd { get; init; } = 0.50m;
-    public string Model { get; init; } = "gpt-6-luna";
+    public string Model { get; init; } = "gpt-6.1-terra";
     public string SubTaskModel { get; init; } = "gpt-6-luna";
     public string TranscriptionModel { get; init; } = "whisper-1";
     public string BaseUrl { get; init; } = "https://api.openai.com/v1";
-    public int NetworkTimeoutSeconds { get; init; } = 15;
+    public int NetworkTimeoutSeconds { get; init; } = 60;
     public int BufferedNetworkTimeoutSeconds { get; init; } = 90;
     public int MaxRetries { get; init; } = 2;
 
     /// <summary>
-    /// The reasoning effort of the chat purpose on the <c>ai_change_plan</c> path, in the effort names of the provider
-    /// SDK (for example <c>low</c> or <c>medium</c>). The old path and every other purpose stay at low.
+    /// The reasoning effort of the assistant, in the effort names of the provider SDK, for example <c>low</c> or
+    /// <c>medium</c>. Every other purpose stays at low.
     /// </summary>
     public string ChatReasoningEffort { get; init; } = "low";
-
-    /// <summary>
-    /// Model text of the chat names each record of a listed type by a short reference in place of its GUID. Off shows
-    /// full GUIDs; the chat boundary still resolves each reference and each full GUID that the model sends.
-    /// </summary>
-    public bool ShortReferences { get; init; } = true;
 
     /// <summary>
     /// Bounds buffered calls independently of per-attempt timeouts and retry count.
@@ -33,7 +27,13 @@ public sealed class AiSettings
     /// </summary>
     public int CompletionTimeoutSeconds { get; init; } = 185;
     public TimeSpan CompletionTimeout => TimeSpan.FromSeconds(CompletionTimeoutSeconds);
-    public TimeSpan StreamingCompletionTimeout => TimeSpan.FromSeconds((long)NetworkTimeoutSeconds * (2L * MaxRetries + 1));
+
+    /// <summary>
+    /// Bounds one streamed call, with its retries and its reasoning, however long the words keep coming. A stream that
+    /// goes silent ends sooner, at <see cref="NetworkTimeoutSeconds"/>. The value is below the 240 seconds of one chat turn.
+    /// </summary>
+    public int StreamingCompletionTimeoutSeconds { get; init; } = 180;
+    public TimeSpan StreamingCompletionTimeout => TimeSpan.FromSeconds(StreamingCompletionTimeoutSeconds);
     public Dictionary<string, AiModelPrice> Pricing { get; init; } = new();
 }
 

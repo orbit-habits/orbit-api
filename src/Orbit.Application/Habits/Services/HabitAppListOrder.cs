@@ -34,16 +34,6 @@ public static class HabitAppListOrder
         }
     }
 
-    /// <summary>
-    /// The records that share the title of <paramref name="record"/>, after normalizing case, accents and spacing, in
-    /// the app list order. The place of a record in this group is its index plus one.
-    /// </summary>
-    public static IReadOnlyList<Habit> SameTitleGroup(Habit record, AccountHabits account, Func<string, string> titleKey)
-    {
-        var key = titleKey(record.Title);
-        return [.. Order(account).Where(habit => titleKey(habit.Title) == key)];
-    }
-
     /// <summary>The order of the habits of one level of the app list, such as the children of one parent.</summary>
     public static IEnumerable<Habit> Level(IEnumerable<Habit> habits) => habits
         .OrderBy(habit => habit.Position ?? int.MaxValue)

@@ -116,6 +116,19 @@ public sealed partial class PendingOperationChangePreviewer
         return TryReadId(entry, TemplateId, out var templateId) ? TargetTemplate(records.Templates[templateId]) : null;
     }
 
+    private static bool NamesPlace(JsonElement arguments) => arguments.EnumerateObject()
+        .Any(property => property.Name == ClearParent || ParentFields.Contains(property.Name, StringComparer.Ordinal));
+
+    /// <summary>The values of an item with the name of the item that holds it now, so the card shows from where it moves.</summary>
+    private async Task<IReadOnlyDictionary<string, string?>> WithPlaceAsync(IReadOnlyDictionary<string, string?> values, Habit habit, CancellationToken ct)
+    {
+        var place = habit.ParentHabitId is not { } parentId ? null
+            : (await habitRepository.FindAsync(item => item.Id == parentId && item.UserId == habit.UserId, ct)).FirstOrDefault()?.Title;
+        var result = values.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+        foreach (var field in ParentFields.Append(ClearParent)) result[field] = place;
+        return result;
+    }
+
     private static PendingOperationChange NameLinks(PendingOperationChange field, JsonElement entry, EntryRecords records)
     {
         var habit = TryReadId(entry, HabitId, out var habitId) ? records.Habits[habitId] : null;

@@ -91,7 +91,7 @@ public class ApiMemoryLoadTests(ITestOutputHelper output)
             {
                 Key = Convert.ToBase64String(new byte[32])
             }), NullLogger<EncryptionService>.Instance);
-            var chat = new Orbit.Tests.Shared.ChatRankingWorkload(output, encryption);
+            var chat = new Orbit.Tests.Shared.ChatTurnWorkload(output, encryption);
             var samples = new List<long>();
             for (var round = 0; round < 20; round++)
             {

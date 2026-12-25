@@ -26,7 +26,7 @@ public partial class ChatControllerTests
         var response = result.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeOfType<HabitRankingResponse>().Subject;
         await Port<IHabitRankingReader>().Received(1).ReadAsync(Arg.Is<HabitRankingDefinition>(q => q.UserId == UserId
             && q.DateFrom == from && q.DateToExclusive == from.AddMonths(6)), 0, Arg.Any<CancellationToken>());
-        ChatResponsePart part = new ChatBlockPart("habitRanking", HabitRankingCardBuilder.Build(response)!);
+        ChatResponsePart part = new ChatBlockPart("habitRanking", new HabitRankingCard(response));
         var wire = JsonSerializer.SerializeToElement(part, new JsonSerializerOptions(JsonSerializerDefaults.Web));
         wire.GetProperty("type").GetString().Should().Be("block");
         wire.GetProperty("kind").GetString().Should().Be("habitRanking");

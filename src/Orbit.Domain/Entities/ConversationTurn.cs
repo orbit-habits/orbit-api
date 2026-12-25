@@ -18,6 +18,7 @@ public sealed class ConversationTurn : Entity
     public Guid? ConversationId { get; private set; }
     public long? TurnOrder { get; private set; }
     public string ToolResultsJson { get; private set; } = "[]";
+    /// <summary>A copy of the answer that earlier releases kept for the model. No turn writes it, and a change of a stored turn clears it.</summary>
     internal string? ModelContextJson { get; private set; }
     public string PreviewOutcomesJson { get; private set; } = "[]";
     public string? ImageObjectKey { get; private set; }
@@ -30,7 +31,7 @@ public sealed class ConversationTurn : Entity
         DateTime createdAtUtc, string? model, string? content, string toolCallsJson, string? responseJson = null,
         Guid? conversationId = null, long? turnOrder = null, string toolResultsJson = "[]",
         string previewOutcomesJson = "[]", string? imageObjectKey = null, string? imageContentType = null,
-        string? imageSha256 = null, string? modelContextJson = null)
+        string? imageSha256 = null)
     {
         if (userId == Guid.Empty || turnId == Guid.Empty)
             return Result.Failure<ConversationTurn>("A user and turn identifier are required.");
@@ -56,12 +57,6 @@ public sealed class ConversationTurn : Entity
                 using var array = JsonDocument.Parse(json);
                 if (array.RootElement.ValueKind != JsonValueKind.Array)
                     return Result.Failure<ConversationTurn>("Conversation results must be JSON arrays.");
-            }
-            if (modelContextJson is not null)
-            {
-                using var modelContext = JsonDocument.Parse(modelContextJson);
-                if (role != "assistant" || modelContextJson.Length > 12_000 || modelContext.RootElement.ValueKind != JsonValueKind.Object)
-                    return Result.Failure<ConversationTurn>("Model context must be a bounded assistant object.");
             }
             if (responseJson is not null)
             {
@@ -90,8 +85,7 @@ public sealed class ConversationTurn : Entity
             PreviewOutcomesJson = previewOutcomesJson,
             ImageObjectKey = imageObjectKey,
             ImageContentType = imageContentType,
-            ImageSha256 = imageSha256,
-            ModelContextJson = modelContextJson
+            ImageSha256 = imageSha256
         });
     }
 

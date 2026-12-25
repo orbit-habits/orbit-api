@@ -7,11 +7,11 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.Extensions.Caching.Memory;
 using NSubstitute;
 using OpenAI.Responses;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Commands;
-using Orbit.Application.Common;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
@@ -23,103 +23,59 @@ namespace Orbit.Infrastructure.Tests.AI;
 public partial class AiInputBudgetTests
 {
     [Theory]
-    [InlineData("legacy", false)]
-    [InlineData("composition", false)]
-    [InlineData("offers", false)]
-    [InlineData("legacy", true)]
-    [InlineData("composition", true)]
-    [InlineData("offers", true)]
-    public async Task CacheRequests_LiveSequence_PreservesAccountPrefixAndWarmCost(string client, bool history)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CacheRequests_LiveSequence_PreservesAccountPrefixAndWarmCost(bool history)
     {
         var user = User.Create("Cache account", "cache-sequence@example.com").Value;
         SetCacheId(user, "user");
-        var account = new LiveCacheAccount(user);
+        using var account = new LiveCacheAccount(user);
         var transport = new LiveSequenceTransport(account);
-        var provider = BuildService(transport);
-        var handler = BuildHandler(provider, RegisteredTools(), user, account.Habits, account.Today,
-            enabledFlags: client == "legacy" ? [] : [FeatureFlagKeys.AiBlockFirst], account: account);
-        var context = client == "legacy" ? null : new AgentClientContext(Platform: "web", SupportsParts: true,
-            PartKinds: ["choice", "pickList", "question", "habitList", "goalList", "metrics", "periodInsight", "daySummary",
-                "streak", "calendar", "recordList", "accountRows", "habitMonth", "periodTotal", "periodComparison",
-                "habitRanking", "oneSmallStep", "habitSuggestions", "gamification"], SupportsHabitListCard: true,
-            SupportsPendingOperationChanges: true, SupportsProactiveOffers: client == "offers",
-            ConversationId: Guid.Parse("11111111-1111-4111-8111-111111111111"), DismissedOfferKeys: []);
+        var handler = BuildHandler(BuildService(transport), RegisteredTools(), user, account.Habits, account.Today, account: account);
+        var context = new AgentClientContext(Platform: "web", SupportsParts: true, PartKinds: ["question", "habitList", "goalList"], SupportsHabitListCard: true,
+            SupportsPendingOperationChanges: true, ConversationId: Guid.Parse("11111111-1111-4111-8111-111111111111"));
         string[] turns = ["What do I have today?",
             "Create a habit to drink water every day at 9:00 with two sub-habits: morning glass and afternoon glass.",
             "How did I do this week?", "Quais hábitos eu tenho pra amanhã?"];
         var prior = new List<ChatHistoryMessage>();
-        var bodies = new List<string>();
+        var firstOfTurn = new List<int>();
         for (var index = 0; index < turns.Length; index++)
         {
             account.Turn = index;
             account.Clock.Advance(TimeSpan.FromSeconds(7));
-            var start = transport.Bodies.Count;
-            var result = await handler.Handle(new(user.Id, turns[index], History: history ? prior.ToList() : null,
-                ClientContext: context is null ? null : context with { CurrentAppArea = index < 2 ? "today" : "progress" }), default);
+            firstOfTurn.Add(transport.Bodies.Count);
+            var result = await handler.Handle(new(user.Id, turns[index], History: history ? prior.ToList() : null, ClientContext: context), default);
             result.IsSuccess.Should().BeTrue();
             if (index == 1)
             {
                 var preview = result.Value.PendingOperations.Should().ContainSingle().Subject;
                 JsonSerializer.Serialize(preview.Items).Should().Contain("morning glass").And.Contain("afternoon glass");
             }
-            bodies.Add(transport.Bodies[start]);
             prior.Add(new("user", turns[index]));
             prior.Add(new("assistant", "Done"));
         }
 
-        var report = new StringBuilder();
+        var first = transport.Bodies[0];
+        var written = LookupPrefixes(first).Where(prefix => prefix.Explicit).Select(prefix => prefix.Prefix).ToList();
         var costs = new List<decimal>();
-        var warm = ModelInput(bodies[0]);
-        var written = LookupPrefixes(bodies[0]).Where(prefix => prefix.Explicit).Select(prefix => prefix.Prefix).ToList();
-        for (var index = 0; index < bodies.Count; index++)
-        {
-            var current = ModelInput(bodies[index]);
-            var earlier = index == 0 ? warm : ModelInput(bodies[index - 1]);
-            var shared = CommonTokens(earlier, current);
-            var reusable = CachedPrefixTokens(written, bodies[index]);
-            var cached = reusable >= 1024 ? reusable / 128 * 128 : 0;
-            var cost = ((Count(current) - cached) * 0.125m + cached * 0.01m + 204 * 0.50m) / 1_000_000;
-            costs.Add(cost);
-            written.AddRange(WrittenPrefixes(bodies[index]));
-            var bytes = Encoding.UTF8.GetBytes(index == 0 ? bodies[0] : bodies[index - 1]);
-            var next = Encoding.UTF8.GetBytes(bodies[index]);
-            var offset = 0;
-            while (offset < Math.Min(bytes.Length, next.Length) && bytes[offset] == next[offset]) offset++;
-            var difference = Encoding.UTF8.GetString(next.Skip(offset).Take(160).ToArray());
-            report.AppendLine(FormattableString.Invariant($"{client}, history={history}, turn={index + 1}: input={Count(current)}, first request difference={offset} UTF-8 bytes, common model prefix={shared} tokens, cached={cached}, warm=${cost:F7}; next bytes={difference}"));
-        }
-        report.AppendLine(FormattableString.Invariant($"Warm mean=${costs.Average():F7}"));
-        var allWritten = LookupPrefixes(bodies[0]).Where(prefix => prefix.Explicit).Select(prefix => prefix.Prefix).ToList();
-        var allCosts = new List<decimal>();
         foreach (var body in transport.Bodies)
         {
-            var common = CachedPrefixTokens(allWritten, body);
-            var cached = common >= 1024 ? common / 128 * 128 : 0;
-            allCosts.Add(((Count(ModelInput(body)) - cached) * 0.125m + cached * 0.01m + 204 * 0.50m) / 1_000_000);
-            allWritten.AddRange(WrittenPrefixes(body));
+            var reusable = CachedPrefixTokens(written, body);
+            var cached = reusable >= 1024 ? reusable / 128 * 128 : 0;
+            var input = Count(ModelInput(body));
+            costs.Add(((input - cached) * 0.125m + cached * 0.01m + 204 * 0.50m) / 1_000_000);
+            written.AddRange(WrittenPrefixes(body));
+            output.WriteLine($"history={history}: input={input}, cached={cached}, warm=${costs[^1]:F7}");
         }
-        report.AppendLine(FormattableString.Invariant($"All {allCosts.Count} chat calls warm mean=${allCosts.Average():F7}"));
-        output.WriteLine(report.ToString());
-        await File.WriteAllTextAsync(Path.Combine(Path.GetTempPath(), $"orbit-1916-live-{client}-{history}.txt"), report.ToString());
-        costs.Average().Should().BeLessThanOrEqualTo(0.00093m, report.ToString());
-        allCosts.Average().Should().BeLessThanOrEqualTo(0.00093m, report.ToString());
-        for (var index = 1; index < bodies.Count; index++)
+        costs.Average().Should().BeLessThanOrEqualTo(0.00093m, string.Join(", ", costs));
+        var fixedParts = InputItems(first)[..2];
+        fixedParts.Should().OnlyContain(item => item.Contains("prompt_cache_breakpoint", StringComparison.Ordinal));
+        foreach (var body in transport.Bodies)
         {
-            StaticPrefix(bodies[index]).Should().Be(StaticPrefix(bodies[0]));
-            var input = InputItems(bodies[index]);
-            input[0].Should().Contain("prompt_cache_breakpoint");
-            input[1].Should().Contain("prompt_cache_breakpoint").And.NotContain("Pending previews");
-            var prefix = ModelInput(bodies[index]);
-            var stableEnd = prefix.IndexOf("Recent habits:", StringComparison.Ordinal);
-            CommonTokens(ModelInput(bodies[0]), prefix).Should().BeGreaterThan(Count(prefix[..stableEnd]),
-                "the complete unchanged account index must precede turn-specific state and history");
+            StaticPrefix(body).Should().Be(StaticPrefix(first));
+            InputItems(body)[..2].Should().Equal(fixedParts, "the account did not change, so its text must be the same bytes");
         }
-        bodies[2].Should().Contain("morning glass").And.Contain("afternoon glass");
-        if (client == "offers")
-        {
-            await account.Offers.Received().IssueAsync(user.Id, context!.ConversationId!.Value, Arg.Any<AiOfferFact>(), Arg.Any<CancellationToken>());
-            account.IssuedCount.Should().BeGreaterThan(0, "the production offer planner must run between requests");
-        }
+        transport.Bodies[firstOfTurn[2]].Should().Contain("morning glass").And.Contain("afternoon glass");
     }
 
     private static Guid CacheId(string key) => new(SHA256.HashData(Encoding.UTF8.GetBytes(key)).AsSpan(0, 16));
@@ -127,17 +83,15 @@ public partial class AiInputBudgetTests
     private static void SetCacheId(Entity entity, string key) => typeof(Entity).GetProperty(nameof(Entity.Id))!
         .SetValue(entity, CacheId(key));
 
-    private sealed class LiveCacheAccount
+    private sealed class LiveCacheAccount : IDisposable
     {
-        public CacheClock Clock { get; } = new();
+        public CacheClock Clock { get; } = new(new DateTimeOffset(2026, 1, 1, 15, 0, 0, TimeSpan.Zero));
         public DateOnly Today => DateOnly.FromDateTime(Clock.GetUtcNow().AddHours(-3).DateTime);
         public IReadOnlyList<Habit> Habits { get; }
         private IReadOnlyList<Goal> Goals { get; }
         private IReadOnlyList<Tag> Tags { get; }
-        public IConversationOfferStore Offers { get; } = Substitute.For<IConversationOfferStore>();
+        public MemoryCache Cache { get; } = new(new MemoryCacheOptions());
         public int Turn { get; set; }
-        private readonly List<AiOfferFact> _issued = [];
-        public int IssuedCount => _issued.Count;
         public JsonElement CreationArguments { get; private set; }
         private readonly User _user;
 
@@ -176,11 +130,12 @@ public partial class AiInputBudgetTests
                 }
             }
             Habits = habits;
-            Offers.IssuedAsync(user.Id, Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(_ => _issued.ToArray());
-            Offers.DismissedAsync(user.Id, Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(new HashSet<string>());
-            Offers.IssueAsync(user.Id, Arg.Any<Guid>(), Arg.Any<AiOfferFact>(), Arg.Any<CancellationToken>())
-                .Returns(call => { _issued.Add(call.Arg<AiOfferFact>()); return Task.CompletedTask; });
         }
+
+        private PendingAgentOperation Held(Guid id) => new(id, AgentCapabilityIds.HabitsWrite, "Create habits", "Drink water", AgentRiskClass.Low,
+            AgentConfirmationRequirement.FreshConfirmation, Clock.GetUtcNow().UtcDateTime.AddHours(1), PreviewFingerprint: "water-preview");
+
+        public void Dispose() => Cache.Dispose();
 
         private T[] Rows<T>(IReadOnlyList<T> rows) => rows.Skip(Turn).Concat(rows.Take(Turn)).ToArray();
 
@@ -197,30 +152,37 @@ public partial class AiInputBudgetTests
             dates.GetUserTodayAsync(_user.Id, Arg.Any<CancellationToken>()).Returns(_ => Today);
             CreationArguments = JsonSerializer.SerializeToElement(new
             {
-                title = "Drink water",
-                frequency_unit = "Day",
-                frequency_quantity = 1,
-                due_date = Today.ToString("yyyy-MM-dd"),
-                due_time = "09:00",
-                sub_habits = new[] { new { title = "morning glass" }, new { title = "afternoon glass" } }
+                habits = new[]
+                {
+                    new
+                    {
+                        title = "Drink water",
+                        frequency_unit = "Day",
+                        frequency_quantity = 1,
+                        due_date = Today.ToString("yyyy-MM-dd"),
+                        due_time = "09:00",
+                        sub_habits = new[] { new { title = "morning glass" }, new { title = "afternoon glass" } }
+                    }
+                }
             });
-            var execution = new PendingAgentOperationExecution(CacheId("pending"), AgentCapabilityIds.HabitsWrite, "create_habit", CreationArguments,
+            var execution = new PendingAgentOperationExecution(CacheId("pending"), AgentCapabilityIds.HabitsWrite, "bulk_create_habits", CreationArguments,
                 AgentExecutionSurface.Chat, AgentConfirmationRequirement.FreshConfirmation);
-            pending.GetAwaitingAsync(_user.Id, Arg.Any<CancellationToken>()).Returns(_ => Turn >= 2 ? new[] { execution } : []);
+            pending.GetConversationPreviewsAsync(_user.Id, Arg.Any<Guid>(), Arg.Any<CancellationToken>())
+                .Returns(_ => Turn < 2 ? [] : [new(Held(execution.PendingOperationId), "pending", 0, CreationArguments)]);
             pending.GetExecutionAsync(_user.Id, execution.PendingOperationId, Arg.Any<CancellationToken>()).Returns(execution);
+            pending.GetExecutionsAsync(_user.Id, Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<CancellationToken>())
+                .Returns(new Dictionary<Guid, PendingAgentOperationExecution> { [execution.PendingOperationId] = execution });
             pending.IsAwaitingConfirmationAsync(_user.Id, execution.PendingOperationId, Arg.Any<CancellationToken>()).Returns(true);
             var blocks = new ReadBlockFactory(dates, Substitute.For<IReadQueryTokenService>(), users);
             executor.ExecuteAsync(Arg.Any<AgentExecuteOperationRequest>(), Arg.Any<CancellationToken>()).Returns(async call =>
             {
                 var request = call.Arg<AgentExecuteOperationRequest>();
-                if (request.OperationId == "create_habit")
+                if (request.OperationId == "bulk_create_habits")
                 {
-                    var preview = (await previewer.PreviewAsync(_user.Id, "create_habit", CreationArguments, default)).Value!;
-                    var held = new PendingAgentOperation(execution.PendingOperationId, AgentCapabilityIds.HabitsWrite,
-                        "Create habit", "Drink water", AgentRiskClass.Low, AgentConfirmationRequirement.FreshConfirmation,
-                        Clock.GetUtcNow().UtcDateTime.AddHours(1), preview.Changes, preview.ChangeTargetCount, preview.Items, "water-preview");
-                    return new AgentExecuteOperationResponse(new("create_habit", "create_habit", AgentRiskClass.Low,
-                        AgentConfirmationRequirement.FreshConfirmation, AgentOperationStatus.PendingConfirmation), held);
+                    var preview = (await previewer.PreviewAsync(_user.Id, "bulk_create_habits", CreationArguments, default)).Value!;
+                    return new AgentExecuteOperationResponse(new("bulk_create_habits", "bulk_create_habits", AgentRiskClass.Low,
+                        AgentConfirmationRequirement.FreshConfirmation, AgentOperationStatus.PendingConfirmation),
+                        Held(execution.PendingOperationId) with { Changes = preview.Changes, ChangeTargetCount = preview.ChangeTargetCount, Items = preview.Items });
                 }
                 var card = new HabitListCard("today", Habits.Select(habit => new HabitListCardItem(habit.Id.ToString(),
                     habit.Title, null, 0, false, "today")).ToArray(), Today, TotalCount: Habits.Count);
@@ -248,20 +210,17 @@ public partial class AiInputBudgetTests
             {
                 response.OutputItems.Clear();
                 var write = account.Turn == 1;
-                var writeArguments = account.CreationArguments.EnumerateObject().ToDictionary(property => property.Name, property => (object)property.Value);
-                writeArguments[TerminalWriteDirective.CompleteArgument] = true;
-                var arguments = write ? JsonSerializer.SerializeToElement(writeArguments)
-                    : JsonSerializer.SerializeToElement(new { date = "today", for_selection = false, orbit_read_complete = true });
+                var arguments = write ? account.CreationArguments : JsonSerializer.SerializeToElement(new { date = "today" });
                 response.OutputItems.Add(ResponseItem.CreateFunctionCallItem("sequence-call-" + account.Turn,
-                    write ? "create_habit" : "query_habits", BinaryData.FromString(arguments.GetRawText())));
+                    write ? "bulk_create_habits" : "query_habits", BinaryData.FromString(arguments.GetRawText())));
             }
             return new(HttpStatusCode.OK) { Content = new StringContent(ModelReaderWriter.Write(response).ToString(), Encoding.UTF8, "application/json") };
         }
     }
 
-    private sealed class CacheClock : TimeProvider
+    private sealed class CacheClock(DateTimeOffset now) : TimeProvider
     {
-        private DateTimeOffset _now = new(2026, 1, 1, 15, 0, 0, TimeSpan.Zero);
+        private DateTimeOffset _now = now;
         public override DateTimeOffset GetUtcNow() => _now;
         public void Advance(TimeSpan elapsed) => _now += elapsed;
     }

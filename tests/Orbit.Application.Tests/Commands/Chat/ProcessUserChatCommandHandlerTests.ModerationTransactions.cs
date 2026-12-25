@@ -39,11 +39,11 @@ public partial class ProcessUserChatCommandHandlerTests
         }
         var moderation = new TaskCompletionSource<ModerationResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         var contextStarted = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var context = new TaskCompletionSource<IReadOnlyList<Habit>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var context = new TaskCompletionSource<IReadOnlyList<Tag>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answers = outcome is "allowed" or "self-harm";
         var readCancelled = false;
         _moderation.CheckTextAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(moderation.Task);
-        _habitRepo.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
-            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>())
+        _tagRepo.FindAsync(Arg.Any<Expression<Func<Tag, bool>>>(), Arg.Any<CancellationToken>())
             .Returns(call => ReadContextAsync(call.Arg<CancellationToken>()));
         var handler = CreateHandler(_userRepo, work, _payGate);
         var request = new ProcessUserChatCommand(UserId, "Hello",
@@ -58,20 +58,20 @@ public partial class ProcessUserChatCommandHandlerTests
             _aiIntentService.ReceivedCalls().Should().BeEmpty();
             moderation.SetResult(new ModerationResult(outcome is "refusal" or "self-harm", outcome == "unavailable",
                 outcome == "self-harm" ? ["self-harm/intent"] : []));
-            if (outcome == "allowed")
+            if (answers)
                 context.SetResult([]);
 
             var result = await turn;
 
             result.IsFailure.Should().Be(outcome == "unavailable");
-            if (blockAnswer && outcome != "allowed") work.Commits.Should().Be(0);
+            if (blockAnswer && !answers) work.Commits.Should().Be(0);
             else work.Commits.Should().BeGreaterThan(0);
             work.IsAborted.Should().BeFalse();
-            work.SavepointRollbacks.Should().Be(!blockAnswer && outcome != "allowed" ? 1 : 0);
-            work.SavepointReleases.Should().Be(!blockAnswer && outcome == "allowed" ? 1 : 0);
-            readCancelled.Should().Be(outcome != "allowed");
-            contextToken.IsCancellationRequested.Should().Be(outcome != "allowed");
-            if (outcome == "allowed")
+            work.SavepointRollbacks.Should().Be(!blockAnswer && !answers ? 1 : 0);
+            work.SavepointReleases.Should().Be(!blockAnswer && answers ? 1 : 0);
+            readCancelled.Should().Be(!answers);
+            contextToken.IsCancellationRequested.Should().Be(!answers);
+            if (answers)
             {
                 await _aiIntentService.Received(1).SendWithToolsAsync(Arg.Any<AiToolRequest>(),
                     Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>());
@@ -86,9 +86,7 @@ public partial class ProcessUserChatCommandHandlerTests
                 else
                 {
                     result.Value.MessageAllowanceConsumed.Should().BeFalse();
-                    result.Value.AiMessage.Should().Be(outcome == "self-harm"
-                        ? "I'm sorry you're going through this. You deserve support right now.\n\nCall or text 988 (Suicide and Crisis Lifeline)"
-                        : "I can't help with that, but I can help with your habits and goals.");
+                    result.Value.AiMessage.Should().Be("I can't help with that, but I can help with your habits and goals.");
                 }
                 _aiIntentService.ReceivedCalls().Should().BeEmpty();
                 _payGate.ReceivedCalls().Should().BeEmpty();
@@ -104,7 +102,7 @@ public partial class ProcessUserChatCommandHandlerTests
             await turn;
         }
 
-        async Task<IReadOnlyList<Habit>> ReadContextAsync(CancellationToken token)
+        async Task<IReadOnlyList<Tag>> ReadContextAsync(CancellationToken token)
         {
             contextStarted.TrySetResult(token);
             try

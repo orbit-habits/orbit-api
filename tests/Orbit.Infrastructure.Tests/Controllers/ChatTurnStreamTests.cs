@@ -278,13 +278,19 @@ public sealed class ChatTurnStreamTests(Xunit.Abstractions.ITestOutputHelper out
                 AgentConfirmationRequirement.FreshConfirmation, AgentOperationStatus.PendingConfirmation),
                 PendingOperation: preview));
         using var arguments = JsonDocument.Parse($$"""{"habit_id":"{{waters[1].Id}}","title":"Agua"}""");
+        var held = new PendingAgentOperationExecution(preview.Id, "update_habit", "update_habit", arguments.RootElement.Clone(),
+            AgentExecutionSurface.Chat, AgentConfirmationRequirement.FreshConfirmation);
+        var store = services.Provider.GetRequiredService<IPendingAgentOperationStore>();
+        store.GetExecutionAsync(userId, preview.Id, Arg.Any<CancellationToken>()).Returns(held);
+        store.GetExecutionsAsync(userId, Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<CancellationToken>())
+            .Returns(new Dictionary<Guid, PendingAgentOperationExecution> { [preview.Id] = held });
         ModelReturns(model, Result.Success(new AiResponse
         {
             ToolCalls = [new AiToolCall("update_habit", "rename", arguments.RootElement.Clone())],
             ConversationContext = new AiConversationContext()
         }));
-        model.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolCallResult>>(),
-            Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>()).Returns(Text("Review the change."));
+        model.ContinueAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolOutput>>(),
+            Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>()).Returns(Text("Review the change."));
         var client = JsonSerializer.Serialize(new { locale = "en" });
 
         var first = CreateController(services, userId, "same-title");

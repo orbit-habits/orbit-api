@@ -19,7 +19,7 @@ public class GetRecordListPageQueryHandlerTests
         using var pipeline = new ChatToolPipeline();
         var userId = pipeline.User.Id;
         var items = SeedNotifications(pipeline, 37);
-        var card = RecordListCardBuilder.BuildNotifications(new GetNotificationsResponse(items, 0, 37), userId);
+        var card = RecordListCardBuilder.BuildNotificationPage(new GetNotificationsResponse(items.Take(10).ToList(), 0, 37), userId, 0);
 
         card.Items.Select(item => item.Title).Should().Equal(items.Take(10).Select(item => item.Title));
         card.TotalCount.Should().Be(37);

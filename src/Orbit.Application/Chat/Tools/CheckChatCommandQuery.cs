@@ -1,8 +1,8 @@
+using Microsoft.Extensions.DependencyInjection;
 using System.Linq.Expressions;
 using FluentValidation;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
 using Orbit.Application.ApiKeys.Commands;
 using Orbit.Application.Auth.Commands;
 using Orbit.Application.Calendar.Commands;
@@ -67,6 +67,7 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
     private async Task<Result?> CheckHabitAsync(object command, CancellationToken ct) => command switch
     {
         HabitCreationCapacityRequest capacity => await CheckHabitCreationCapacityAsync(capacity, ct),
+        HabitsUnderNewParentRequest moved => await CheckNewParentAsync(moved, ct),
         CreateSubHabitCommand create => await CheckSubHabitAsync(create, ct),
         AppendChecklistItemCommand append => await AppendChecklistItemCommandHandler.CheckAsync(append, Repository<Habit>(), ct),
         UpdateChecklistCommand update => await ExistsAsync<Habit>(h => h.Id == update.HabitId && h.UserId == update.UserId, ct),
@@ -104,6 +105,16 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
         var user = await Repository<User>().GetByIdAsync(request.UserId, ct);
         return ErrorCopy.TryResolve(result.ErrorCode, LocaleHelper.IsPortuguese(user?.Language), result.ErrorArgs, out var message)
             ? Result.Failure(message, result.ErrorCode, result.ErrorArgs) : result;
+    }
+
+    /// <summary>The rule of a move, for a parent that the same approval creates: an item with no date holds only items with no date.</summary>
+    private async Task<Result> CheckNewParentAsync(HabitsUnderNewParentRequest request, CancellationToken ct)
+    {
+        var ids = request.Habits.Select(item => item.HabitId).ToHashSet();
+        var habits = (await Repository<Habit>().FindAsync(habit => habit.UserId == request.UserId && ids.Contains(habit.Id), ct)).ToDictionary(habit => habit.Id);
+        if (ids.Any(id => !habits.ContainsKey(id))) return Result.Failure(ErrorMessages.HabitNotFound);
+        return request.Habits.Any(item => (item.IsGeneral ?? habits[item.HabitId].Schedule == HabitSchedule.General) != item.ParentIsGeneral)
+            ? Result.Failure(ErrorMessages.GeneralMismatchWithParent) : Result.Success();
     }
 
     private async Task<Result> CheckDuplicateAsync(DuplicateHabitCommand command, CancellationToken ct)

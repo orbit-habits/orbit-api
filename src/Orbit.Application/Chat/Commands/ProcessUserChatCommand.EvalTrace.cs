@@ -14,7 +14,7 @@ public partial class ProcessUserChatCommandHandler
 
         public ChatEvalTrace Build(ChatTurnTiming? timing = null) => new(traceId, _calls.ToArray(), timing);
 
-        private void Add(AiToolCall call, string status, AiToolCallResult? result, bool omitData)
+        public void Record(AiToolCall call, AiToolCallResult result, AgentOperationStatus? status)
         {
             var sensitiveFields = new HashSet<string>(StringComparer.Ordinal);
             if (registry.GetTool(call.Name) is { } tool)
@@ -23,9 +23,8 @@ public partial class ProcessUserChatCommandHandler
                 if (tool.GetResultSchema() is { } resultSchema)
                     CollectSensitiveFields(JsonSerializer.SerializeToElement(resultSchema), sensitiveFields);
             }
-            _calls.Add(new ChatEvalToolCall(call.Id, call.Name,
-                omitData ? JsonSerializer.SerializeToElement("[redacted]") : Sanitize(call.Args, sensitiveFields),
-                status, omitData || result is null ? null : Sanitize(result, sensitiveFields)));
+            _calls.Add(new ChatEvalToolCall(call.Id, call.Name, Sanitize(call.Args, sensitiveFields),
+                status?.ToString() ?? (result.Success ? "Succeeded" : "Failed"), Sanitize(result, sensitiveFields)));
         }
 
         private static void CollectSensitiveFields(JsonElement schema, ISet<string> sensitiveFields)
@@ -83,12 +82,5 @@ public partial class ProcessUserChatCommandHandler
             || name.Contains("systemprompt", StringComparison.Ordinal)
             || name.Contains("conversation", StringComparison.Ordinal)
             || name is "apikey" or "rawkey" or "authorization";
-
-        public void Record(AiToolCall call, AiToolCallResult? result, AgentOperationStatus? status, bool omitData)
-        {
-            var label = result is null ? "NotExecuted"
-                : status?.ToString() ?? (result.Success ? "Succeeded" : "Failed");
-            Add(call, label, result, omitData);
-        }
     }
 }

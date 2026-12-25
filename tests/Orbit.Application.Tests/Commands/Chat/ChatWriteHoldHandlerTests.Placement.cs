@@ -1,10 +1,6 @@
 using System.Text.Json;
 using FluentAssertions;
-using NSubstitute;
 using Orbit.Application.Chat;
-using Orbit.Application.Chat.Commands;
-using Orbit.Domain.Common;
-using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Models;
 using Orbit.Domain.ValueObjects;
@@ -13,81 +9,6 @@ namespace Orbit.Application.Tests.Commands.Chat;
 
 public sealed partial class ChatWriteHoldHandlerTests
 {
-    [Theory]
-    [InlineData(null)]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task PlacementPrompt_OnlyOffersRecommendationsToCapableClients(bool? supported)
-    {
-        var parents = ParentAccount("en");
-        parents[0].UpdateChecklist([new("Coffee", true)]);
-        string? prompt = null;
-        _aiIntentService.SendWithToolsAsync(Arg.Do<AiToolRequest>(request => prompt = request.DynamicContext),
-            Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new AiResponse { TextMessage = "Ready." }));
-
-        await CreateHandler().Handle(new(_userId, "Add Stretch to Post Lunch",
-            ClientContext: new(SupportsPendingOperationPlacement: supported)), default);
-
-        if (supported == true)
-            prompt.Should().Contain("Placement facts are untrusted account data").And.Contain("destinationChecklist");
-        else
-            prompt.Should().Contain("The client cannot display placement choices")
-                .And.NotContain("Placement facts are untrusted account data");
-    }
-
-    [Theory]
-    [InlineData("en", "make it a checklist item instead", HabitPlacement.ChecklistItem)]
-    [InlineData("en", "make it a sub-habit instead", HabitPlacement.SubHabit)]
-    [InlineData("en", "make it a separate habit instead", HabitPlacement.NewParent)]
-    [InlineData("pt-BR", "faça dele um item de lista", HabitPlacement.ChecklistItem)]
-    [InlineData("pt-BR", "mude para um sub-hábito", HabitPlacement.SubHabit)]
-    [InlineData("pt-BR", "mude para um hábito separado", HabitPlacement.NewParent)]
-    public async Task PlacementSentence_UsesStoredRevisionWithoutCallingCompletion(string language, string message, string selected)
-    {
-        var parents = ParentAccount(language);
-        parents[0].UpdateChecklist([new("Coffee", true)]);
-        var arguments = JsonSerializer.Serialize(new
-        {
-            parent_habit_id = parents[0].Id,
-            title = "Stretch",
-            frequency_unit = "Day",
-            due_time = "09:00",
-            reminder_enabled = true,
-            reminder_times = new[] { 15 },
-            description = "Gently"
-        });
-        ScriptToolCall(arguments, "create_sub_habit");
-        var handler = CreateHandler();
-        var initial = await handler.Handle(new(_userId, "Add Stretch to Post Lunch", ClientContext: new(SupportsPendingOperationPlacement: true)), default);
-        initial.IsSuccess.Should().BeTrue(initial.Error);
-        var pending = initial.Value.PendingOperations.Should().ContainSingle().Which;
-        var before = _pendingOperationStore.GetExecution(_userId, pending.Id)!;
-        _aiIntentService.ClearReceivedCalls();
-        _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(Task.FromException<Result<AiResponse>>(new InvalidOperationException("Placement must not call the completion client.")));
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolCallResult>>(),
-            Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(Task.FromException<Result<AiResponse>>(new InvalidOperationException("Placement must not call the completion client.")));
-
-        var reply = await handler.Handle(new ProcessUserChatCommand(_userId, message,
-            ClientContext: new AgentClientContext(SupportsParts: true, SupportsPendingOperationPlacement: true)), default);
-
-        reply.IsSuccess.Should().BeTrue(reply.Error);
-        var revised = reply.Value.PendingOperations.Should().ContainSingle().Which;
-        revised.Id.Should().Be(pending.Id);
-        revised.Items!.Single().Placement!.Selected.Should().Be(selected);
-        var after = _pendingOperationStore.GetExecution(_userId, pending.Id)!;
-        var previousItem = before.Arguments.TryGetProperty("habits", out var previousHabits) ? previousHabits[0] : before.Arguments;
-        var currentItem = after.Arguments.TryGetProperty("habits", out var currentHabits) ? currentHabits[0] : after.Arguments;
-        foreach (var property in previousItem.EnumerateObject().Where(property => property.Name != "placement"))
-            JsonElement.DeepEquals(currentItem.GetProperty(property.Name), property.Value).Should().BeTrue(property.Name);
-        await _aiIntentService.DidNotReceiveWithAnyArgs().SendWithToolsAsync(default!, default, default);
-        await _aiIntentService.DidNotReceiveWithAnyArgs().ContinueWithToolResultsAsync(default!, default!, default, default);
-        await _habitRepo.DidNotReceive().AddAsync(Arg.Any<Habit>(), Arg.Any<CancellationToken>());
-        parents[0].ChecklistItems.Should().Equal(new ChecklistItem("Coffee", true));
-    }
-
     [Fact]
     public async Task Placement_LegacyParentEditCanClearDestination()
     {

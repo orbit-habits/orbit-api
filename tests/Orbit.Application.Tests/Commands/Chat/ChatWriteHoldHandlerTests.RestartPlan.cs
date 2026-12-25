@@ -5,7 +5,6 @@ using Microsoft.EntityFrameworkCore;
 using NSubstitute;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Tools.Implementations;
-using Orbit.Application.Common;
 using Orbit.Application.Tests.Common;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
@@ -19,20 +18,15 @@ namespace Orbit.Application.Tests.Commands.Chat;
 public sealed partial class ChatWriteHoldHandlerTests
 {
     [Theory]
-    [InlineData("en", "approve", true)]
-    [InlineData("pt-BR", "approve", true)]
-    [InlineData("en", "edit", true)]
-    [InlineData("pt-BR", "edit", true)]
-    [InlineData("en", "reject", true)]
-    [InlineData("pt-BR", "reject", true)]
-    [InlineData("en", "approve", false)]
-    [InlineData("pt-BR", "approve", false)]
-    public async Task RestartPlan_ModelPortReplay_PreviewsThenAppliesOnlyApprovedDates(string language, string action, bool composition)
+    [InlineData("en", "approve")]
+    [InlineData("pt-BR", "approve")]
+    [InlineData("en", "edit")]
+    [InlineData("pt-BR", "edit")]
+    [InlineData("en", "reject")]
+    [InlineData("pt-BR", "reject")]
+    public async Task RestartPlan_PreviewsThenAppliesOnlyApprovedDates(string language, string action)
     {
         _user.SetLanguage(language);
-        if (composition)
-            _featureFlagService.GetEnabledKeysForUserAsync(_userId, Arg.Any<CancellationToken>())
-                .Returns([FeatureFlagKeys.AiBlockFirst]);
         var keep = RestartHabit(language == "en" ? "Read" : "Ler", Today);
         var move = RestartHabit(language == "en" ? "Walk" : "Caminhar", Today.AddDays(-2));
         var later = RestartHabit(language == "en" ? "Stretch" : "Alongar", Today.AddDays(-1));
@@ -50,42 +44,14 @@ public sealed partial class ChatWriteHoldHandlerTests
             .Replace("__move__", move.Id.ToString(), StringComparison.Ordinal)
             .Replace("__later__", later.Id.ToString(), StringComparison.Ordinal));
         var capture = fixture.RootElement;
-        static AiResponse Replay(JsonElement call) => new()
-        {
-            ToolCalls = [new AiToolCall(call.GetProperty("name").GetString()!, call.GetProperty("id").GetString()!, call.GetProperty("args").Clone())],
-            ConversationContext = new() { Messages = new List<object>(), Options = new object() }
-        };
-        AiToolRequest? modelRequest = null;
-        _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(call =>
-            {
-                modelRequest = call.Arg<AiToolRequest>();
-                return Result.Success(Replay(capture.GetProperty("read")));
-            });
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolCallResult>>(),
-            Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>()).Returns(call =>
-        {
-            var result = call.Arg<IReadOnlyList<AiToolCallResult>>().Should().ContainSingle().Which;
-            result.Success.Should().BeTrue();
-            var rows = result.Payload.Should().BeOfType<HabitListCard>().Which;
-            rows.Items.Select(item => item.Id).Should().BeEquivalentTo(keep.Id.ToString(), move.Id.ToString(), later.Id.ToString());
-            return Result.Success(Replay(capture.GetProperty("plan")));
-        });
+        var due = await _toolRegistry.GetTool("query_habits")!.ExecuteAsync(capture.GetProperty("read").GetProperty("args"), _userId, default);
+        due.Payload.Should().BeOfType<HabitListCard>().Which.Items.Select(item => item.Title)
+            .Should().BeEquivalentTo(keep.Title, move.Title, later.Title);
 
-        var held = await CreateHandler().Handle(new(_userId, capture.GetProperty("message").GetString()!,
-            ClientContext: new(SupportsParts: true, SupportsPendingOperationChanges: true, SupportsHabitListCard: true, Locale: language)), default);
+        var held = await _executor.ExecuteAsync(new(_userId, capture.GetProperty("plan").GetProperty("name").GetString()!,
+            capture.GetProperty("plan").GetProperty("args").Clone(), AgentExecutionSurface.Chat, AgentAuthMethod.Jwt, IncludeChangePreview: true));
 
-        held.IsSuccess.Should().BeTrue(held.Error);
-        var declarations = JsonSerializer.SerializeToElement(modelRequest!.ToolDeclarations).EnumerateArray().ToArray();
-        var restart = declarations.Single(tool => tool.GetProperty("name").GetString() == "bulk_reschedule_habits");
-        restart.GetProperty("description").GetString().Should()
-            .Contain("strictly fewer").And.Contain("exactly").And.Contain("seven days").And.Contain("Never call ask");
-        var read = declarations.Single(tool => tool.GetProperty("name").GetString() == "query_habits");
-        read.GetProperty("parameters").GetProperty("properties").GetProperty("for_selection")
-            .GetProperty("description").GetString().Should().Contain("restart");
-        held.Value.AiMessage.Should().BeNullOrEmpty();
-        held.Value.Parts.Should().BeNullOrEmpty("the plan is one preview without prerequisite read blocks");
-        var pending = held.Value.PendingOperations.Should().ContainSingle().Which;
+        var pending = held.PendingOperation.Should().NotBeNull().And.Subject.As<PendingAgentOperation>();
         pending.ActionKey.Should().Be("rescheduleHabits");
         pending.Items.Should().HaveCount(3);
         var shown = pending.Items!.ToDictionary(item => item.EntityId!.Value,

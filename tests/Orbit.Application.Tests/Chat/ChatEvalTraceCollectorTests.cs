@@ -9,10 +9,8 @@ namespace Orbit.Application.Tests.Chat;
 
 public class ChatEvalTraceCollectorTests
 {
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void Record_UsesNestedContractMarkersForArgumentsAndResultsWithoutMutatingInputs(bool execute)
+    [Fact]
+    public void Record_UsesNestedContractMarkersForArgumentsAndResultsWithoutMutatingInputs()
     {
         var tool = Substitute.For<IAiTool>();
         tool.Name.Returns("contract_tool");
@@ -30,24 +28,21 @@ public class ChatEvalTraceCollectorTests
             {"items":[{"delivery":"private-delivery","label":"visible"}],"receipt":"private-receipt"}
             """);
         var payload = new { items = new[] { new { delivery = "private-delivery", receipt = "private-receipt", label = "visible" } } };
-        var result = execute ? new AiToolCallResult(tool.Name, "call", true, null, null, null, payload) : null;
+        var result = new AiToolCallResult(tool.Name, "call", true, null, null, null, payload);
         var collector = new ProcessUserChatCommandHandler.ChatEvalTraceCollector("request", new AiToolRegistry([tool]));
 
-        collector.Record(new AiToolCall(tool.Name, "call", arguments), result, null, false);
+        collector.Record(new AiToolCall(tool.Name, "call", arguments), result, null);
 
         var call = collector.Build().ToolCalls.Should().ContainSingle().Subject;
-        call.Status.Should().Be(execute ? "Succeeded" : "NotExecuted");
+        call.Status.Should().Be("Succeeded");
         call.Arguments.GetProperty("items")[0].TryGetProperty("delivery", out _).Should().BeFalse();
         call.Arguments.GetProperty("items")[0].GetProperty("label").GetString().Should().Be("visible");
         call.Arguments.TryGetProperty("receipt", out _).Should().BeFalse();
         JsonSerializer.Serialize(collector.Build()).Should().NotContain("private-delivery").And.NotContain("private-receipt");
-        if (execute)
-        {
-            var item = call.Result!.Value.GetProperty("payload").GetProperty("items")[0];
-            item.TryGetProperty("delivery", out _).Should().BeFalse();
-            item.TryGetProperty("receipt", out _).Should().BeFalse();
-            item.GetProperty("label").GetString().Should().Be("visible");
-        }
+        var item = call.Result!.Value.GetProperty("payload").GetProperty("items")[0];
+        item.TryGetProperty("delivery", out _).Should().BeFalse();
+        item.TryGetProperty("receipt", out _).Should().BeFalse();
+        item.GetProperty("label").GetString().Should().Be("visible");
         arguments.GetProperty("items")[0].GetProperty("delivery").GetString().Should().Be("private-delivery");
         payload.items[0].delivery.Should().Be("private-delivery");
         payload.items[0].receipt.Should().Be("private-receipt");
@@ -69,7 +64,7 @@ public class ChatEvalTraceCollectorTests
             {"items":[{"delivery":"private-parent","children":[{"delivery":"private-child","label":"visible"}]}]}
             """);
         var collector = new ProcessUserChatCommandHandler.ChatEvalTraceCollector("request", new AiToolRegistry([tool]));
-        collector.Record(new AiToolCall(tool.Name, "call", arguments), null, null, false);
+        collector.Record(new AiToolCall(tool.Name, "call", arguments), new AiToolCallResult(tool.Name, "call", true, null, null, null), null);
         var recorded = collector.Build().ToolCalls.Single().Arguments;
         var item = recorded.GetProperty("items")[0];
         item.TryGetProperty("delivery", out _).Should().BeFalse();

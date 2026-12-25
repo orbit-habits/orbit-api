@@ -21,7 +21,8 @@ public sealed record ChatStreamEvent(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Replayed = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AiPlan? Plan = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? PlanId = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AiPlanStep? PlanStep = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AiPlanStep? PlanStep = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ChatResponsePart? Part = null)
 {
     public static readonly JsonSerializerOptions SerializerOptions = new()
     {
@@ -30,8 +31,9 @@ public sealed record ChatStreamEvent(
     };
 
     public static ChatStreamEvent Started() => new("started");
-    public static ChatStreamEvent Round(int iteration) => new("round", Iteration: iteration);
     public static ChatStreamEvent Delta(string text) => new("delta", Text: text);
+    /// <summary>A finished block at its place between the words. The final answer holds it too.</summary>
+    public static ChatStreamEvent Block(ChatResponsePart part) => new("part", Part: part);
     public static ChatStreamEvent Reset() => new("reset");
     public static ChatStreamEvent Step(string domain, string access) => new("step", Domain: domain, Access: access);
     public static ChatStreamEvent Final(ChatResponse response) => new("final", Response: response, EvalTrace: response.EvalTrace);

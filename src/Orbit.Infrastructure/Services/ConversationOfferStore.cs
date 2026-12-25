@@ -9,12 +9,6 @@ namespace Orbit.Infrastructure.Services;
 
 public sealed class ConversationOfferStore(OrbitDbContext db, IEncryptionService encryption) : IConversationOfferStore
 {
-    public async Task<IReadOnlyList<AiOfferFact>> IssuedAsync(Guid userId, Guid conversationId, CancellationToken ct) =>
-        (await db.ConversationOffers.AsNoTracking().Where(offer => offer.UserId == userId
-            && offer.ConversationId == conversationId && !offer.Dismissed)
-            .OrderBy(offer => offer.Id).Take(100).Select(offer => offer.DefinitionJson).ToListAsync(ct))
-            .Select(json => JsonSerializer.Deserialize<AiOfferFact>(json)).OfType<AiOfferFact>().ToArray();
-
     public async Task<AiOfferFact?> FindIssuedAsync(Guid userId, Guid conversationId, string key, CancellationToken ct)
     {
         var json = await db.ConversationOffers.AsNoTracking().Where(offer => offer.UserId == userId

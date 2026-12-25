@@ -21,8 +21,7 @@ internal sealed class BulkCreatePlanner
     private static readonly string[] ReuseOnlyFields =
     [
         HabitId, ParentHabitId, SubHabits, TagNames, TagIds, GoalIds, HabitPlacementRecommendation.Argument,
-        "preview_item_id", HabitHeadingParents.SuggestedParentField, HabitHeadingParents.CandidateIdsField,
-        HabitHeadingParents.ExistingCandidatesField
+        "preview_item_id"
     ];
 
     private readonly List<(JsonElement Source, BulkHabitItem Item)> _detached = [];
@@ -53,7 +52,8 @@ internal sealed class BulkCreatePlanner
     /// <summary>The node of a created tree that a reused habit moves under: the index of the root in the create command, then the place in its tree.</summary>
     internal readonly record struct CreatedNode(int Root, int Node);
 
-    internal sealed record PlannedReuse(BulkHabitItemChanges Changes, CreatedNode? Parent);
+    /// <summary><c>ParentIsGeneral</c> says if the new parent of the habit has no date. It is null when the parent does not change here.</summary>
+    internal sealed record PlannedReuse(BulkHabitItemChanges Changes, CreatedNode? Parent, bool? ParentIsGeneral = null);
 
     /// <summary>Where one source item went: an index of the create command, or the id of the habit that it reused.</summary>
     internal readonly record struct Placed(int? CreateIndex, Guid? ReusedId);
@@ -92,7 +92,7 @@ internal sealed class BulkCreatePlanner
         {
             if (!TryReusedId(idElement, out var reusedId))
                 return Fail("habit_choice_required");
-            AddReuse(source, item, reusedId, parent, null);
+            AddReuse(source, item, reusedId, parent, null, null);
             if (Error is not null || !PlaceChildren(source, item, reusedId))
                 return null;
             return new(null, reusedId);
@@ -146,7 +146,7 @@ internal sealed class BulkCreatePlanner
                     Fail("habit_choice_required");
                     return item;
                 }
-                AddReuse(childSource, child, reusedId, null, new CreatedNode(slot, node));
+                AddReuse(childSource, child, reusedId, null, new CreatedNode(slot, node), item.IsGeneral);
                 if (Error is not null || !PlaceChildren(childSource, child, reusedId))
                     return item;
                 continue;
@@ -170,7 +170,7 @@ internal sealed class BulkCreatePlanner
         return true;
     }
 
-    private void AddReuse(JsonElement source, BulkHabitItem item, Guid habitId, Guid? parent, CreatedNode? under)
+    private void AddReuse(JsonElement source, BulkHabitItem item, Guid habitId, Guid? parent, CreatedNode? under, bool? underGeneral)
     {
         var patch = JsonNode.Parse(source.GetRawText())!.AsObject();
         foreach (var field in ReuseOnlyFields)
@@ -185,7 +185,7 @@ internal sealed class BulkCreatePlanner
         var update = new BulkHabitItemChanges(habitId, changes!, ReuseIds(source, TagIds) ?? (names is null ? null : []),
             ReuseIds(source, GoalIds), parent, TagNames: names);
         if (under is not null || update.HasAnyChange)
-            Reuses.Add(new PlannedReuse(update, under));
+            Reuses.Add(new PlannedReuse(update, under, underGeneral));
     }
 
     private static BulkHabitItem Shape(JsonElement source, BulkHabitItem item, bool inherits)

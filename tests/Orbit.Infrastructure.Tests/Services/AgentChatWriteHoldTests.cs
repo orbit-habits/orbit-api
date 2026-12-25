@@ -103,7 +103,7 @@ public partial class AgentChatWriteHoldTests : IDisposable
     private static IReadOnlyList<IAiTool> ProductionTools()
     {
         return typeof(IAiTool).Assembly.GetTypes()
-            .Where(type => type is { IsAbstract: false, IsInterface: false } && typeof(IAiTool).IsAssignableFrom(type) && !typeof(IChatOnlyAiTool).IsAssignableFrom(type))
+            .Where(type => type is { IsAbstract: false, IsInterface: false } && typeof(IAiTool).IsAssignableFrom(type))
             .Select(type => (IAiTool)RuntimeHelpers.GetUninitializedObject(type))
             .Select(tool => (IAiTool)new StubTool(tool.Name, tool.IsReadOnly))
             .OrderBy(tool => tool.Name, StringComparer.Ordinal)
@@ -644,29 +644,6 @@ public partial class AgentChatWriteHoldTests : IDisposable
     }
 
     [Fact]
-    public void PendingCreateProposals_KeepParentScopeAndExcludeOtherUsersAndCancelledWrites()
-    {
-        var parentId = Guid.NewGuid();
-        var capability = _catalogService.GetCapabilityByChatTool("bulk_create_habits")!;
-        var rootJson = """{"habits":[{"title":"Novo"}]}""";
-        var childJson = JsonSerializer.Serialize(new { parent_habit_id = parentId, habits = new[] { new { title = "Treino" } } });
-        var root = _pendingOperationStore.Create(_userId, capability, "bulk_create_habits", rootJson, "Create",
-            "root-fingerprint", AgentExecutionSurface.Chat);
-        var child = _pendingOperationStore.Create(_userId, capability, "bulk_create_habits", childJson, "Create children",
-            "child-fingerprint", AgentExecutionSurface.Chat);
-        _pendingOperationStore.Create(Guid.NewGuid(), capability, "bulk_create_habits", rootJson, "Other user",
-            "root-fingerprint", AgentExecutionSurface.Chat);
-
-        _pendingOperationStore.GetPendingHabitCreations(_userId).Should().BeEquivalentTo(
-            [new PendingHabitCreation("Novo", PendingOperationId: root.Id, ExpiresAtUtc: root.ExpiresAtUtc, ActionKey: "createHabits"),
-             new PendingHabitCreation("Treino", parentId, child.Id, child.ExpiresAtUtc, "createHabits")]);
-        _pendingOperationStore.Cancel(_userId, root.Id,
-            "root-fingerprint").Should().BeTrue();
-        _pendingOperationStore.GetPendingHabitCreations(_userId).Should().Equal(
-            new PendingHabitCreation("Treino", parentId, child.Id, child.ExpiresAtUtc, "createHabits"));
-    }
-
-    [Fact]
     public async Task ReviseDateRange_KeepingOneDate_PreservesTheOfferedItem()
     {
         var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, _userId, "Beber água", FrequencyUnit.Day, 1,
@@ -1109,17 +1086,6 @@ public partial class AgentChatWriteHoldTests : IDisposable
             Substitute.For<IPendingOperationChangePreviewer>(), new RevisePendingOperationRequestValidator(), tools);
         (await revisions.IsCurrentAsync(_userId, _pendingOperationStore.GetExecution(_userId, pending.Id)!, default))
             .Should().BeFalse();
-    }
-
-    [Fact]
-    public void RoundThree_ConfirmedProposals_AreNotStillPending()
-    {
-        var capability = _catalogService.GetCapabilityByChatTool("bulk_create_habits")!;
-        const string args = """{"habits":[{"title":"Novo"}]}""";
-        var pending = _pendingOperationStore.Create(_userId, capability, "bulk_create_habits", args, "Create",
-            AgentOperationFingerprint.Compute("bulk_create_habits", args), AgentExecutionSurface.Chat);
-        _pendingOperationStore.Confirm(_userId, pending.Id).Should().NotBeNull();
-        _pendingOperationStore.GetPendingHabitCreations(_userId).Should().BeEmpty();
     }
 
     private AgentOperationExecutor CreateExecutor(AiToolRegistry toolRegistry,

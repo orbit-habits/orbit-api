@@ -40,8 +40,8 @@ public partial class AiIntentServiceStreamingTests
         var sink = new CollectingSink();
         var read = await service.SendWithToolsAsync(new AiToolRequest("Prepare it.", "system", []), sink.Handle);
 
-        var result = await service.ContinueWithToolResultsAsync(read.Value.ConversationContext!,
-            [new("query_habits", "call_1", true, null, null, null)], sink.Handle);
+        var result = await service.ContinueAsync(read.Value.ConversationContext!, [new("call_1", "{}")],
+            streamSink: sink.Handle);
 
         result.IsSuccess.Should().BeTrue(result.Error + string.Join("\n", logger.Exceptions));
         handler.RequestBodies.Should().HaveCount(3);

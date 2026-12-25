@@ -41,72 +41,39 @@ public partial class AiInputBudgetTests(ITestOutputHelper output)
 {
     internal static IReadOnlyList<IAiTool> RegisteredTools() => new AiToolRegistry(typeof(IAiTool).Assembly.GetTypes()
         .Where(type => type.IsClass && !type.IsAbstract && typeof(IAiTool).IsAssignableFrom(type))
-        .Select(CreateRegisteredTool)).GetAll();
-
-    private static IAiTool CreateRegisteredTool(Type type)
-    {
-        if (type != typeof(AskTool))
-            return (IAiTool)RuntimeHelpers.GetUninitializedObject(type);
-        var mediator = Substitute.For<IMediator>();
-        var habits = Substitute.For<IGenericRepository<Habit>>();
-        var dates = Substitute.For<IUserDateService>();
-        var planner = new BulkHabitReplayPlanner(Substitute.For<IIdempotencyContext>(), Substitute.For<IIdempotencyStore>(),
-            Substitute.For<IUnitOfWork>());
-        return new AskTool(new BulkCreateHabitsTool(mediator), new BulkLogHabitsTool(mediator, habits, dates, planner),
-            new BulkSkipHabitsTool(mediator, habits, dates, planner), dates);
-    }
+        .Select(type => (IAiTool)RuntimeHelpers.GetUninitializedObject(type))).GetAll();
 
     [Fact]
-    public async Task Requests_TwoUsersAndTwoTurns_ShareStaticMessageAndToolsForEachNegotiatedCapability()
+    public async Task Requests_TwoUsersAndTwoTurns_ShareStaticMessageAndTools()
     {
         var transport = new SequenceHandler(ResponsesTestData.Text("done"));
         var service = BuildService(transport);
-        var tools = RegisteredTools();
-        var users = new[] { User.Create("private-person-a", "a@example.com").Value,
-            User.Create("private-person-b", "b@example.com").Value };
-        users[0].SetLanguage("en-US");
+        var users = new[] { User.Create("private-person-a", "a@example.com").Value, User.Create("private-person-b", "b@example.com").Value };
         users[1].SetLanguage("pt-BR");
-        var prefixes = new Dictionary<bool, string>();
         for (var index = 0; index < 4; index++)
         {
             var user = users[index / 2];
             var date = new DateOnly(2026, 1, 1).AddDays(index);
             var habit = Habit.Create(new HabitCreateParams(HabitSchedule.OneTime, user.Id, $"private-habit-{index}", null, null, DueDate: date)).Value;
-            var handler = BuildHandler(service, tools, user, [habit], date);
-            var command = new ProcessUserChatCommand(user.Id,
-                index % 2 == 0 ? "Hello AI" : "sincronizar com o Google e duplicar meu hábito",
+            var handler = BuildHandler(service, RegisteredTools(), user, [habit], date, clock: new CacheClock(new DateTimeOffset(date, new TimeOnly(15, 0), TimeSpan.Zero)));
+
+            (await handler.Handle(new(user.Id, index % 2 == 0 ? "Hello AI" : "sincronizar com o Google e duplicar meu hábito",
                 History: [new("user", $"private-history-{index}")],
-                ClientContext: index % 2 == 0 ? null : new AgentClientContext(
-                    SupportsParts: true, PartKinds: ["choice", "pickList"], SupportsFollowUps: true));
+                ClientContext: index % 2 == 0 ? null : new(SupportsParts: true, PartKinds: ["choice", "pickList"], SupportsFollowUps: true)), default)).IsSuccess.Should().BeTrue();
 
-            (await handler.Handle(command, default)).IsSuccess.Should().BeTrue();
-
-            using var document = JsonDocument.Parse(transport.Bodies[^1]);
+            var body = transport.Bodies[^1];
+            using var document = JsonDocument.Parse(body);
             var root = document.RootElement;
             var input = root.GetProperty("input");
-            var body = transport.Bodies[^1];
             body.IndexOf("\"tools\":", StringComparison.Ordinal).Should().BeLessThan(body.IndexOf("\"input\":", StringComparison.Ordinal));
-            body.IndexOf(input[0].GetRawText(), StringComparison.Ordinal).Should().BeLessThan(body.IndexOf(input[1].GetRawText(), StringComparison.Ordinal));
-            var names = FunctionDeclarations(root.GetProperty("tools")).Select(tool => tool.GetProperty("name").GetString()).ToList();
-            var supportsAsk = index % 2 != 0;
-            names.Should().HaveCount(tools.Count + 1 - (supportsAsk ? 0 : 1)).And.Contain("suggest_habits").And.Contain(PlanToolDeclaration.Name);
-            names.Contains("ask").Should().Be(supportsAsk);
-            names.Order(StringComparer.Ordinal).Should().Equal(tools.Select(tool => tool.Name).Where(name => name != "ask" || supportsAsk).Append(PlanToolDeclaration.Name).Order(StringComparer.Ordinal));
-            var currentPrefix = CacheablePrefix(root);
-            prefixes.TryAdd(supportsAsk, currentPrefix);
-            Encoding.UTF8.GetBytes(currentPrefix).Should().Equal(Encoding.UTF8.GetBytes(prefixes[supportsAsk]));
-            input.GetArrayLength().Should().Be(5);
-            input[0].GetProperty("role").GetString().Should().Be("system");
-            input[1].GetRawText().Should().Contain($"private-habit-{index}").And.Contain($"Language: {user.Language}");
+            input.EnumerateArray().Select(item => item.GetProperty("role").GetString()).Should().Equal("system", "system", "user", "system", "user");
+            input[1].GetRawText().Should().Contain($"private-habit-{index}");
             input[2].GetRawText().Should().Contain($"private-history-{index}");
             input[3].GetRawText().Should().Contain(date.ToString("yyyy-MM-dd"));
-            input[4].GetProperty("role").GetString().Should().Be("user");
-            currentPrefix.Should().NotContain("private-").And.NotContain(user.Id.ToString())
-                .And.NotContain(date.ToString("yyyy-MM-dd")).And.NotContain($"Language: {user.Language}");
-            root.GetProperty("prompt_cache_key").GetString().Should().Be("orbit:gpt-6-luna");
+            StaticPrefix(body).Should().Be(StaticPrefix(transport.Bodies[0]))
+                .And.NotContain("private-").And.NotContain(user.Id.ToString()).And.NotContain(date.ToString("yyyy-MM-dd"));
+            root.GetProperty("prompt_cache_key").GetString().Should().Be("orbit:gpt-6-luna:chat");
         }
-        prefixes.Should().HaveCount(2);
-        prefixes[false].Should().NotBe(prefixes[true], "the negotiated question capability has its own full, stable tool catalog");
     }
 
     [Theory]
@@ -147,38 +114,10 @@ public partial class AiInputBudgetTests(ITestOutputHelper output)
             _ = recorder.DidNotReceiveWithAnyArgs().RecordAsync(default!);
     }
 
-    [Fact]
-    public async Task FixedTurns_SerializedRequestSizeAndCacheablePrefixEstimate()
-    {
-        string[] turns = ["obrigado", "log my run today", "create a habit every wednesday and sunday",
-            "criar um hábito toda quarta e domingo", "log my run and show my progress", "bulk log all habits today"];
-        var tools = RegisteredTools();
-        var user = User.Create("Writer", "writer@example.com").Value;
-        var transport = new SequenceHandler(ResponsesTestData.Text("done"));
-        var handler = BuildHandler(BuildService(transport), tools, user, [], new DateOnly(2026, 1, 1));
-        string? prefix = null;
-        foreach (var turn in turns)
-        {
-            (await handler.Handle(new(user.Id, turn), default)).IsSuccess.Should().BeTrue();
-            var body = transport.Bodies[^1];
-            using var document = JsonDocument.Parse(body);
-            var currentPrefix = CacheablePrefix(document.RootElement);
-            prefix ??= currentPrefix;
-            currentPrefix.Should().Be(prefix);
-            var requestBytes = Encoding.UTF8.GetByteCount(body);
-            var prefixBytes = Encoding.UTF8.GetByteCount(currentPrefix);
-            output.WriteLine($"{turn}: request {requestBytes} bytes (~{requestBytes / 4d:F2} tokens); "
-                + $"cacheable prefix {prefixBytes} bytes (~{prefixBytes / 4d:F2} tokens); {tools.Count} tools. Estimate: UTF-8 bytes / 4, not provider token usage.");
-        }
-    }
-
-    private static string CacheablePrefix(JsonElement request) =>
-        request.GetProperty("tools").GetRawText() + request.GetProperty("input")[0].GetRawText();
-
     private static ProcessUserChatCommandHandler BuildHandler(IAiIntentService service,
         IReadOnlyList<IAiTool> tools, User user, IReadOnlyList<Habit> habits, DateOnly date,
         bool recordingEnabled = false, IConversationTurnRecorder? recorder = null, IProductAnalytics? analytics = null,
-        IReadOnlyList<string>? enabledFlags = null, LiveCacheAccount? account = null)
+        IReadOnlyList<string>? enabledFlags = null, LiveCacheAccount? account = null, TimeProvider? clock = null)
     {
         var habitRepo = Substitute.For<IGenericRepository<Habit>>();
         habitRepo.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
@@ -211,21 +150,25 @@ public partial class AiInputBudgetTests(ITestOutputHelper output)
             Arg.Any<CancellationToken>()).Returns(Array.Empty<HabitScheduleLogDay>());
         var pending = Substitute.For<IPendingAgentOperationStore>();
         var executor = Substitute.For<IAgentOperationExecutor>();
-        var registry = new AiToolRegistry(tools);
+        executor.ExecuteAsync(Arg.Any<AgentExecuteOperationRequest>(), Arg.Any<CancellationToken>()).Returns(call =>
+            new AgentExecuteOperationResponse(new(call.Arg<AgentExecuteOperationRequest>().OperationId, call.Arg<AgentExecuteOperationRequest>().OperationId,
+                AgentRiskClass.Low, AgentConfirmationRequirement.None, AgentOperationStatus.Succeeded)));
+        var checks = Substitute.For<IMediator>();
+        checks.Send(Arg.Any<CheckChatCommandQuery>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
+        var registry = new AiToolRegistry(tools.Select(tool => tool is BulkCreateHabitsTool ? new BulkCreateHabitsTool(checks) : tool));
         var previewer = new PendingOperationChangePreviewer(habitRepo, goalRepo, tags, dates, registry);
         account?.Configure(habitRepo, goalRepo, tags, dates, users, logs, pending, executor, previewer);
         var readServices = new ServiceCollection().AddSingleton(executor)
             .AddSingleton(Substitute.For<IPendingClarificationStore>()).BuildServiceProvider();
         return new ProcessUserChatCommandHandler(
-            new(habitRepo, goalRepo, users, tags, templates, flags),
-            new(service, new AiToolRegistry(tools), new SystemPromptBuilder(), new AgentCatalogService()),
+            new(habitRepo, goalRepo, users, tags, flags),
+            new(service, registry, new AgentCatalogService()),
             new(dates, Substitute.For<IUserStreakService>(), quota, Substitute.For<IUnitOfWork>(),
-                readServices.GetRequiredService<IServiceScopeFactory>(), executor,
-                Substitute.For<IPendingClarificationStore>(), progress, Substitute.For<IGamificationService>(),
+                readServices.GetRequiredService<IServiceScopeFactory>(), executor, Substitute.For<IGamificationService>(),
                 Substitute.For<IMediator>(), analytics ?? Substitute.For<IProductAnalytics>(), logs,
                 Substitute.For<IIssuedAiBlockStore>(), pending, PendingOperationPreviewer: previewer),
-            NullLogger<ProcessUserChatCommandHandler>.Instance, Substitute.For<IAppConfigService>(), ModerationTestDouble.Clean(), recorder,
-            timeProvider: account?.Clock, offerStore: account?.Offers);
+            NullLogger<ProcessUserChatCommandHandler>.Instance, ModerationTestDouble.Clean(), recorder,
+            timeProvider: clock ?? account?.Clock, cache: account?.Cache);
     }
 
     private static AiIntentService BuildService(HttpMessageHandler handler, IAiUsageRecorder? usage = null, AiSettings? settings = null)

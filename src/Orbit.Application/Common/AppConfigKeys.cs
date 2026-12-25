@@ -20,15 +20,17 @@ public static class AppConfigKeys
     public const string ProAiCallsPerWeek = "ProAiCallsPerWeek";
     public const string FreeAiMicroDollarsPerDay = "FreeAiMicroDollarsPerDay";
     public const string ProAiMicroDollarsPerWeek = "ProAiMicroDollarsPerWeek";
-    /// <summary>Calls allow tool iterations; the spend backstop is denominated in millionths of a US dollar.</summary>
+    /// <summary>
+    /// Calls allow tool iterations. The spend limit is in millionths of a US dollar and stays far below the price of the
+    /// plan: 0.50 US dollars a week is 2.17 a month. A call starts while the person is under the limit, so the last call can pass it.
+    /// </summary>
     public const int DefaultFreeAiCallsPerDay = 110;
-    public const int DefaultProAiCallsPerWeek = 5_500;
-    public const long DefaultFreeAiMicroDollarsPerDay = 150_000;
-    public const long DefaultProAiMicroDollarsPerWeek = 6_000_000;
+    public const int DefaultProAiCallsPerWeek = 2_200;
+    public const long DefaultFreeAiMicroDollarsPerDay = 80_000;
+    public const long DefaultProAiMicroDollarsPerWeek = 500_000;
     public const string DailySummaryProOnly = "DailySummaryProOnly";
     public const string SmartRescheduleProOnly = "SmartRescheduleProOnly";
     public const string RetrospectiveProOnly = "RetrospectiveProOnly";
     public const string MinSupportedVersion = "MinSupportedVersion";
     public const string RequireApiKeyCreationStepUp = "RequireApiKeyCreationStepUp";
-    public const string AiGroundingEnforce = "AiGroundingEnforce";
 }

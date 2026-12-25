@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Orbit.Application.Common;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
 
@@ -15,8 +14,4 @@ public sealed record BulkNoChangesOutcome(bool IconsAlreadyPresent)
         operationId == "bulk_update_habit_emojis"
         && BulkUpdateHabitEmojisTool.ResolveEmojiOperation(arguments).Infer
         && JsonArgumentParser.GetOptionalBool(arguments, "replace_existing") != true);
-
-    internal string Message(string? language) => ErrorCopy.Resolve(
-        IconsAlreadyPresent ? "chat.bulk.iconsAlreadyPresent" : "chat.bulk.noChanges",
-        LocaleHelper.IsPortuguese(language));
 }

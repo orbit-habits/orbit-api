@@ -24434,6 +24434,16 @@
                 "$ref": "#/components/schemas/AstraPlanStep"
               }
             ]
+          },
+          "part": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ChatResponsePart"
+              }
+            ]
           }
         }
       },

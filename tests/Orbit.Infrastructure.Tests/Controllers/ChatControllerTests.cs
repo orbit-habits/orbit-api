@@ -153,8 +153,8 @@ public partial class ChatControllerTests
                 ToolCalls = [new AiToolCall("query_habits", "week", arguments.RootElement.Clone())],
                 ConversationContext = new AiConversationContext()
             }));
-        Port<IAiIntentService>().ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
-            Arg.Any<IReadOnlyList<AiToolCallResult>>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+        Port<IAiIntentService>().ContinueAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolOutput>>(),
+            Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(new AiResponse { TextMessage = "ok" }));
         ExecutorReturns(AgentOperationStatus.Succeeded);
 

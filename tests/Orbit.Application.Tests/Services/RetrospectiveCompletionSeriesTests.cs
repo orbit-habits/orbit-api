@@ -113,7 +113,7 @@ public class RetrospectiveCompletionSeriesTests
     }
 
     [Fact]
-    public void LiveRetrospectiveAndMetricsCard_CreditOffCadenceLog()
+    public void LiveRetrospective_CreditOffCadenceLog()
     {
         var today = new DateOnly(2026, 4, 3);
         var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring,
@@ -121,14 +121,11 @@ public class RetrospectiveCompletionSeriesTests
         habit.Log(today).IsSuccess.Should().BeTrue();
 
         var metrics = RetrospectiveMetricsCalculator.Compute([habit], today, today, 0, 0);
-        var card = MetricsCardBuilder.Build("week", metrics);
 
         metrics.TotalScheduled.Should().Be(1);
         metrics.CompletionRate.Should().Be(100);
         metrics.CompletionSeries!.Points.Single().Should().Be(
             new CompletionSeriesPoint(today, today, 1, 1, 100));
-        card.TotalScheduled.Should().Be(1);
-        card.Series!.Points.Single().Completed.Should().Be(1);
     }
 
     [Fact]

@@ -20,7 +20,7 @@ public sealed class AppListOrderTakesWholeAccountTests
             .GetConstructors(BindingFlags.Public | BindingFlags.Instance);
 
         rankingMethods.Select(method => method.Name).Should()
-            .Contain([nameof(HabitAppListOrder.Order), nameof(HabitAppListOrder.SameTitleGroup)]);
+            .Contain(nameof(HabitAppListOrder.Order));
         constructors.Should().NotBeEmpty();
 
         var offending = rankingMethods.Cast<MethodBase>().Concat(constructors)

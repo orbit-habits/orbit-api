@@ -1,8 +1,6 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Orbit.Application.Chat.Models;
-using Orbit.Application.Common;
-using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
 using Orbit.Infrastructure.Persistence;
@@ -15,32 +13,6 @@ public class PendingClarificationStore(OrbitDbContext dbContext) : IPendingClari
     {
         PropertyNameCaseInsensitive = true,
     };
-
-    public async Task<Guid> CreateAsync(
-        Guid userId,
-        string toolName,
-        string partialArgumentsJson,
-        string missingArgumentKey,
-        string question,
-        string quickActionsJson,
-        CancellationToken cancellationToken = default,
-        AgentClientContext? clientContext = null)
-    {
-        var entity = PendingClarification.Create(
-            userId,
-            toolName,
-            partialArgumentsJson,
-            missingArgumentKey,
-            question,
-            quickActionsJson,
-            DateTime.UtcNow.AddMinutes(AppConstants.PendingClarificationTtlMinutes),
-            clientContext is null ? null : JsonSerializer.Serialize(clientContext));
-
-        dbContext.PendingClarifications.Add(entity);
-        await dbContext.SaveChangesAsync(cancellationToken);
-
-        return entity.Id;
-    }
 
     public async Task<PendingClarificationData?> GetForResolutionAsync(
         Guid operationId,

@@ -642,7 +642,7 @@ public sealed class ReadBlockScopeTests
         read.Read.Scope.GetProperty("include_profile").GetBoolean().Should().Be(profile);
         read.Read.Scope.GetProperty("include_achievements").GetBoolean().Should().Be(achievements);
         read.Read.Scope.GetProperty("include_streak").GetBoolean().Should().Be(streak);
-        ReadBlockTelemetry.Describe(read.Block).Read.Should().Be(read.Read);
+        (read.Block switch { GamificationCard card => card.Read, StreakCard card => card.Read, _ => null }).Should().Be(read.Read);
 
         _dates.GetUserTodayAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(_day.AddDays(10));
         var refresh = new RefreshReadBlockQueryHandler(_tokens, executor, _blocks, _flags);

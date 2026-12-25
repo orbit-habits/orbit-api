@@ -1,12 +1,10 @@
+using Microsoft.Extensions.Logging;
 using System.Security.Cryptography;
 using System.Text.Json;
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Orbit.Application.Chat;
-using Orbit.Application.Chat.Commands;
-using Orbit.Application.Chat.Models;
 using Orbit.Application.Chat.Validators;
 using Orbit.Application.Common;
 using Orbit.Domain.Common;
@@ -27,7 +25,7 @@ public sealed partial class ConversationTurnRecorder(
     IOptions<AiSettings> aiSettings,
     ILogger<ConversationTurnRecorder> logger) : IConversationTurnRecorder
 {
-    public const int HistoryRows = 10;
+    public const int HistoryRows = 40;
     public const int ImageHistoryRows = 6;
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
@@ -97,8 +95,7 @@ public sealed partial class ConversationTurnRecorder(
                 imageObjectKey: imageKey, imageContentType: imageKey is null ? null : turn.ImageMimeType, imageSha256: imageSha256);
             var assistantRow = ConversationTurn.Create(turn.UserId, turn.TurnId, "assistant", turn.CreatedAtUtc,
                 turn.UsedModel ? aiSettings.Value.Model : null, turn.AssistantContent, turn.ToolCallsJson, responseJson,
-                conversationId, order + 1, summaries, outcomes,
-                modelContextJson: BuildModelContext(turn.AssistantContent, responseJson, summaries, outcomes));
+                conversationId, order + 1, summaries, outcomes);
             if (userRow.IsFailure || assistantRow.IsFailure)
                 throw new InvalidOperationException(userRow.IsFailure ? userRow.Error : assistantRow.Error);
             db.ConversationTurns.AddRange(userRow.Value, assistantRow.Value);
@@ -158,8 +155,7 @@ public sealed partial class ConversationTurnRecorder(
         {
             if (row.Role == "assistant")
             {
-                messages.Add(AssistantHistory(row.Content, row.ResponseJson,
-                    row.ModelContextJson ?? BuildModelContext(row.Content, row.ResponseJson, row.ToolResultsJson, row.PreviewOutcomesJson)));
+                messages.Add(new(ChatHistoryMessage.AssistantRole, row.Content ?? string.Empty) { Order = (int)(row.TurnOrder ?? 0) });
                 continue;
             }
             byte[]? bytes = null;
@@ -171,63 +167,9 @@ public sealed partial class ConversationTurnRecorder(
                 await verified.CopyToAsync(buffer, cancellationToken);
                 bytes = buffer.ToArray();
             }
-            messages.Add(new(row.Role, row.Content ?? string.Empty) { ServerOwned = true, ImageData = bytes, ImageMimeType = row.ImageContentType });
+            messages.Add(new(row.Role, row.Content ?? string.Empty) { Order = (int)(row.TurnOrder ?? 0), ImageData = bytes, ImageMimeType = row.ImageContentType });
         }
         return Result.Success(new StoredConversationHistory(rows.Count > 0, messages));
-    }
-
-    internal static ChatHistoryMessage AssistantHistory(string? content, string? responseJson, string modelContextJson) =>
-        new(ChatHistoryMessage.AssistantRole, content ?? string.Empty)
-        { ServerOwned = true, ModelContext = new(modelContextJson), Ask = ReadAsk(responseJson) };
-
-    private static RecordedAsk? ReadAsk(string? responseJson)
-    {
-        if (string.IsNullOrWhiteSpace(responseJson)) return null;
-        try
-        {
-            if (JsonSerializer.Deserialize<ChatResponse>(responseJson, ChatStreamEvent.SerializerOptions)?.Parts is not { Count: > 0 } parts)
-                return null;
-            List<string> texts = [], optionIds = [];
-            foreach (var part in parts.OfType<ChatBlockPart>())
-            {
-                if (part.Block is not JsonElement payload) continue;
-                if (part.Kind == AiBlockKinds.Choice && payload.Deserialize<AiChoiceBlock>(ChatStreamEvent.SerializerOptions) is { } choice)
-                {
-                    if (!string.IsNullOrEmpty(choice.Question)) texts.Add(choice.Question);
-                    AddOptions(choice.Options?.Select(option => (option.Id, option.Label)), texts, optionIds);
-                }
-                else if (part.Kind == AiBlockKinds.Question && payload.Deserialize<AiQuestionBlock>(ChatStreamEvent.SerializerOptions) is { } question)
-                    foreach (var item in question.Questions ?? [])
-                    {
-                        if (item.Prompt is not null) texts.Add(item.Prompt);
-                        AddOptions(item.Options?.Select(option => (option.Id, option.Label)), texts, optionIds);
-                    }
-            }
-            return texts.Count == 0 && optionIds.Count == 0 ? null : new(texts, optionIds);
-        }
-        catch (JsonException) { return null; }
-    }
-
-    private static void AddOptions(IEnumerable<(string Id, string Label)>? options, List<string> texts, List<string> ids)
-    {
-        foreach (var (id, label) in options ?? [])
-        {
-            if (label is not null) texts.Add(label);
-            if (id is not null) ids.Add(id);
-        }
-    }
-
-    internal static string BuildModelContext(string? content, string? response, string results, string previews)
-    {
-        var context = JsonSerializer.Serialize(new
-        {
-            assistant_text = content,
-            assistant_parts = response is null ? null : ModelToolPayload.Fit(response, 4_000),
-            tool_results = JsonSerializer.Deserialize<JsonElement>(results),
-            preview_outcomes = JsonSerializer.SerializeToElement((JsonSerializer.Deserialize<ConversationPreviewOutcome[]>(previews) ?? [])
-                .Select(preview => preview with { Execution = null, RevisedPreview = null, PreviewRevised = null }))
-        }, JsonOptions);
-        return ModelToolPayload.Fit(context, 12_000).ToJsonString();
     }
 
     public async Task<ConversationPage?> GetLatestAsync(Guid userId, Guid? conversationId, long? beforeOrder, int pageSize,

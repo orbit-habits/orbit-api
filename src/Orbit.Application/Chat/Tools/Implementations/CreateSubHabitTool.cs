@@ -9,7 +9,6 @@ namespace Orbit.Application.Chat.Tools.Implementations;
 public class CreateSubHabitTool(IMediator mediator) : IAiTool, IArgumentCheckTool, ITransactionalAiTool
 {
     public string Name => "create_sub_habit";
-    public int Order => 1;
     public string Description => "Create a sub-habit under an existing parent with the complete habit fields, checklist, tags, goals and nested children. " + HabitModelInstructions.ScheduleShape;
     public object GetParameterSchema()
     {

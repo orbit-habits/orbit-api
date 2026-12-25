@@ -43,7 +43,7 @@ locals {
   production_api_values = {
     AI__BaseUrl                         = "https://api.openai.com/v1"
     AI__EvalDailyBudgetUsd              = "0.50"
-    AI__Model                           = "gpt-6-luna"
+    AI__Model                           = "gpt-6.1-terra"
     AI__SubTaskModel                    = "gpt-6-luna"
     Apns__KeyId                         = "9UDC7DT49B"
     Apns__TeamId                        = "BD7JH468F7"

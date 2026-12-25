@@ -20,12 +20,6 @@ public class ChatStreamEventTests
     }
 
     [Fact]
-    public void Round_SerializesIteration()
-    {
-        ChatStreamEvent.Round(2).ToJson().Should().Be("""{"type":"round","iteration":2}""");
-    }
-
-    [Fact]
     public void Step_SerializesOnlyTypeDomainAndAccess()
     {
         ChatStreamEvent.Step("habits", "read").ToJson()

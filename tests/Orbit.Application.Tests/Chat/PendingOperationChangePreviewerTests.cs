@@ -29,6 +29,24 @@ public sealed partial class PendingOperationChangePreviewerTests
             .Returns(new DateOnly(2026, 9, 25));
 
     [Theory]
+    [InlineData("update_habit", """{"habit_id":"$id","frequency_quantity":3}""")]
+    [InlineData("bulk_update_habits", """{"filter":{"habit_ids":["$id"]},"updates":{"frequency_quantity":3}}""")]
+    public async Task Preview_ANewCountAlone_CarriesThePeriodThatItCounts(string operation, string arguments)
+    {
+        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Flexible, UserId, "Swim", FrequencyUnit.Week, 4,
+            new DateOnly(2026, 9, 25))).Value;
+        Setup([habit]);
+
+        var preview = await Preview(operation, arguments.Replace("$id", habit.Id.ToString(), StringComparison.Ordinal));
+
+        var fields = preview!.Items!.Single().Fields.ToDictionary(field => field.Field);
+        (fields["frequency_quantity"].OldValue, fields["frequency_quantity"].NewValue).Should().Be(("4", "3"));
+        (fields["frequency_unit"].OldValue, fields["frequency_unit"].NewValue).Should().Be(("Week", "Week"));
+        (fields["is_flexible"].OldValue, fields["is_flexible"].NewValue).Should().Be(("true", "true"));
+        preview.Changes.Should().NotContain(field => field.Field == "frequency_unit");
+    }
+
+    [Theory]
     [InlineData(HabitSchedule.OneTime, false)]
     [InlineData(HabitSchedule.OneTime, true)]
     [InlineData(HabitSchedule.Recurring, false)]
@@ -79,7 +97,7 @@ public sealed partial class PendingOperationChangePreviewerTests
     }
 
     [Fact]
-    public async Task ChildCreation_ChecklistDestinationRecommendsChecklistWithAlternatives()
+    public async Task ChildCreation_ChecklistDestinationMakesASubHabitWithAlternatives()
     {
         var parent = CreateHabit("Morning routine", null);
         parent.UpdateChecklist([new ChecklistItem("Coffee", false)]);
@@ -92,10 +110,10 @@ public sealed partial class PendingOperationChangePreviewerTests
         preview.Should().NotBeNull();
         var item = JsonSerializer.SerializeToElement(preview!.Items!.Single(), JsonSerializerOptions.Web);
         item.TryGetProperty("placement", out var placement).Should().BeTrue("a destination proposal must offer placement");
-        placement.GetProperty("selected").GetString().Should().Be("checklist_item");
-        placement.GetProperty("reasonKey").GetString().Should().Be("chat.placement.destinationChecklist");
+        placement.GetProperty("selected").GetString().Should().Be("sub_habit");
+        placement.GetProperty("reasonKey").GetString().Should().Be("chat.placement.newRoutine");
         placement.GetProperty("alternatives").EnumerateArray().Select(value => value.GetString())
-            .Should().BeEquivalentTo("sub_habit", "new_parent");
+            .Should().BeEquivalentTo("checklist_item", "new_parent");
     }
 
     [Fact]
@@ -248,24 +266,6 @@ public sealed partial class PendingOperationChangePreviewerTests
         HabitNameMatcher.Matches(title, search).Should().Be(matches);
 
     /// <summary>
-    /// An emoji-only title is named only by whole emoji: a longer emoji sequence, a skin tone or another flag that holds
-    /// its characters does not name it, also at its end. Punctuation around it and a variation selector do not count, and
-    /// an emoji with a punctuation category is an emoji.
-    /// </summary>
-    [Theory]
-    [InlineData("Add Stretch to 🏃‍♀️", "🏃", false)]
-    [InlineData("Add Stretch to 👨‍👩‍👧", "👧", false)]
-    [InlineData("Add Stretch to 👍🏻", "👍", false)]
-    [InlineData("Add Stretch to 🇧🇷🇵🇹", "🇷🇵", false)]
-    [InlineData("Add Stretch to 🇧🇷🇵🇹", "🇵🇹", true)]
-    [InlineData("Add Stretch to \"🏃\".", "🏃", true)]
-    [InlineData("Add Stretch to ❤️", "❤", true)]
-    [InlineData("Add Stretch to ‼️", "‼️", true)]
-    [InlineData("Add Stretch to ⁉️", "‼️", false)]
-    public void RoundThree_EmojiOnlyTitle_IsNamedOnlyByWholeEmoji(string message, string title, bool named) =>
-        HabitNameMatcher.MentionsTitle(message, title).Should().Be(named);
-
-    /// <summary>
     /// Two emoji-only titles are one title when they hold the same emoji. Punctuation does not count, as in a title with
     /// words, and a variation selector does not count. A keycap, a skin tone or a longer sequence is another emoji. An
     /// emoji with a punctuation category is an emoji, not punctuation.
@@ -296,24 +296,6 @@ public sealed partial class PendingOperationChangePreviewerTests
     [InlineData("?", "", false)]
     public void RoundThree_PunctuationOnlyTitleKey_ComparesItsPunctuation(string title, string? other, bool same) =>
         (HabitNameMatcher.TitleKey(title) == HabitNameMatcher.TitleKey(other)).Should().Be(same);
-
-    /// <summary>Punctuation in a message only separates its words, so no message names a title of only punctuation.</summary>
-    [Theory]
-    [InlineData("Is Stretch done?", "?")]
-    [InlineData("Add Stretch to !", "!")]
-    public void RoundThree_PunctuationOnlyTitle_IsNamedByNoMessage(string message, string title) =>
-        HabitNameMatcher.MentionsTitle(message, title).Should().BeFalse();
-
-    /// <summary>
-    /// An exact name resolves the habit of its own title. An emoji-only name never resolves a habit with another
-    /// emoji-only title, and a name without the emoji of a title still resolves that title.
-    /// </summary>
-    [Theory]
-    [InlineData("📚", null)]
-    [InlineData("🏃", "🏃")]
-    [InlineData("RUN", "🏃 Run")]
-    public void RoundThree_ExactName_ResolvesOnlyAHabitOfItsOwnTitle(string name, string? resolved) =>
-        (HabitNameMatcher.Resolve([CreateHabit("🏃", null), CreateHabit("🏃 Run", null)], name)?.Title).Should().Be(resolved);
 
     [Fact]
     public async Task PreviewAsync_Create_JsonPropertyOrderDoesNotChangeApproval()
@@ -886,7 +868,7 @@ public sealed partial class PendingOperationChangePreviewerTests
         var inference = Substitute.For<IHabitEmojiInferenceService>();
         inference.InferAsync(UserId, Arg.Any<IReadOnlyList<HabitEmojiInferenceInput>>(), Arg.Any<CancellationToken>())
             .Returns(Result.Failure<IReadOnlyDictionary<Guid, string>>(new AppError(
-                "AI_DAILY_BUDGET_EXCEEDED", "Your daily AI safety budget has been reached. Please try again tomorrow.")));
+                "AI_DAILY_BUDGET_EXCEEDED", "You reached the AI limit of your plan. It renews with your plan.")));
         var work = Substitute.For<IUnitOfWork>();
         var tool = new BulkUpdateHabitEmojisTool(_habits, inference, work,
             NullLogger<BulkUpdateHabitEmojisTool>.Instance);

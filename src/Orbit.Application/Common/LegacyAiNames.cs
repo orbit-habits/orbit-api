@@ -21,7 +21,7 @@ public static class LegacyAiNames
     /// <summary>Each renamed analytics event, keyed by its new name.</summary>
     public static readonly IReadOnlyDictionary<string, string> Events = Pairs(
         "ai_message_sent", "ai_follow_up_sent", "ai_crisis_resources_shown", "ai_block_issued", "ai_block_answered",
-        "ai_answer_composed", "ai_composition_follow_ups", "ai_proactive_item_created", "ai_proactive_item_ended");
+        "ai_proactive_item_created", "ai_proactive_item_ended");
 
     /// <summary>The new key of a previous flag key, or null when the key has no new name.</summary>
     public static string? NewFlagKey(string key) =>

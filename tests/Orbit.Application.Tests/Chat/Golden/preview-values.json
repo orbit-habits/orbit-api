@@ -2120,15 +2120,15 @@
         "StateFingerprint": "<fingerprint>",
         "RemovesData": null,
         "Placement": {
-          "Selected": "checklist_item",
-          "Recommended": "checklist_item",
-          "ReasonKey": "chat.placement.destinationChecklist",
+          "Selected": "sub_habit",
+          "Recommended": "sub_habit",
+          "ReasonKey": "chat.placement.newRoutine",
           "Reason": {
-            "en": "You already keep a checklist item here.",
-            "pt-BR": "Você já tem um item no checklist aqui."
+            "en": "Sub-habits let you track each part of your routine.",
+            "pt-BR": "Sub-hábitos permitem acompanhar cada parte da sua rotina."
           },
           "Alternatives": [
-            "sub_habit",
+            "checklist_item",
             "new_parent"
           ],
           "DestinationId": "00000000-0000-0000-0000-000000000010",
@@ -2210,15 +2210,15 @@
         "StateFingerprint": "<fingerprint>",
         "RemovesData": null,
         "Placement": {
-          "Selected": "checklist_item",
-          "Recommended": "checklist_item",
-          "ReasonKey": "chat.placement.destinationChecklist",
+          "Selected": "sub_habit",
+          "Recommended": "sub_habit",
+          "ReasonKey": "chat.placement.newRoutine",
           "Reason": {
-            "en": "You already keep a checklist item here.",
-            "pt-BR": "Você já tem um item no checklist aqui."
+            "en": "Sub-habits let you track each part of your routine.",
+            "pt-BR": "Sub-hábitos permitem acompanhar cada parte da sua rotina."
           },
           "Alternatives": [
-            "sub_habit",
+            "checklist_item",
             "new_parent"
           ],
           "DestinationId": "00000000-0000-0000-0000-000000000010",

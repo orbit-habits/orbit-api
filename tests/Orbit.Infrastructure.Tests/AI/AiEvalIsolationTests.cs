@@ -100,7 +100,7 @@ public class AiEvalIsolationTests
         }
 
         handler.Credentials.Should().Equal(eval && configured ? "eval-test-key" : "production-test-key");
-        await usage.Received(1).RecordAsync(Arg.Any<string>(), "gpt-6-luna", 40, 100, 30, 130,
+        await usage.Received(1).RecordAsync(Arg.Any<string>(), kind is "chat" or "stream" ? "gpt-6.1-terra" : "gpt-6-luna", 40, 100, 30, 130,
             Arg.Any<CancellationToken>(), userId, Arg.Any<AiCallTelemetry>(), 10, 20);
     }
 

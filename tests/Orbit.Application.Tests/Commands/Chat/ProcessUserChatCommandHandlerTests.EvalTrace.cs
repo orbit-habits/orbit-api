@@ -8,9 +8,6 @@ using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.ApiKeys.Commands;
 using Orbit.Application.Auth.Commands;
 using Orbit.Application.Referrals.Commands;
-using Orbit.Application.FeatureFlags;
-using Orbit.Application.FeatureFlags.Commands;
-using Orbit.Application.Common;
 using Orbit.Application.Notifications.Commands;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Common;
@@ -21,13 +18,11 @@ namespace Orbit.Application.Tests.Commands.Chat;
 public partial class ProcessUserChatCommandHandlerTests
 {
     [Theory]
-    [InlineData("subscribe_push", true, false)]
-    [InlineData("subscribe_push", true, true)]
-    [InlineData("subscribe_push", false, false)]
-    [InlineData("subscribe_push", false, true)]
-    [InlineData("unsubscribe_push", true, false)]
-    [InlineData("unsubscribe_push", true, true)]
-    public async Task Handle_EvalTrace_OmitsPushCredentialsFromRealNotificationTool(string action, bool execute, bool stream)
+    [InlineData("subscribe_push", false)]
+    [InlineData("subscribe_push", true)]
+    [InlineData("unsubscribe_push", false)]
+    [InlineData("unsubscribe_push", true)]
+    public async Task Handle_EvalTrace_OmitsPushCredentialsFromRealNotificationTool(string action, bool stream)
     {
         SetupUserAndPayGate();
         _featureFlagService.GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>())
@@ -43,8 +38,7 @@ public partial class ProcessUserChatCommandHandlerTests
         {
             ToolCalls = [new("update_notifications", "push-call", arguments)],
             ConversationContext = TestConversationContext,
-            TextMessage = "Push subscription update requested.",
-            ReportedTokenCount = execute ? 0 : AppConstants.MaxAiRequestTotalTokens + 1
+            TextMessage = "Push subscription update requested."
         });
 
         var result = await CreateHandler(new UpdateNotificationsTool(_mediator)).Handle(new ProcessUserChatCommand(UserId,
@@ -53,7 +47,7 @@ public partial class ProcessUserChatCommandHandlerTests
         result.IsSuccess.Should().BeTrue();
         var trace = EvalResponseJson(result.Value, stream).GetProperty("evalTrace");
         var call = trace.GetProperty("toolCalls")[0];
-        call.GetProperty("status").GetString().Should().Be(execute ? "Succeeded" : "NotExecuted");
+        call.GetProperty("status").GetString().Should().Be("Succeeded");
         var tracedArguments = call.GetProperty("arguments");
         tracedArguments.TryGetProperty("auth", out _).Should().BeFalse();
         tracedArguments.TryGetProperty("p256dh", out _).Should().BeFalse();
@@ -61,24 +55,16 @@ public partial class ProcessUserChatCommandHandlerTests
         tracedArguments.GetProperty("action").GetString().Should().Be(action);
         tracedArguments.GetProperty("release_other_account").GetBoolean().Should().BeTrue();
         trace.GetRawText().Should().NotContain(endpoint).And.NotContain(p256dh).And.NotContain(auth);
-        if (execute)
-        {
-            var payload = call.GetProperty("result").GetProperty("payload");
-            payload.TryGetProperty("endpoint", out _).Should().BeFalse();
-            payload.GetProperty("action").GetString().Should().Be(action);
-            if (action == "subscribe_push")
-                await _mediator.Received(1).Send(Arg.Is<SubscribePushCommand>(command =>
-                    command.Endpoint == endpoint && command.P256dh == p256dh && command.Auth == auth), Arg.Any<CancellationToken>());
-            else
-                await _mediator.Received(1).Send(Arg.Is<UnsubscribePushCommand>(command =>
-                    command.Endpoint == endpoint && command.P256dh == p256dh && command.Auth == auth && command.ReleaseOtherAccount),
-                    Arg.Any<CancellationToken>());
-        }
+        var payload = call.GetProperty("result").GetProperty("payload").GetProperty("result");
+        payload.TryGetProperty("endpoint", out _).Should().BeFalse();
+        payload.GetProperty("action").GetString().Should().Be(action);
+        if (action == "subscribe_push")
+            await _mediator.Received(1).Send(Arg.Is<SubscribePushCommand>(command =>
+                command.Endpoint == endpoint && command.P256dh == p256dh && command.Auth == auth), Arg.Any<CancellationToken>());
         else
-        {
-            await _mediator.DidNotReceive().Send(Arg.Any<SubscribePushCommand>(), Arg.Any<CancellationToken>());
-            result.Value.EvalTrace!.ToolCalls[0].Result.Should().BeNull();
-        }
+            await _mediator.Received(1).Send(Arg.Is<UnsubscribePushCommand>(command =>
+                command.Endpoint == endpoint && command.P256dh == p256dh && command.Auth == auth && command.ReleaseOtherAccount),
+                Arg.Any<CancellationToken>());
     }
 
     [Theory]
@@ -91,8 +77,6 @@ public partial class ProcessUserChatCommandHandlerTests
             .Returns(new[] { "ai_eval_trace" });
         var first = ReadTool("query_habits", new ToolResult(true, Payload: new { count = 2 }));
         var second = ReadTool("query_goals", new ToolResult(true, Payload: new { count = 1 }));
-        first.Order.Returns(2);
-        second.Order.Returns(1);
         SetupAiResponse(new AiResponse
         {
             ToolCalls =
@@ -102,8 +86,8 @@ public partial class ProcessUserChatCommandHandlerTests
             ],
             ConversationContext = TestConversationContext
         });
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
-                Arg.Any<IReadOnlyList<AiToolCallResult>>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+        _aiIntentService.ContinueAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolOutput>>(),
+            Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(ToolResponse("query_habits", "follow-up", "{}")),
                 Result.Success(new AiResponse { TextMessage = "Here are your records." }));
 
@@ -118,7 +102,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var timing = trace.GetProperty("timing");
         var phases = timing.GetProperty("phases").EnumerateArray().ToArray();
         phases.Select(phase => phase.GetProperty("name").GetString()).Should()
-            .Contain(["moderation", "context_load", "prompt_build", "tool_call", "save", "composition"]);
+            .Contain(["moderation", "context_load", "prompt_build", "tool_call", "save"]);
         phases.Sum(phase => phase.GetProperty("milliseconds").GetDouble()).Should()
             .BeApproximately(timing.GetProperty("totalMilliseconds").GetDouble(), 0.001);
         var calls = trace.GetProperty("toolCalls").EnumerateArray().ToArray();
@@ -128,8 +112,8 @@ public partial class ProcessUserChatCommandHandlerTests
         calls[0].GetProperty("arguments").GetProperty("limit").GetInt32().Should().Be(2);
         calls[1].GetProperty("arguments").GetProperty("status").GetString().Should().Be("Active");
         calls.Should().OnlyContain(call => call.GetProperty("status").GetString() == "Succeeded");
-        calls[0].GetProperty("result").GetProperty("payload").GetProperty("count").GetInt32().Should().Be(2);
-        calls[1].GetProperty("result").GetProperty("payload").GetProperty("count").GetInt32().Should().Be(1);
+        calls[0].GetProperty("result").GetProperty("payload").GetProperty("result").GetProperty("count").GetInt32().Should().Be(2);
+        calls[1].GetProperty("result").GetProperty("payload").GetProperty("result").GetProperty("count").GetInt32().Should().Be(1);
     }
 
     [Theory]
@@ -185,8 +169,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var call = EvalResponseJson(result.Value, false).GetProperty("evalTrace").GetProperty("toolCalls")[0];
         call.GetProperty("status").GetString().Should().Be(status.ToString());
         call.GetProperty("result").GetProperty("success").GetBoolean().Should().Be(status == AgentOperationStatus.PendingConfirmation);
-        if (status == AgentOperationStatus.PendingConfirmation)
-            call.GetProperty("result").GetProperty("payload").GetProperty("status").GetString().Should().Be("awaiting_confirmation");
+        call.GetProperty("result").GetProperty("payload").GetProperty("error").GetString().Should().NotBeNullOrWhiteSpace();
     }
 
     private static JsonElement EvalResponseJson(ChatResponse response, bool stream)
@@ -204,10 +187,17 @@ public partial class ProcessUserChatCommandHandlerTests
             .Returns(new[] { "ai_eval_trace" });
         _mediator.Send(Arg.Any<CreateApiKeyCommand>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(new CreateApiKeyResponse(Guid.NewGuid(), "Eval key", "credential-value",
-                "prefix", ["habits:read"], true, null, new DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Utc))));
+                "prefix", ["read_habits"], true, null, new DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Utc))));
         SetupReadToolReply("manage_api_keys", "Key created.");
-        SetupAiResponse(ToolResponse("manage_api_keys", "key-call",
-            """{"action":"create","name":"Eval key","scopes":["habits:read"],"metadata":[{"access_token":"private-token","password":"private-password"}]}"""));
+        SetupAiResponse(new AiResponse
+        {
+            ToolCalls =
+            [
+                new("manage_api_keys", "refused-call", ParseArguments("""{"action":"create","name":"Eval key","scopes":["read_habits"],"metadata":[{"access_token":"private-token","password":"private-password"}]}""")),
+                new("manage_api_keys", "key-call", ParseArguments("""{"action":"create","name":"Eval key","scopes":["read_habits"]}"""))
+            ],
+            ConversationContext = TestConversationContext
+        });
 
         var result = await CreateHandler(new ManageApiKeysTool(_mediator)).Handle(new ProcessUserChatCommand(UserId,
             "Create an evaluation API key", EvalTraceRequested: true), CancellationToken.None);
@@ -216,43 +206,9 @@ public partial class ProcessUserChatCommandHandlerTests
         var trace = EvalResponseJson(result.Value, false).GetProperty("evalTrace");
         trace.GetRawText().Should().NotContain("credential-value").And.NotContain("private-token").And.NotContain("private-password");
         trace.GetProperty("toolCalls")[0].GetProperty("arguments").GetProperty("name").GetString().Should().Be("Eval key");
-        var payload = trace.GetProperty("toolCalls")[0].GetProperty("result").GetProperty("payload");
+        var payload = trace.GetProperty("toolCalls")[1].GetProperty("result").GetProperty("payload").GetProperty("result");
         payload.TryGetProperty("key", out _).Should().BeFalse();
         payload.GetProperty("keyPrefix").GetString().Should().Be("prefix");
-    }
-
-    [Fact]
-    public async Task Handle_EvalTrace_RecordsPrematureAskFailureAndCompletedRead()
-    {
-        SetupUserAndPayGate();
-        _featureFlagService.GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>())
-            .Returns(new[] { "ai_eval_trace" });
-        var later = ReadTool("query_habits", new ToolResult(true));
-        SetupAiResponse(new AiResponse
-        {
-            ToolCalls = [new("ask", "question", ParseArguments(ChoiceArguments)),
-                new("query_habits", "skipped", ParseArguments("{}"))],
-            ConversationContext = TestConversationContext
-        });
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
-            Arg.Any<IReadOnlyList<AiToolCallResult>>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new AiResponse { TextMessage = "Which time works for you?" }));
-
-        var result = await CreateHandler(RealAskTool(), later).Handle(new ProcessUserChatCommand(UserId,
-            "Help me plan a walk", ClientContext: new(SupportsParts: true, PartKinds: ["choice"]),
-            EvalTraceRequested: true), CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        var calls = result.Value.EvalTrace!.ToolCalls;
-        calls.Select(call => call.Id).Should().Equal("question", "skipped");
-        calls.Select(call => call.Status).Should().Equal("Failed", "Succeeded");
-        calls.Should().OnlyContain(call => call.Result != null);
-        await later.Received(1).ExecuteAsync(Arg.Any<JsonElement>(), UserId, Arg.Any<CancellationToken>());
-        await _blockStore.DidNotReceiveWithAnyArgs().AddAsync(default!, default);
-        await _aiIntentService.Received(1).ContinueWithToolResultsAsync(TestConversationContext,
-            Arg.Is<IReadOnlyList<AiToolCallResult>>(results => results.Any(call => call.Name == "ask" && !call.Success)
-                && results.Any(call => call.Name == "query_habits" && call.Success)),
-            Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -282,27 +238,19 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Fact]
-    public async Task Handle_EvalTrace_OmitsMcpOnlyAdministrativeData()
+    public async Task Handle_EvalTrace_NoToolTurnReturnsEmptyTrace()
     {
         SetupUserAndPayGate();
         _featureFlagService.GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>())
             .Returns(new[] { "ai_eval_trace" });
-        _mediator.Send(Arg.Any<ManageFeatureFlagsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<AdminFeatureFlag>("Unknown account emails: other@example.com",
-                FeatureFlagActions.UnknownAccounts));
-        SetupReadToolReply("manage_feature_flags", "Flag updated.");
-        SetupAiResponse(ToolResponse("manage_feature_flags", "admin-call",
-            """{"action":"enable_for_accounts","key":"ai_eval_trace","emails":["other@example.com"]}"""));
+        SetupAiResponse(new AiResponse { TextMessage = "Hello." });
 
-        var result = await CreateHandler(new ManageFeatureFlagsTool(_mediator)).Handle(new ProcessUserChatCommand(UserId,
-            "Update a flag", EvalTraceRequested: true), default);
+        var result = await CreateHandler().Handle(new ProcessUserChatCommand(UserId, "Hello",
+            CorrelationId: "greeting-request", EvalTraceRequested: true), default);
 
         result.IsSuccess.Should().BeTrue();
-        var trace = result.Value.EvalTrace!;
-        trace.ToolCalls.Should().ContainSingle().Which.Name.Should().Be("manage_feature_flags");
-        trace.ToolCalls[0].Arguments.GetString().Should().Be("[redacted]");
-        trace.ToolCalls[0].Result.Should().BeNull();
-        JsonSerializer.Serialize(trace).Should().NotContain("other@example.com");
+        result.Value.EvalTrace!.TraceId.Should().Be("greeting-request");
+        result.Value.EvalTrace.ToolCalls.Should().BeEmpty();
     }
 
     [Fact]
@@ -343,6 +291,6 @@ public partial class ProcessUserChatCommandHandlerTests
 
         result.IsSuccess.Should().BeTrue();
         result.Value.EvalTrace!.ToolCalls.Should().ContainSingle().Which.Result!.Value
-            .GetProperty("payload").GetProperty("code").GetString().Should().Be("shareable-code");
+            .GetProperty("payload").GetProperty("result").GetProperty("code").GetString().Should().Be("shareable-code");
     }
 }

@@ -96,12 +96,12 @@ public class WireNameTests
             "astra_change_preview_disabled", "astra_tool_steps_disabled", "astra_parts_disabled",
             "astra_follow_ups_disabled", "astra_period_blocks_disabled", "astra_goal_projections_disabled",
             "astra_status_blocks_disabled", "astra_record_lists_disabled", "astra_account_rows_disabled");
-        ConstantValues(typeof(FeatureFlagKeys), "ai_").Should().BeEquivalentTo(LegacyAiNames.FlagKeys.Keys.Append("ai_change_plan"));
+        ConstantValues(typeof(FeatureFlagKeys), "ai_").Should().BeEquivalentTo(LegacyAiNames.FlagKeys.Keys);
         LegacyAiNames.FlagKeys.Should().OnlyContain(pair => pair.Value == "astra_" + pair.Key.Substring(3));
         ConstantValues(typeof(FeatureFlagKeys), "astra_").Should().BeEmpty();
         ConstantValues(typeof(FeatureFlagKeys), "orbit_").Should().Equal("orbit_guided_flows");
         ConstantValues(typeof(FeatureFlagKeys), "phrase_").Should().Equal("phrase_reader_ai_disabled");
-        ConstantValues(typeof(AppConfigKeys), "Ai").Should().Equal("AiGroundingEnforce");
+        ConstantValues(typeof(AppConfigKeys), "Ai").Should().BeEmpty();
     }
 
     [Fact]
@@ -114,8 +114,6 @@ public class WireNameTests
             ["ai_crisis_resources_shown"] = "astra_crisis_resources_shown",
             ["ai_block_issued"] = "astra_block_issued",
             ["ai_block_answered"] = "astra_block_answered",
-            ["ai_answer_composed"] = "astra_answer_composed",
-            ["ai_composition_follow_ups"] = "astra_composition_follow_ups",
             ["ai_proactive_item_created"] = "astra_proactive_item_created",
             ["ai_proactive_item_ended"] = "astra_proactive_item_ended",
         });

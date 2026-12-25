@@ -1,5 +1,4 @@
 using FluentAssertions;
-using Orbit.Application.Chat;
 using Orbit.Application.Habits.Services;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
@@ -95,22 +94,5 @@ public class HabitAppListOrderTests
 
         ordered.Should().Equal(other, kept);
         ordered[1].Should().BeSameAs(kept);
-    }
-
-    [Fact]
-    public void SameTitleGroup_KeepsTheAppListOrderAndIgnoresCaseAccentsAndSpacing()
-    {
-        var morning = Create("Morning", 1, 0);
-        var evening = Create("Evening", 2, 1);
-        var eveningWater = Create("Beber ÁGUA", 1, 2, evening.Id);
-        var morningWater = Create("Beber água", 2, 3, morning.Id);
-        var spacedWater = Create("Beber  agua", 3, 4, morning.Id);
-        var other = Create("Walk", 1, 5, morning.Id);
-
-        HabitAppListOrder.SameTitleGroup(
-                eveningWater,
-                AccountHabits.Of([spacedWater, eveningWater, other, morningWater, evening, morning]),
-                HabitNameMatcher.TitleKey)
-            .Should().Equal(morningWater, spacedWater, eveningWater);
     }
 }

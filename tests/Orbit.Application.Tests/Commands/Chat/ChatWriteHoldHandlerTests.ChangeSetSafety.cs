@@ -20,7 +20,7 @@ public sealed partial class ChatWriteHoldHandlerTests
         var calls = new List<AiToolCall>
         {
             new("create_sub_habit", "child", JsonSerializer.SerializeToElement(new { parent_habit_id = parents[0].Id, title = "Magnesium", frequency_unit = "Day" })),
-            new("send_support_request", "support", JsonSerializer.SerializeToElement(new { name = "Alex", email = "alex@test.com", subject = "Help", message = "Please help" }))
+            new("send_support_request", "support", JsonSerializer.SerializeToElement(new { subject = "Help", message = "Please help" }))
         };
         if (twoDatabaseMembers)
             calls.Add(new("update_habit", "edit", JsonSerializer.SerializeToElement(new { habit_id = parents[1].Id, description = "Quiet time" })));
@@ -37,18 +37,18 @@ public sealed partial class ChatWriteHoldHandlerTests
         {
             var combined = stored.Single(member => member.OperationId == AccountChangeSet.OperationName);
             AccountChangeSet.Read(combined.Arguments)!.Select(member => member.OperationId)
-                .Should().BeEquivalentTo(["create_sub_habit", "update_habit"]);
+                .Should().BeEquivalentTo(["bulk_create_habits", "update_habit"]);
         }
-        else stored.Should().ContainSingle(member => member.OperationId == "create_sub_habit");
+        else stored.Should().ContainSingle(member => member.OperationId == "bulk_create_habits");
         await _mediator.DidNotReceive().Send(Arg.Any<SendSupportCommand>(), Arg.Any<CancellationToken>());
     }
 
     /// <summary>
-    /// A turn reads a preview from an earlier turn and prepares two writes. Only the two writes of the turn combine
-    /// into one approval, so the earlier card stays its own card and the person can still approve it alone.
+    /// A turn after a turn with a waiting preview prepares two writes. Only the two writes of the turn combine into one
+    /// approval, so the earlier card stays its own card and the person can still approve it alone.
     /// </summary>
     [Fact]
-    public async Task CompoundPreview_KeepsAnEarlierPreviewThatTheTurnOnlyReadOutOfTheCombinedApproval()
+    public async Task CompoundPreview_KeepsAnEarlierPreviewOutOfTheCombinedApproval()
     {
         var parents = ParentAccount("en");
         ScriptToolCall(JsonSerializer.Serialize(new { parent_habit_id = parents[0].Id, title = "Zinc", frequency_unit = "Day" }), "create_sub_habit");
@@ -60,10 +60,6 @@ public sealed partial class ChatWriteHoldHandlerTests
                 ConversationContext = new(),
                 ToolCalls =
                 [
-                    new("revise_pending_changes", "inspect", JsonSerializer.SerializeToElement(new
-                    {
-                        pending_operation_id = earlier.Id, items = Array.Empty<object>(), answer_question = true
-                    })),
                     new("create_sub_habit", "child", JsonSerializer.SerializeToElement(new { parent_habit_id = parents[0].Id, title = "Magnesium", frequency_unit = "Day" })),
                     new("update_habit", "edit", JsonSerializer.SerializeToElement(new { habit_id = parents[1].Id, description = "Quiet time" }))
                 ]
@@ -73,11 +69,11 @@ public sealed partial class ChatWriteHoldHandlerTests
             "Is Zinc fine there? Also add Magnesium under Post Lunch and describe the other habit as quiet time."), default);
 
         result.IsSuccess.Should().BeTrue(result.Error);
-        result.Value.PendingOperations.Should().Contain(preview => preview.Id == earlier.Id);
+        result.Value.PendingOperations.Should().NotContain(preview => preview.Id == earlier.Id);
         var combined = result.Value.PendingOperations!.Select(preview => _pendingOperationStore.GetExecution(_userId, preview.Id)!)
             .Should().ContainSingle(member => member.OperationId == AccountChangeSet.OperationName).Subject;
         AccountChangeSet.Read(combined.Arguments)!.Select(member => member.OperationId)
-            .Should().BeEquivalentTo(["create_sub_habit", "update_habit"]);
+            .Should().BeEquivalentTo(["bulk_create_habits", "update_habit"]);
         _pendingOperationStore.Confirm(_userId, earlier.Id).Should().NotBeNull("no change set holds the earlier card");
     }
 }

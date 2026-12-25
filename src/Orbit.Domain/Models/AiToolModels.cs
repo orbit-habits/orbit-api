@@ -5,13 +5,6 @@ namespace Orbit.Domain.Models;
 public record AiToolCall(string Name, string Id, JsonElement Args);
 
 /// <summary>
-/// A group of tool declarations that the provider loads on demand. The request declares only the name and the
-/// description of the group; the model finds the group with the provider tool search and the provider then loads
-/// the full declarations of its tools.
-/// </summary>
-public sealed record AiToolNamespace(string Name, string Description, IReadOnlyList<string> ToolNames);
-
-/// <summary>
 /// A single tool-enabled AI turn: the user message, system prompt, and tool declarations plus the
 /// optional per-request routing (<see cref="UserId"/>), multimodal (<see cref="ImageData"/> /
 /// <see cref="ImageMimeType"/>), and prior <see cref="History"/> inputs. Bundled so the streaming
@@ -27,21 +20,9 @@ public sealed record AiToolRequest(
     IReadOnlyList<ChatHistoryMessage>? History = null)
 {
     public string Purpose { get; init; } = "chat";
-
-    /// <summary>
-    /// True when the turn runs on the <c>ai_change_plan</c> path. A chat call on that path takes the configured chat
-    /// effort and its own prompt cache key; each other call ignores it.
-    /// </summary>
-    public bool ChangePlan { get; init; }
     public string? AccountContext { get; init; }
     public string? DynamicContext { get; init; }
     public AiTurnTelemetry Telemetry { get; init; } = new();
-
-    /// <summary>
-    /// The groups whose tools load on demand. A declaration named by no group stays in the request, and so does a
-    /// name of a group that matches no declaration.
-    /// </summary>
-    public IReadOnlyList<AiToolNamespace> ToolNamespaces { get; init; } = [];
 
     /// <summary>
     /// A budget the caller owns for this call. It becomes the deadline of the completion scope when it is
@@ -50,6 +31,9 @@ public sealed record AiToolRequest(
     public TimeSpan? Timeout { get; init; }
 }
 
+/// <summary>What the model reads as the output of one of its calls.</summary>
+public sealed record AiToolOutput(string CallId, string Text);
+
 public record AiToolCallResult(
     string Name,
     string Id,
@@ -57,11 +41,10 @@ public record AiToolCallResult(
     string? EntityId,
     string? EntityName,
     string? Error,
-    object? Payload = null,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? ReadDirective = null);
+    object? Payload = null);
 
 /// <summary>
-/// Opaque conversation state passed between SendWithToolsAsync and ContinueWithToolResultsAsync.
+/// Opaque conversation state passed between SendWithToolsAsync and ContinueAsync.
 /// Eliminates the need for mutable instance fields on the service.
 /// </summary>
 public sealed class AiConversationContext
@@ -76,10 +59,6 @@ public sealed class AiConversationContext
     public Guid? UserId { get; init; }
     public string Purpose { get; init; } = "chat";
     public AiTurnTelemetry Telemetry { get; init; } = new();
-    /// <summary>Per-round ask constraints appended after the immutable provider tool catalog and system prompt.</summary>
-    public IReadOnlyList<object> ToolDeclarationUpdates { get; set; } = [];
-    /// <summary>Server-authored feedback for an invalid tool-free terminal answer.</summary>
-    public string? ResponseValidationFeedback { get; set; }
 }
 
 public record AiResponse

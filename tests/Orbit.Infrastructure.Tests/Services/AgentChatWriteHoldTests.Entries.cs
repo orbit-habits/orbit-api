@@ -37,6 +37,18 @@ public partial class AgentChatWriteHoldTests
         preview.Changes.Should().HaveCount(4);
     }
 
+    [Fact]
+    public async Task OneUpdate_ShowsFromWhereTheItemMoves()
+    {
+        var world = await SeedLinksAsync();
+
+        var outside = await PreviewEntriesAsync("update_habit", JsonSerializer.SerializeToElement(new { habit_id = world.Read.Id, clear_parent = true, due_time = "12:00" }));
+        var over = await PreviewEntriesAsync("update_habit", JsonSerializer.SerializeToElement(new { habit_id = world.Run.Id, parent_habit_id = world.Evening.Id }));
+
+        outside!.Items!.Single().Fields.Single(field => field.Field == "clear_parent").OldValue.Should().Be("Morning");
+        over!.Items!.Single().Fields.Single(field => field.Field == "parent_habit_id").Should().Match<PendingOperationChange>(field => field.OldValue == "Morning" && field.NewValue == "Evening");
+    }
+
     [Theory]
     [InlineData("tag")]
     [InlineData("goal")]

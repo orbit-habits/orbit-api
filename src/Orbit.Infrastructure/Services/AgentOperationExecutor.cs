@@ -1,8 +1,7 @@
+using Microsoft.Extensions.Logging;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Orbit.Application.Habits.Commands;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Common;
@@ -499,17 +498,13 @@ public partial class AgentOperationExecutor(
             {
                 var check = preparedIntent.ArgumentValidation;
                 if (check.IsFailure)
-                {
-                    var rejection = await BuildToolOutcomeResponseAsync(execution,
+                    return await BuildToolOutcomeResponseAsync(execution,
                         new AgentPolicyDecision(AgentPolicyDecisionStatus.Allowed, execution.Capability),
                         ToolResult.FromFailure(check), cancellationToken);
-                    return new RejectedBeforeDispatchResponse(rejection, execution.Request, preparedIntent);
-                }
                 execution = execution with { Arguments = preparedIntent.ExecutionArguments };
             }
         }
-        var response = await ExecutePreparedPolicyAndToolAsync(execution, tool, policyState, preparedIntent is not null, cancellationToken);
-        return preparedIntent is null ? response : new PreparedToolOperationResponse(response, execution.Request, preparedIntent);
+        return await ExecutePreparedPolicyAndToolAsync(execution, tool, policyState, preparedIntent is not null, cancellationToken);
     }
 
     private async Task<AgentExecuteOperationResponse> ExecutePreparedPolicyAndToolAsync(
@@ -659,7 +654,7 @@ public partial class AgentOperationExecutor(
     {
         if (tool is Orbit.Application.Chat.Tools.Implementations.RevisePendingChangesTool revisionTool)
             return await revisionTool.ExecuteAsync(execution.Arguments, execution.Request.UserId, cancellationToken,
-                execution.Request.ClientContext, holdDiscard: execution.Request.Surface == AgentExecutionSurface.Chat);
+                execution.Request.ClientContext);
         if (tool is not IConcurrencyRetryableTool)
             return await tool.ExecuteAsync(execution.Arguments, execution.Request.UserId, cancellationToken);
 

@@ -5,8 +5,7 @@ when they can render the selected placement, destination, reason and alternative
 and distinguish retained draft settings from the changes approval will execute.
 `supportsParts`, `partKinds` and `supportsPendingOperationChanges` do not imply
 placement support. Omitted, null or false placement support retains the legacy
-creation under the displayed parent, without adaptive placement metadata or
-recommendations. Model-supplied placement cannot override that default.
+creation under the displayed parent, without placement metadata. Model-supplied placement cannot override that default.
 
 The client must send this `clientContext` on chat JSON requests and in the existing
 multipart `clientContext` field. Send it also in the JSON bodies of pending preview `revise` and `execute` requests. On
@@ -23,12 +22,9 @@ Items without a resolved destination omit the field. An unresolved parent still
 uses the existing parent choice flow. A new routine on an empty account keeps
 its parent and independently tracked children by default.
 
-The destination's checklist and active children take precedence. For an empty
-destination, the account's checklist and sub-habit usage inform the recommendation.
-An account with more separate root habits than either structured pattern favors a new parent.
-The pattern also counts habits with neither structure, including leaves. Leaf
-sub-habits do not count as evidence that the person prefers separate roots.
-Ties favor checklists when checklist evidence exists, otherwise sub-habits.
+The call decides the place: a new item with a destination becomes a sub-habit of it.
+The server never picks one of the two other places alone. The person can pick one on
+the card.
 
 The existing `POST /api/ai/pending-operations/{id}/revise` route accepts optional
 `placement` on each selected item, alongside optional `edits`. Send every retained
@@ -52,8 +48,7 @@ checklist, preserving existing text and checked state. A checklist item follows 
 destination's settings; the retained draft settings take effect if the person
 switches back to an independently tracked habit before approval.
 
-Simple English and Portuguese placement sentences use the same server revision
-path before completion. The handler retains sibling items and compound operations.
+A revision retains the sibling items and the compound operations.
 A stale fingerprint, unavailable destination or invalid choice does not revise the
 hold. A client without placement support cannot revise, confirm or execute a
 stored non-default placement, including members of a compound preview. Revision
@@ -63,7 +58,6 @@ must refresh the preview with its own capabilities and show the refreshed change
 before approving. Refresh binds new arguments and a new fingerprint, invalidating
 any previous confirmation token.
 
-The reason keys are `chat.placement.destinationChecklist`,
-`chat.placement.destinationSubHabits`, `chat.placement.accountChecklists`,
-`chat.placement.accountSubHabits`, `chat.placement.accountFlat`, and
-`chat.placement.newRoutine`. Copy lives in `HabitPlacementRecommendation` in both locales.
+The reason keys are `chat.placement.destinationSubHabits` and
+`chat.placement.newRoutine`. A stored preview can still hold a reason key that an
+earlier release wrote. Copy lives in `HabitPlacementRecommendation` in both locales.

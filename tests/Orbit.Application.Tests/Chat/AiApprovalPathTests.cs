@@ -143,7 +143,7 @@ public sealed partial class AiApprovalPathTests : IDisposable
             AgentAuthMethod.Jwt, IncludeChangePreview: true));
 
         result.PendingOperation.Should().BeNull();
-        store.GetPendingHabitCreations(_userId).Should().BeEmpty();
+        store.GetAwaiting(_userId).Should().BeEmpty();
         _db.PendingAgentOperations.Should().OnlyContain(item => item.ConsumedAtUtc != null);
     }
 

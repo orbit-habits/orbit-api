@@ -38,10 +38,12 @@ public sealed class PendingClarificationStoreTests : IDisposable
             DismissedOfferKeys: ["preview:offer"]);
         var store = new PendingClarificationStore(_factory.Context);
 
-        var id = await store.CreateAsync(_userId, "create_habit", """{"title":"Read habit"}""", "frequency_unit", "How often?",
-            """[{"label":"daily","value":"{\"frequency_unit\":\"Day\"}"}]""", clientContext: context);
+        var stash = PendingClarification.Create(_userId, "create_habit", """{"title":"Read habit"}""", "frequency_unit", "How often?",
+            """[{"label":"daily","value":"{\"frequency_unit\":\"Day\"}"}]""", DateTime.UtcNow.AddMinutes(30), JsonSerializer.Serialize(context));
+        _factory.Context.PendingClarifications.Add(stash);
+        await _factory.Context.SaveChangesAsync();
         _factory.Context.ChangeTracker.Clear();
-        var resolved = await store.GetForResolutionAsync(id, _userId);
+        var resolved = await store.GetForResolutionAsync(stash.Id, _userId);
 
         resolved!.ClientContext.Should().BeEquivalentTo(context);
     }

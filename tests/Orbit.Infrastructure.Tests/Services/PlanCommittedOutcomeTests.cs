@@ -323,8 +323,8 @@ public sealed partial class PlanCommittedOutcomeTests
                     new(_conversation.ConversationId, capture.CreatedAtUtc)).Id;
                 Pending.Revise(UserId, id, fingerprint, arguments.GetRawText(), fingerprint, preview.PreviewFingerprint!).Should().BeTrue();
             }
-            var plan = AiPlan.Create("Reading", [new("1", "Prepare a preview", "done", operationId, "execution"),
-                new("2", "Save your goal", "pending", operationId, "approval", PendingOperationId: id)]).Value;
+            var plan = new AiPlan(Guid.NewGuid(), "Reading", [new("1", "Prepare a preview", "done", operationId, "execution"),
+                new("2", "Save your goal", "pending", operationId, "approval", PendingOperationId: id)]);
             await _conversation.Store.RecordAsync(capture with
             { ResponseJson = JsonSerializer.Serialize(new ChatResponse(null, [], Plan: recordPlan ? plan : null), AiPlan.JsonOptions) });
             return id;
@@ -359,8 +359,6 @@ public sealed partial class PlanCommittedOutcomeTests
             _conversation.Flags.ResolveForUserAsync(UserId, Arg.Any<CancellationToken>()).Returns([new(Orbit.Application.Common.FeatureFlagKeys.AiConversationRecording, enabled, null)]);
         }
         internal void AssertError(Guid id) => _logs.Should().Contain(entry => entry.Level == LogLevel.Error && entry.Text.Contains(id.ToString()));
-        internal async Task<StoredConversationHistory> HistoryAsync() =>
-            (await _conversation.Store.LoadHistoryAsync(UserId, _conversation.ConversationId)).Value;
         internal Task<ConversationPage?> PageAsync() => _conversation.Store.GetLatestAsync(UserId, _conversation.ConversationId, null, 10);
         internal async Task<AiPlan> ReloadAsync() => (await _conversation.Store.GetLatestAsync(UserId,
             _conversation.ConversationId, null, 10))!.Turns.Single(turn => turn.Role == "assistant").Plan!;

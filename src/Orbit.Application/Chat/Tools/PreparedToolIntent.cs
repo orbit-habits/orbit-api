@@ -1,8 +1,6 @@
 using System.Collections;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Orbit.Domain.Common;
-using Orbit.Domain.Models;
 
 namespace Orbit.Application.Chat.Tools;
 
@@ -16,27 +14,10 @@ public interface IPreparedIntentTool : IAiTool, IArgumentCheckTool
     Task<PreparedToolIntent?> PrepareIntentAsync(JsonElement args, Guid userId, CancellationToken ct);
 }
 
-/// <summary>A tool-owned value produced by its ordinary command or domain preparation, before dispatch.</summary>
-public sealed record PreparedToolIntent
+/// <summary>The arguments that run, after the ordinary command or domain preparation of the tool accepted them.</summary>
+public sealed record PreparedToolIntent(JsonElement ExecutionArguments)
 {
-    private readonly object _value;
-
-    private PreparedToolIntent(object value, JsonElement executionArguments)
-    {
-        _value = value;
-        ExecutionArguments = executionArguments.Clone();
-    }
-
-    [JsonIgnore]
-    public JsonElement ExecutionArguments { get; }
-
-    [JsonIgnore]
     public Result ArgumentValidation { get; init; } = Result.Success();
-
-    public static PreparedToolIntent Create<T>(T value, JsonElement executionArguments) where T : notnull =>
-        new(value, executionArguments);
-
-    internal bool HasSameMeaning(PreparedToolIntent other) => _value.Equals(other._value);
 
     internal static IReadOnlyList<T> Values<T>(IEnumerable<T> values) => new IntentValues<T>(values);
 
@@ -56,28 +37,4 @@ public sealed record PreparedToolIntent
             return hash.ToHashCode();
         }
     }
-}
-
-/// <summary>In-process evidence only. It is never accepted from tool arguments or serialized to a client.</summary>
-public record PreparedToolOperationResponse : AgentExecuteOperationResponse
-{
-    public PreparedToolOperationResponse(AgentExecuteOperationResponse response,
-        AgentExecuteOperationRequest request, PreparedToolIntent intent)
-        : base(response.Operation, response.PendingOperation, response.PolicyDenial)
-    {
-        Request = request;
-        Intent = intent;
-    }
-
-    [JsonIgnore]
-    public AgentExecuteOperationRequest Request { get; }
-    [JsonIgnore]
-    public PreparedToolIntent Intent { get; }
-}
-
-/// <summary>Issued only by the gateway's argument check before policy, preview or tool execution.</summary>
-public sealed record RejectedBeforeDispatchResponse : PreparedToolOperationResponse
-{
-    public RejectedBeforeDispatchResponse(AgentExecuteOperationResponse response,
-        AgentExecuteOperationRequest request, PreparedToolIntent intent) : base(response, request, intent) { }
 }

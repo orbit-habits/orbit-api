@@ -2,7 +2,6 @@ using FluentAssertions;
 using NSubstitute;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Commands;
-using Orbit.Application.Chat.Models;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Common;
 using Orbit.Application.Tests.Common;
@@ -100,13 +99,14 @@ public partial class ProcessUserChatCommandHandlerTests
         var block = RetryChoice();
         _payGate.CanCreateHabits(UserId, 1, Arg.Any<CancellationToken>()).Returns(Result.Success());
         _unitOfWork.PassThroughTransactions<ToolResult>();
-        var createHabit = new Orbit.Application.Chat.Tools.Implementations.CreateHabitTool(_userDateService,
+        _appConfig.GetAsync(AppConfigKeys.MaxHabitDepth, AppConstants.MaxHabitDepth, Arg.Any<CancellationToken>()).Returns(AppConstants.MaxHabitDepth);
+        var createHabit = new Orbit.Application.Chat.Tools.Implementations.BulkCreateHabitsTool(
             Orbit.Tests.Shared.HabitToolCommandMediator.Create(_habitRepo, _tagRepo, _goalRepo, _userDateService, _payGate, _unitOfWork));
         IAiTool tool = createHabit;
         if (failure == "serialization")
         {
             tool = Substitute.For<IAiTool>();
-            tool.Name.Returns("create_habit");
+            tool.Name.Returns(createHabit.Name);
             tool.GetParameterSchema().Returns(createHabit.GetParameterSchema());
             tool.ExecuteAsync(Arg.Any<System.Text.Json.JsonElement>(), UserId, Arg.Any<CancellationToken>())
                 .Returns(async call => (await createHabit.ExecuteAsync(call.Arg<System.Text.Json.JsonElement>(),
@@ -126,9 +126,9 @@ public partial class ProcessUserChatCommandHandlerTests
                 });
         }
         var handler = CreateHandler(quota, tool);
-        SetupAiResponse(ToolResponse("create_habit", "write", "{\"title\":\"Walk\",\"frequency_unit\":\"Day\"}"));
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolCallResult>>(),
-                Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+        SetupAiResponse(ToolResponse(createHabit.Name, "write", """{"habits":[{"title":"Walk","frequency_unit":"Day"}]}"""));
+        _aiIntentService.ContinueAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolOutput>>(),
+            Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(_ => failure == "cancel"
                 ? Task.FromException<Result<AiResponse>>(new OperationCanceledException())
                 : Task.FromResult(failure == "budget"
@@ -144,7 +144,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var retry = await handler.Handle(request, default);
 
         first.IsSuccess.Should().BeTrue();
-        first.Value.Actions.Should().ContainSingle(action => action.Type == "CreateHabit" && action.Status == ActionStatus.Success);
+        first.Value.Actions.Should().ContainSingle(action => action.Type == "BulkCreateHabits" && action.Status == ActionStatus.Success);
         first.Value.AiMessage.Should().Be(language == "pt-BR"
             ? "Salvei as mudanças listadas aqui, mas não consegui terminar minha resposta."
             : "I saved the changes listed here, but I couldn't finish my reply.");
@@ -154,116 +154,92 @@ public partial class ProcessUserChatCommandHandlerTests
         block.ResponseJson.Should().Be(block.CommittedResponseJson);
         user.GetAiMessagesUsedToday(Today).Should().Be(1);
         await _habitRepo.Received(1).AddAsync(Arg.Any<Habit>(), Arg.Any<CancellationToken>());
-        await _aiIntentService.Received(1).ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
-            Arg.Any<IReadOnlyList<AiToolCallResult>>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>());
+        await _aiIntentService.Received(1).SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>());
     }
 
     [Theory]
-    [InlineData("en", "I couldn't finish my reply, and nothing changes until you approve.", false, false)]
-    [InlineData("pt-BR", "Não consegui terminar minha resposta, e nada muda até você aprovar.", false, false)]
-    [InlineData("en", "I couldn't finish my reply, and nothing changes until you approve.", true, false)]
-    [InlineData("pt-BR", "Não consegui terminar minha resposta, e nada muda até você aprovar.", true, false)]
-    [InlineData("en", "I couldn't finish my reply, and nothing changes until you approve.", true, true)]
-    [InlineData("pt-BR", "Não consegui terminar minha resposta, e nada muda até você aprovar.", true, true)]
-    public async Task ChoiceAnswer_PendingWriteThenFailure_ReplaysWithoutClaimingChangesWereSaved(
-        string language, string message, bool empty, bool supportsParts)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ChoiceAnswer_PendingWriteThenFailure_ClosesThePreviewAndTheRetryGetsANewOne(bool empty, bool supportsParts)
     {
         var user = User.Create("Alex", "retry@example.com").Value;
-        user.SetLanguage(language);
         var quota = CreateRealPayGate(user);
         var block = RetryChoice();
-        var tool = FakeTool("delete_habit");
+        var tool = FakeTool("bulk_delete_habits");
         tool.IsReadOnly.Returns(false);
         var handler = CreateHandler(quota, tool);
-        var pending = new PendingAgentOperation(Guid.NewGuid(), "habits", "Habits", "Delete",
-            AgentRiskClass.Low, AgentConfirmationRequirement.FreshConfirmation, block.ExpiresAtUtc);
+        var previews = new List<PendingAgentOperation>();
         _operationExecutor.ExecuteAsync(Arg.Any<AgentExecuteOperationRequest>(), Arg.Any<CancellationToken>())
-            .Returns(new AgentExecuteOperationResponse(new("delete_habit", "delete_habit", AgentRiskClass.Low,
-                AgentConfirmationRequirement.FreshConfirmation, AgentOperationStatus.PendingConfirmation), pending));
-        _pendingOperationStore.IsAwaitingConfirmationAsync(UserId, pending.Id, Arg.Any<CancellationToken>()).Returns(true);
-        _pendingOperationStore.GetExecutionAsync(UserId, pending.Id, Arg.Any<CancellationToken>()).Returns(new PendingAgentOperationExecution(pending.Id,
-            pending.CapabilityId, "delete_habit", ParseArguments("{}"), AgentExecutionSurface.Chat, pending.ConfirmationRequirement));
-        SetupAiResponse(ToolResponse("delete_habit", "write", "{}"));
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolCallResult>>(),
-            Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<AiResponse>(empty ? ErrorMessages.AiEmptyResponse : ErrorMessages.AiUnavailable));
+            .Returns(_ =>
+            {
+                previews.Add(new PendingAgentOperation(Guid.NewGuid(), "habits", "Habits", "Delete",
+                    AgentRiskClass.Low, AgentConfirmationRequirement.FreshConfirmation, block.ExpiresAtUtc));
+                return new AgentExecuteOperationResponse(new(tool.Name, tool.Name, AgentRiskClass.Low,
+                    AgentConfirmationRequirement.FreshConfirmation, AgentOperationStatus.PendingConfirmation), previews[^1]);
+            });
+        SetupAiResponse(ToolResponse(tool.Name, "write", "{}"));
+        _aiIntentService.ContinueAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolOutput>>(),
+            Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Failure<AiResponse>(empty ? ErrorMessages.AiEmptyResponse : ErrorMessages.AiUnavailable),
+                Result.Success(new AiResponse { TextMessage = "Review the change." }));
         var request = new ProcessUserChatCommand(UserId, "Evening", BlockAnswer: new(block.Id, ["b"]),
             ClientContext: new(SupportsParts: supportsParts));
 
         var first = await handler.Handle(request, default);
-        var replay = await handler.Handle(request, default);
 
-        first.IsSuccess.Should().BeTrue();
-        first.Value.PendingOperations.Should().ContainSingle().Which.Id.Should().Be(pending.Id);
-        first.Value.AiMessage.Should().Be(message);
-        first.Value.Actions.Should().BeEmpty();
-        replay.IsSuccess.Should().BeTrue();
-        replay.Value.Should().BeEquivalentTo(first.Value);
-        replay.Value.PendingOperations.Should().ContainSingle().Which.Id.Should().Be(pending.Id);
-        block.CommittedResponseJson.Should().NotBeNull();
-        block.ResponseJson.Should().Be(block.CommittedResponseJson);
+        first.IsFailure.Should().BeTrue();
+        _pendingOperationStore.Received(1).Withdraw(UserId, previews.Should().ContainSingle().Which.Id, Arg.Any<string>());
+        block.AnsweredAtUtc.Should().BeNull("a failed turn opens the question again");
+        block.CommittedResponseJson.Should().BeNull();
+        user.GetAiMessagesUsedToday(Today).Should().Be(0);
+        var retry = await handler.Handle(request, default);
+
+        retry.IsSuccess.Should().BeTrue();
+        retry.Value.PendingOperations.Should().ContainSingle().Which.Id.Should().Be(previews[1].Id);
+        retry.Value.AiMessage.Should().Be("Review the change.");
         user.GetAiMessagesUsedToday(Today).Should().Be(1);
-        await _operationExecutor.Received(1).ExecuteAsync(Arg.Any<AgentExecuteOperationRequest>(), Arg.Any<CancellationToken>());
-        await _aiIntentService.Received(1).ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
-            Arg.Any<IReadOnlyList<AiToolCallResult>>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>());
     }
 
     [Theory]
-    [InlineData("en", false, false)]
-    [InlineData("pt-BR", false, true)]
-    [InlineData("en", true, true)]
-    [InlineData("pt-BR", true, false)]
-    public async Task ChoiceAnswer_EmptyCompletionWithoutCheckpoint_ReplaysLocalizedFallback(
-        string language, bool continuation, bool supportsParts)
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    public async Task ChoiceAnswer_EmptyCompletionWithoutCheckpoint_ReopensRefundsAndTheRetryAnswers(bool continuation, bool supportsParts)
     {
         var user = User.Create("Alex", "retry@example.com").Value;
-        user.SetLanguage(language);
         var quota = CreateRealPayGate(user);
         var block = RetryChoice();
         var tool = ReadTool("query_habits", new ToolResult(true, Payload: new { habits = Array.Empty<object>() }));
         if (continuation)
         {
             SetupAiResponse(ToolResponse(tool.Name, "read", "{}"));
-            _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolCallResult>>(),
-                Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-                .Returns(Result.Failure<AiResponse>(ErrorMessages.AiEmptyResponse));
+            _aiIntentService.ContinueAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolOutput>>(),
+                Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+                .Returns(Result.Failure<AiResponse>(ErrorMessages.AiEmptyResponse), Result.Success(new AiResponse { TextMessage = "Evening works." }));
         }
         else
             _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-                .Returns(Result.Failure<AiResponse>(ErrorMessages.AiEmptyResponse));
+                .Returns(Result.Failure<AiResponse>(ErrorMessages.AiEmptyResponse), Result.Success(new AiResponse { TextMessage = "Evening works." }));
         var handler = CreateHandler(quota, tool);
-        var events = new List<ChatStreamEvent>();
         var request = new ProcessUserChatCommand(UserId, "Evening", BlockAnswer: new(block.Id, ["b"]),
-            ClientContext: new(SupportsParts: supportsParts), CorrelationId: "empty-choice",
-            StreamSink: item => { events.Add(item); return Task.CompletedTask; });
+            ClientContext: new(SupportsParts: supportsParts), CorrelationId: "empty-choice");
 
         var first = await handler.Handle(request, default);
-        var replay = await handler.Handle(request, default);
 
-        first.IsSuccess.Should().BeTrue();
-        first.Value.AiMessage.Should().Be(language == "pt-BR"
-            ? "Não consegui preparar uma resposta. Tente novamente."
-            : "I couldn't prepare an answer. Please try again.");
-        first.Value.Actions.Should().BeEmpty();
-        first.Value.PendingOperations.Should().BeNullOrEmpty();
-        first.Value.CorrelationId.Should().Be("empty-choice");
-        if (supportsParts)
-            first.Value.Parts.Should().ContainSingle().Which.Should().Be(new ChatTextPart(first.Value.AiMessage!));
-        else
-            first.Value.Parts.Should().BeNull();
-        replay.IsSuccess.Should().BeTrue();
-        replay.Value.Should().BeEquivalentTo(first.Value);
+        first.IsFailure.Should().BeTrue();
+        block.AnsweredAtUtc.Should().BeNull();
+        block.ResponseJson.Should().BeNull();
         block.CommittedResponseJson.Should().BeNull();
+        user.GetAiMessagesUsedToday(Today).Should().Be(0);
+        var retry = await handler.Handle(request, default);
+
+        retry.IsSuccess.Should().BeTrue(retry.Error);
+        retry.Value.AiMessage.Should().Be("Evening works.");
+        retry.Value.CorrelationId.Should().Be("empty-choice");
         block.ResponseJson.Should().NotBeNull();
         user.GetAiMessagesUsedToday(Today).Should().Be(1);
-        events.TakeLast(2).Should().Equal(ChatStreamEvent.Reset(), ChatStreamEvent.Delta(first.Value.AiMessage!));
-        await _aiIntentService.Received(1).SendWithToolsAsync(Arg.Any<AiToolRequest>(),
-            Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>());
-        await _aiIntentService.ReceivedWithAnyArgs(continuation ? 1 : 0).ContinueWithToolResultsAsync(default!, default!, default, default);
-        await _operationExecutor.Received(continuation ? 1 : 0).ExecuteAsync(
-            Arg.Is<AgentExecuteOperationRequest>(operation => operation.OperationId == tool.Name), Arg.Any<CancellationToken>());
-        await _operationExecutor.DidNotReceive().ExecuteAsync(
-            Arg.Is<AgentExecuteOperationRequest>(operation => operation.OperationId != tool.Name), Arg.Any<CancellationToken>());
     }
 
     [Theory]
@@ -294,32 +270,6 @@ public partial class ProcessUserChatCommandHandlerTests
             Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>());
     }
 
-    [Fact]
-    public async Task ChoiceAnswer_ReplayPreservesWireShapeOfNestedBlocks()
-    {
-        var user = User.Create("Alex", "retry@example.com").Value;
-        var quota = CreateRealPayGate(user);
-        var block = RetryChoice();
-        var followup = ToolResponse("ask", "followup", ChoiceArguments);
-        SetupAiResponse(followup with { ToolCalls = [AskSelectionRead(), AskWithMissingInput(followup.ToolCalls!.Single(), "habit_setup")] });
-        SetupSelectionHabits(CreateHabit("Walk"));
-        var query = new Orbit.Application.Chat.Tools.Implementations.QueryHabitsTool(_habitRepo, _userRepo, _userDateService, _scheduleLogReader);
-        var handler = CreateHandler(quota, RealAskTool(), query);
-        var request = new ProcessUserChatCommand(UserId, "Evening", BlockAnswer: new(block.Id, ["b"]),
-            ClientContext: new(SupportsParts: true, PartKinds: ["choice"]));
-
-        var first = await handler.Handle(request, default);
-        var replay = await handler.Handle(request, default);
-
-        first.Value.Parts.Should().ContainSingle().Which.Should().BeOfType<ChatBlockPart>();
-        var firstJson = Orbit.Application.Chat.Models.ChatStreamEvent.Final(first.Value).ToJson();
-        var replayJson = Orbit.Application.Chat.Models.ChatStreamEvent.Final(replay.Value).ToJson();
-        System.Text.Json.Nodes.JsonNode.DeepEquals(System.Text.Json.Nodes.JsonNode.Parse(firstJson),
-            System.Text.Json.Nodes.JsonNode.Parse(replayJson)).Should().BeTrue();
-        user.GetAiMessagesUsedToday(Today).Should().Be(1);
-        await _blockStore.Received(1).AddAsync(Arg.Any<IssuedAiBlock>(), Arg.Any<CancellationToken>());
-    }
-
     [Theory]
     [InlineData("continuation")]
     [InlineData("tool")]
@@ -336,8 +286,8 @@ public partial class ProcessUserChatCommandHandlerTests
         SetupAiResponse(failure == "budget"
             ? new AiResponse { ReportedTokenCount = AppConstants.MaxAiRequestTotalTokens + 1 }
             : toolResponse);
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolCallResult>>(),
-                Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+        _aiIntentService.ContinueAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolOutput>>(),
+            Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(failure == "iterations" ? Result.Success(toolResponse) : Result.Failure<AiResponse>(ErrorMessages.AiUnavailable));
         var request = new ProcessUserChatCommand(UserId, "Evening", BlockAnswer: new(block.Id, ["b"]));
 

@@ -37,3 +37,8 @@ internal static class HabitCreationCapacity
 }
 
 internal sealed record HabitCreationCapacityRequest(Guid UserId, int RootCount);
+
+/// <summary>An existing habit that one approval puts inside an item that the same approval creates. <c>IsGeneral</c> is its new value, or null.</summary>
+internal sealed record HabitUnderNewParent(Guid HabitId, bool ParentIsGeneral, bool? IsGeneral);
+
+internal sealed record HabitsUnderNewParentRequest(Guid UserId, IReadOnlyList<HabitUnderNewParent> Habits);

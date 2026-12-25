@@ -13,7 +13,6 @@ using Orbit.Application.Chat.Commands;
 using Orbit.Application.Chat.Models;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Common;
-using Orbit.Application.Goals.Services;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
@@ -128,10 +127,10 @@ public sealed partial class FirstTryPreviewTests
     public async Task Resolve_ReadsTheFlagOfTheStashedChatContext(bool withFlag)
     {
         var (_, water) = AddWaterPair();
-        var stash = await _clarifications.CreateAsync(_userId, "update_habit",
+        var stash = await StashAsync(_userId, "update_habit",
             JsonSerializer.Serialize(new { habit_id = water.Id }), "description", "Which note?",
             JsonSerializer.Serialize(new[] { new QuickAction("glass", """{"description":"One glass"}""") }),
-            clientContext: withFlag ? DetailClient : PlainClient);
+            client: withFlag ? DetailClient : PlainClient);
 
         var resolved = await _controller.ResolveClarification(stash,
             new ResolveClarificationRequest("""{"description":"One glass"}"""), default);
@@ -254,13 +253,13 @@ public sealed partial class FirstTryPreviewTests
         quota.TryConsumeAiMessage(_userId, work, Arg.Any<CancellationToken>()).Returns(Result.Success());
         var handler = new ProcessUserChatCommandHandler(
             new(new GenericRepository<Habit>(context), new GenericRepository<Goal>(context), new GenericRepository<User>(context),
-                new GenericRepository<Tag>(context), new GenericRepository<ChecklistTemplate>(context), Substitute.For<IFeatureFlagService>()),
-            new(Substitute.For<IAiIntentService>(), _registry, Substitute.For<ISystemPromptBuilder>(), new AgentCatalogService(_registry.GetAll())),
+                new GenericRepository<Tag>(context), Substitute.For<IFeatureFlagService>()),
+            new(Substitute.For<IAiIntentService>(), _registry, new AgentCatalogService(_registry.GetAll())),
             new(_provider.GetRequiredService<IUserDateService>(), Substitute.For<IUserStreakService>(), quota, work,
-                Substitute.For<IServiceScopeFactory>(), _executor, _clarifications, Substitute.For<IGoalProgressReadSyncer>(),
+                Substitute.For<IServiceScopeFactory>(), _executor,
                 Substitute.For<IGamificationService>(), Substitute.For<IMediator>(), Substitute.For<IProductAnalytics>(),
                 Substitute.For<IHabitScheduleLogReader>(), blocks, _store, _previewer),
-            NullLogger<ProcessUserChatCommandHandler>.Instance, _provider.GetRequiredService<IAppConfigService>(),
+            NullLogger<ProcessUserChatCommandHandler>.Instance,
             ModerationTestDouble.Clean());
         var request = new ProcessUserChatCommand(_userId, "Water", BlockAnswer: new(block.Id, ["a"]),
             ClientContext: withFlag ? DetailClient : PlainClient);

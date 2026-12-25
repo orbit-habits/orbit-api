@@ -25,8 +25,7 @@ public readonly record struct HabitDayClash(Guid HabitId, DateOnly Date);
 /// date. A person who reads "skip" and "done" for one habit on one day cannot tell what approval does, and the checks of approval
 /// run against the state before the earlier entry, so the pair fails or writes nothing. A habit with a count per week, month or
 /// year holds a skip beside a completion, or beside the undo of a completion, when the remaining count of the period covers each
-/// write that adds an instance: the checks of approval pass for those. Two writes of one kind on one day stay one entry, as
-/// <see cref="WriteArrayForms.WithoutHeld"/> keeps them.
+/// write that adds an instance: the checks of approval pass for those. Two writes of one kind on one day stay one entry.
 /// </summary>
 public static class HabitDaySlots
 {
@@ -40,17 +39,6 @@ public static class HabitDaySlots
         ["unlog_habit"] = HabitDayKind.Unlog,
         ["skip_habit"] = HabitDayKind.Skip,
         ["bulk_skip_habits"] = HabitDayKind.Skip
-    };
-
-    /// <summary>
-    /// The write tools that take a habit and act on no day of it: they create, edit, move, tag, link, delete or restore the habit, or undo a skip by its id.
-    /// A tool that takes a habit and is in neither this list nor <see cref="Tools"/> fails <c>HabitDaySlotsCoverageTests</c>.
-    /// </summary>
-    public static IReadOnlySet<string> ActOnNoDay { get; } = new HashSet<string>(StringComparer.Ordinal)
-    {
-        "update_habit", "bulk_update_habits", "bulk_reschedule_habits", "bulk_update_habit_emojis", "move_habit", "move_habit_parent",
-        "delete_habit", "bulk_delete_habits", "restore_habits", "duplicate_habit", "assign_tags", "update_checklist",
-        "link_goals_to_habit", "link_habits_to_goal", "create_goal", "update_goal", "reorder_habits", "undo_skip_habit", "create_habit", "create_sub_habit"
     };
 
     /// <summary>
@@ -136,19 +124,6 @@ public static class HabitDaySlots
         var (start, end) = habit.CompletionPeriod(date, weekStartDay);
         var adding = all.Count(slot => slot.HabitId == habit.Id && slot.Kind != HabitDayKind.Unlog && slot.Date >= start && slot.Date <= end);
         return adding <= habit.GetRemainingCompletions(date, habit.Logs, weekStartDay);
-    }
-
-    /// <summary>
-    /// The error for a write that names a habit and a date that an earlier write holds. It names each habit and date, so the model can
-    /// keep one of the two writes or ask the person: https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls
-    /// </summary>
-    public static ChangeError Refusal(string change, IReadOnlyList<HabitDayClash> clashes, Func<Guid, string> titleOf)
-    {
-        var days = string.Join("; ", clashes.Select(clash => $"{titleOf(clash.HabitId)} on {clash.Date.ToString(DateFormat, CultureInfo.InvariantCulture)}"));
-        return new ChangeError(change, "arguments", ChangeListCompiler.RecordInTwoChanges,
-            $"A preview of this request already holds a change for the same habit and date: {days}. A habit holds one log, undo or skip for one date, so keep one of the two changes, or ask the person which one to keep. Send this change again without these records, and its other records stay.",
-            Candidates: [.. clashes.Select(clash => clash.HabitId.ToString()).Distinct()],
-            Records: [.. clashes.Select(clash => clash.HabitId).Distinct().Select(id => new NamedHabit(id.ToString(), titleOf(id)))]);
     }
 
     private static Guid? IdOf(JsonElement element, string name) =>

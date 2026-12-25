@@ -21,8 +21,6 @@ using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
 using Orbit.Infrastructure.Persistence;
-using Orbit.Infrastructure.Services.Prompts;
-using Orbit.Infrastructure.Services.Prompts.Sections.Dynamic;
 using Orbit.Infrastructure.Tests.Persistence;
 
 namespace Orbit.Infrastructure.Tests.Mcp;
@@ -85,10 +83,6 @@ public sealed class FieldReadbackTests
         var filtered = await new QueryHabitsTool(habits, new GenericRepository<User>(db), dates, logs)
             .ExecuteAsync(JsonSerializer.SerializeToElement(new { search = "Read" }), user.Id, default);
         filtered.EntityName.Should().Contain($"Parent: Routine ({parent.Id})");
-        var promptHabits = await habits.FindAsync(h => h.UserId == user.Id, q => Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.Include(q, h => h.Tags));
-        var prompt = new ActiveHabitsSection().Build(new PromptContext(promptHabits, false, null, null, Today, null));
-        prompt.Should().Contain($"\"Routine\" ({parent.Id})").And.Contain($"\"Health\" ({tag.Id})")
-            .And.Contain("Start date: 2026-10-14");
     }
 
     [Fact]
@@ -120,9 +114,6 @@ public sealed class FieldReadbackTests
         var mcp = new GoalTools(mediator, Bridge());
         foreach (var text in new[] { chat.EntityName!, (await mcp.ListGoals(Principal(user.Id))).AsText(), (await mcp.GetGoal(Principal(user.Id), goal.Id.ToString())).AsText() })
             text.Should().Contain($"Read ({habit.Id})");
-        var promptGoal = await goals.FindAsync(g => g.Id == goal.Id, q => Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.Include(q, g => g.Habits));
-        new ActiveGoalsSection().Build(new PromptContext([], false, null, null, Today, null, promptGoal))
-            .Should().Contain($"\"Read\" ({habit.Id})");
     }
 
     [Theory]

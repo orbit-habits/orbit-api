@@ -20,26 +20,12 @@ public static class PendingOperationStoreCalls
     public static bool IsAwaitingConfirmation(this IPendingAgentOperationStore store, Guid userId, Guid pendingOperationId) =>
         Wait(store.IsAwaitingConfirmationAsync(userId, pendingOperationId));
 
-    public static IReadOnlyList<PendingHabitCreation> GetPendingHabitCreations(this IPendingAgentOperationStore store, Guid userId) =>
-        Wait(store.GetPendingHabitCreationsAsync(userId));
-
     public static IReadOnlyList<PendingAgentOperationExecution> GetAwaiting(this IPendingAgentOperationStore store, Guid userId) =>
         Wait(store.GetAwaitingAsync(userId));
-
-    public static IReadOnlyList<Guid>? FindHabitCreationReplacement(
-        this IPendingAgentOperationStore store, Guid userId, string title, Guid? parentHabitId) =>
-        Wait(store.FindHabitCreationReplacementAsync(userId, title, parentHabitId));
 
     public static bool Revise(this IPendingAgentOperationStore store, Guid userId, Guid pendingOperationId, string expectedFingerprint,
         string argumentsJson, string operationFingerprint, string previewFingerprint, PendingOperationChangePreview? revisedPreview = null) =>
         Wait(store.ReviseAsync(userId, pendingOperationId, expectedFingerprint, argumentsJson, operationFingerprint, previewFingerprint, revisedPreview));
-
-    public static PendingAgentOperationRevision? GetRevision(this IPendingAgentOperationStore store, Guid userId, Guid pendingOperationId) =>
-        Wait(store.GetRevisionAsync(userId, pendingOperationId));
-
-    public static bool Restore(this IPendingAgentOperationStore store, Guid userId, Guid pendingOperationId, string expectedFingerprint,
-        PendingAgentOperationRevision revision) =>
-        Wait(store.RestoreAsync(userId, pendingOperationId, expectedFingerprint, revision));
 
     public static bool Cancel(this IPendingAgentOperationStore store, Guid userId, Guid pendingOperationId, string expectedFingerprint) =>
         Wait(store.CancelAsync(userId, pendingOperationId, expectedFingerprint));

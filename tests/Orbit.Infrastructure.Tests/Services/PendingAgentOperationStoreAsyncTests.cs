@@ -45,12 +45,10 @@ public class PendingAgentOperationStoreAsyncTests
         var proposal = await store.CreateAsync(user.Id, capability, Operation, Arguments, "Reservation", Fingerprint, AgentExecutionSurface.Chat, conversation);
         await RecordTurnAsync(db, user.Id, conversation, proposal.Id);
         (await store.ReviseAsync(user.Id, proposal.Id, Fingerprint, Arguments, Fingerprint, "preview")).Should().BeTrue();
-        var earlier = (await store.GetRevisionAsync(user.Id, proposal.Id))!;
         (await store.ReviseAsync(user.Id, proposal.Id, Fingerprint, Arguments, Fingerprint, "second")).Should().BeTrue();
-        (await store.RestoreAsync(user.Id, proposal.Id, Fingerprint, earlier)).Should().BeTrue();
         (await store.IsAwaitingConfirmationAsync(user.Id, proposal.Id)).Should().BeTrue();
-        (await store.GetPendingHabitCreationsAsync(user.Id)).Should().ContainSingle();
-        (await store.FindHabitCreationReplacementAsync(user.Id, "Reservation", null)).Should().Equal(proposal.Id);
+        (await store.GetAwaitingAsync(user.Id)).Should().ContainSingle();
+        (await store.GetConversationPreviewsAsync(user.Id, conversation.Id)).Should().ContainSingle();
         (await store.GetExecutionAsync(user.Id, proposal.Id)).Should().NotBeNull();
         (await store.GetExecutionsAsync(user.Id, [proposal.Id])).Should().ContainKey(proposal.Id);
         var confirmation = (await store.ConfirmAsync(user.Id, proposal.Id))!;
@@ -84,7 +82,7 @@ public class PendingAgentOperationStoreAsyncTests
     {
         var outcome = new ConversationPreviewOutcome(pendingId, "pending", JsonSerializer.SerializeToElement(new { title = "Reservation" }), 1);
         db.Add(ConversationTurn.Create(userId, Guid.NewGuid(), "assistant", conversation.StartedAtUtc, null, "Review", "[]",
-            conversationId: conversation.Id, turnOrder: 1, previewOutcomesJson: JsonSerializer.Serialize(new[] { outcome }), modelContextJson: "{}").Value);
+            conversationId: conversation.Id, turnOrder: 1, previewOutcomesJson: JsonSerializer.Serialize(new[] { outcome })).Value);
         await db.SaveChangesAsync();
     }
 

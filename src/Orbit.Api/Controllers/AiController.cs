@@ -224,7 +224,7 @@ public class AiController(
         if (confirmation is null)
             LogPendingRejection(id, execution?.OperationId ?? "unknown", approvalError ?? "pending_operation_not_found");
         if (invalid)
-            return ApprovalFailure(approvalError!);
+            return ApprovalFailure();
 
         return confirmation is null
             ? NotFound(ErrorMessages.PendingOperationNotFound.ToErrorBody())
@@ -355,7 +355,7 @@ public class AiController(
         if (approvalError is not null)
         {
             LogPendingRejection(id, pendingExecution.OperationId, approvalError);
-            return ApprovalFailure(approvalError);
+            return ApprovalFailure();
         }
 
         if (!isCurrent)
@@ -391,9 +391,7 @@ public class AiController(
         return Ok(await sameTitleDetail.WriteAsync(userId, result, request.ClientContext, cancellationToken));
     }
 
-    private BadRequestObjectResult ApprovalFailure(string error) => error == "parent_choice_required"
-        ? BadRequest(new { error, message = "Choose a parent habit or No parent in the preview." })
-        : BadRequest(ErrorMessages.ValidationError.ToErrorBody());
+    private BadRequestObjectResult ApprovalFailure() => BadRequest(ErrorMessages.ValidationError.ToErrorBody());
 
     [HttpPost("clarifications/{operationId:guid}/resolve")]
     [DistributedRateLimit("ai-resolve")]

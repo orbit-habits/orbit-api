@@ -51,7 +51,6 @@ public sealed class GetCurrentProactiveQueryHandler(IProactiveEngine engine, IAg
             AgentExecutionSurface.Chat, request.AuthMethod, request.GrantedScopes, request.IsReadOnlyCredential), ct);
         if (response.Operation.Status != AgentOperationStatus.Succeeded || response.Operation.ReadBlock is not { } read
             || read.Kind != kind) return null;
-        read = ProcessUserChatCommandHandler.ForClient(read, request.ClientContext, flags);
         var negotiated = ChatResponseNegotiation.ForClient(new ChatResponse(null, [],
             Parts: [new ChatBlockPart(read.Kind, read.Block)]), request.ClientContext, flags);
         return negotiated.Parts?.OfType<ChatBlockPart>().Any() == true ? negotiated.Parts : null;

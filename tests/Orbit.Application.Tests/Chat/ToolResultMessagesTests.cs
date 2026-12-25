@@ -272,22 +272,15 @@ public class ToolResultMessagesTests
     }
 
     [Fact]
-    public void SanitizeFailedActions_ReplacesMetadataWithGenericFailure()
+    public void PolicyFailureCard_PreservesReasonAsStructuredParam()
     {
-        var accumulator = new ProcessUserChatCommandHandler.ToolExecutionAccumulator();
-        var success = new ActionResult("CreateHabit", ActionStatus.Success, EntityName: "Read")
+        var card = new ActionResult("CreateHabit", ActionStatus.Failed, Error: "Policy denied: missing_scope")
             .WithToolResultMessage(Call("create_habit"));
-        accumulator.ActionResults.Add(success);
-        accumulator.ActionResults.Add(new ActionResult("CreateHabit", ActionStatus.Failed,
-            Error: "Policy denied: missing_scope").WithToolResultMessage(Call("create_habit")));
 
-        accumulator.SanitizeFailedActions("We hit an error on our side. Please try again later.");
-
-        accumulator.ActionResults[0].Should().Be(success);
-        var failure = accumulator.ActionResults[1];
-        failure.Error.Should().Be("We hit an error on our side. Please try again later.");
-        failure.MessageKey.Should().Be("chat.toolResult.toolFailure");
-        failure.Params.Should().Be(new ToolResultMessageParams());
+        card.MessageKey.Should().Be("chat.toolResult.policyDenied");
+        JsonSerializer.Serialize(card.Params, ChatStreamEvent.SerializerOptions)
+            .Should().Be("""{"policyReason":"missing_scope"}""");
+        card.Error.Should().Be("Policy denied: missing_scope");
     }
 
     [Theory]

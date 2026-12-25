@@ -28,45 +28,16 @@ public partial class ProcessUserChatCommandHandlerTests
         };
         SetupAiResponse(response);
         var continuation = ToolResponse(tool.Name, "read_2", "{}") with { ReportedTokenCount = 60_001 };
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
-                Arg.Any<IReadOnlyList<AiToolCallResult>>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+        _aiIntentService.ContinueAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolOutput>>(),
+            Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(continuation),
                 Result.Success(new AiResponse { TextMessage = "Done." }));
 
         var result = await handler.Handle(new ProcessUserChatCommand(UserId, "Read my habits"), default);
 
-        result.IsSuccess.Should().Be(exempt);
-        await _aiIntentService.Received(exempt ? 2 : initialCeiling ? 0 : 1)
-            .ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolCallResult>>(),
-                Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task EvalUnmetered_AllowsCertifiedCorrectionPastRequestTokenCeiling()
-    {
-        SetupUserAndPayGate();
-        _featureFlagService.GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>())
-            .Returns([FeatureFlagKeys.AiEvalUnmetered]);
-        var tool = RecoveryCreateHabitTool();
-        var handler = CreateHandler(tool);
-        var gateway = InstallCorrectionGateway(tool);
-        SetupAiResponse(ToolResponse(tool.Name, "rejected", WithMinuteSeconds(ProductionAdaptationArguments)) with
-        {
-            ReportedTokenCount = AppConstants.MaxAiRequestTotalTokens
-        });
-        var candidate = ToolResponse(tool.Name, "candidate", ProductionAdaptationArguments);
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
-                Arg.Any<IReadOnlyList<AiToolCallResult>>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(candidate),
-                Result.Success(new AiResponse { TextMessage = "Done." }));
-
-        var result = await handler.Handle(new ProcessUserChatCommand(UserId, "Create the adaptation habit."), default);
-
-        result.IsSuccess.Should().BeTrue();
-        gateway.Requests.Should().HaveCount(2);
-        gateway.Responses[0].Should().BeOfType<RejectedBeforeDispatchResponse>();
-        gateway.Responses[1].Operation.Status.Should().Be(AgentOperationStatus.Succeeded);
-        result.Value.AiMessage.Should().NotBe("We hit an error on our side. Please try again later.",
-            "a correction that resolves every failure is not a failed turn");
+        result.IsSuccess.Should().BeTrue("the ceiling makes the model answer, it does not fail the turn");
+        await _aiIntentService.Received(2)
+            .ContinueAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolOutput>>(),
+                Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>());
     }
 }

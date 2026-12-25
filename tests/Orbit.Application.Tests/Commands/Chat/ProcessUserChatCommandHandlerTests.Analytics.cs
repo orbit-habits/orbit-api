@@ -68,6 +68,7 @@ public partial class ProcessUserChatCommandHandlerTests
     public async Task Handle_CrisisMessage_EmitsOneMessageEventWithZeroModelCalls(bool recordingEnabled)
     {
         SetupUserAndPayGate();
+        LoseModeration();
         if (recordingEnabled)
             EnableRecording();
 

@@ -42,9 +42,9 @@ public class PreparedToolIntentTests
 
         first.Should().NotBeNull();
         same.Should().NotBeNull();
-        first!.HasSameMeaning(same!).Should().BeTrue();
+        SameArguments(first!, same!).Should().BeTrue();
         if (different is not null)
-            first.HasSameMeaning(different).Should().BeFalse();
+            SameArguments(first!, different).Should().BeFalse();
         context.Commands.Should().BeEmpty();
         context.Added.Should().BeEmpty();
         await context.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
@@ -101,7 +101,7 @@ public class PreparedToolIntentTests
         if (supported)
         {
             before.Should().NotBeNull();
-            before!.HasSameMeaning(after!).Should().BeTrue();
+            SameArguments(before!, after!).Should().BeTrue();
             (await tool.CheckArgumentsAsync(original, context.UserId, default)).IsFailure.Should().BeTrue();
             (await tool.CheckArgumentsAsync(before.ExecutionArguments, context.UserId, default)).IsSuccess.Should().BeTrue();
         }
@@ -126,7 +126,7 @@ public class PreparedToolIntentTests
 
         original.Should().NotBeNull();
         changed.Should().NotBeNull();
-        original!.HasSameMeaning(changed!).Should().BeFalse();
+        SameArguments(original!, changed!).Should().BeFalse();
     }
 
     [Fact]
@@ -141,7 +141,7 @@ public class PreparedToolIntentTests
         var prepared = await tool.PrepareIntentAsync(arguments, context.UserId, default);
         prepared.Should().NotBeNull();
         var repeated = await tool.PrepareIntentAsync(prepared!.ExecutionArguments, context.UserId, default);
-        prepared.HasSameMeaning(repeated!).Should().BeTrue();
+        SameArguments(prepared, repeated!).Should().BeTrue();
 
         var result = await tool.ExecuteAsync(prepared.ExecutionArguments, context.UserId, default);
 
@@ -154,4 +154,7 @@ public class PreparedToolIntentTests
         child.Days.Should().BeEquivalentTo([DayOfWeek.Wednesday, DayOfWeek.Sunday]);
         child.DueTime.Should().Be(new TimeOnly(21, 0));
     }
+
+    private static bool SameArguments(PreparedToolIntent first, PreparedToolIntent second) =>
+        JsonElement.DeepEquals(first.ExecutionArguments, second.ExecutionArguments);
 }

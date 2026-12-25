@@ -4,5 +4,5 @@ namespace Orbit.Infrastructure.AI;
 
 public sealed class AiBudgetExceededException() : Exception(Error.Message)
 {
-    public static AppError Error { get; } = new("AI_DAILY_BUDGET_EXCEEDED", "Your daily AI safety budget has been reached. Please try again tomorrow.");
+    public static AppError Error { get; } = new("AI_DAILY_BUDGET_EXCEEDED", "You reached the AI limit of your plan. It renews with your plan.");
 }

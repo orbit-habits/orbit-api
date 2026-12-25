@@ -20,11 +20,9 @@ public partial class AiIntentServiceStreamingTests
         var first = await service.SendWithToolsAsync(new AiToolRequest("Inspect", "system", [new { name = "query_habits" }],
             ImageData: [137, 80, 78, 71], ImageMimeType: "image/png"));
         first.IsSuccess.Should().BeTrue(first.Error);
-        var second = await service.ContinueWithToolResultsAsync(first.Value.ConversationContext!,
-            [new("query_habits", "call", true, null, null, null)]);
+        var second = await service.ContinueAsync(first.Value.ConversationContext!, [new("call", "{}")]);
         second.IsSuccess.Should().BeTrue(second.Error);
-        var third = await service.ContinueWithToolResultsAsync(second.Value.ConversationContext!,
-            [new("query_habits", "call", true, null, null, null)]);
+        var third = await service.ContinueAsync(second.Value.ConversationContext!, [new("call", "{}")]);
         third.IsSuccess.Should().BeTrue(third.Error);
         handler.RequestBodies.Should().HaveCount(3);
         handler.RequestBodies[0].Should().Contain("data:image/png;base64,");

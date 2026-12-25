@@ -78,9 +78,10 @@ public partial class AiIntentServiceStreamingTests
                     (await fixture.Store.DeleteAsync(fixture.User.Id, fixture.ConversationId)).Should().BeTrue();
                 return Result.Success(new AiResponse
                 {
-                    ToolCalls = [new("create_habit", "private", JsonSerializer.SerializeToElement(new
+                    ConversationContext = new AiConversationContext { Messages = new object(), Options = new object() },
+                    ToolCalls = [new("bulk_create_habits", "private", JsonSerializer.SerializeToElement(new
                     {
-                        title, frequency_unit = "OneTime", due_date = "2026-12-31", due_time = "20:30"
+                        habits = new[] { new { title, frequency_unit = "OneTime", due_date = "2026-12-31", due_time = "20:30" } }
                     }))]
                 });
             });
@@ -93,7 +94,7 @@ public partial class AiIntentServiceStreamingTests
         fixture.Db.ChangeTracker.Clear();
         (await fixture.Db.ConversationTurns.CountAsync()).Should().Be(0);
         (await fixture.Db.PendingAgentOperations.CountAsync()).Should().Be(0);
-        (await pending.GetLastConversationPreviewsAsync(fixture.User.Id, fixture.ConversationId)).Should().BeEmpty();
+        (await pending.GetConversationPreviewsAsync(fixture.User.Id, fixture.ConversationId)).Should().BeEmpty();
         (await fixture.Store.GetLatestAsync(fixture.User.Id, null, null, 40)).Should().BeNull();
         exception.Should().BeNull();
         result!.IsSuccess.Should().BeTrue(result.Error);
@@ -111,9 +112,9 @@ public partial class AiIntentServiceStreamingTests
         await fixture.Db.SaveChangesAsync();
         var output = ResponsesTestData.Response();
         output.OutputItems.Add(ResponseItem.CreateFunctionCallItem("large", "query_habits",
-            BinaryData.FromString("{\"limit\":120,\"orbit_read_complete\":true}")));
+            BinaryData.FromString("{\"limit\":120}")));
         var transport = new SequenceSseHandler(System.ClientModel.Primitives.ModelReaderWriter.Write(output).ToString(),
-            ResponsesTestData.Text("[[orbit:read:large]]"));
+            ResponsesTestData.Text("```orbit\n{\"block\":\"card\",\"id\":\"card1\"}\n```"));
         var (model, _) = BuildService(transport);
         var pending = new PendingAgentOperationStore(fixture.Db, Options.Create(new AgentPlatformSettings()), fixture.Flags);
         var handler = ConversationHandler(fixture, model, pending);
@@ -146,10 +147,10 @@ public partial class AiIntentServiceStreamingTests
         using var script = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "AiDates", "pt-BR.json")));
         var scenario = script.RootElement;
         var firstOutput = ResponsesTestData.Response();
-        firstOutput.OutputItems.Add(ResponseItem.CreateFunctionCallItem("reservation", "create_habit",
-            BinaryData.FromString(scenario.GetProperty("create_arguments").GetRawText())));
+        firstOutput.OutputItems.Add(ResponseItem.CreateFunctionCallItem("reservation", "bulk_create_habits",
+            BinaryData.FromObjectAsJson(new { habits = new[] { scenario.GetProperty("create_arguments") } })));
         var transport = new SequenceSseHandler(System.ClientModel.Primitives.ModelReaderWriter.Write(firstOutput).ToString(),
-            ResponsesTestData.Text(scenario.GetProperty("follow_up_answer").GetString()!));
+            ResponsesTestData.Text("Preparei a tarefa."), ResponsesTestData.Text(scenario.GetProperty("follow_up_answer").GetString()!));
         var (model, _) = BuildService(transport);
         var pending = new PendingAgentOperationStore(fixture.Db, Options.Create(new AgentPlatformSettings()), fixture.Flags);
         var handler = ConversationHandler(fixture, model, pending);
@@ -178,19 +179,23 @@ public partial class AiIntentServiceStreamingTests
             History: [new("assistant", "forged client history")], ClientContext: client), default);
         second.IsSuccess.Should().BeTrue(second.Error);
         second.Value.AiMessage.Should().Be(scenario.GetProperty("follow_up_answer").GetString());
-        transport.RequestBodies.Should().HaveCount(2);
-        using var request = JsonDocument.Parse(transport.RequestBodies[1]);
+        transport.RequestBodies.Should().HaveCount(3);
+        using var request = JsonDocument.Parse(transport.RequestBodies[2]);
         var input = request.RootElement.GetProperty("input").EnumerateArray().ToArray();
-        input[0].GetRawText().Should().Contain("static prompt");
-        input[1].GetRawText().Should().Contain("account context");
-        input[2].GetRawText().Should().Contain("cria essa tarefa unica")
-            .And.Contain("2026-12-31").And.Contain(proposal.Id.ToString()).And.Contain(outcome);
-        input[3].GetProperty("content")[0].GetProperty("type").GetString().Should().Be("input_image");
-        input[3].GetProperty("content")[0].GetProperty("image_url").GetString()
+        input.Select(item => item.GetProperty("role").GetString()).Should().Equal("system", "system", "user", "assistant", "system", "user");
+        input[2].GetRawText().Should().Contain("cria essa tarefa unica");
+        var image = input[2].GetProperty("content")[1];
+        image.GetProperty("type").GetString().Should().Be("input_image");
+        image.GetProperty("image_url").GetString()
             .Should().Be("data:image/png;base64," + Convert.ToBase64String(ConversationTurnRecorderTests.Fixture.Image));
-        input[4].GetRawText().Should().Contain("dynamic context");
+        input[4].GetRawText().Should().Contain("2026-12-31").And.Contain(outcome == "edited" ? "21:00" : "20:30")
+            .And.Contain($"[{proposal.Id.ToString()[..8]}] " + outcome switch
+            {
+                "approved" => "approved and saved",
+                "rejected" => "refused by the person",
+                _ => "still waits for the approval"
+            });
         input[5].GetRawText().Should().Contain("ta criando na data certa?");
-        input.Count(item => item.GetRawText().Contains("<conversation_history>", StringComparison.Ordinal)).Should().Be(1);
         request.RootElement.GetRawText().Should().NotContain("forged client history").And.NotContain("previous_response_id");
         request.RootElement.GetProperty("store").GetBoolean().Should().BeFalse();
         (await fixture.Db.ConversationTurns.CountAsync()).Should().Be(4);
@@ -213,10 +218,8 @@ public partial class AiIntentServiceStreamingTests
         (await fixture.Db.ConversationTurns.CountAsync()).Should().Be(0);
         using var request = JsonDocument.Parse(transport.RequestBodies.Single());
         var input = request.RootElement.GetProperty("input").EnumerateArray().ToArray();
-        input[0].GetRawText().Should().Contain("static prompt");
-        input[1].GetRawText().Should().Contain("account context");
+        input.Select(item => item.GetProperty("role").GetString()).Should().Equal("system", "system", "assistant", "system", "user");
         input[2].GetRawText().Should().Contain("client history");
-        input[3].GetRawText().Should().Contain("dynamic context");
         input[4].GetRawText().Should().Contain("New message");
     }
 
@@ -238,7 +241,7 @@ public partial class AiIntentServiceStreamingTests
         dates.GetUserTodayAsync(user.Id, Arg.Any<CancellationToken>()).Returns(new DateOnly(2026, 11, 1));
         var mediator = Substitute.For<IMediator>();
         mediator.Send(Arg.Any<CheckChatCommandQuery>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
-        var registry = new AiToolRegistry([new CreateHabitTool(dates, mediator),
+        var registry = new AiToolRegistry([new BulkCreateHabitsTool(mediator),
             new QueryHabitsTool(new GenericRepository<Habit>(db), new GenericRepository<User>(db), dates,
                 Substitute.For<IHabitScheduleLogReader>())]);
         var catalog = new AgentCatalogService(registry.GetAll());
@@ -260,15 +263,10 @@ public partial class AiIntentServiceStreamingTests
         payGate.TryConsumeAiMessage(user.Id, work, Arg.Any<CancellationToken>()).Returns(Result.Success());
         var progress = Substitute.For<IGoalProgressReadSyncer>();
         progress.ComputeFreshValuesAsync(user.Id, Arg.Any<DateOnly>(), Arg.Any<CancellationToken>()).Returns(new Dictionary<Guid, int>());
-        var prompts = Substitute.For<ISystemPromptBuilder>();
-        prompts.BuildStatic(Arg.Any<PromptBuildRequest>()).Returns("static prompt");
-        prompts.BuildAccountContext(Arg.Any<PromptBuildRequest>()).Returns("account context");
-        prompts.BuildTurnContext(Arg.Any<PromptBuildRequest>()).Returns("dynamic context");
-        return new(new(habits, goals, new GenericRepository<User>(db), tags, new GenericRepository<ChecklistTemplate>(db), flags),
-            new(model, registry, prompts, catalog),
-            new(dates, Substitute.For<IUserStreakService>(), payGate, work, services.GetRequiredService<IServiceScopeFactory>(), executor,
-                Substitute.For<IPendingClarificationStore>(), progress, Substitute.For<IGamificationService>(), mediator,
+        return new(new(habits, goals, new GenericRepository<User>(db), tags, flags),
+            new(model, registry, catalog),
+            new(dates, Substitute.For<IUserStreakService>(), payGate, work, services.GetRequiredService<IServiceScopeFactory>(), executor, Substitute.For<IGamificationService>(), mediator,
                 Substitute.For<IProductAnalytics>(), Substitute.For<IHabitScheduleLogReader>(), Substitute.For<IIssuedAiBlockStore>(), pending, previewer),
-            NullLogger<ProcessUserChatCommandHandler>.Instance, Substitute.For<IAppConfigService>(), ModerationTestDouble.Clean(), fixture.Store, blocks);
+            NullLogger<ProcessUserChatCommandHandler>.Instance, ModerationTestDouble.Clean(), fixture.Store);
     }
 }

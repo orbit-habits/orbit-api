@@ -10,20 +10,20 @@ namespace Orbit.Application.Tests.Chat;
 public class RecordListCardBuilderTests
 {
     [Fact]
-    public void Notifications_UsesTotalCountAndTenNewest()
+    public void NotificationPage_KeepsTheTotalShortensTheTextAndHidesTheLink()
     {
         var start = new DateTime(2026, 9, 1, 12, 0, 0, DateTimeKind.Utc);
-        var items = Enumerable.Range(0, 37)
+        var items = Enumerable.Range(0, 10)
             .Select(index => new NotificationItemDto(
                 Guid.NewGuid(), $"Notice {index}", new string('x', 130),
                 "https://example.test/private", null, index % 2 == 0, start.AddMinutes(index)))
             .ToList();
 
-        var card = RecordListCardBuilder.BuildNotifications(new GetNotificationsResponse(items, 18, 37));
+        var card = RecordListCardBuilder.BuildNotificationPage(new GetNotificationsResponse(items, 18, 37), Guid.NewGuid(), 0);
 
         card.TotalCount.Should().Be(37);
         card.Items.Should().HaveCount(10);
-        card.Items[0].Title.Should().Be("Notice 36");
+        card.Items[0].Title.Should().Be("Notice 0");
         card.Items[0].Detail.Should().HaveLength(120);
         card.NextCursor.Should().NotBeNull();
         JsonSerializer.Serialize(card, new JsonSerializerOptions(JsonSerializerDefaults.Web))
