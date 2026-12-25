@@ -76,6 +76,7 @@ public static class ValidationErrorCodes
     public const string HabitGoalLimit = "VALIDATION_HABIT_GOAL_LIMIT";
     public const string PositionsRequired = "VALIDATION_POSITIONS_REQUIRED";
     public const string PositionsUnique = "VALIDATION_POSITIONS_UNIQUE";
+    public const string GoalPositionsUnique = "VALIDATION_GOAL_POSITIONS_UNIQUE";
     public const string ChecklistItemLength = "VALIDATION_CHECKLIST_ITEM_LENGTH";
     public const string DaysDailyOnly = "VALIDATION_DAYS_DAILY_ONLY";
     public const string EndDateRecurringOnly = "VALIDATION_END_DATE_RECURRING_ONLY";

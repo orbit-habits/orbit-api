@@ -248,6 +248,17 @@ public class ReorderGoalsCommandValidatorTests
         var result = _validator.TestValidate(command);
         result.ShouldHaveValidationErrorFor(x => x.Positions);
     }
+
+    [Fact]
+    public void Validate_RepeatedGoalId_HasError()
+    {
+        var goalId = Guid.NewGuid();
+        var command = new ReorderGoalsCommand(Guid.NewGuid(),
+            [new GoalPositionUpdate(goalId, 0), new GoalPositionUpdate(Guid.NewGuid(), 1), new GoalPositionUpdate(goalId, 2)]);
+        var result = _validator.TestValidate(command);
+        result.ShouldHaveValidationErrorFor(x => x.Positions)
+            .WithErrorCode(ValidationErrorCodes.GoalPositionsUnique);
+    }
 }
 
 public class UpdateGoalCommandValidatorTests
