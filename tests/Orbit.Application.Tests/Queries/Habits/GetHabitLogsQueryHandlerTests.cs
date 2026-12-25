@@ -112,6 +112,22 @@ public class GetHabitLogsQueryHandlerTests
             Arg.Any<CancellationToken>());
     }
 
+    [Theory]
+    [InlineData(FrequencyUnit.Month, "2023-10-25")]
+    [InlineData(FrequencyUnit.Year, "2019-12-25")]
+    [InlineData(FrequencyUnit.Week, "2025-04-03")]
+    public async Task Handle_ReadsTheLogsOfTheLast30TurnsOfAHabitThatRepeatsSlowly(FrequencyUnit unit, string from)
+    {
+        SetupHabitFound(Habit.Create(new HabitCreateParams(HabitSchedule.Recurring,
+            UserId, "Test", unit, 1, DueDate: new DateOnly(2020, 1, 10))).Value);
+        SetupLogs();
+
+        await _handler.Handle(new GetHabitLogsQuery(UserId, HabitId), CancellationToken.None);
+
+        await _habitLogReader.Received(1).ReadRecentLogsAsync(
+            HabitId, DateOnly.Parse(from, System.Globalization.CultureInfo.InvariantCulture), AppConstants.MaxHabitLogsReturned, Arg.Any<CancellationToken>());
+    }
+
     [Fact]
     public async Task Handle_MapsReaderRowsPreservingOrder()
     {

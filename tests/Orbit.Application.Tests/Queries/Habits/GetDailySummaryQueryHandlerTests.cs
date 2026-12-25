@@ -184,6 +184,29 @@ public class GetDailySummaryQueryHandlerTests
     }
 
     [Fact]
+    public async Task Handle_ARangeThatOpensInTheMiddleOfAMonth_ReadsTheLogsOfThatWholeMonth()
+    {
+        var user = CreateTestUser();
+        _payGate.CanUseDailySummary(UserId, Arg.Any<CancellationToken>()).Returns(Result.Success());
+        _userRepo.GetByIdAsync(UserId, Arg.Any<CancellationToken>()).Returns(user);
+        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, "Budget", FrequencyUnit.Month, 1,
+            DueDate: new DateOnly(2026, 1, 10))).Value;
+        _habitRepo.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
+            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>())
+            .Returns(new List<Habit> { habit }.AsReadOnly());
+        _summaryService.GenerateSummaryAsync(Arg.Any<IEnumerable<Habit>>(), Arg.Any<DailySummaryContext>(),
+            Arg.Any<CancellationToken>()).Returns(Result.Success(new DailySummaryContent("Summary", "")));
+
+        await _handler.Handle(new GetDailySummaryQuery(UserId, new DateOnly(2026, 2, 20), new DateOnly(2026, 2, 28), "en"),
+            CancellationToken.None);
+
+        await _summaryLogReader.Received(1).ReadAsync(
+            Arg.Is<IReadOnlyCollection<HabitSummaryLogWindow>>(windows => windows.Any(window =>
+                window.From <= new DateOnly(2026, 2, 1) && window.To >= new DateOnly(2026, 2, 19))),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task Handle_HistoryRead_LoadsRecentDoneAndSkipWithoutFullLogs()
     {
         var user = CreateTestUser();

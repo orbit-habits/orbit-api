@@ -298,6 +298,10 @@ public static class HabitScheduleService
             recurrenceAnchor);
     }
 
+    /// <summary>True on a day of the repeat pattern that starts at <paramref name="anchor"/>. A moved occurrence is not a pattern day.</summary>
+    public static bool IsPatternDay(Habit habit, DateOnly target, DateOnly anchor, int weekStartDay) =>
+        MatchesFrequency(habit, target, anchor, habit.FrequencyUnit, habit.FrequencyQuantity ?? 1, weekStartDay, anchor);
+
     /// <summary>
     /// Applies the habit's current cadence using its moving due date as the alignment anchor while
     /// allowing the live streak lookback to inspect dates back to account activity.

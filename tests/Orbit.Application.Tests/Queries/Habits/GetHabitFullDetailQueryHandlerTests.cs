@@ -73,6 +73,8 @@ public class GetHabitFullDetailQueryHandlerTests
     public async Task Handle_HabitAndUserFound_ReturnsFullDetail()
     {
         var habit = CreateTestHabit();
+        var moved = habit.NextDueDate.AddDays(3);
+        typeof(Habit).GetProperty(nameof(Habit.MovedOccurrenceDate))!.SetValue(habit, moved);
         var user = CreateTestUser();
 
         _habitRepo.FindAsync(
@@ -95,6 +97,7 @@ public class GetHabitFullDetailQueryHandlerTests
         result.IsSuccess.Should().BeTrue();
         result.Value.Habit.Should().NotBeNull();
         result.Value.Habit.Title.Should().Be("Test Habit");
+        result.Value.Habit.MovedOccurrenceDate.Should().Be(moved);
         result.Value.Metrics.Should().NotBeNull();
         result.Value.Logs.Should().NotBeNull();
     }

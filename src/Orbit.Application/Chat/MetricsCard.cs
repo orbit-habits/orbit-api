@@ -85,7 +85,8 @@ public static partial class MetricsCardBuilder
         metrics.CurrentStreak, metrics.LongestStreak, metrics.TotalCompletions > 0 || metrics.Period?.ScheduledDates > 0,
         "habit", HabitSeries(metrics),
         HabitId: metrics.HabitId, HabitTitle: metrics.HabitTitle,
-        WeeklyCompletionRate: metrics.WeeklyCompletionRate, MonthlyCompletionRate: metrics.MonthlyCompletionRate,
+        WeeklyCompletionRate: metrics.HasRate ? metrics.WeeklyCompletionRate : null,
+        MonthlyCompletionRate: metrics.HasRate ? metrics.MonthlyCompletionRate : null,
         LastCompletedDate: metrics.LastCompletedDate, PeriodMetrics: metrics.Period);
 
     private static CompletionSeries? HabitSeries(HabitMetrics metrics)
