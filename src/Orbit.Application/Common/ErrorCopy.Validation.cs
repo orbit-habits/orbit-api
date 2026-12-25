@@ -82,6 +82,7 @@ public static partial class ErrorCopy
         (ValidationErrorCodes.HabitGoalLimit, $"Link up to {AppConstants.MaxGoalsPerHabit} goals to this habit.", $"Vincule até {AppConstants.MaxGoalsPerHabit} metas a este hábito."),
         (ValidationErrorCodes.PositionsRequired, "Positions list must not be empty", "A lista de posições não pode estar vazia"),
         (ValidationErrorCodes.PositionsUnique, "Positions list must not contain duplicate habit IDs", "A lista de posições não pode conter IDs de hábitos repetidos"),
+        (ValidationErrorCodes.GoalPositionsUnique, "Positions list must not contain duplicate goal IDs", "A lista de posições não pode conter IDs de metas repetidos"),
         (ValidationErrorCodes.ChecklistItemLength, $"Shorten each checklist item to {AppConstants.MaxChecklistItemTextLength} characters or fewer", $"Encurte cada item do checklist para até {AppConstants.MaxChecklistItemTextLength} caracteres"),
         (ValidationErrorCodes.DaysDailyOnly, "Days can only be specified for a daily habit (frequency unit Day, quantity 1)", "Dias só podem ser definidos para um hábito diário (unidade Day, quantidade 1)"),
         (ValidationErrorCodes.EndDateRecurringOnly, "An end date requires a recurring habit", "Uma data de término precisa de um hábito recorrente"),
