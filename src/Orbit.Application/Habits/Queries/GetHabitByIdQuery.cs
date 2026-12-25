@@ -91,7 +91,8 @@ public record HabitDetailResponse(
     string? ParentTitle = null,
     RepeatReminderOptions? RepeatReminder = null,
     DateTime? NextReminderAtUtc = null,
-    IReadOnlyList<int>? MonthDays = null);
+    IReadOnlyList<int>? MonthDays = null,
+    DateOnly? MovedOccurrenceDate = null);
 
 public record GetHabitByIdQuery(Guid UserId, Guid HabitId) : IRequest<Result<HabitDetailResponse>>;
 
@@ -165,6 +166,7 @@ public class GetHabitByIdQueryHandler(
             StartDate: habit.StartDate,
             Tags: habit.Tags.Select(t => new HabitTagItem(t.Id, t.Name, t.Color)).ToList(),
             ScheduledStartDate: habit.ScheduledStartDate,
+            MovedOccurrenceDate: habit.MovedOccurrenceDate,
             OriginalDayOfMonth: habit.OriginalDayOfMonth,
             ParentId: habit.ParentHabitId,
             ParentHabitId: habit.ParentHabitId,

@@ -236,4 +236,81 @@ public sealed class PeriodAnalyticsTests
         zero.Value.Comparison!.RelativeDelta.Should().BeNull();
     }
 
+    [Fact]
+    public async Task TheTwoRatesOfOneAnswerAgreeForAWeeklyHabit()
+    {
+        var random = new Random(20261224);
+        for (var index = 0; index < 300; index++)
+        {
+            var user = User.Create("Reader", "reader@example.test").Value;
+            var today = new DateOnly(2026, 12, 24).AddDays(-random.Next(60));
+            var start = today.AddDays(-random.Next(90));
+            var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, user.Id, "Call home",
+                FrequencyUnit.Week, 1, DueDate: start,
+                CreatedAtUtc: start.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc))).Value;
+            for (var date = start; date <= today; date = date.AddDays(1))
+            {
+                if (random.Next(7) == 0)
+                    habit.Log(date, advanceDueDate: false);
+            }
+
+            var metrics = await MetricsOf(user, habit, today);
+
+            if (metrics.Period!.CompletionRate is { } rate)
+                Math.Round(rate, 2).Should().Be(metrics.MonthlyCompletionRate, "start {0} today {1}", start, today);
+            else
+                metrics.HasRate.Should().BeFalse("start {0} today {1}", start, today);
+        }
+    }
+
+    [Fact]
+    public async Task AWeeklyHabitDoneOnOtherDaysOfItsWeekIsFullInBothRates()
+    {
+        var user = User.Create("Reader", "reader@example.test").Value;
+        var start = new DateOnly(2026, 11, 27);
+        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, user.Id, "Call home",
+            FrequencyUnit.Week, 1, DueDate: start,
+            CreatedAtUtc: start.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc))).Value;
+        foreach (var day in new[] { new DateOnly(2026, 11, 29), new(2026, 12, 6), new(2026, 12, 13), new(2026, 12, 20) })
+            habit.Log(day, advanceDueDate: false);
+
+        var metrics = await MetricsOf(user, habit, new DateOnly(2026, 12, 24));
+
+        metrics.MonthlyCompletionRate.Should().Be(100);
+        metrics.Period!.Should().BeEquivalentTo(new { CompletionRate = 100m, ScheduledDates = 4, MetScheduledDates = 4 });
+    }
+
+    [Fact]
+    public async Task APeriodThatOpensInTheMiddleOfAWeekReadsTheWholeWeek()
+    {
+        var user = User.Create("Reader", "reader@example.test").Value;
+        var start = new DateOnly(2026, 4, 6);
+        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, user.Id, "Call home",
+            FrequencyUnit.Week, 1, DueDate: start,
+            CreatedAtUtc: start.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc))).Value;
+        habit.LoadScheduleLogsForRead([]);
+        var whole = Habit.FromScheduleSnapshot(HabitScheduleSnapshot.FromHabit(habit), user.Id);
+        whole.LoadScheduleLogsForRead([HabitLog.FromScheduleRead(Guid.NewGuid(), habit.Id, start, 1, 1, DateTime.UnixEpoch)]);
+        var habits = Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Habit>>();
+        var users = Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<User>>();
+        users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+        habits.FindAsync(Arg.Any<System.Linq.Expressions.Expression<Func<Habit, bool>>>(),
+            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>>(), Arg.Any<CancellationToken>()).Returns([habit], [whole]);
+
+        var result = await new GetPeriodAnalyticsQueryHandler(habits, users)
+            .Handle(new(user.Id, start.AddDays(2), start.AddDays(6), "metScheduledDates"), default);
+
+        result.Value.Total.Value.Should().Be(1);
+    }
+
+    private static async Task<HabitMetrics> MetricsOf(User user, Habit habit, DateOnly today)
+    {
+        var habits = Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Habit>>();
+        var users = Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<User>>();
+        users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+        habits.FindOneTrackedAsync(Arg.Any<System.Linq.Expressions.Expression<Func<Habit, bool>>>(),
+            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>>(), Arg.Any<CancellationToken>()).Returns(habit);
+        var handler = new GetHabitMetricsQueryHandler(habits, users, Substitute.For<Orbit.Domain.Interfaces.IUserDateService>());
+        return (await handler.Handle(new(user.Id, habit.Id, AsOf: today), default)).Value;
+    }
 }

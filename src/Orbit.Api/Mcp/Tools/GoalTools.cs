@@ -342,7 +342,7 @@ public class GoalTools(IMediator mediator, McpExecutorBridge executorBridge)
             var metricsSummary = $"Metrics for goal {goalId}:\n" + string.Create(CultureInfo.InvariantCulture, $"Progress: {m.ProgressPercentage:F1}%\n") + string.Create(CultureInfo.InvariantCulture, $"Velocity: {m.VelocityPerDay:F2}/day\n") + $"Tracking: {m.TrackingStatus}\n" + (m.ProjectedCompletionDate is not null ? string.Create(CultureInfo.InvariantCulture, $"Projected completion: {m.ProjectedCompletionDate}\n") : "") + (m.DaysToDeadline is not null ? $"Days to deadline: {m.DaysToDeadline}\n" : "");
             if (m.HabitAdherence.Count > 0)
             {
-                metricsSummary += "Linked habit performance:\n" + string.Join("\n", m.HabitAdherence.Select(h => string.Create(CultureInfo.InvariantCulture, $"  - {h.HabitTitle}: weekly {h.WeeklyCompletionRate:F0}%, streak {h.CurrentStreak}d")));
+                metricsSummary += "Linked habit performance:\n" + string.Join("\n", m.HabitAdherence.Select(h => string.Create(CultureInfo.InvariantCulture, $"  - {h.HabitTitle}: weekly {(h.HasRate ? string.Create(CultureInfo.InvariantCulture, $"{h.WeeklyCompletionRate:F0}%") : "no rate yet")}, streak {h.CurrentStreak}d")));
             }
 
             return McpToolHelpers.Text(metricsSummary);

@@ -27,6 +27,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Update="Fixtures/habit-turns.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/CompositionFailures/*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/Gamification/*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/TerminalReads/*.json.gz" CopyToOutputDirectory="PreserveNewest" />
