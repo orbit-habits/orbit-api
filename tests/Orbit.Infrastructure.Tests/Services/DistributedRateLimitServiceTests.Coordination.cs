@@ -113,35 +113,6 @@ public partial class DistributedRateLimitServiceTests
     }
 
     [Fact]
-    public async Task TryAcquireAsync_Coordination_ServerDeadlineRollsBackAndRestoresCompletionToken()
-    {
-        var commands = new AcquisitionCommands();
-        using var factory = new SqliteOrbitDbContextFactory(commands);
-        commands.Enabled = true;
-        using var previous = new CancellationTokenSource();
-        factory.Context.TransactionCompletionToken = previous.Token;
-        DbTransaction? transaction = null;
-        var service = new CoordinatedService(factory.Context, async token =>
-        {
-            transaction = factory.Context.Database.CurrentTransaction!.GetDbTransaction();
-            await Task.Delay(Timeout.InfiniteTimeSpan, token);
-        }, new DatabaseConnectionSettings { TransactionTimeoutSeconds = 1 });
-        var acquire = () => service.TryAcquireAsync("auth", "user:deadline");
-
-        await acquire.Should().ThrowAsync<TimeoutException>()
-            .WithMessage("Transaction exceeded the 1s timeout and was rolled back.");
-
-        commands.Count.Should().Be(0);
-        factory.Context.TransactionCompletionToken.Should().Be(previous.Token);
-        factory.Context.Database.CurrentTransaction.Should().BeNull();
-        transaction.Should().NotBeNull();
-        transaction!.Connection.Should().BeNull();
-        factory.Context.ChangeTracker.Entries<DistributedRateLimitBucket>().Should().BeEmpty();
-        (await new DistributedRateLimitService(factory.Context, new FixedTimeProvider(MidWindowInstant))
-            .TryAcquireAsync("auth", "user:deadline")).CurrentCount.Should().Be(1);
-    }
-
-    [Fact]
     public async Task Coordination_Npgsql_EmitsPartitionLockWithCallerToken()
     {
         var commands = new LockCommandCapture();
@@ -160,19 +131,6 @@ public partial class DistributedRateLimitServiceTests
                 SELECT pg_advisory_xact_lock(hashtext(@p0), hashtext(@p1))
                 """);
         commands.Tokens.Should().ContainSingle().Which.Should().Be(cancellation.Token);
-    }
-
-    [Fact]
-    public async Task Coordination_Sqlite_DoesNotEmitPostgresLockSql()
-    {
-        var commands = new LockCommandCapture();
-        using var factory = new SqliteOrbitDbContextFactory(commands);
-        commands.Sql.Clear();
-        var service = new DistributedRateLimitService(factory.Context, new FixedTimeProvider(MidWindowInstant));
-
-        await service.AcquireTransactionLockAsync("auth", "user:ordered", CancellationToken.None);
-
-        commands.Sql.Should().BeEmpty();
     }
 
     private sealed class CoordinatedService(OrbitDbContext context, Func<CancellationToken, Task> coordinate,

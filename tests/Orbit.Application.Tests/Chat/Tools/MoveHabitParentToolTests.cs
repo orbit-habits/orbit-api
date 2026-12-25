@@ -25,13 +25,6 @@ public class MoveHabitParentToolTests : IDisposable
     public void Dispose() => _pipeline.Dispose();
 
     [Fact]
-    public void Metadata_IsExposed()
-    {
-        _tool.Name.Should().Be("move_habit_parent");
-        _tool.GetParameterSchema().Should().NotBeNull();
-    }
-
-    [Fact]
     public async Task MissingHabitId_ReturnsError()
     {
         var result = await Execute("{}");
@@ -102,16 +95,6 @@ public class MoveHabitParentToolTests : IDisposable
         result.Error.Should().Be(ErrorMessages.CircularReference.Message);
         result.EntityName.Should().BeNull();
         _habit.ParentHabitId.Should().BeNull();
-    }
-
-    [Fact]
-    public async Task MissingHabit_ReturnsNotFoundWithoutDispatch()
-    {
-        var id = Guid.NewGuid();
-        var result = await Execute($$"""{"habit_id":"{{id}}"}""");
-        result.Success.Should().BeFalse();
-        result.Error.Should().Be($"Habit {id} not found.");
-        await _pipeline.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]

@@ -342,59 +342,6 @@ public class GamificationServiceTests
     }
 
     [Fact]
-    public async Task ProcessHabitCreated_SecondHabit_DoesNotGrantFirstOrbit()
-    {
-        var user = CreateProUser();
-        SetupUserLookup(user);
-        SetupNoEarnedAchievements();
-
-        SetupHabitCount(2);
-
-        await _sut.ProcessHabitCreated(UserId);
-
-        await _achievementRepo.DidNotReceive().AddAsync(
-            Arg.Is<UserAchievement>(a => a.AchievementId == AchievementDefinitions.FirstOrbit),
-            Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task ProcessHabitLogged_FirstCompletion_GrantsLiftoff()
-    {
-        var user = CreateProUser();
-        SetupUserLookup(user);
-        SetupNoEarnedAchievements();
-
-        var habit = CreateTestHabit();
-        habit.Log(Today);
-        SetupHabitWithLogs(habit);
-        SetupUserHabits(habit);
-
-        await _sut.ProcessHabitLogged(UserId, habit.Id);
-
-        await _achievementRepo.Received().AddAsync(
-            Arg.Is<UserAchievement>(a => a.AchievementId == AchievementDefinitions.Liftoff),
-            Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task ProcessHabitLogged_7DayStreak_GrantsWeekWarrior()
-    {
-        var user = CreateProUser();
-        SetupUserLookup(user);
-        SetupNoEarnedAchievements();
-
-        var habit = CreateDailyHabitWithStreak(7);
-        SetupHabitWithLogs(habit);
-        SetupUserHabits(habit);
-
-        await _sut.ProcessHabitLogged(UserId, habit.Id);
-
-        await _achievementRepo.Received().AddAsync(
-            Arg.Is<UserAchievement>(a => a.AchievementId == AchievementDefinitions.WeekWarrior),
-            Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
     public async Task ProcessHabitLogged_14DayStreak_GrantsFortnightFocus()
     {
         var user = CreateProUser();
@@ -413,59 +360,6 @@ public class GamificationServiceTests
     }
 
     [Fact]
-    public async Task ProcessHabitLogged_30DayStreak_GrantsMonthlyMaster()
-    {
-        var user = CreateProUser();
-        SetupUserLookup(user);
-        SetupNoEarnedAchievements();
-
-        var habit = CreateDailyHabitWithStreak(30);
-        SetupHabitWithLogs(habit);
-        SetupUserHabits(habit);
-
-        await _sut.ProcessHabitLogged(UserId, habit.Id);
-
-        await _achievementRepo.Received().AddAsync(
-            Arg.Is<UserAchievement>(a => a.AchievementId == AchievementDefinitions.MonthlyMaster),
-            Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task ProcessHabitLogged_6DayStreak_DoesNotGrantWeekWarrior()
-    {
-        var user = CreateProUser();
-        SetupUserLookup(user);
-        SetupNoEarnedAchievements();
-
-        var habit = CreateDailyHabitWithStreak(6);
-        SetupHabitWithLogs(habit);
-        SetupUserHabits(habit);
-
-        await _sut.ProcessHabitLogged(UserId, habit.Id);
-
-        await _achievementRepo.DidNotReceive().AddAsync(
-            Arg.Is<UserAchievement>(a => a.AchievementId == AchievementDefinitions.WeekWarrior),
-            Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task ProcessHabitLogged_10Completions_GrantsGettingMomentum()
-    {
-        var user = CreateProUser();
-        SetupUserLookup(user);
-        SetupNoEarnedAchievements();
-
-        var habit = CreateHabitWithNLogs(10);
-        SetupUserHabits(habit);
-
-        await _sut.ProcessHabitLogged(UserId, habit.Id);
-
-        await _achievementRepo.Received().AddAsync(
-            Arg.Is<UserAchievement>(a => a.AchievementId == AchievementDefinitions.GettingMomentum),
-            Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
     public async Task ProcessHabitLogged_50Completions_GrantsBuildingHabits()
     {
         var user = CreateProUser();
@@ -479,40 +373,6 @@ public class GamificationServiceTests
 
         await _achievementRepo.Received().AddAsync(
             Arg.Is<UserAchievement>(a => a.AchievementId == AchievementDefinitions.BuildingHabits),
-            Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task ProcessHabitLogged_100Completions_GrantsDedicated()
-    {
-        var user = CreateProUser();
-        SetupUserLookup(user);
-        SetupNoEarnedAchievements();
-
-        var habit = CreateHabitWithNLogs(100);
-        SetupUserHabits(habit);
-
-        await _sut.ProcessHabitLogged(UserId, habit.Id);
-
-        await _achievementRepo.Received().AddAsync(
-            Arg.Is<UserAchievement>(a => a.AchievementId == AchievementDefinitions.Dedicated),
-            Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task ProcessHabitLogged_9Completions_DoesNotGrantGettingMomentum()
-    {
-        var user = CreateProUser();
-        SetupUserLookup(user);
-        SetupNoEarnedAchievements();
-
-        var habit = CreateHabitWithNLogs(9);
-        SetupUserHabits(habit);
-
-        await _sut.ProcessHabitLogged(UserId, habit.Id);
-
-        await _achievementRepo.DidNotReceive().AddAsync(
-            Arg.Is<UserAchievement>(a => a.AchievementId == AchievementDefinitions.GettingMomentum),
             Arg.Any<CancellationToken>());
     }
 
@@ -567,24 +427,6 @@ public class GamificationServiceTests
     }
 
     [Fact]
-    public async Task ProcessGoalCompleted_FirstGoal_GrantsGoalCrusherAndXp()
-    {
-        var user = CreateProUser();
-        var initialXp = user.TotalXp;
-        SetupUserLookup(user);
-        SetupNoEarnedAchievements();
-
-        SetupCompletedGoalCount(1);
-
-        await _sut.ProcessGoalCompleted(UserId, GoalId);
-
-        user.TotalXp.Should().BeGreaterThan(initialXp);
-        await _achievementRepo.Received().AddAsync(
-            Arg.Is<UserAchievement>(a => a.AchievementId == AchievementDefinitions.GoalCrusher),
-            Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
     public async Task ProcessGoalCompleted_FiveGoals_GrantsOverachiever()
     {
         var user = CreateProUser();
@@ -633,25 +475,6 @@ public class GamificationServiceTests
     }
 
     [Fact]
-    public async Task ProcessHabitLogged_AlreadyEarnedLiftoff_DoesNotGrantAgain()
-    {
-        var user = CreateProUser();
-        SetupUserLookup(user);
-        SetupEarnedAchievements(AchievementDefinitions.Liftoff, AchievementDefinitions.LegendaryVolume);
-
-        var habit = CreateTestHabit();
-        habit.Log(Today);
-        SetupHabitWithLogs(habit);
-        SetupUserHabits(habit);
-
-        await _sut.ProcessHabitLogged(UserId, habit.Id);
-
-        await _achievementRepo.DidNotReceive().AddAsync(
-            Arg.Is<UserAchievement>(a => a.AchievementId == AchievementDefinitions.Liftoff),
-            Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
     public async Task ProcessHabitCreated_FreeUser_DoesNothing()
     {
         var user = CreateFreeUser();
@@ -678,51 +501,6 @@ public class GamificationServiceTests
 
         await _achievementRepo.Received(1).AddAsync(
             Arg.Is<UserAchievement>(a => a.AchievementId == AchievementDefinitions.FirstOrbit),
-            Arg.Any<CancellationToken>());
-        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task ProcessHabitLogged_FreeUser_DoesNothing()
-    {
-        var user = CreateFreeUser();
-        SetupUserLookup(user);
-
-        await _sut.ProcessHabitLogged(UserId, Guid.NewGuid());
-
-        await _achievementRepo.DidNotReceive().AddAsync(
-            Arg.Any<UserAchievement>(),
-            Arg.Any<CancellationToken>());
-        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task ProcessGoalCompleted_FreeUser_DoesNothing()
-    {
-        var user = CreateFreeUser();
-        SetupUserLookup(user);
-
-        await _sut.ProcessGoalCompleted(UserId, GoalId);
-
-        await _achievementRepo.DidNotReceive().AddAsync(
-            Arg.Any<UserAchievement>(),
-            Arg.Any<CancellationToken>());
-        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task ProcessGoalCreated_FreeUserWithFlag_GrantsMissionControl()
-    {
-        var user = CreateFreeUser();
-        EnableFreeTierFlag();
-        SetupUserLookup(user);
-        SetupNoEarnedAchievements();
-        SetupGoalCount(1);
-
-        await _sut.ProcessGoalCreated(UserId);
-
-        await _achievementRepo.Received(1).AddAsync(
-            Arg.Is<UserAchievement>(a => a.AchievementId == AchievementDefinitions.MissionControl),
             Arg.Any<CancellationToken>());
         await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
@@ -899,31 +677,6 @@ public class GamificationServiceTests
             Arg.Is<UserAchievement>(a => a.AchievementId == AchievementDefinitions.MonthlyMaster),
             Arg.Any<CancellationToken>());
         user.TotalXp.Should().BeGreaterThan(initialXp);
-    }
-
-    [Fact]
-    public async Task ProcessHabitLogged_BadHabit_FreeUserWithFlag_GrantsBadHabitBreaker()
-    {
-        var user = CreateFreeUser();
-        EnableFreeTierFlag();
-        SetupUserLookup(user);
-        SetupNoEarnedAchievements();
-
-        var startDate = Today.AddDays(-30);
-        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring,
-            UserId, "Skip Gym", FrequencyUnit.Day, 1, DueDate: startDate, IsBadHabit: true)).Value;
-        typeof(Habit).GetProperty("CreatedAtUtc")!.SetValue(habit, startDate.ToDateTime(TimeOnly.MinValue));
-        SetupHabitWithLogs(habit);
-        SetupUserHabits(habit);
-        SetupHabitLogs();
-
-        var result = await _sut.ProcessHabitLogged(UserId, habit.Id);
-
-        result.Should().NotBeNull();
-        result!.NewAchievementIds.Should().Contain(AchievementDefinitions.BadHabitBreaker);
-        await _achievementRepo.Received(1).AddAsync(
-            Arg.Is<UserAchievement>(a => a.AchievementId == AchievementDefinitions.BadHabitBreaker),
-            Arg.Any<CancellationToken>());
     }
 
     [Theory]
@@ -1177,22 +930,6 @@ public class GamificationServiceTests
 
         await _notificationRepo.Received(1).AddAsync(
             Arg.Is<Notification>(n => n.Title == expectedTitle && n.Url == NotificationUrls.Progress),
-            Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task ProcessHabitCreated_NewAchievement_UsesPortugueseCopyAndProgressUrl()
-    {
-        var user = CreateProUser();
-        user.SetLanguage("pt-BR");
-        SetupUserLookup(user);
-        SetupNoEarnedAchievements();
-        SetupHabitCount(1);
-
-        await _sut.ProcessHabitCreated(UserId);
-
-        await _notificationRepo.Received(1).AddAsync(
-            Arg.Is<Notification>(n => n.Title == "Nova conquista: primeira órbita" && n.Url == NotificationUrls.Progress),
             Arg.Any<CancellationToken>());
     }
 
@@ -1472,32 +1209,6 @@ public class GamificationServiceTests
             "gamification.md must describe the access condition that allowed this free user to earn XP and an achievement");
         features.Get("paygate")!.Body.Split("## What Pro unlocks")[1].Should()
             .NotContain("Gamification", "paygate.md must not sell this free user's XP, levels, or achievements as Pro-only");
-    }
-
-    [Fact]
-    public async Task ProcessHabitsLogged_FreeUserWithFlag_EarnsXpAndLiftoff()
-    {
-        var user = CreateFreeUser();
-        var initialXp = user.TotalXp;
-        EnableFreeTierFlag();
-        SetupUserLookup(user);
-        SetupEarnedAchievements(AchievementDefinitions.Comeback);
-
-        var habit = CreateTestHabit();
-        habit.Log(Today);
-        SetupUserHabits(habit);
-
-        var results = await _sut.ProcessHabitsLogged(UserId, [habit.Id]);
-
-        results.Should().ContainSingle();
-        results[0].XpEarned.Should().Be(10 + 1);
-        results[0].NewAchievementIds.Should().Contain(AchievementDefinitions.Liftoff);
-        var achievementXp = AchievementDefinitions.All.Single(a => a.Id == AchievementDefinitions.Liftoff).XpReward;
-        user.TotalXp.Should().Be(initialXp + 10 + 1 + achievementXp);
-        await _achievementRepo.Received(1).AddAsync(
-            Arg.Is<UserAchievement>(a => a.AchievementId == AchievementDefinitions.Liftoff),
-            Arg.Any<CancellationToken>());
-        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]

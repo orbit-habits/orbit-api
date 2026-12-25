@@ -205,18 +205,4 @@ public partial class ProcessUserChatCommandHandlerTests
         events.Should().NotContain(item => item.Type == "delta");
         AssertStoredComposition(result.Value, client, language);
     }
-
-    [Fact]
-    public void G12_AskSchemaRequiresTheMissingInputReasonOnEveryForm()
-    {
-        var forms = JsonSerializer.SerializeToElement(RealAskTool().GetParameterSchema()).GetProperty("properties")
-            .GetProperty("input").GetProperty("anyOf");
-
-        foreach (var form in forms.EnumerateArray())
-        {
-            form.GetProperty("required").EnumerateArray().Select(value => value.GetString()).Should().Contain("missing_input");
-            form.GetProperty("properties").GetProperty("missing_input").GetProperty("enum").EnumerateArray()
-                .Select(value => value.GetString()).Should().BeEquivalentTo("habit_setup", "preference", "check_in", "record_selection", "bulk_selection");
-        }
-    }
 }

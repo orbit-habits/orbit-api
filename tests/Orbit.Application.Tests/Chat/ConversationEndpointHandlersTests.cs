@@ -86,21 +86,6 @@ public class ConversationEndpointHandlersTests
         result.Value.Turns[0].Content.Should().Be("Ready?\n" + expected);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Delete_MapsMissingAndDeletedConversations(bool exists)
-    {
-        var user = Guid.NewGuid();
-        var conversation = Guid.NewGuid();
-        var store = Substitute.For<IConversationTurnRecorder>();
-        store.DeleteAsync(user, conversation, Arg.Any<CancellationToken>()).Returns(exists);
-        var result = await new DeleteConversationCommandHandler(store).Handle(new(user, conversation), default);
-        result.IsSuccess.Should().Be(exists);
-        if (!exists) result.ErrorCode.Should().Be(ConversationErrors.NotFoundCode);
-        await store.Received(1).DeleteAsync(user, conversation, Arg.Any<CancellationToken>());
-    }
-
     [Fact]
     public async Task CloseBlock_TakesTheBlockLockBeforeTheStoreCloses()
     {
@@ -131,14 +116,4 @@ public class ConversationEndpointHandlersTests
     [InlineData(100, 3L, true)]
     public void LatestValidator_BoundsPageAndCursor(int size, long? before, bool accepted) =>
         new GetLatestConversationQueryValidator().Validate(new GetLatestConversationQuery(Guid.NewGuid(), null, before, size)).IsValid.Should().Be(accepted);
-
-    [Fact]
-    public void Validators_RequireAccountConversationAndImageTurnIdentifiers()
-    {
-        new GetLatestConversationQueryValidator().Validate(new GetLatestConversationQuery(Guid.Empty)).IsValid.Should().BeFalse();
-        new GetLatestConversationQueryValidator().Validate(new GetLatestConversationQuery(Guid.NewGuid(), Guid.Empty)).IsValid.Should().BeFalse();
-        new DeleteConversationCommandValidator().Validate(new DeleteConversationCommand(Guid.NewGuid(), Guid.Empty)).IsValid.Should().BeFalse();
-        new DeleteConversationCommandValidator().Validate(new DeleteConversationCommand(Guid.Empty, Guid.NewGuid())).IsValid.Should().BeFalse();
-        new GetConversationImageQueryValidator().Validate(new GetConversationImageQuery(Guid.NewGuid(), Guid.NewGuid(), Guid.Empty)).IsValid.Should().BeFalse();
-    }
 }

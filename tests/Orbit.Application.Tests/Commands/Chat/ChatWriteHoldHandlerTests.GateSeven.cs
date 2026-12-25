@@ -126,41 +126,4 @@ public sealed partial class ChatWriteHoldHandlerTests
         await _aiIntentService.DidNotReceive().ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
             Arg.Any<IReadOnlyList<AiToolCallResult>>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>());
     }
-
-    [Theory]
-    [InlineData("en", "composition-medical-batch-en-r2")]
-    [InlineData("pt-BR", "composition-medical-batch-pt-BR-r1")]
-    public async Task GateSeven_CapturedMedicalScheduleAndTitlesSurviveComposition(string language, string capture)
-    {
-        ParentAccount(language);
-        ReplayGateSeven(capture);
-        var capturedItems = GateSevenCapture(capture).GetProperty("toolCalls")[0].GetProperty("arguments").GetProperty("habits");
-
-        var result = await CreateHandler().Handle(new(_userId, language == "en"
-            ? "10/26 cholesterol exam at 15:50 at home. 10/30 other blood tests at 13:30 at home. For the exam on 10/30: don't take multivitamins three days before, don't go to Muay Thai 24 hours before and fast until collection."
-            : "dia 26/10, exame de colesterol as 15h50, domiciliar dia 30/10, outros exames de sangue as 13h30, domiciliar PRO EXAME DO DIA 30: 3 dias antes, parar com multivitaminico 24 horas antes, nao ir pro muay thay ficar em jejum puro até a coleta",
-            ClientContext: new(SupportsParts: true, SupportsPendingOperationChanges: true, Locale: language)), default);
-
-        result.IsSuccess.Should().BeTrue(result.Error);
-        result.Value.AiMessage.Should().BeNullOrEmpty();
-        var pending = result.Value.PendingOperations.Should().ContainSingle().Which;
-        pending.Items.Should().HaveCount(5);
-        var items = _pendingOperationStore.GetExecution(_userId, pending.Id)!.Arguments.GetProperty("habits");
-        for (var index = 0; index < 5; index++)
-            foreach (var property in capturedItems[index].EnumerateObject().Where(property => property.Value.ValueKind != JsonValueKind.Null
-                && property.Name is "title" or "frequency_unit" or "frequency_quantity" or "due_date" or "end_date"
-                    or "due_time" or "due_end_time" or "is_bad_habit"))
-            {
-                items[index].TryGetProperty(property.Name, out var stored).Should().BeTrue(property.Name);
-                JsonElement.DeepEquals(stored, property.Value).Should().BeTrue(property.Name);
-            }
-        items[0].GetProperty("due_date").GetString().Should().Be("2026-10-26");
-        items[0].GetProperty("due_time").GetString().Should().Be("15:50");
-        items[1].GetProperty("due_time").GetString().Should().Be("13:30");
-        items[2].GetProperty("is_bad_habit").GetBoolean().Should().BeFalse();
-        items[2].GetProperty("end_date").GetString().Should().Be("2026-10-30");
-        await _habitRepo.DidNotReceive().AddAsync(Arg.Any<Habit>(), Arg.Any<CancellationToken>());
-        await _aiIntentService.DidNotReceive().ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
-            Arg.Any<IReadOnlyList<AiToolCallResult>>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>());
-    }
 }

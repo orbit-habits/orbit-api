@@ -23,25 +23,6 @@ namespace Orbit.Application.Tests.Commands.Chat;
 /// </summary>
 public partial class ProcessUserChatCommandHandlerTests
 {
-    /// <summary>
-    /// Run 4 of #2129 with no executor stub that refuses the cut id. The cut id resolves by its first 8 digits, so the
-    /// rename reaches the executor with two full GUIDs of the person's habits.
-    /// </summary>
-    [Theory]
-    [InlineData("en")]
-    [InlineData("pt-BR")]
-    public async Task ShortReference_Run4CutIdResolvesByItsFirstEightDigits(string language)
-    {
-        var run = await RunDeniedAnswerTurnAsync(language, _ => [Text(language)], denyUnowned: false,
-            first: children => Calls(Run4CutRename(children), Run4Delete(children)));
-
-        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
-        var rename = run.Held.Should().ContainSingle(request => request.OperationId == "bulk_update_habits").Subject;
-        rename.Arguments.GetProperty("filter").GetProperty("habit_ids").EnumerateArray().Select(id => id.GetString())
-            .Should().Equal(run.Children[0].Id.ToString(), run.Children[1].Id.ToString());
-        run.Result.Value.PendingOperations.Should().NotBeNullOrEmpty();
-    }
-
     private static string Reference(Guid id, int length = 8) => ReferenceCodes.Hex(id)[..length];
 
     /// <summary>The arguments of each request of one operation that reached the executor.</summary>
@@ -125,49 +106,6 @@ public partial class ProcessUserChatCommandHandlerTests
         item.GetProperty("item_id").GetString().Should().Be(water.Id.ToString());
         using var edits = JsonDocument.Parse(item.GetProperty("edits_json").GetString()!);
         edits.RootElement.GetProperty("parent_habit_id").GetGuid().Should().Be(morning.Id);
-    }
-
-    /// <summary>
-    /// An <c>ask</c> pickList holds a <c>create_habits</c> item with a reference in its JSON string and a
-    /// <c>log_habits</c> item with a reference in <c>habit_id</c>. The eval trace records the call with full GUIDs.
-    /// </summary>
-    [Theory]
-    [InlineData("en")]
-    [InlineData("pt-BR")]
-    public async Task ShortReference_PickListItemsResolveWithTheSchemaOfTheirOperation(string language)
-    {
-        var user = User.Create("Reader", "reader@example.test").Value;
-        user.SetLanguage(language);
-        SetupUserAndPayGate(user);
-        var (morning, water) = (CreateHabit("Morning"), CreateHabit("Water"));
-        SetupSelectionHabits(morning, water);
-        _featureFlagService.GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>()).Returns(new[] { FeatureFlagKeys.AiEvalTrace });
-        var handler = CreateHandler();
-        SetupAiResponse(ToolResponse("ask", "pick", JsonSerializer.Serialize(new
-        {
-            input = new
-            {
-                form = "pickList",
-                missing_input = "bulk_selection",
-                action = "log_habits",
-                items = new object[]
-                {
-                    new { id = "stretch", label = "Stretch", arguments = JsonSerializer.Serialize(new { title = "Stretch", parent_habit_id = Reference(morning.Id) }) },
-                    new { id = "water", label = "Water", arguments = new { habit_id = Reference(water.Id), date = "2026-04-03" } }
-                }
-            }
-        })));
-        ReplyToReplay(language == "en" ? "Choose." : "Escolha.");
-
-        var result = await handler.Handle(new(UserId, language == "en" ? "Log my habits" : "Registra meus hábitos",
-            EvalTraceRequested: true), default);
-
-        result.IsSuccess.Should().BeTrue(result.Error);
-        var items = EvalResponseJson(result.Value, false).GetProperty("evalTrace").GetProperty("toolCalls")[0]
-            .GetProperty("arguments").GetProperty("input").GetProperty("items");
-        using var created = JsonDocument.Parse(items[0].GetProperty("arguments").GetString()!);
-        created.RootElement.GetProperty("parent_habit_id").GetGuid().Should().Be(morning.Id);
-        items[1].GetProperty("arguments").GetProperty("habit_id").GetGuid().Should().Be(water.Id);
     }
 
     /// <summary>

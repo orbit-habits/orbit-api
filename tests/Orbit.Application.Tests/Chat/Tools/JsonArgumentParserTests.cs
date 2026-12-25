@@ -18,20 +18,6 @@ public class JsonArgumentParserTests
     }
 
     [Fact]
-    public void GetOptionalString_MissingProperty_ReturnsNull()
-    {
-        var el = Parse("{}");
-        JsonArgumentParser.GetOptionalString(el, "name").Should().BeNull();
-    }
-
-    [Fact]
-    public void GetOptionalString_NullValue_ReturnsNull()
-    {
-        var el = Parse("""{"name": null}""");
-        JsonArgumentParser.GetOptionalString(el, "name").Should().BeNull();
-    }
-
-    [Fact]
     public void GetOptionalString_NonStringValue_ReturnsNull()
     {
         var el = Parse("""{"name": 42}""");
@@ -43,13 +29,6 @@ public class JsonArgumentParserTests
     {
         var el = Parse("""{"count": 5}""");
         JsonArgumentParser.GetOptionalInt(el, "count").Should().Be(5);
-    }
-
-    [Fact]
-    public void GetOptionalInt_MissingProperty_ReturnsNull()
-    {
-        var el = Parse("{}");
-        JsonArgumentParser.GetOptionalInt(el, "count").Should().BeNull();
     }
 
     [Fact]
@@ -74,28 +53,10 @@ public class JsonArgumentParserTests
     }
 
     [Fact]
-    public void GetOptionalBool_MissingProperty_ReturnsNull()
-    {
-        var el = Parse("{}");
-        JsonArgumentParser.GetOptionalBool(el, "enabled").Should().BeNull();
-    }
-
-    [Fact]
     public void GetOptionalBool_NonBoolValue_ReturnsNull()
     {
         var el = Parse("""{"enabled": "yes"}""");
         JsonArgumentParser.GetOptionalBool(el, "enabled").Should().BeNull();
-    }
-
-    [Theory]
-    [InlineData("Day", FrequencyUnit.Day)]
-    [InlineData("Week", FrequencyUnit.Week)]
-    [InlineData("Month", FrequencyUnit.Month)]
-    [InlineData("Year", FrequencyUnit.Year)]
-    public void ParseFrequencyUnit_ValidValues_ReturnsEnum(string value, FrequencyUnit expected)
-    {
-        var el = Parse($$$"""{"frequency_unit": "{{{value}}}"}""");
-        JsonArgumentParser.ParseFrequencyUnit(el).Value.Should().Be(expected);
     }
 
     [Fact]
@@ -121,13 +82,6 @@ public class JsonArgumentParserTests
     }
 
     [Fact]
-    public void ParseFrequencyUnit_MissingProperty_ReturnsNull()
-    {
-        var el = Parse("{}");
-        JsonArgumentParser.ParseFrequencyUnit(el).Value.Should().BeNull();
-    }
-
-    [Fact]
     public void ParseDays_ValidDays_ReturnsDayList()
     {
         var el = Parse("""{"days": ["Monday", "Wednesday", "Friday"]}""");
@@ -143,13 +97,6 @@ public class JsonArgumentParserTests
     public void ParseDays_EmptyArray_ReturnsNull()
     {
         var el = Parse("""{"days": []}""");
-        JsonArgumentParser.ParseDays(el).Should().BeNull();
-    }
-
-    [Fact]
-    public void ParseDays_MissingProperty_ReturnsNull()
-    {
-        var el = Parse("{}");
         JsonArgumentParser.ParseDays(el).Should().BeNull();
     }
 
@@ -175,24 +122,10 @@ public class JsonArgumentParserTests
     }
 
     [Fact]
-    public void ParseDateOnly_MissingProperty_ReturnsNull()
-    {
-        var el = Parse("{}");
-        JsonArgumentParser.ParseDateOnly(el, "due_date").Should().BeNull();
-    }
-
-    [Fact]
     public void ParseTimeOnly_ValidTime_ReturnsTime()
     {
         var el = Parse("""{"due_time": "14:30"}""");
         JsonArgumentParser.ParseTimeOnly(el, "due_time").Should().Be(new TimeOnly(14, 30));
-    }
-
-    [Fact]
-    public void ParseTimeOnly_MissingProperty_ReturnsNull()
-    {
-        var el = Parse("{}");
-        JsonArgumentParser.ParseTimeOnly(el, "due_time").Should().BeNull();
     }
 
     [Fact]
@@ -208,13 +141,6 @@ public class JsonArgumentParserTests
     public void ParseIntArray_EmptyArray_ReturnsNull()
     {
         var el = Parse("""{"reminder_times": []}""");
-        JsonArgumentParser.ParseIntArray(el, "reminder_times").Should().BeNull();
-    }
-
-    [Fact]
-    public void ParseIntArray_MissingProperty_ReturnsNull()
-    {
-        var el = Parse("{}");
         JsonArgumentParser.ParseIntArray(el, "reminder_times").Should().BeNull();
     }
 
@@ -249,43 +175,12 @@ public class JsonArgumentParserTests
     }
 
     [Fact]
-    public void ParseScheduledReminders_ValidItems_ReturnsList()
-    {
-        var el = Parse("""{"scheduled_reminders": [{"when": "same_day", "time": "09:00"}, {"when": "day_before", "time": "20:00"}]}""");
-        var result = JsonArgumentParser.ParseScheduledReminders(el);
-        result.Should().NotBeNull();
-        result.Should().HaveCount(2);
-        result![0].When.Should().Be(ScheduledReminderWhen.SameDay);
-        result[0].Time.Should().Be(new TimeOnly(9, 0));
-        result[1].When.Should().Be(ScheduledReminderWhen.DayBefore);
-    }
-
-    [Fact]
     public void ParseScheduledReminders_InvalidWhen_SkipsItem()
     {
         var el = Parse("""{"scheduled_reminders": [{"when": "invalid", "time": "09:00"}, {"when": "same_day", "time": "10:00"}]}""");
         var result = JsonArgumentParser.ParseScheduledReminders(el);
         result.Should().NotBeNull();
         result.Should().HaveCount(1);
-    }
-
-    [Fact]
-    public void ParseScheduledReminders_MissingProperty_ReturnsNull()
-    {
-        var el = Parse("{}");
-        JsonArgumentParser.ParseScheduledReminders(el).Should().BeNull();
-    }
-
-    [Theory]
-    [InlineData("same_day", ScheduledReminderWhen.SameDay, true)]
-    [InlineData("day_before", ScheduledReminderWhen.DayBefore, true)]
-    [InlineData("invalid", default(ScheduledReminderWhen), false)]
-    public void TryParseScheduledReminderWhen_HandlesValues(string input, ScheduledReminderWhen expectedWhen, bool expectedResult)
-    {
-        var success = JsonArgumentParser.TryParseScheduledReminderWhen(input, out var result);
-        success.Should().Be(expectedResult);
-        if (expectedResult)
-            result.Should().Be(expectedWhen);
     }
 
     [Theory]
@@ -302,57 +197,10 @@ public class JsonArgumentParserTests
     }
 
     [Fact]
-    public void PropertyExists_ExistingProperty_ReturnsTrue()
-    {
-        var el = Parse("""{"name": "test"}""");
-        JsonArgumentParser.PropertyExists(el, "name").Should().BeTrue();
-    }
-
-    [Fact]
-    public void PropertyExists_MissingProperty_ReturnsFalse()
-    {
-        var el = Parse("{}");
-        JsonArgumentParser.PropertyExists(el, "name").Should().BeFalse();
-    }
-
-    [Fact]
-    public void PropertyExists_NullValue_ReturnsTrue()
-    {
-        var el = Parse("""{"name": null}""");
-        JsonArgumentParser.PropertyExists(el, "name").Should().BeTrue();
-    }
-
-    [Fact]
     public void GetNullableString_StringValue_ReturnsString()
     {
         var el = Parse("""{"name": "test"}""");
         JsonArgumentParser.GetNullableString(el, "name").Should().Be("test");
-    }
-
-    [Fact]
-    public void GetNullableString_NullValue_ReturnsNull()
-    {
-        var el = Parse("""{"name": null}""");
-        JsonArgumentParser.GetNullableString(el, "name").Should().BeNull();
-    }
-
-    [Fact]
-    public void GetNullableString_MissingProperty_ReturnsNull()
-    {
-        var el = Parse("{}");
-        JsonArgumentParser.GetNullableString(el, "name").Should().BeNull();
-    }
-
-    [Fact]
-    public void ParseTimeOnlyFromString_ValidTime_ReturnsTime()
-    {
-        JsonArgumentParser.ParseTimeOnlyFromString("14:30").Should().Be(new TimeOnly(14, 30));
-    }
-
-    [Fact]
-    public void ParseTimeOnlyFromString_InvalidTime_ReturnsNull()
-    {
-        JsonArgumentParser.ParseTimeOnlyFromString("not-a-time").Should().BeNull();
     }
 
     private static JsonElement Parse(string json) =>

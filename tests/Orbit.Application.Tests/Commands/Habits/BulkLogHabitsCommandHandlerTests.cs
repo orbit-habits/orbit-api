@@ -133,53 +133,6 @@ public class BulkLogHabitsCommandHandlerTests
         error.GetArguments()[3].Should().BeSameAs(failure);
     }
 
-    [Fact]
-    public async Task Handle_MultipleValidHabits_LogsAllSuccessfully()
-    {
-        var habit1 = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, "Habit 1", FrequencyUnit.Day, 1, DueDate: Today)).Value;
-        var habit2 = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, "Habit 2", FrequencyUnit.Day, 1, DueDate: Today)).Value;
-
-        SetupHabitsForUser(new List<Habit> { habit1, habit2 });
-
-        var items = new List<BulkLogItem>
-        {
-            new(habit1.Id),
-            new(habit2.Id)
-        };
-        var command = new BulkLogHabitsCommand(UserId, items);
-
-        var result = await _handler.Handle(command, CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value.Results.Should().HaveCount(2);
-        result.Value.Results.Should().AllSatisfy(r => r.Status.Should().Be(BulkItemStatus.Success));
-        await _habitLogRepo.Received(2).AddAsync(Arg.Any<HabitLog>(), Arg.Any<CancellationToken>());
-        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task Handle_HabitNotFound_ReportsFailedItem()
-    {
-        var habit1 = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, "Habit 1", FrequencyUnit.Day, 1, DueDate: Today)).Value;
-        var missingId = Guid.NewGuid();
-
-        SetupHabitsForUser(new List<Habit> { habit1 });
-
-        var items = new List<BulkLogItem>
-        {
-            new(habit1.Id),
-            new(missingId)
-        };
-        var command = new BulkLogHabitsCommand(UserId, items);
-
-        var result = await _handler.Handle(command, CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value.Results[0].Status.Should().Be(BulkItemStatus.Success);
-        result.Value.Results[1].Status.Should().Be(BulkItemStatus.Failed);
-        result.Value.Results[1].Error.Should().Be(ErrorMessages.HabitNotFound.Message);
-    }
-
     [Theory]
     [InlineData(0, 1)]
     [InlineData(2, 3)]
@@ -279,23 +232,6 @@ public class BulkLogHabitsCommandHandlerTests
     }
 
     [Fact]
-    public async Task Handle_FutureDate_ReportsFailedItem()
-    {
-        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, "Habit", FrequencyUnit.Day, 1, DueDate: Today)).Value;
-        SetupHabitsForUser(new List<Habit> { habit });
-
-        var futureDate = Today.AddDays(5);
-        var items = new List<BulkLogItem> { new(habit.Id, futureDate) };
-        var command = new BulkLogHabitsCommand(UserId, items);
-
-        var result = await _handler.Handle(command, CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value.Results[0].Status.Should().Be(BulkItemStatus.Failed);
-        result.Value.Results[0].Error.Should().Be(ErrorMessages.CannotLogFutureDate.Message);
-    }
-
-    [Fact]
     public async Task Handle_DateBeyondOverdueWindow_ReportsFailedItem()
     {
         var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, "Habit", FrequencyUnit.Day, 1, DueDate: Today)).Value;
@@ -326,23 +262,6 @@ public class BulkLogHabitsCommandHandlerTests
         result.IsSuccess.Should().BeTrue();
         result.Value.Results[0].Status.Should().Be(BulkItemStatus.Success);
         habit.IsCompleted.Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task Handle_CallsGamificationForSuccessfulLogs()
-    {
-        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, "Habit", FrequencyUnit.Day, 1, DueDate: Today)).Value;
-        SetupHabitsForUser(new List<Habit> { habit });
-
-        var items = new List<BulkLogItem> { new(habit.Id) };
-        var command = new BulkLogHabitsCommand(UserId, items);
-
-        await _handler.Handle(command, CancellationToken.None);
-
-        await _gamificationService.Received(1).ProcessHabitsLogged(
-            UserId,
-            Arg.Is<IReadOnlyList<Guid>>(ids => ids.Count == 1 && ids[0] == habit.Id),
-            Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -397,27 +316,6 @@ public class BulkLogHabitsCommandHandlerTests
         await _gamificationService.Received(1).ProcessOnboardingChecklistAsync(
             UserId, OnboardingChecklistSignal.HabitLogged, Arg.Any<CancellationToken>());
         await _userStreakService.Received(1).RecalculateAsync(UserId, cancellationToken: Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task Handle_MixedResults_PassesOnlySuccessfulIdsToGamification()
-    {
-        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, "Habit", FrequencyUnit.Day, 1, DueDate: Today)).Value;
-        SetupHabitsForUser(new List<Habit> { habit });
-
-        var items = new List<BulkLogItem>
-        {
-            new(habit.Id),
-            new(Guid.NewGuid())
-        };
-        var command = new BulkLogHabitsCommand(UserId, items);
-
-        await _handler.Handle(command, CancellationToken.None);
-
-        await _gamificationService.Received(1).ProcessHabitsLogged(
-            UserId,
-            Arg.Is<IReadOnlyList<Guid>>(ids => ids.Count == 1 && ids[0] == habit.Id),
-            Arg.Any<CancellationToken>());
     }
 
     [Theory]

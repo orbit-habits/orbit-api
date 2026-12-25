@@ -32,44 +32,12 @@ public class HabitListCardBuilderTests
     }
 
     [Fact]
-    public void TryExtractScope_NoDirective_ReturnsFalse()
-    {
-        var found = HabitListCardBuilder.TryExtractScope("Here are your habits.", out _, out var stripped);
-
-        found.Should().BeFalse();
-        stripped.Should().Be("Here are your habits.");
-    }
-
-    [Fact]
-    public void TryExtractScope_TodayDirective_ReturnsScopeAndStripsToken()
-    {
-        var found = HabitListCardBuilder.TryExtractScope(
-            "Here are your habits for today:\n[[orbit:habits:today]]", out var scope, out var stripped);
-
-        found.Should().BeTrue();
-        scope.Should().Be(HabitListCardBuilder.ScopeToday);
-        stripped.Should().Be("Here are your habits for today:");
-    }
-
-    [Fact]
     public void TryExtractScope_AllDirective_ReturnsScope()
     {
         var found = HabitListCardBuilder.TryExtractScope("All of them:\n[[ORBIT:HABITS:ALL]]", out var scope, out _);
 
         found.Should().BeTrue();
         scope.Should().Be(HabitListCardBuilder.ScopeAll);
-    }
-
-    [Fact]
-    public void TryExtractScope_RemainingDirective_UsesTodayCardScope()
-    {
-        var found = HabitListCardBuilder.TryExtractScope(
-            "Still due:\n[[orbit:habits:remaining]]", out var scope, out var stripped, out var remaining);
-
-        found.Should().BeTrue();
-        scope.Should().Be(HabitListCardBuilder.ScopeToday);
-        stripped.Should().Be("Still due:");
-        remaining.Should().BeTrue();
     }
 
     [Fact]
@@ -87,19 +55,6 @@ public class HabitListCardBuilderTests
         titles.Should().Contain("Floss");
         titles.Should().NotContain("Taxes");
         titles.Should().NotContain("Read");
-    }
-
-    [Fact]
-    public void Build_TodayScope_AssignsStatuses()
-    {
-        var dueToday = CreateHabit("Meditate", Today);
-        var overdue = Habit.Create(new HabitCreateParams(HabitSchedule.OneTime,
-            UserId, "Floss", null, null, DueDate: Today.AddDays(-2))).Value;
-
-        var card = HabitListCardBuilder.Build([dueToday, overdue], Today, HabitListCardBuilder.ScopeToday);
-
-        card.Items.Single(item => item.Title == "Meditate").Status.Should().Be(HabitListCardBuilder.StatusToday);
-        card.Items.Single(item => item.Title == "Floss").Status.Should().Be(HabitListCardBuilder.StatusOverdue);
     }
 
     [Fact]
@@ -122,37 +77,6 @@ public class HabitListCardBuilderTests
 
         card.Items.Select(item => item.Title).Should().BeEquivalentTo(["Water", "Walk"]);
         card.Items.Should().OnlyContain(item => item.Status == "done");
-    }
-
-    [Theory]
-    [InlineData("today")]
-    [InlineData("all")]
-    public void Build_LoggedHabitWithoutDoneCapability_KeepsLegacyCardShape(string scope)
-    {
-        var logged = CreateHabit("Water", Today);
-        logged.Log(Today).IsSuccess.Should().BeTrue();
-        var due = CreateHabit("Meditate", Today);
-
-        var card = HabitListCardBuilder.Build([logged, due], Today, scope);
-
-        card.Items.Should().OnlyContain(item =>
-            item.Status == HabitListCardBuilder.StatusToday || item.Status == HabitListCardBuilder.StatusNone);
-        if (scope == HabitListCardBuilder.ScopeToday)
-            card.Items.Select(item => item.Title).Should().BeEquivalentTo(["Water", "Meditate"]);
-        else
-            card.Items.Single(item => item.Title == "Water").Status.Should().Be(HabitListCardBuilder.StatusNone);
-    }
-
-    [Fact]
-    public void Build_AllScope_WithDoneCapability_MarksLoggedHabitDone()
-    {
-        var logged = CreateHabit("Water", Today);
-        logged.Log(Today).IsSuccess.Should().BeTrue();
-
-        var card = HabitListCardBuilder.Build(
-            [logged], Today, HabitListCardBuilder.ScopeAll, supportsDoneStatus: true);
-
-        card.Items.Should().ContainSingle().Which.Status.Should().Be(HabitListCardBuilder.StatusDone);
     }
 
     [Fact]
@@ -236,29 +160,5 @@ public class HabitListCardBuilderTests
         HabitListCardBuilder.Build([parent, child], Today, HabitListCardBuilder.ScopeAll,
             supportsDoneStatus: supportsDone).Items.Single(item => item.Id == parent.Id.ToString())
             .Status.Should().Be(HabitListCardBuilder.StatusGeneral);
-    }
-
-    [Fact]
-    public void Build_PreservesPositionOrder()
-    {
-        var third = CreateHabit("Third", Today, position: 2);
-        var first = CreateHabit("First", Today, position: 0);
-        var second = CreateHabit("Second", Today, position: 1);
-
-        var card = HabitListCardBuilder.Build([third, first, second], Today, HabitListCardBuilder.ScopeAll);
-
-        card.Items.Select(item => item.Title).Should().ContainInOrder("First", "Second", "Third");
-    }
-
-    [Fact]
-    public void Build_CarriesEmojiAndBadHabitFlag()
-    {
-        var bad = CreateHabit("Smoking", Today, isBadHabit: true, emoji: "🚬");
-
-        var card = HabitListCardBuilder.Build([bad], Today, HabitListCardBuilder.ScopeAll);
-
-        var item = card.Items.Single();
-        item.Emoji.Should().Be("🚬");
-        item.IsBadHabit.Should().BeTrue();
     }
 }

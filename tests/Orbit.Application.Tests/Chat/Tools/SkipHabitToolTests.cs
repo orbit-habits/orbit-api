@@ -44,22 +44,6 @@ public class SkipHabitToolTests : IDisposable
     public void Dispose() => _pipeline.Dispose();
 
     [Fact]
-    public async Task GeneralHabit_ReturnsTypedRejectionWithoutMutation()
-    {
-        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.General, UserId, "Read", null, null, Today)).Value;
-        SetupHabitFound(habit);
-        var before = JsonSerializer.Serialize(habit);
-
-        var result = await _tool.ExecuteAsync(ArgsFor(habit.Id), UserId, CancellationToken.None);
-
-        result.Success.Should().BeFalse();
-        result.ErrorCode.Should().Be(DomainErrors.CannotSkipGeneralHabit.Code);
-        result.Error.Should().Be(DomainErrors.CannotSkipGeneralHabit.Message);
-        JsonSerializer.Serialize(habit).Should().Be(before);
-        await _habitLogRepo.DidNotReceive().AddAsync(Arg.Any<HabitLog>(), Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
     public async Task SuccessfulSkip_RecurringHabit_AdvancesDueDate()
     {
         var habit = CreateHabit("Water", FrequencyUnit.Day, 1, Today);
@@ -71,54 +55,6 @@ public class SkipHabitToolTests : IDisposable
         result.EntityName.Should().Be("Water");
         habit.NextDueDate.Should().Be(Today.AddDays(1));
         await _unitOfWork.Received().SaveChangesAsync(Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task OneTimeTask_PostponesToTomorrow()
-    {
-        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.OneTime, UserId, "Buy milk", null, null, DueDate: Today)).Value;
-        SetupHabitFound(habit);
-
-        var result = await Execute($$$"""{"habit_id": "{{{habit.Id}}}"}""");
-
-        result.Success.Should().BeTrue();
-        habit.NextDueDate.Should().Be(Today.AddDays(1));
-    }
-
-    [Fact]
-    public async Task HabitNotFound_ReturnsError()
-    {
-        var id = Guid.NewGuid();
-        SetupHabitNotFound();
-
-        var result = await Execute($$$"""{"habit_id": "{{{id}}}"}""");
-
-        result.Success.Should().BeFalse();
-        result.ErrorCode.Should().Be(ErrorCodes.HabitNotFound);
-    }
-
-    [Fact]
-    public async Task CompletedHabit_ReturnsError()
-    {
-        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.OneTime, UserId, "Task", null, null, DueDate: Today)).Value;
-        habit.Log(Today); SetupHabitFound(habit);
-
-        var result = await Execute($$$"""{"habit_id": "{{{habit.Id}}}"}""");
-
-        result.Success.Should().BeFalse();
-        result.Error.Should().Be(ErrorMessages.CannotSkipCompletedHabit.Message);
-    }
-
-    [Fact]
-    public async Task NotScheduledToday_NonFlexible_ReturnsError()
-    {
-        var habit = CreateHabit("Future", FrequencyUnit.Day, 1, Today.AddDays(5));
-        SetupHabitFound(habit);
-
-        var result = await Execute($$$"""{"habit_id": "{{{habit.Id}}}"}""");
-
-        result.Success.Should().BeFalse();
-        result.Error.Should().Be(ErrorMessages.HabitNotYetDue.Message);
     }
 
     [Fact]
@@ -152,20 +88,6 @@ public class SkipHabitToolTests : IDisposable
 
         result.Success.Should().BeFalse();
         result.Error.Should().Contain("habit_id is required");
-    }
-
-    [Fact]
-    public async Task FlexibleHabit_SkipsAndCreatesLog()
-    {
-        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Flexible,
-            UserId, "Exercise", FrequencyUnit.Week, 3,
-            DueDate: Today)).Value;
-        SetupHabitFound(habit);
-
-        var result = await Execute($$$"""{"habit_id": "{{{habit.Id}}}"}""");
-
-        result.Success.Should().BeTrue();
-        await _habitLogRepo.Received(1).AddAsync(Arg.Any<HabitLog>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]

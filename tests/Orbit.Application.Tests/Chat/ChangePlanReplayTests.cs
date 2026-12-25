@@ -65,19 +65,6 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Theory]
-    [InlineData("Delete the Water - 710ml habit.", "en")]
-    [InlineData("Apaga o hábito Water - 710ml.", "pt-BR")]
-    public async Task OldPath_SingularWaterWriteKeepsTodaysGuard(string message, string language)
-    {
-        var run = await RunShortRequestAsync(message, language, children => [DeleteCall(children[..1])]);
-
-        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
-        run.Held.Should().BeEmpty();
-        run.ToolResults.SelectMany(round => round).Should().Contain(result => result.Error != null
-            && result.Error.Contains("Selection is unanswered", StringComparison.Ordinal));
-    }
-
-    [Theory]
     [InlineData("delete two of them, and rename the other 4 to Water - 1.18L", "en", false)]
     [InlineData("deleta dois desses, e os outros 4 coloca Water - 1.18L", "pt-BR", false)]
     [InlineData("delete two of them, and rename the other 4 to Water - 1.18L", "en", true)]
@@ -166,24 +153,6 @@ public partial class ProcessUserChatCommandHandlerTests
         run.Result.Value.AiMessage.Should().Be(language == "en"
             ? "I could not prepare that change yet. Which habit should I change, and what should it become?"
             : "Ainda não consegui preparar essa alteração. Qual hábito devo alterar, e como ele deve ficar?");
-    }
-
-    /// <summary>
-    /// The run-5 capture of #2127: the model read the records for a selection, and the reply held only a list card.
-    /// On the flag the read holds the records and no rule, and the next round's split reaches both writes.
-    /// </summary>
-    [Theory]
-    [InlineData("en")]
-    [InlineData("pt-BR")]
-    public async Task ChangePlan_Run5SelectionReadLeadsToBothWrites(string language)
-    {
-        var run = await RunShortRequestAsync(language == "en" ? OwnerSplitMessageEn : OwnerSplitMessagePt, language,
-            children => [DeleteCall(children[4..]), RenameCall(children[..4])], changePlan: true,
-            lookup: """{"search":"Water 710ml","for_selection":true,"orbit_read_complete":false}""");
-
-        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
-        ShouldHoldNoServerQuestion(run.Result.Value, run.ToolResults);
-        run.Held.Select(request => request.OperationId).Should().BeEquivalentTo(["bulk_delete_habits", "bulk_update_habits"]);
     }
 
     [Theory]

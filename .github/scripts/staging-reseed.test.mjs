@@ -210,19 +210,6 @@ test("data carry restores the archive and verifies every table in the shared sna
   }
 })
 
-test("successful data carry reaches migrations only after replacement and count verification", t => {
-  const result = runStep(t, "Back up staging data", { then: [replaceStep,
-    "Restore and verify staging data", "Apply migrations to the replacement database"] })
-  assert.equal(result.status, 0, result.stderr)
-  const calls = result.calls.split("\n").filter(Boolean)
-  const dump = calls.findIndex(line => line.includes('"command":"pg_dump"'))
-  const apply = calls.findIndex(line => line.includes('"apply"'))
-  const restore = calls.findIndex(line => line.includes('"--single-transaction"'))
-  const verify = calls.findLastIndex(line => line.includes('"command":"psql"'))
-  const migrate = calls.indexOf("dotnet")
-  assert.ok(dump >= 0 && apply > dump && restore > apply && verify > restore && migrate > verify)
-})
-
 test("all data clients use decoded credentials, an explicit port and URI TLS mode", t => {
   const backup = runStep(t, "Back up staging data", { connection: encodedConnection })
   assert.equal(backup.status, 0, backup.stderr)

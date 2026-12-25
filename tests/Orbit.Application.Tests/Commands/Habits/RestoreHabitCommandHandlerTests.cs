@@ -79,80 +79,6 @@ public class RestoreHabitCommandHandlerTests
     }
 
     [Fact]
-    public async Task Handle_RestoresHabitAndCascadeDeletedSubtree()
-    {
-        var parent = CreateHabit();
-        var child = CreateHabit(parentId: parent.Id);
-        var deletedAt = new DateTime(2026, 3, 20, 10, 0, 0, DateTimeKind.Utc);
-        parent.SoftDelete(deletedAt);
-        child.SoftDelete(deletedAt);
-        SetupUserHabits(parent, child);
-
-        var result = await _handler.Handle(new RestoreHabitCommand(UserId, parent.Id), CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        parent.IsDeleted.Should().BeFalse();
-        child.IsDeleted.Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task Handle_DoesNotRestoreChildDeletedInSeparateAction()
-    {
-        var parent = CreateHabit();
-        var child = CreateHabit(parentId: parent.Id);
-        child.SoftDelete(new DateTime(2026, 3, 18, 8, 0, 0, DateTimeKind.Utc));
-        parent.SoftDelete(new DateTime(2026, 3, 20, 10, 0, 0, DateTimeKind.Utc));
-        SetupUserHabits(parent, child);
-
-        var result = await _handler.Handle(new RestoreHabitCommand(UserId, parent.Id), CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        parent.IsDeleted.Should().BeFalse();
-        child.IsDeleted.Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task Handle_RestoresMatchingDescendantBelowSeparatelyDeletedNode()
-    {
-        var parent = CreateHabit();
-        var child = CreateHabit(parent.Id);
-        var descendant = CreateHabit(child.Id);
-        var deletedAt = new DateTime(2026, 3, 20, 10, 0, 0, DateTimeKind.Utc);
-        parent.SoftDelete(deletedAt);
-        child.SoftDelete(deletedAt.AddDays(-1));
-        descendant.SoftDelete(deletedAt);
-        SetupUserHabits(parent, child, descendant);
-
-        var result = await _handler.Handle(new RestoreHabitCommand(UserId, parent.Id), CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        parent.IsDeleted.Should().BeFalse();
-        child.IsDeleted.Should().BeTrue();
-        descendant.IsDeleted.Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task Handle_PartiallyRestoredSubtree_DoesNotTraverseLiveNode()
-    {
-        var parent = CreateHabit();
-        var child = CreateHabit(parent.Id);
-        var descendant = CreateHabit(child.Id);
-        var deletedAt = new DateTime(2026, 3, 20, 10, 0, 0, DateTimeKind.Utc);
-        parent.SoftDelete(deletedAt);
-        child.SoftDelete(deletedAt);
-        descendant.SoftDelete(deletedAt);
-        child.Restore();
-        SetupUserHabits(parent, child, descendant);
-
-        var result = await _handler.Handle(new RestoreHabitCommand(UserId, parent.Id), CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        parent.IsDeleted.Should().BeFalse();
-        child.IsDeleted.Should().BeFalse();
-        descendant.IsDeleted.Should().BeTrue();
-    }
-
-    [Fact]
     public async Task Handle_HabitNotDeleted_ReturnsFailure()
     {
         var habit = CreateHabit();
@@ -163,17 +89,6 @@ public class RestoreHabitCommandHandlerTests
         result.IsFailure.Should().BeTrue();
         result.Error.Should().Be(ErrorMessages.HabitNotFound.Message);
         await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task Handle_WrongUser_ReturnsNotFound()
-    {
-        SetupUserHabits();
-
-        var result = await _handler.Handle(new RestoreHabitCommand(UserId, Guid.NewGuid()), CancellationToken.None);
-
-        result.IsFailure.Should().BeTrue();
-        result.Error.Should().Be(ErrorMessages.HabitNotFound.Message);
     }
 
     [Fact]

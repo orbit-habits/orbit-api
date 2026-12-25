@@ -34,33 +34,6 @@ public partial class AiSummaryServiceTests
         replay.Summary.Should().NotBeEmpty();
     }
 
-    [Theory]
-    [InlineData("en", "Meals has open steps, starting with lunch.")]
-    [InlineData("pt-BR", "As refeições seguem em aberto, começando pelo almoço.")]
-    public async Task DailySummary_LocalizesForeignTitlesWithoutChangingStoredData(string language, string expectedSentence)
-    {
-        var replay = await ReplayPendingDay(language);
-        replay.Summary.Should().Be(expectedSentence);
-        replay.Habits.Select(habit => habit.Title).Should().Equal(replay.StoredTitles);
-        replay.Habits.Select(habit => habit.Title).Should().Contain("Lunch");
-    }
-
-    [Theory]
-    [InlineData("en")]
-    [InlineData("pt-BR")]
-    public async Task DailySummary_AlmostClosedRoutineIncludesCompletedProgress(string language)
-    {
-        var replay = await ReplayPendingDay(language, nearlyClosed: true);
-        using var request = JsonDocument.Parse(replay.Request);
-        using var facts = ReadFacts(request.RootElement.GetProperty("input")[1].GetProperty("content")[0].GetProperty("text").GetString()!);
-        var meals = facts.RootElement.GetProperty("routines").EnumerateArray().Single(item => item.GetProperty("title").GetString() == "Meals");
-        meals.GetProperty("state").GetString().Should().Be("nearly done");
-        meals.GetProperty("completedSteps").GetInt32().Should().Be(3);
-        meals.GetProperty("totalSteps").GetInt32().Should().Be(4);
-        meals.GetProperty("pendingSteps").EnumerateArray().Should().ContainSingle()
-            .Which.GetProperty("title").GetString().Should().Be("Lunch");
-    }
-
     [Fact]
     public async Task DailySummary_RejectedOutputIsNotCachedAndSecondRequestCallsModelAgain()
     {

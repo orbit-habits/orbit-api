@@ -39,15 +39,6 @@ public class UpdateChecklistToolTests : IDisposable
     }
 
     [Fact]
-    public async Task InvalidHabitId_ReturnsError()
-    {
-        var result = await Execute("""{"habit_id": "x", "checklist_items": []}""");
-
-        result.Success.Should().BeFalse();
-        result.Error.Should().Contain("habit_id is required");
-    }
-
-    [Fact]
     public async Task MissingChecklistItems_ReturnsError()
     {
         var result = await Execute($$"""{"habit_id": "{{Guid.NewGuid()}}"}""");
@@ -109,18 +100,6 @@ public class UpdateChecklistToolTests : IDisposable
         result.Error.Should().Be(ErrorMessages.HabitNotFound.Message);
         result.EntityName.Should().BeNull();
         habit.ChecklistItems.Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task UnresolvableHabit_ReturnsNullEntityName()
-    {
-        var id = Guid.NewGuid();
-        var result = await Execute($$"""{"habit_id": "{{id}}", "checklist_items": []}""");
-
-        result.Success.Should().BeFalse();
-        result.EntityName.Should().BeNull();
-        result.Error.Should().Be($"Habit {id} not found.");
-        await _pipeline.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]

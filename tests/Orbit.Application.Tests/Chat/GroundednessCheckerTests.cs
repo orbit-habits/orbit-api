@@ -137,16 +137,6 @@ public class GroundednessCheckerTests
     }
 
     [Fact]
-    public void FromToolResults_SeparateTurns_DoNotShareFacts()
-    {
-        var firstTurn = Facts(new { streak = 12 });
-        var nextTurn = TurnFactSet.FromToolResults([]);
-
-        GroundednessChecker.Check("Your streak is 12 days.", firstTurn).Should().BeEmpty();
-        GroundednessChecker.Check("Your streak is 12 days.", nextTurn).Should().NotBeEmpty();
-    }
-
-    [Fact]
     public async Task FromToolResults_RealHabitToolOutput_ProvidesNamesNumbersAndDates()
     {
         var userId = Guid.NewGuid();

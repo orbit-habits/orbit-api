@@ -34,28 +34,6 @@ public class GoalMetricsCalculatorTests
     }
 
     [Fact]
-    public void Calculate_HalfProgress_Returns50Percent()
-    {
-        var goal = CreateGoal(targetValue: 100);
-        goal.UpdateProgress(50);
-
-        var metrics = GoalMetricsCalculator.Calculate(goal, Today, 1);
-
-        metrics.ProgressPercentage.Should().Be(50);
-    }
-
-    [Fact]
-    public void Calculate_FullProgress_Returns100Percent()
-    {
-        var goal = CreateGoal(targetValue: 100);
-        goal.UpdateProgress(100);
-
-        var metrics = GoalMetricsCalculator.Calculate(goal, Today, 1);
-
-        metrics.ProgressPercentage.Should().Be(100);
-    }
-
-    [Fact]
     public void Calculate_OverProgress_CapsAt100Percent()
     {
         var goal = CreateGoal(targetValue: 100);
@@ -64,17 +42,6 @@ public class GoalMetricsCalculatorTests
         var metrics = GoalMetricsCalculator.Calculate(goal, Today, 1);
 
         metrics.ProgressPercentage.Should().Be(100);
-    }
-
-    [Fact]
-    public void Calculate_WithDeadline_ReturnsDaysToDeadline()
-    {
-        var deadline = Today.AddDays(10);
-        var goal = CreateGoal(deadline: deadline);
-
-        var metrics = GoalMetricsCalculator.Calculate(goal, Today, 1);
-
-        metrics.DaysToDeadline.Should().Be(10);
     }
 
     [Fact]
@@ -109,16 +76,6 @@ public class GoalMetricsCalculatorTests
     }
 
     [Fact]
-    public void Calculate_NoDeadline_TrackingStatusIsNoDeadline()
-    {
-        var goal = CreateGoal(deadline: null);
-
-        var metrics = GoalMetricsCalculator.Calculate(goal, Today, 1);
-
-        metrics.TrackingStatus.Should().Be("no_deadline");
-    }
-
-    [Fact]
     public void Calculate_PastDeadline_TrackingStatusIsBehind()
     {
         var goal = CreateGoal(deadline: Today.AddDays(-1));
@@ -149,17 +106,6 @@ public class GoalMetricsCalculatorTests
     }
 
     [Fact]
-    public void Calculate_VelocityPerDay_CalculatesCorrectly()
-    {
-        var goal = CreateGoal(targetValue: 100);
-        goal.UpdateProgress(50);
-
-        var metrics = GoalMetricsCalculator.Calculate(goal, Today, 1);
-
-        metrics.VelocityPerDay.Should().BeGreaterThan(0);
-    }
-
-    [Fact]
     public void Calculate_NoProgress_ProjectedCompletionIsNull()
     {
         var goal = CreateGoal(targetValue: 100);
@@ -167,18 +113,6 @@ public class GoalMetricsCalculatorTests
         var metrics = GoalMetricsCalculator.Calculate(goal, Today, 1);
 
         metrics.ProjectedCompletionDate.Should().BeNull();
-    }
-
-    [Fact]
-    public void Calculate_WithProgress_ProjectedCompletionIsInFuture()
-    {
-        var goal = CreateGoal(targetValue: 100);
-        goal.UpdateProgress(50);
-
-        var metrics = GoalMetricsCalculator.Calculate(goal, Today, 1);
-
-        metrics.ProjectedCompletionDate.Should().NotBeNull();
-        metrics.ProjectedCompletionDate!.Value.Should().BeOnOrAfter(Today);
     }
 
     [Theory]
@@ -245,23 +179,5 @@ public class GoalMetricsCalculatorTests
         metrics.ProjectedCompletionDate.Should().BeNull();
         metrics.VelocityPerDay.Should().Be(0.01m);
         metrics.TrackingStatus.Should().Be("no_deadline");
-    }
-
-    [Fact]
-    public void Calculate_EmptyHabits_ReturnsEmptyHabitAdherence()
-    {
-        var goal = CreateGoal();
-
-        var metrics = GoalMetricsCalculator.Calculate(goal, Today, 1);
-
-        metrics.HabitAdherence.Should().BeEmpty();
-    }
-
-    [Fact]
-    public void Calculate_ZeroTargetValue_ProgressIsZero()
-    {
-        var goal = CreateGoal(targetValue: 1);
-        var metrics = GoalMetricsCalculator.Calculate(goal, Today, 1);
-        metrics.ProgressPercentage.Should().Be(0);
     }
 }

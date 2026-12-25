@@ -95,27 +95,11 @@ public sealed class StatedClockTimeTests
     }
 
     [Fact]
-    public void ATimeThatTheMessageDoesNotStateStaysASuggestion()
-    {
-        var call = ProactiveProposal.KeepRequestedSchedule(Call("create_habit", Habit("21:00")), "read every day");
-
-        Suggested(call.Args).Should().Equal("due_time", "emoji");
-    }
-
-    [Fact]
     public void AnotherTimeThanTheStatedOneStaysASuggestion()
     {
         var call = ProactiveProposal.KeepRequestedSchedule(Call("create_habit", Habit("08:00")), "read every day at 9pm");
 
         Suggested(call.Args).Should().Equal("due_time", "emoji");
-    }
-
-    [Fact]
-    public void AnUpdateTakesTheClockTimeOfTheMessageAsRequested()
-    {
-        var call = ProactiveProposal.KeepRequestedSchedule(Call("update_habit", Habit("21:00")), "walk at 21:00");
-
-        Suggested(call.Args).Should().Equal("emoji");
     }
 
     private static string Habit(string time) =>

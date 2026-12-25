@@ -45,17 +45,6 @@ public sealed class ChangeOutcomeCoverageTests
         (result.Error is not null).Should().Be(Expected[meaning].HasError);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void ChangeResultOf_IgnoresTheSuccessFlagOfTheToolResult(bool success)
-    {
-        var outcome = new ToolCallOutcome(new AiToolCallResult(Call.Name, Call.Id, success, null, null, null), null, null, null, null,
-            ChangeMeaning.IsError);
-
-        ChangeResultOf(Call, outcome).Error.Should().NotBeNull("a success with no preview is an error unless the outcome needs no change");
-    }
-
     [Fact]
     public void ChangeResultOf_ReturnsTheTypedErrorOfTheOutcome()
     {

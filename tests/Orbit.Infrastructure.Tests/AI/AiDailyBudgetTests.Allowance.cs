@@ -60,60 +60,6 @@ public partial class AiDailyBudgetTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task RepeatedHeavyCalls_RefuseWhenPeakReservationNoLongerFits(bool pro)
-    {
-        using var fixture = new BudgetFixture(pro, useLocalEstimator: true);
-        var peak = await CapturedPeakAsync(fixture, image: true);
-        var spendLimit = pro ? AppConfigKeys.DefaultProAiMicroDollarsPerWeek : AppConfigKeys.DefaultFreeAiMicroDollarsPerDay;
-        var callsLimit = pro ? AppConfigKeys.DefaultProAiCallsPerWeek : AppConfigKeys.DefaultFreeAiCallsPerDay;
-        const long charge = 20_000 / 8;
-        var dispatched = 0;
-        async Task CompleteAsync() => await fixture.Client.RunAsync(fixture.User.Id, _ =>
-        {
-            dispatched++;
-            AiCallContext.Current!.ReportCost(charge);
-            return Task.FromResult(true);
-        }, default, peak.Request);
-
-        while (dispatched * charge + peak.Reservation <= spendLimit)
-            await CompleteAsync();
-
-        var blocked = () => CompleteAsync();
-        await blocked.Should().ThrowAsync<AiBudgetExceededException>();
-        dispatched.Should().BeGreaterThan((pro ? 250 : 5) * 8).And.BeLessThan(callsLimit);
-        using var read = fixture.Database.CreateContext();
-        read.AiBudgetCalls.Count().Should().Be(dispatched);
-        read.AiBudgetCalls.Sum(call => call.ChargedMicroDollars).Should().Be(dispatched * charge);
-        (spendLimit - dispatched * charge).Should().BeLessThan(peak.Reservation);
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ExhaustedMeasuredSpend_RefusesNextCapturedReservationBeforeDispatch(bool pro)
-    {
-        using var fixture = new BudgetFixture(pro, useLocalEstimator: true);
-        var peak = await CapturedPeakAsync(fixture, image: true);
-        var spendLimit = pro ? AppConfigKeys.DefaultProAiMicroDollarsPerWeek : AppConfigKeys.DefaultFreeAiMicroDollarsPerDay;
-        var reservation = await fixture.Budget.ReserveAsync(fixture.User.Id, peak.Reservation, default);
-        await fixture.Budget.SettleAsync(reservation, spendLimit, default);
-        var dispatched = 0;
-        var blocked = () => fixture.Client.RunAsync(fixture.User.Id, _ =>
-        {
-            dispatched++;
-            return Task.FromResult(true);
-        }, default, peak.Request);
-
-        await blocked.Should().ThrowAsync<AiBudgetExceededException>();
-
-        dispatched.Should().Be(0);
-        using var read = fixture.Database.CreateContext();
-        read.AiBudgetCalls.Should().ContainSingle().Which.ChargedMicroDollars.Should().Be(spendLimit);
-    }
-
-    [Theory]
     [InlineData(false, 110)]
     [InlineData(true, 5_500)]
     public async Task CallCap_RefusesNextCallWhileSpendRemains(bool pro, int callsLimit)

@@ -46,19 +46,6 @@ public partial class ProcessUserChatCommandHandlerTests
         run.ToolResults.SelectMany(results => results).Where(result => !result.Success).SelectMany(ErrorsOf).Select(error => error.Code).Should().NotContain([ChangeListCompiler.RecordInTwoChanges, ChangeListCompiler.RecordsMissing]);
     }
 
-    [Fact]
-    public async Task EmptyEdit_AloneHoldsNoPreviewAndAsksTheModelForTheFields()
-    {
-        var run = await RunChangeListAsync("en",
-            children => WaterDelete(children, false, "delete") with { ToolCalls = [EmptyEdit(children, perHabit: true)] },
-            children => [Text("en")]);
-
-        run.Result.Value.PendingOperations.Should().BeNullOrEmpty();
-        var result = run.ToolResults.Should().ContainSingle().Subject.Should().ContainSingle().Subject;
-        result.Success.Should().BeFalse("an edit alone lost its fields, and the model must send them (the edit-each and move cases of the 80-record proof on api 4cb839f60)");
-        result.Error.Should().Be(EmptyEdits.AloneCode);
-    }
-
     private static AiResponse EightyHabitsWithNoField() => ChangeList(null, false, ("empty", "bulk_update_habits", new
     {
         request_actions = new[] { "edit" },

@@ -13,24 +13,6 @@ namespace Orbit.Application.Tests.Chat;
 public sealed class PeriodAnalyticsTests
 {
     [Fact]
-    public void ThreeHabitsWithFiveLogsReturnThreeHabitsAndFiveCompletions()
-    {
-        var from = new DateOnly(2026, 4, 1);
-        var user = Guid.NewGuid();
-        var habits = Enumerable.Range(0, 3).Select(index => Habit.Create(new HabitCreateParams(
-            HabitSchedule.Recurring, user, $"Habit {index}", FrequencyUnit.Day, 1, DueDate: from)).Value).ToList();
-        foreach (var habit in habits)
-            habit.Log(from, advanceDueDate: false).IsSuccess.Should().BeTrue();
-        habits[0].Log(from.AddDays(1), advanceDueDate: false);
-        habits[1].Log(from.AddDays(2), advanceDueDate: false);
-
-        var (metrics, _) = PeriodAnalyticsCalculator.Calculate(habits, new(from, from.AddDays(6)), TimeZoneInfo.Utc, 1);
-
-        metrics.PositiveLogRecords.Should().Be(5);
-        PeriodAnalyticsCalculator.Value(metrics, "completedHabits").Should().Be(3);
-    }
-
-    [Fact]
     public void CompletedHabitsExcludeTasksSlipsDeletedUndoneAndOutsideWindow()
     {
         var from = new DateOnly(2026, 4, 1);

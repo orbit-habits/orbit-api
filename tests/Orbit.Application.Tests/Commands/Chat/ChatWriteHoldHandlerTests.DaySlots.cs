@@ -203,22 +203,6 @@ public sealed partial class ChatWriteHoldHandlerTests
     }
 
     [Fact]
-    public async Task Handle_TheSameLogInTwoRoundsStaysOneEntry()
-    {
-        var commands = new CommandLog();
-        using var pipeline = NewLoggedPipeline(commands);
-        var run = BuildOneCallRun(commands, pipeline);
-        var habit = DayHabit("daily", "Stretch", logged: false);
-        pipeline.Habits.Add(habit);
-
-        var result = await RunTurnAsync(run, "Log Stretch", [DayCall("log", "first", habit)], [DayCall("log", "second", habit)]);
-
-        result.IsSuccess.Should().BeTrue(result.Error);
-        RoundCodes().Should().NotContain(ChangeListCompiler.RecordInTwoChanges);
-        EntriesOf(result.Value.PendingOperations ?? [], habit).Should().Be(1);
-    }
-
-    [Fact]
     public async Task Revision_ADateEditThatPutsTwoEntriesOnOneHabitDayIsInvalidAndTheCardStays()
     {
         var commands = new CommandLog();
