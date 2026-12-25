@@ -29,8 +29,7 @@ internal static class PostgresTestDatabase
     /// </summary>
     internal static async Task CreateAsync(string connectionString, string? targetMigration = null)
     {
-        var template = await Templates
-            .GetOrAdd(targetMigration ?? "", _ => new Lazy<Task<string>>(() => CreateTemplateAsync(targetMigration))).Value;
+        var template = await TemplateAsync(targetMigration);
         var database = new NpgsqlConnectionStringBuilder(connectionString).Database;
         await using var connection = new NpgsqlConnection(ServerConnection().ConnectionString);
         await connection.OpenAsync();
@@ -62,8 +61,24 @@ internal static class PostgresTestDatabase
     private static NpgsqlConnectionStringBuilder ServerConnection(string? database = null)
     {
         var connection = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(ConnectionVariable)) { Pooling = false };
-        if (database is not null) connection.Database = database;
+        connection.Database = database ?? connection.Database ?? "postgres";
         return connection;
+    }
+
+    /// <summary>A template that fails is not kept, so it fails one test and the next test makes a new one.</summary>
+    private static async Task<string> TemplateAsync(string? targetMigration)
+    {
+        var target = targetMigration ?? "";
+        var template = Templates.GetOrAdd(target, _ => new Lazy<Task<string>>(() => CreateTemplateAsync(targetMigration)));
+        try
+        {
+            return await template.Value;
+        }
+        catch
+        {
+            Templates.TryRemove(KeyValuePair.Create(target, template));
+            throw;
+        }
     }
 
     private static ServiceProvider DatabaseServices(string connectionString)
@@ -116,7 +131,13 @@ internal static class PostgresTestDatabase
         foreach (var template in abandoned)
         {
             await using var drop = new NpgsqlCommand($"DROP DATABASE IF EXISTS \"{template}\"", owner);
-            await drop.ExecuteNonQueryAsync();
+            try
+            {
+                await drop.ExecuteNonQueryAsync();
+            }
+            catch (PostgresException)
+            {
+            }
         }
 
         return owner;
