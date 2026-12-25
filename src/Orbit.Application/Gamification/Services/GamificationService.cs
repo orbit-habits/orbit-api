@@ -245,7 +245,7 @@ public partial class GamificationService(
         if (!checkBatchContext)
             return xp;
 
-        if (!earned.Contains(AchievementDefinitions.Liftoff) && context.TotalLogCount == 1)
+        if (!earned.Contains(AchievementDefinitions.Liftoff) && context.TotalLogCount >= 1)
             AchievementChecks.TryGrant(AchievementDefinitions.Liftoff, user, earned, newAchievements);
 
         if (!earned.Contains(AchievementDefinitions.Unstoppable))
@@ -335,7 +335,7 @@ public partial class GamificationService(
             var completedGoals = await repos.GoalRepository.CountAsync(
                 g => g.UserId == userId && g.Status == Domain.Enums.GoalStatus.Completed, ct);
 
-            if (!earned.Contains(AchievementDefinitions.GoalCrusher) && completedGoals == 1)
+            if (!earned.Contains(AchievementDefinitions.GoalCrusher) && completedGoals >= 1)
                 AchievementChecks.TryGrant(AchievementDefinitions.GoalCrusher, user, earned, newAchievements);
 
             if (!earned.Contains(AchievementDefinitions.Overachiever) && completedGoals >= 5)

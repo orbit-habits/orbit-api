@@ -263,11 +263,9 @@ public class GamificationServiceTests
 
         streakState!.CurrentStreak.Should().Be(1);
         result!.XpEarned.Should().Be(11);
-        result.NewAchievementIds.Should().BeEquivalentTo(extraHabitCount == 0
-            ? [AchievementDefinitions.Liftoff]
-            : []);
-        user.TotalXp.Should().Be(extraHabitCount == 0 ? 106 : 81);
-        user.Level.Should().Be(extraHabitCount == 0 ? 2 : 1);
+        result.NewAchievementIds.Should().BeEquivalentTo([AchievementDefinitions.Liftoff]);
+        user.TotalXp.Should().Be(106);
+        user.Level.Should().Be(2);
         await _habitRepo.Received(1).ProjectAsync(
             Arg.Any<Expression<Func<Habit, bool>>>(),
             Arg.Any<Func<IQueryable<Habit>, IQueryable<HabitScheduleSnapshot>>>(),
@@ -582,6 +580,19 @@ public class GamificationServiceTests
         await _achievementRepo.Received().AddAsync(
             Arg.Is<UserAchievement>(a => a.AchievementId == AchievementDefinitions.GoalCrusher),
             Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task ProcessGoalCompleted_SeveralFirstGoalsAtOnce_GrantsGoalCrusher()
+    {
+        SetupUserLookup(CreateProUser());
+        SetupNoEarnedAchievements();
+        SetupCompletedGoalCount(3);
+
+        await _sut.ProcessGoalCompleted(UserId, GoalId);
+
+        await _achievementRepo.Received(1).AddAsync(
+            Arg.Is<UserAchievement>(a => a.AchievementId == AchievementDefinitions.GoalCrusher), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -1051,7 +1062,7 @@ public class GamificationServiceTests
     }
 
     [Fact]
-    public async Task ProcessHabitsLogged_ThreeHabits_DoesNotGrantLiftoffSinceTotalLogsExceedOne()
+    public async Task ProcessHabitsLogged_ThreeFirstHabitsAtOnce_GrantsLiftoffOnce()
     {
         var user = CreateProUser();
         SetupUserLookup(user);
@@ -1067,7 +1078,7 @@ public class GamificationServiceTests
 
         await _sut.ProcessHabitsLogged(UserId, [habit1.Id, habit2.Id, habit3.Id]);
 
-        await _achievementRepo.DidNotReceive().AddAsync(
+        await _achievementRepo.Received(1).AddAsync(
             Arg.Is<UserAchievement>(a => a.AchievementId == AchievementDefinitions.Liftoff),
             Arg.Any<CancellationToken>());
     }
