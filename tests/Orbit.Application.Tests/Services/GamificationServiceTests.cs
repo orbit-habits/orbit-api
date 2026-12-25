@@ -136,6 +136,7 @@ public class GamificationServiceTests
 
     private void SetupUserLookup(User user)
     {
+        _userRepo.GetByIdAsync(UserId, Arg.Any<CancellationToken>()).Returns(user);
         _userRepo.FindOneTrackedAsync(
             Arg.Any<Expression<Func<User, bool>>>(),
             Arg.Any<Func<IQueryable<User>, IQueryable<User>>?>(),
@@ -1394,23 +1395,25 @@ public class GamificationServiceTests
             AchievementDefinitions.GoalCrusher,
             AchievementDefinitions.OnboardingComplete
         };
+        var earned = new List<UserAchievement>();
         _achievementRepo.FindAsync(
                 Arg.Any<Expression<Func<UserAchievement, bool>>>(),
                 Arg.Any<CancellationToken>())
-            .Returns(
-                new List<UserAchievement>(),
-                new List<UserAchievement>(),
-                foundingAchievements.Select(id => UserAchievement.Create(UserId, id)).ToList());
+            .Returns(_ => earned.ToList());
+        _achievementRepo.AddAsync(Arg.Any<UserAchievement>(), Arg.Any<CancellationToken>())
+            .Returns(call => { earned.Add(call.Arg<UserAchievement>()); return Task.CompletedTask; });
         _foundingAchievementReader.ReadEvidenceAsync(UserId, Arg.Any<CancellationToken>())
             .Returns(new FoundingAchievementEvidence(true, true, true, true, true));
 
         var first = await _sut.ReconcileFoundingAchievementsAsync(UserId);
+        _foundingAchievementReader.ClearReceivedCalls();
         var second = await _sut.ReconcileFoundingAchievementsAsync(UserId);
 
         first.Should().BeEquivalentTo(foundingAchievements);
         second.Should().BeEmpty();
         await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
-        await _foundingAchievementReader.Received(1).ReadEvidenceAsync(
+        await _unitOfWork.Received(1).AcquireAdvisoryLockAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await _foundingAchievementReader.DidNotReceive().ReadEvidenceAsync(
             UserId,
             Arg.Any<CancellationToken>());
     }
@@ -1452,6 +1455,7 @@ public class GamificationServiceTests
         _foundingAchievementReader.ReadEvidenceAsync(UserId, Arg.Any<CancellationToken>())
             .Returns(
                 new FoundingAchievementEvidence(true, false, false, false, false),
+                new FoundingAchievementEvidence(true, false, false, false, false),
                 new FoundingAchievementEvidence(false, false, false, false, false));
         _unitOfWork.SaveChangesAsync(Arg.Any<CancellationToken>())
             .ThrowsAsync(new DbUpdateException(
@@ -1465,7 +1469,7 @@ public class GamificationServiceTests
         var granted = await _sut.ReconcileFoundingAchievementsAsync(UserId);
 
         granted.Should().BeEmpty();
-        await _foundingAchievementReader.Received(2).ReadEvidenceAsync(
+        await _foundingAchievementReader.Received(3).ReadEvidenceAsync(
             UserId,
             Arg.Any<CancellationToken>());
         _unitOfWork.Received(1).ResetTracking();
