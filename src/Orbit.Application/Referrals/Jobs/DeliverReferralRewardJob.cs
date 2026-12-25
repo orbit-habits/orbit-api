@@ -14,12 +14,18 @@ public sealed class DeliverReferralRewardJob(
     IPushNotificationService push,
     IUnitOfWork unitOfWork)
 {
+    /// <summary>
+    /// The account row is locked only after the last answer of Stripe, because every other write of the person waits for it.
+    /// The push goes out after the commit for the same reason. A retry finds the coupon again by its key.
+    /// </summary>
     [AutomaticRetry(Attempts = 26, DelaysInSeconds = new[] { 60, 300, 3600 }, OnAttemptsExceeded = AttemptsExceededAction.Fail)]
-    public Task ExecuteAsync(Guid referralId, Guid userId, CancellationToken cancellationToken) =>
-        unitOfWork.ExecuteInTransactionAsync(async ct =>
+    public async Task ExecuteAsync(Guid referralId, Guid userId, CancellationToken cancellationToken)
+    {
+        (string Title, string Body)? notice = null;
+        await unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
+            notice = null;
             await unitOfWork.AcquireAdvisoryLockAsync($"referral-delivery:{referralId}:{userId}", ct);
-            await unitOfWork.AcquireUserRowLockAsync(userId, ct);
             var referral = await repos.ReferralRepository.FindOneTrackedAsync(r => r.Id == referralId, cancellationToken: ct);
             if (referral is null)
                 return;
@@ -41,15 +47,23 @@ public sealed class DeliverReferralRewardJob(
                     && !string.IsNullOrWhiteSpace(user.StripeSubscriptionId))
                     await rewards.ApplyCouponToSubscriptionAsync(user.StripeSubscriptionId, couponId, ct);
                 else
+                {
+                    await unitOfWork.AcquireUserRowLockAsync(userId, ct);
+                    await repos.UserRepository.ReloadAsync(user, ct);
                     user.AddReferralCoupon(couponId);
+                }
             }
 
             var (title, body) = GetNotificationContent(user, userId == referral.ReferrerId, kind);
             await repos.NotificationRepository.AddAsync(Notification.Create(userId, title, body, NotificationUrls.Profile), ct);
-            await push.SendToUserAsync(userId, title, body, NotificationUrls.Profile, ct);
             referral.MarkRewardDelivered(userId);
             await unitOfWork.SaveChangesAsync(ct);
+            notice = (title, body);
         }, cancellationToken);
+
+        if (notice is { } sent)
+            await push.SendToUserAsync(userId, sent.Title, sent.Body, NotificationUrls.Profile, cancellationToken);
+    }
 
     private static (string Title, string Body) GetNotificationContent(User user, bool isReferrer, ReferralRewardKind kind)
     {
