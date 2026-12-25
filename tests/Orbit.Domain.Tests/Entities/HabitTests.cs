@@ -2067,7 +2067,7 @@ public class HabitTests
     }
 
     [Fact]
-    public void RemoveAllGoals_RemovesBothSidesAndRestoresManualGoalProgress()
+    public void SoftDelete_KeepsTheGoalLinksAndRestoresManualGoalProgress()
     {
         var habit = CreateValidHabit();
         var firstGoal = Goal.Create(ValidUserId, "Fitness", 10, "workouts").Value;
@@ -2077,11 +2077,9 @@ public class HabitTests
         firstGoal.SyncStandardProgress(3);
         secondGoal.SyncStandardProgress(4);
 
-        habit.RemoveAllGoals();
+        habit.SoftDelete();
 
-        habit.Goals.Should().BeEmpty();
-        firstGoal.Habits.Should().BeEmpty();
-        secondGoal.Habits.Should().BeEmpty();
+        habit.Goals.Should().Equal(firstGoal, secondGoal);
         firstGoal.CurrentValue.Should().Be(0);
         secondGoal.CurrentValue.Should().Be(0);
         firstGoal.IsProgressDerived.Should().BeFalse();

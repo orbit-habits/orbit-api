@@ -72,7 +72,10 @@ public class GetGoalReviewQueryHandler(
             goalList.Select(g => g.Title).Concat(goalList.SelectMany(g => g.Habits).Select(h => h.Title)).ToArray());
 
         if (result.IsFailure)
+        {
+            await payGate.RefundLastAiMessage(request.UserId, unitOfWork, CancellationToken.None);
             return result.PropagateError<GoalReviewResponse>();
+        }
 
         cache.Set(cacheKey, result.Value, new MemoryCacheEntryOptions
         {

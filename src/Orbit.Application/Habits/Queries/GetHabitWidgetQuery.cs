@@ -152,7 +152,10 @@ public class GetHabitWidgetQueryHandler(
         IReadOnlySet<Guid> dueDateResolution)
     {
         var scheduledDates = HabitScheduleService.GetScheduledDates(habit, date, date, weekStartDay);
-        return scheduledDates.Count > 0
+        var isDue = scheduledDates.Count > 0
+            && (habit.Schedule != HabitSchedule.Flexible
+                || HabitScheduleService.IsFlexibleHabitDueOnDate(habit, date, habit.Logs, weekStartDay));
+        return isDue
             || (!habit.IsCompleted && HabitScheduleService.IsOverdueOnDate(
                 habit,
                 date,

@@ -401,4 +401,17 @@ public class SkipHabitCommandHandlerTests
             Arg.Any<CancellationToken>())
             .Returns(habit);
     }
+
+    [Fact]
+    public async Task Handle_OneTimeTaskDueLater_MovesToTheDayAfterItsDueDate()
+    {
+        var task = Habit.Create(new HabitCreateParams(HabitSchedule.OneTime,
+            UserId, "Renew the passport", null, null, DueDate: Today.AddDays(6))).Value;
+        SetupHabitFound(task);
+
+        var result = await _handler.Handle(new SkipHabitCommand(UserId, task.Id, Today.AddDays(6)), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        task.NextDueDate.Should().Be(Today.AddDays(7));
+    }
 }

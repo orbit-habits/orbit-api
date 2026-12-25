@@ -868,4 +868,34 @@ public class UpdateHabitCommandHandlerTests
         result.ErrorCode.Should().Be(Orbit.Application.Common.ErrorCodes.GeneralMismatchWithChildren);
         await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Handle_TitleEditOfADoneUndatedTask_KeepsItDone(bool fields)
+    {
+        var task = Habit.Create(new HabitCreateParams(HabitSchedule.General, UserId, "Buy a lamp", null, null, Today)).Value;
+        task.Log(Today).IsSuccess.Should().BeTrue();
+        _habitRepo.FindOneTrackedAsync(
+                Arg.Any<Expression<Func<Habit, bool>>>(),
+                Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(task);
+        _habitRepo.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns(Array.Empty<Habit>());
+        _unitOfWork.ExecuteInTransactionAsync(
+                Arg.Any<Func<CancellationToken, Task<Result<string>>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.ArgAt<Func<CancellationToken, Task<Result<string>>>>(0)(call.ArgAt<CancellationToken>(1)));
+
+        Result result = fields
+            ? await _handler.Handle(new UpdateHabitFieldsCommand(UserId, task.Id,
+                new BulkHabitChanges(HasTitle: true, Title: "Buy a desk lamp", HasIsGeneral: true, IsGeneral: true)), CancellationToken.None)
+            : await _handler.Handle(new UpdateHabitCommand(UserId, task.Id, "Buy a desk lamp", null, null, null,
+                IsGeneral: true), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue(result.Error);
+        task.Title.Should().Be("Buy a desk lamp");
+        task.IsCompleted.Should().BeTrue();
+        await _payGate.DidNotReceive().CanCreateHabits(Arg.Any<Guid>(), Arg.Any<int>(), Arg.Any<CancellationToken>());
+    }
 }

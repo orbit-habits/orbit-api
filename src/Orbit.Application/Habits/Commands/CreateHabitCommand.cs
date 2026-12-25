@@ -166,7 +166,7 @@ public partial class CreateHabitCommandHandler(
         var subPosition = 0;
         foreach (var subTitle in request.SubHabits)
         {
-            var childResult = Habit.Create(new HabitCreateParams(parent.Schedule == HabitSchedule.General ? HabitSchedule.General
+            var childResult = Habit.Create(new HabitCreateParams(parent.Schedule is HabitSchedule.General or HabitSchedule.Flexible ? parent.Schedule
                     : parent.FrequencyUnit is null ? HabitSchedule.OneTime : HabitSchedule.Recurring,
                 request.UserId,
                 subTitle,

@@ -189,4 +189,20 @@ public class GetHabitWidgetQueryHandlerTests
                 Arg.Any<CancellationToken>())
             .Returns(habits.ToList().AsReadOnly());
     }
+
+    [Theory]
+    [InlineData(3, 0)]
+    [InlineData(2, 1)]
+    public async Task Handle_FlexibleHabit_IsPendingOnlyWhileItsWeekNeedsMore(int doneThisWeek, int expectedItems)
+    {
+        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Flexible, UserId, "Gym",
+            FrequencyUnit.Week, 3, DueDate: Today.AddDays(-4))).Value;
+        for (var offset = 0; offset < doneThisWeek; offset++)
+            habit.Log(Today.AddDays(offset - 4)).IsSuccess.Should().BeTrue();
+        SetupHabits(habit);
+
+        var result = await _handler.Handle(new GetHabitWidgetQuery(UserId), CancellationToken.None);
+
+        result.Value.Items.Should().HaveCount(expectedItems);
+    }
 }

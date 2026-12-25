@@ -11,7 +11,7 @@ namespace Orbit.Application.Habits.Commands;
 
 public record DuplicateHabitCommand(
     Guid UserId,
-    Guid HabitId) : IRequest<Result<Guid>>;
+    Guid HabitId) : IRequest<Result<Guid>>, IIdempotentCommand;
 
 public class DuplicateHabitCommandHandler(
     IGenericRepository<Habit> habitRepository,
@@ -111,7 +111,7 @@ public class DuplicateHabitCommandHandler(
         CancellationToken cancellationToken)
     {
         var childPosition = 0;
-        foreach (var child in childLookup[originalParentId])
+        foreach (var child in childLookup[originalParentId].OrderBy(h => h.Position ?? int.MaxValue).ThenBy(h => h.CreatedAtUtc))
         {
             var childCopy = CloneHabit(child, newParentId, childPosition++, completionLogsBySourceId);
             if (childCopy.IsFailure) continue;
@@ -152,7 +152,8 @@ public class DuplicateHabitCommandHandler(
             ReminderTimes: source.ReminderTimes,
             Position: position,
             IntervalWeeks: source.IntervalWeeks,
-            MonthDays: source.MonthDays));
+            MonthDays: source.MonthDays,
+            OriginalDayOfMonth: source.OriginalDayOfMonth));
 
         if (created.IsFailure)
             return created;

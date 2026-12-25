@@ -201,6 +201,25 @@ public class RestoreHabitCommandHandlerTests
     }
 
     [Fact]
+    public async Task Handle_GoalWithAnotherLiveHabit_CountsTheRestoredHabitAgain()
+    {
+        var habit = CreateHabit();
+        var goal = Goal.Create(UserId, "Exercise", 10, "sessions").Value;
+        goal.AddHabit(habit);
+        goal.AddHabit(CreateHabit());
+        goal.SyncStandardProgress(3).IsSuccess.Should().BeTrue();
+        habit.SoftDelete(new DateTime(2026, 3, 20, 10, 0, 0, DateTimeKind.Utc));
+        SetupUserHabits(habit);
+
+        var result = await _handler.Handle(new RestoreHabitCommand(UserId, habit.Id), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        await _goalCompletionService.Received(1).SyncDerivedGoalsAsync(
+            UserId, Arg.Is<IReadOnlyCollection<Guid>>(ids => ids.Single() == goal.Id),
+            Arg.Any<DateOnly>(), Arg.Any<bool>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task Handle_SequentialRootRestores_SecondAtCeilingIsRefused()
     {
         var first = CreateHabit();

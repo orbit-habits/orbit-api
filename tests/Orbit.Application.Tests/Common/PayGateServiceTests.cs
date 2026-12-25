@@ -619,4 +619,20 @@ public class PayGateServiceTests
         }
     }
 
+    [Fact]
+    public async Task RefundLastAiMessage_GivesBackTheMessageOfTheLastReservation()
+    {
+        var user = CreateFreeUser();
+        user.StartTrial(DateTime.UtcNow.AddDays(-1));
+        _userRepo.FindOneTrackedAsync(Arg.Any<Expression<Func<User, bool>>>(),
+            Arg.Any<Func<IQueryable<User>, IQueryable<User>>?>(), Arg.Any<CancellationToken>()).Returns(user);
+        var work = Substitute.For<IUnitOfWork>();
+        (await _sut.TryConsumeAiMessage(UserId, work)).IsSuccess.Should().BeTrue();
+        user.AiMessagesUsedToday.Should().Be(1);
+
+        var refund = await _sut.RefundLastAiMessage(UserId, work);
+
+        refund.IsSuccess.Should().BeTrue();
+        user.AiMessagesUsedToday.Should().Be(0);
+    }
 }

@@ -81,13 +81,7 @@ public class RestoreHabitCommandHandler(
         CancellationToken cancellationToken)
     {
         var restoredHabits = state.RestoredHabits;
-        var goalIds = restoredHabits
-            .SelectMany(restoredHabit => restoredHabit.Goals)
-            .Where(goal => !goal.IsDeleted && goal.UserId == userId && goal.IsProgressDerived)
-            .Select(goal => goal.Id)
-            .Distinct()
-            .ToList();
-
+        var goalIds = await HabitHierarchy.GoalsToSyncOnRestoreAsync(restoredHabits, userId, habitRepository, cancellationToken);
         foreach (var inSubtree in restoredHabits)
             inSubtree.Restore();
 

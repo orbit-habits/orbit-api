@@ -267,7 +267,7 @@ public class UpdateHabitCommandHandler(
             UserToday: today,
             IntervalWeeks: request.IntervalWeeks ?? habit.IntervalWeeks,
             StartDate: request.StartDate,
-            ResetCompletion: request.IsGeneral == true,
+            ResetCompletion: request.IsGeneral == true && habit.Schedule != HabitSchedule.General,
             MonthDays: request.MonthDays));
 
     }

@@ -1,4 +1,5 @@
 using Orbit.Domain.Entities;
+using Orbit.Domain.Interfaces;
 
 namespace Orbit.Application.Habits.Services;
 
@@ -68,11 +69,36 @@ internal static class HabitHierarchy
             if (!deletedIds.Add(habit.Id))
                 continue;
 
-            habit.RemoveAllGoals();
             habit.SoftDelete(deletedAtUtc);
             deleted.Add(habit);
         }
 
         return deleted;
+    }
+
+    /// <summary>
+    /// The goals to count again when these habits return, read before the restore. The delete of its last live habit
+    /// sets a goal to zero, so any other value either counts another live habit or was typed by the person after
+    /// that delete. A typed value stays.
+    /// </summary>
+    public static async Task<List<Guid>> GoalsToSyncOnRestoreAsync(
+        IEnumerable<Habit> habits, Guid userId, IGenericRepository<Habit> repository, CancellationToken cancellationToken)
+    {
+        var goals = habits
+            .SelectMany(habit => habit.Goals)
+            .Where(goal => !goal.IsDeleted && goal.UserId == userId)
+            .DistinctBy(goal => goal.Id)
+            .ToLookup(goal => goal.IsProgressDerived || goal.CurrentValue == 0, goal => goal.Id);
+        var goalIds = goals[true].ToList();
+        var valuedIds = goals[false].ToList();
+        if (valuedIds.Count == 0)
+            return goalIds;
+
+        var countedIds = await repository.ProjectAsync(
+            habit => habit.UserId == userId && habit.Goals.Any(goal => valuedIds.Contains(goal.Id)),
+            query => query.SelectMany(habit => habit.Goals).Select(goal => goal.Id),
+            cancellationToken);
+        goalIds.AddRange(valuedIds.Intersect(countedIds));
+        return goalIds;
     }
 }

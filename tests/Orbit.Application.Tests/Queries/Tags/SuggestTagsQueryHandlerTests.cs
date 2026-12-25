@@ -150,4 +150,19 @@ public class SuggestTagsQueryHandlerTests
         result.Value.Tags.Select(t => t.Name).Should().OnlyHaveUniqueItems();
         result.Value.Tags.Select(t => t.Name).Should().ContainSingle(name => name == "Fit");
     }
+
+    [Fact]
+    public async Task Handle_AiFails_GivesTheMessageBack()
+    {
+        GivenPayGateAllows();
+        GivenExistingTags();
+        _suggestionService.SuggestTagsAsync(
+                Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<IReadOnlyList<string>>(),
+                Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Failure<IReadOnlyList<string>>("AI tag suggestion temporarily unavailable"));
+
+        await _handler.Handle(Query(), CancellationToken.None);
+
+        await _payGate.Received(1).RefundLastAiMessage(UserId, _unitOfWork, Arg.Any<CancellationToken>());
+    }
 }

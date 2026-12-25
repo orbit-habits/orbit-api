@@ -108,7 +108,7 @@ internal static class HabitUpdateValidation
             ScheduledReminders: scheduledReminders,
             Emoji: changes.HasEmoji ? changes.Emoji : habit.Emoji,
             UserToday: today,
-            IntervalWeeks: intervalWeeks), changes));
+            IntervalWeeks: intervalWeeks), changes, habit.Schedule));
     }
 
     /// <summary>
@@ -141,16 +141,17 @@ internal static class HabitUpdateValidation
         return (frequencyUnit, frequencyQuantity, intervalWeeks, days);
     }
 
-    private static HabitUpdateParams ApplyExtendedFields(HabitUpdateParams update, BulkHabitChanges changes) => update with
-    {
-        DueEndTime = changes.HasDueEndTime ? changes.DueEndTime : update.DueEndTime,
-        ResetCompletion = changes.HasIsGeneral && changes.IsGeneral,
-        SlipAlertEnabled = changes.HasSlipAlertEnabled ? changes.SlipAlertEnabled : null,
-        RelativeReminders = changes.HasRelativeReminders ? changes.RelativeReminders ?? [] : null,
-        StartDate = changes.HasStartDate ? changes.StartDate : null,
-        MonthDays = changes.HasMonthDays ? changes.MonthDays ?? [] : null,
-        RepeatReminder = changes.HasRepeatReminder ? changes.RepeatReminder : null,
-        ClearRepeatReminder = changes.HasRepeatReminder && changes.RepeatReminder is null
-    };
+    private static HabitUpdateParams ApplyExtendedFields(
+        HabitUpdateParams update, BulkHabitChanges changes, HabitSchedule currentSchedule) => update with
+        {
+            DueEndTime = changes.HasDueEndTime ? changes.DueEndTime : update.DueEndTime,
+            ResetCompletion = changes.HasIsGeneral && changes.IsGeneral && currentSchedule != HabitSchedule.General,
+            SlipAlertEnabled = changes.HasSlipAlertEnabled ? changes.SlipAlertEnabled : null,
+            RelativeReminders = changes.HasRelativeReminders ? changes.RelativeReminders ?? [] : null,
+            StartDate = changes.HasStartDate ? changes.StartDate : null,
+            MonthDays = changes.HasMonthDays ? changes.MonthDays ?? [] : null,
+            RepeatReminder = changes.HasRepeatReminder ? changes.RepeatReminder : null,
+            ClearRepeatReminder = changes.HasRepeatReminder && changes.RepeatReminder is null
+        };
 
 }

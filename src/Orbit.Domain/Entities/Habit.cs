@@ -33,7 +33,8 @@ public record HabitCreateParams(
     DateOnly? StartDate = null,
     int WeekStartDay = 1,
     RepeatReminderOptions? RepeatReminder = null,
-    IReadOnlyList<int>? MonthDays = null);
+    IReadOnlyList<int>? MonthDays = null,
+    int? OriginalDayOfMonth = null);
 
 public record HabitUpdateParams(
     HabitSchedule Schedule,
@@ -332,7 +333,7 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
             Schedule = schedule,
             ScheduledStartDate = startDate,
             OriginalDayOfMonth = p.FrequencyUnit is Enums.FrequencyUnit.Month or Enums.FrequencyUnit.Year
-                ? startDate.Day
+                ? p.OriginalDayOfMonth ?? startDate.Day
                 : null,
             DueTime = p.DueTime,
             DueEndTime = p.DueEndTime,
@@ -738,6 +739,10 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
         NextDueDate = date;
         UpdatedAtUtc = DateTime.UtcNow;
     }
+
+    /// <summary>Moves a skipped one-time task to the day after today, or after its own due date when that is later.</summary>
+    public void PostponePast(DateOnly today) =>
+        PostponeTo((NextDueDate > today ? NextDueDate : today).AddDays(1));
 
     public void InheritResolvedOccurrence(Habit parent)
     {
@@ -1362,13 +1367,15 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
     /// Soft-deletes the habit at a caller-supplied instant so a parent and the sub-habits cascaded
     /// with it share one <see cref="DeletedAtUtc"/>. Restore uses that shared instant to bring back
     /// exactly the subtree a single delete removed, without resurrecting a child deleted earlier in
-    /// an unrelated action.
+    /// an unrelated action. The loaded goals keep their link and stop counting the habit.
     /// </summary>
     public void SoftDelete(DateTime deletedAtUtc)
     {
         IsDeleted = true;
         DeletedAtUtc = deletedAtUtc;
         UpdatedAtUtc = deletedAtUtc;
+        foreach (var goal in _goals)
+            goal.ReleaseDerivedProgress();
     }
 
     public void Restore()
@@ -1397,15 +1404,5 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
             return;
 
         goal.RemoveHabit(this);
-    }
-
-    /// <summary>
-    /// Removes every goal link through the bidirectional entity methods so each affected goal can
-    /// restore manual progress or preserve an earned completion according to its own invariants.
-    /// </summary>
-    public void RemoveAllGoals()
-    {
-        foreach (var goal in _goals.ToList())
-            RemoveGoal(goal);
     }
 }

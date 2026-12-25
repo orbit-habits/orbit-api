@@ -46,6 +46,15 @@ public class Goal : Entity, ITimestamped, ISoftDeletable
             return;
 
         habit.RemoveGoal(this);
+        ReleaseDerivedProgress();
+    }
+
+    /// <summary>
+    /// Runs after a linked habit is unlinked or deleted. A goal that no live habit feeds any more returns to
+    /// manual progress. The link to a deleted habit stays, so a restore of the habit gives it back.
+    /// </summary>
+    public void ReleaseDerivedProgress()
+    {
         UpdatedAtUtc = DateTime.UtcNow;
         if (HasActiveLinkedHabits)
             return;

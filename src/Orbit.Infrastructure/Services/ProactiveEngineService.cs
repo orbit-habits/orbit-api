@@ -122,7 +122,7 @@ public sealed partial class ProactiveEngineService(
         var logs = await db.HabitLogs.AsNoTracking().Where(l => habitIds.Contains(l.HabitId) && l.Date >= logStart).ToListAsync(ct);
         var logsByHabit = logs.ToLookup(l => l.HabitId);
         foreach (var habit in habits) habit.LoadScheduleLogsForRead(logsByHabit[habit.Id]);
-        var goalRows = await db.Goals.IgnoreQueryFilters().AsNoTracking().Include(g => g.Habits)
+        var goalRows = await db.Goals.IgnoreQueryFilters().AsNoTracking().Include(g => g.Habits.Where(habit => !habit.IsDeleted))
             .Where(g => ids.Contains(g.UserId)).Select(goal => new
             {
                 Goal = goal,

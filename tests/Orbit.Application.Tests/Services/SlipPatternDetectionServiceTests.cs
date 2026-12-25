@@ -56,7 +56,7 @@ public class SlipPatternDetectionServiceTests
         var logs = new List<HabitLog>();
         var now = DateTime.UtcNow;
         var daysUntilMonday = ((int)now.DayOfWeek - (int)DayOfWeek.Monday + 7) % 7;
-        if (daysUntilMonday == 0) daysUntilMonday = 7;        var lastMonday = now.AddDays(-daysUntilMonday);
+        if (daysUntilMonday == 0) daysUntilMonday = 7; var lastMonday = now.AddDays(-daysUntilMonday);
 
         for (int i = 0; i < 4; i++)
         {
@@ -134,6 +134,23 @@ public class SlipPatternDetectionServiceTests
 
         result.Should().NotBeNull();
         result!.DayOfWeek.Should().Be(DayOfWeek.Monday);
+        result.OccurrenceCount.Should().Be(3);
+    }
+
+    [Fact]
+    public void DetectPattern_SlipsRecordedOnTheNextDay_NamesTheDayOfTheSlip()
+    {
+        var sunday = new DateTime(2026, 12, 20, 10, 0, 0, DateTimeKind.Utc);
+        var logs = Enumerable.Range(0, 3).Select(week =>
+        {
+            var recorded = sunday.AddDays(-7 * week);
+            return HabitLog.FromScheduleRead(Guid.NewGuid(), HabitId, DateOnly.FromDateTime(recorded).AddDays(-1), 1, 0, recorded);
+        }).ToList();
+
+        var result = SlipPatternDetectionService.DetectPattern(logs, HabitId, Utc, sunday.AddDays(1));
+
+        result!.DayOfWeek.Should().Be(DayOfWeek.Saturday);
+        result.PeakHour.Should().BeNull();
         result.OccurrenceCount.Should().Be(3);
     }
 }

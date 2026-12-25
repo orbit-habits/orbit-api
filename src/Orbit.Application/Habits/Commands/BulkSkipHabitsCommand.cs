@@ -204,7 +204,7 @@ public class BulkSkipHabitsCommandHandler(
 
         if (habit.Schedule == HabitSchedule.OneTime)
         {
-            habit.PostponeTo(today.AddDays(1));
+            habit.PostponePast(today);
             return new BulkSkipItemResult(Index: index, Status: BulkItemStatus.Success, HabitId: habitId);
         }
 

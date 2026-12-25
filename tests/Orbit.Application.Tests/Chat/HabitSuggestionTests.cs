@@ -400,4 +400,22 @@ public partial class HabitSuggestionTests
         var overlapping = new[] { Draft("Read"), Draft("Stretch") };
         HabitSuggestionService.Normalize(overlapping, request with { Count = 2 }).IsFailure.Should().BeTrue();
     }
+
+    [Fact]
+    public async Task Handle_AiFails_GivesTheMessageBack()
+    {
+        _generator.GenerateAsync(Arg.Any<HabitSuggestionRequest>(), Arg.Any<CancellationToken>())
+            .ReturnsForAnyArgs(Result.Failure<IReadOnlyList<HabitSuggestionDraft>>(ErrorMessages.AiUnavailable));
+        var payGate = Substitute.For<IPayGateService>();
+        var work = Substitute.For<IUnitOfWork>();
+        payGate.TryConsumeAiMessage(_userId, work, Arg.Any<CancellationToken>()).Returns(Result.Success());
+        var moderation = Substitute.For<IContentModerationService>();
+        moderation.CheckTextAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(new ModerationResult(false, false, []));
+
+        var result = await new RefineHabitSuggestionQueryHandler(Service(), payGate, work, moderation)
+            .Handle(new(_userId, Draft(), "make it easier"), default);
+
+        result.IsFailure.Should().BeTrue();
+        await payGate.Received(1).RefundLastAiMessage(_userId, work, Arg.Any<CancellationToken>());
+    }
 }

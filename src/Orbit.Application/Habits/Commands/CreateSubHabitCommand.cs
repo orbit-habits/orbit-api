@@ -24,7 +24,7 @@ public record CreateSubHabitCommand(
     bool InheritParentFrequency = false,
     int? IntervalWeeks = null,
     DateOnly? StartDate = null,
-    IReadOnlyList<int>? MonthDays = null) : IRequest<Result<Guid>>;
+    IReadOnlyList<int>? MonthDays = null) : IRequest<Result<Guid>>, IIdempotentCommand;
 
 public class CreateSubHabitCommandHandler(
     IGenericRepository<Habit> habitRepository,
@@ -35,7 +35,10 @@ public class CreateSubHabitCommandHandler(
     IPayGateService payGate,
     IMemoryCache cache) : IRequestHandler<CreateSubHabitCommand, Result<Guid>>
 {
-    public async Task<Result<Guid>> Handle(CreateSubHabitCommand request, CancellationToken cancellationToken)
+    public Task<Result<Guid>> Handle(CreateSubHabitCommand request, CancellationToken cancellationToken) =>
+        HabitCeilingLock.ExecuteAsync(unitOfWork, request.UserId, ct => HandleLockedAsync(request, ct), cancellationToken);
+
+    private async Task<Result<Guid>> HandleLockedAsync(CreateSubHabitCommand request, CancellationToken cancellationToken)
     {
         var parent = await habitRepository.FindOneTrackedAsync(
             h => h.Id == request.ParentHabitId && h.UserId == request.UserId,
@@ -53,6 +56,8 @@ public class CreateSubHabitCommandHandler(
         var siblings = await habitRepository.FindAsync(
             h => h.UserId == request.UserId && h.ParentHabitId == request.ParentHabitId && !h.IsDeleted,
             cancellationToken);
+        if (siblings.Count >= AppConstants.MaxSubHabits)
+            return Result.Failure<Guid>(ErrorCopy.English(ValidationErrorCodes.SubHabitLimit), ValidationErrorCodes.SubHabitLimit);
         var nextPosition = siblings.Count == 0
             ? 0
             : siblings.Max(h => h.Position ?? -1) + 1;
@@ -100,6 +105,10 @@ public class CreateSubHabitCommandHandler(
         var maxDepth = await config.GetAsync(AppConfigKeys.MaxHabitDepth, AppConstants.MaxHabitDepth, ct);
         if (await GetDepthAsync(parent, repository, ct) >= maxDepth - 1)
             return Result.Failure(ErrorMessages.MaxDepthReached.Format(maxDepth));
+        var siblings = await repository.FindAsync(
+            h => h.UserId == request.UserId && h.ParentHabitId == request.ParentHabitId && !h.IsDeleted, ct);
+        if (siblings.Count >= AppConstants.MaxSubHabits)
+            return Result.Failure(ErrorCopy.English(ValidationErrorCodes.SubHabitLimit), ValidationErrorCodes.SubHabitLimit);
         var today = await dates.GetUserTodayAsync(request.UserId, ct);
         return BuildHabit(request, parent, today, 0);
     }

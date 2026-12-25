@@ -106,12 +106,8 @@ public class BulkRestoreHabitsCommandHandler(
                 return allowance.PropagateError<BulkRestoreResult>();
         }
 
-        var goalIds = restored.Values
-            .SelectMany(habit => habit.Goals)
-            .Where(goal => !goal.IsDeleted && goal.UserId == request.UserId && goal.IsProgressDerived)
-            .Select(goal => goal.Id)
-            .Distinct()
-            .ToList();
+        var goalIds = await HabitHierarchy.GoalsToSyncOnRestoreAsync(
+            restored.Values, request.UserId, habitRepository, cancellationToken);
         foreach (var habit in restored.Values)
             habit.Restore();
 
