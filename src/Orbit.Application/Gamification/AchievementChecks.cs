@@ -95,6 +95,15 @@ public static class AchievementChecks
             TryGrant(AchievementDefinitions.Unstoppable, user, earned, newAchievements);
     }
 
+    private static List<Habit> PerfectDayHabits(IReadOnlyList<Habit> allUserHabits) =>
+        allUserHabits
+            .Where(h => !h.IsCompleted && !h.IsBadHabit && h.Schedule != HabitSchedule.General && h.ParentHabitId == null)
+            .ToList();
+
+    /// <summary>A log moves the due date forward, so a past or logged day is read from the pattern of the habit since its start.</summary>
+    private static bool WasDueOn(Habit habit, DateOnly day, int weekStartDay) =>
+        HabitScheduleService.IsHabitDueOnDateForStreakLookback(habit, day, habit.StartDate, weekStartDay);
+
     public static void CheckPerfectDay(
         IReadOnlyList<Habit> allUserHabits,
         DateOnly today,
@@ -105,14 +114,12 @@ public static class AchievementChecks
     {
         if (earned.Contains(AchievementDefinitions.PerfectDay)) return;
 
-        var eligibleHabits = allUserHabits
-            .Where(h => !h.IsCompleted && h.Schedule != HabitSchedule.General && h.ParentHabitId == null)
-            .ToList();
+        var eligibleHabits = PerfectDayHabits(allUserHabits);
 
         if (eligibleHabits.Count == 0) return;
 
         var scheduledToday = eligibleHabits
-            .Where(h => HabitScheduleService.IsHabitDueOnDate(h, today, user.WeekStartDay))
+            .Where(h => WasDueOn(h, today, user.WeekStartDay))
             .ToList();
         if (scheduledToday.Count == 0) return;
 
@@ -130,17 +137,16 @@ public static class AchievementChecks
         List<(UserAchievement Entity, AchievementDefinition Definition)> newAchievements,
         IReadOnlySet<(Guid HabitId, DateOnly Date)>? completedDates = null)
     {
-        var eligibleHabits = allUserHabits
-            .Where(h => !h.IsCompleted && h.Schedule != HabitSchedule.General && h.ParentHabitId == null)
-            .ToList();
+        var eligibleHabits = PerfectDayHabits(allUserHabits);
 
         if (eligibleHabits.Count == 0) return;
 
         var consecutivePerfectDays = 0;
-        for (var day = today; day >= today.AddDays(-PerfectStreakWindowDays); day = day.AddDays(-1))
+        var firstDay = eligibleHabits.Min(h => h.StartDate);
+        for (var day = today; day >= firstDay && day >= today.AddDays(-PerfectStreakWindowDays); day = day.AddDays(-1))
         {
             var scheduledForDay = eligibleHabits
-                .Where(h => HabitScheduleService.IsHabitDueOnDate(h, day, user.WeekStartDay))
+                .Where(h => WasDueOn(h, day, user.WeekStartDay))
                 .ToList();
             if (scheduledForDay.Count == 0)
             {
