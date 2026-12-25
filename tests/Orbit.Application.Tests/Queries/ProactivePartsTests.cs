@@ -218,6 +218,7 @@ public sealed class ProactivePartsTests
             if (hasLogs) _habit.Log(Day.AddDays(-2), advanceDueDate: false);
             Habits.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
                 Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>()).Returns(new[] { _habit });
+            Orbit.Tests.Shared.RepositoryProjections.HabitReads(Habits);
             var gate = Substitute.For<IPayGateService>();
             gate.CanUseRetrospective(User.Id, Arg.Any<CancellationToken>()).Returns(Result.Success());
             gate.CanUseDailySummary(User.Id, Arg.Any<CancellationToken>()).Returns(Result.Success());

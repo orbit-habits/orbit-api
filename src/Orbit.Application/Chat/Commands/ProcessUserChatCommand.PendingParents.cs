@@ -23,16 +23,16 @@ public partial class ProcessUserChatCommandHandler
             RegexOptions.None, TimeSpan.FromSeconds(1));
         var confirmation = request.Message.Contains('?') && parentIntent;
         if (!correction && !confirmation) return null;
-        var proposals = execution.PendingOperationStore.GetPendingHabitCreations(request.UserId)
+        var proposals = (await execution.PendingOperationStore.GetPendingHabitCreationsAsync(request.UserId, ct))
             .Where(item => item.PendingOperationId.HasValue && item.ExpiresAtUtc.HasValue)
             .DistinctBy(item => item.PendingOperationId).ToArray();
         if (proposals.Length == 0) return null;
         if (proposals.Length != 1)
             return Result.Failure<ChatResponse>("pending_preview_ambiguous", "pending_preview_ambiguous");
         var proposal = proposals[0];
-        var stored = execution.PendingOperationStore.GetExecution(request.UserId, proposal.PendingOperationId!.Value);
+        var stored = await execution.PendingOperationStore.GetExecutionAsync(request.UserId, proposal.PendingOperationId!.Value, ct);
         if (stored is null || stored.RequiresReproposal || stored.Surface != AgentExecutionSurface.Chat
-            || !execution.PendingOperationStore.IsAwaitingConfirmation(request.UserId, stored.PendingOperationId))
+            || !await execution.PendingOperationStore.IsAwaitingConfirmationAsync(request.UserId, stored.PendingOperationId, ct))
             return null;
         var previewer = execution.PendingOperationPreviewer ?? new PendingOperationChangePreviewer(
             data.HabitRepository, data.GoalRepository, data.TagRepository, execution.UserDateService, ai.ToolRegistry);
@@ -53,7 +53,7 @@ public partial class ProcessUserChatCommandHandler
             await execution.UnitOfWork.ExecuteInTransactionAsync(async token =>
             {
                 await AiBlockLock.AcquireAsync(execution.UnitOfWork, request.UserId, token);
-                if (!execution.PendingOperationStore.Cancel(request.UserId, stored.PendingOperationId,
+                if (!await execution.PendingOperationStore.CancelAsync(request.UserId, stored.PendingOperationId,
                     AgentOperationFingerprint.Compute(stored.OperationId, stored.Arguments.GetRawText())))
                     throw new ParentRevisionConflictException();
                 replacement = await DispatchToolCallAsync(new AiToolCall(revised.OperationId, Guid.NewGuid().ToString(), revised.Arguments),

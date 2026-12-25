@@ -200,10 +200,10 @@ internal sealed class HeldWriteTestContext : IDisposable
         var current = original;
         var pendingId = Guid.NewGuid();
         var store = Substitute.For<IPendingAgentOperationStore>();
-        store.GetExecution(UserId, pendingId).Returns(_ => new PendingAgentOperationExecution(
+        store.GetExecutionAsync(UserId, pendingId, Arg.Any<CancellationToken>()).Returns(_ => new PendingAgentOperationExecution(
             pendingId, tool.Name, tool.Name, current, AgentExecutionSurface.Chat,
             AgentConfirmationRequirement.FreshConfirmation));
-        store.Revise(UserId, pendingId, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<PendingOperationChangePreview?>())
+        store.ReviseAsync(UserId, pendingId, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<PendingOperationChangePreview?>())
             .Returns(call =>
             {
                 current = JsonSerializer.Deserialize<JsonElement>(call.ArgAt<string>(3));

@@ -34,7 +34,7 @@ public partial class ProcessUserChatCommandHandler
         var conversation = response.ConversationContext;
         LogPlanOnlyRound(logger, iteration, PlanToolDeclaration.Name, conversation is not null);
         if (conversation is null)
-            return new ToolRoundResult(MessageResponse(userId, results, language));
+            return new ToolRoundResult(await MessageResponseAsync(userId, results, language));
         ct.ThrowIfCancellationRequested();
         var continued = await Model.ContinueWithToolResultsAsync(conversation, plans, streamSink, ct);
         if (continued.IsSuccess)

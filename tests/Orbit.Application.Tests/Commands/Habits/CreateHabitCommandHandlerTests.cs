@@ -32,6 +32,7 @@ public class CreateHabitCommandHandlerTests
 
     public CreateHabitCommandHandlerTests()
     {
+        Orbit.Tests.Shared.RepositoryProjections.HabitBranchReads(_habitRepo);
         var repos = new CreateHabitRepositories(_habitRepo, _tagRepo, _goalRepo);
         _handler = new CreateHabitCommandHandler(
             repos, _userDateService, _payGate, _gamificationService, _goalCompletionService, _unitOfWork, _cache,
@@ -121,7 +122,7 @@ public class CreateHabitCommandHandlerTests
         child.NextDueDate.Should().Be(parent.NextDueDate);
         child.StartDate.Should().Be(selected);
         child.ScheduledStartDate.Should().Be(selected);
-        child.Days.Should().BeEmpty();
+        child.Days.Should().Equal(DayOfWeek.Wednesday);
     }
 
     [Theory]
@@ -166,14 +167,14 @@ public class CreateHabitCommandHandlerTests
             child.EndDate.Should().Be(end);
             child.FrequencyUnit.Should().Be(parent.FrequencyUnit);
             child.FrequencyQuantity.Should().Be(parent.FrequencyQuantity);
-            child.Days.Should().BeEmpty();
+            child.Days.Should().Equal(parent.Days);
         });
     }
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Handle_LegacyDate_ChildrenRetainExistingDueDateInheritance(bool explicitDueDate)
+    public async Task Handle_LegacyDate_ChildrenStartOnTheWeekdayOfTheParent(bool explicitDueDate)
     {
         var today = new DateOnly(2026, 10, 20);
         DateOnly? requestedDueDate = explicitDueDate ? new DateOnly(2026, 10, 26) : null;
@@ -189,10 +190,25 @@ public class CreateHabitCommandHandlerTests
         var parent = created.Single(habit => habit.ParentHabitId is null);
         var child = created.Single(habit => habit.ParentHabitId == parent.Id);
         parent.NextDueDate.Should().Be(new DateOnly(2026, 10, explicitDueDate ? 28 : 21));
-        child.NextDueDate.Should().Be(requestedDueDate ?? parent.NextDueDate);
+        child.NextDueDate.Should().Be(parent.NextDueDate);
         child.StartDate.Should().Be(child.NextDueDate);
         child.IsCompleted.Should().BeFalse();
-        child.Days.Should().BeEmpty();
+        child.Days.Should().Equal(DayOfWeek.Wednesday);
+    }
+
+    [Fact]
+    public async Task Handle_BadHabit_SubHabitsTakeTheMarkUnlessTheNameSaysNo()
+    {
+        var created = new List<Habit>();
+        _habitRepo.AddAsync(Arg.Do<Habit>(created.Add), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
+        var command = new CreateHabitCommand(UserId, "Junk food", null, FrequencyUnit.Day, 1, IsBadHabit: true,
+            SubHabits: ["Soda", "No sugar"]);
+
+        var result = await _handler.Handle(command, CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue(result.Error);
+        created.Single(habit => habit.Title == "Soda").IsBadHabit.Should().BeTrue();
+        created.Single(habit => habit.Title == "No sugar").IsBadHabit.Should().BeFalse();
     }
 
     [Theory]

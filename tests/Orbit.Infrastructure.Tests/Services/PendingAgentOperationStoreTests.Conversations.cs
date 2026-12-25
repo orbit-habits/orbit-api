@@ -63,7 +63,7 @@ public partial class PendingAgentOperationStoreTests
                 revisionStore.Revise(fixture.User.Id, pending.Id, fingerprint, revised,
                     AgentOperationFingerprint.Compute("create_habit", revised), "edited-preview").Should().BeTrue();
             };
-            fixture.Flags.ResolveForUser(fixture.User.Id).Returns(_ =>
+            fixture.Flags.ResolveForUserAsync(fixture.User.Id, Arg.Any<CancellationToken>()).Returns(_ =>
             {
                 var callback = revise;
                 revise = null;

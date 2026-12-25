@@ -22,7 +22,8 @@ namespace Orbit.Infrastructure.Tests.Services;
 public sealed class DailySummaryVersionedCacheTests : IDisposable
 {
     private static readonly DateOnly Today = new(2026, 6, 30);
-    private readonly SqliteOrbitDbContextFactory factory = new();
+    private readonly CountingDbCommandInterceptor counter = new();
+    private readonly SqliteOrbitDbContextFactory factory;
     private readonly User user = User.Create("Summary", "summary-cache@example.com").Value;
     private readonly ServiceProvider provider;
     private Func<Task>? duringCall;
@@ -30,6 +31,7 @@ public sealed class DailySummaryVersionedCacheTests : IDisposable
 
     public DailySummaryVersionedCacheTests()
     {
+        factory = new(counter);
         var dates = Substitute.For<IUserDateService>();
         dates.GetUserTodayAsync(user.Id, Arg.Any<CancellationToken>()).Returns(Today);
         dates.GetUserWeekStartDayAsync(user.Id, Arg.Any<CancellationToken>()).Returns(1);
@@ -81,6 +83,38 @@ public sealed class DailySummaryVersionedCacheTests : IDisposable
         summary.FromCache.Should().BeTrue();
         summary.Summary.Should().Be("Step 1");
         calls.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task SecondRead_GivesTheSameAnswerAndReadsNoHabitLogTagOrGoal()
+    {
+        await SeedAsync(Daily("Step", position: 0), Daily("Later", position: 1));
+        var first = await ReadAsync();
+        counter.Reset();
+
+        var second = await ReadAsync();
+
+        second.FromCache.Should().BeTrue();
+        second.Summary.Should().Be(first.Summary);
+        second.SourceRevision.Should().Be(first.SourceRevision);
+        second.ReadCard.Should().BeEquivalentTo(first.ReadCard);
+        counter.Commands.Should().OnlyContain(command =>
+            command.Sql.Contains("\"Users\"", StringComparison.Ordinal) || command.Sql.Contains("\"UserCacheVersions\"", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task LogOfAnotherHabit_ShowsInTheCardOfTheSavedText()
+    {
+        var later = Daily("Later", position: 1);
+        await SeedAsync(Daily("Step", position: 0), later);
+        (await ReadAsync()).ReadCard!.Done.Should().Be(0);
+        await ReadAsync();
+
+        await WriteAsync(async db => await db.HabitLogs.AddAsync(Log(later, 1)));
+
+        var summary = await ReadAsync();
+        summary.FromCache.Should().BeTrue();
+        summary.ReadCard!.Done.Should().Be(1);
     }
 
     [Theory]

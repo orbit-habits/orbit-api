@@ -71,7 +71,7 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
         AppendChecklistItemCommand append => await AppendChecklistItemCommandHandler.CheckAsync(append, Repository<Habit>(), ct),
         UpdateChecklistCommand update => await ExistsAsync<Habit>(h => h.Id == update.HabitId && h.UserId == update.UserId, ct),
         DeleteHabitCommand delete => await ExistsAsync<Habit>(h => h.Id == delete.HabitId && h.UserId == delete.UserId, ct),
-        DuplicateHabitCommand duplicate => await ExistsAsync<Habit>(h => h.Id == duplicate.HabitId && h.UserId == duplicate.UserId, ct),
+        DuplicateHabitCommand duplicate => await CheckDuplicateAsync(duplicate, ct),
         MoveHabitParentCommand move => await MoveHabitParentCommandHandler.CheckArgumentsAsync(move,
             Repository<Habit>(), services.GetRequiredService<IAppConfigService>(), ct),
         BulkMoveHabitParentCommand move => await CheckBulkMoveAsync(move, ct),
@@ -104,6 +104,15 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
         var user = await Repository<User>().GetByIdAsync(request.UserId, ct);
         return ErrorCopy.TryResolve(result.ErrorCode, LocaleHelper.IsPortuguese(user?.Language), result.ErrorArgs, out var message)
             ? Result.Failure(message, result.ErrorCode, result.ErrorArgs) : result;
+    }
+
+    private async Task<Result> CheckDuplicateAsync(DuplicateHabitCommand command, CancellationToken ct)
+    {
+        var found = await Repository<Habit>().FindAsync(h => h.Id == command.HabitId && h.UserId == command.UserId, ct);
+        if (found.Count == 0)
+            return Result.Failure(ErrorMessages.HabitNotFound);
+        var today = await services.GetRequiredService<IUserDateService>().GetUserTodayAsync(command.UserId, ct);
+        return DuplicateHabitCommandHandler.HasEnded(found[0], today) ? Result.Failure(ErrorMessages.HabitEnded) : Result.Success();
     }
 
     private async Task<Result> CheckBulkMoveAsync(BulkMoveHabitParentCommand command, CancellationToken ct)

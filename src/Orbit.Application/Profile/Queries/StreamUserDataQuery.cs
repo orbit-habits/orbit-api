@@ -17,6 +17,10 @@ public record StreamUserDataQuery(Guid UserId) : IRequest<Result<StreamedUserDat
 
 public sealed record StreamedUserData(Func<Stream, CancellationToken, Task> WriteAsync);
 
+public sealed record ExportedHabitLogRow(Guid HabitId, Guid Id, ExportedHabitLog Log);
+
+public sealed record ExportedGoalProgressLogRow(Guid GoalId, Guid Id, ExportedGoalProgressLog Log);
+
 public sealed class StreamUserDataQueryValidator : AbstractValidator<StreamUserDataQuery>
 {
     public StreamUserDataQueryValidator() => RuleFor(query => query.UserId).NotEmpty();
@@ -28,7 +32,8 @@ public sealed class StreamUserDataQueryHandler(
     IGoalProgressReadSyncer progress) : IRequestHandler<StreamUserDataQuery, Result<StreamedUserData>>
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
-    private const int ParentBatchSize = 100;
+    private const int ParentBatchSize = 500;
+    private const int ChildBatchSize = 5000;
 
     public async Task<Result<StreamedUserData>> Handle(StreamUserDataQuery request, CancellationToken cancellationToken)
     {
@@ -90,10 +95,7 @@ public sealed class StreamUserDataQueryHandler(
         if (repos.ConversationOffers is { } offers)
             await foreach (var offer in offers.StreamAsync(o => o.UserId == user.Id,
                 q => q.Select(o => new ExportedConversationOffer(o.ConversationId, o.OfferKey, o.Dismissed, o.DefinitionJson)), ct))
-            {
-                JsonSerializer.Serialize(writer, offer, JsonOptions);
-                await output.FlushAsync(ct);
-            }
+                await WriteRowAsync(output, offer, ct);
         writer.WriteEndArray();
         writer.WriteEndObject();
         await output.FlushAsync(ct);
@@ -109,14 +111,18 @@ public sealed class StreamUserDataQueryHandler(
             var batch = await repos.Habits.ProjectAsync(h => h.UserId == userId && (cursor == null || h.Id.CompareTo(cursor.Value) > 0),
                 q => q.OrderBy(h => h.Id).Take(ParentBatchSize), ct);
             if (batch.Count == 0) break;
+            var ids = batch.Select(habit => habit.Id).ToArray();
+            await using var logs = ReadPages<ExportedHabitLogRow>(last => ReadHabitLogsAsync(ids, last, ct)).GetAsyncEnumerator(ct);
+            var hasLog = await logs.MoveNextAsync();
             foreach (var habit in batch)
             {
-                var row = ExportUserDataQueryHandler.MapHabit(habit, []);
-                WriteWithoutArray(writer, row, "logs");
-                await WriteRows(output, "logs", repos.HabitLogs.StreamAsync(l => l.HabitId == habit.Id,
-                    q => q.OrderBy(l => l.Date).ThenBy(l => l.Id).Select(l => new ExportedHabitLog(l.Date, l.Value, l.Note, l.CreatedAtUtc)), ct), ct);
+                WriteWithoutArray(writer, ExportUserDataQueryHandler.MapHabit(habit, []), "logs");
+                writer.WriteStartArray("logs");
+                for (; hasLog && logs.Current.HabitId == habit.Id; hasLog = await logs.MoveNextAsync())
+                    await WriteRowAsync(output, logs.Current.Log, ct);
+                writer.WriteEndArray();
                 writer.WriteEndObject();
-                await output.FlushAsync(ct);
+                await output.FlushWhenFullAsync(ct);
             }
             cursor = batch[^1].Id;
         }
@@ -133,17 +139,65 @@ public sealed class StreamUserDataQueryHandler(
             var batch = await repos.Goals.ProjectAsync(g => g.UserId == userId && (cursor == null || g.Id.CompareTo(cursor.Value) > 0),
                 q => q.OrderBy(g => g.Id).Take(ParentBatchSize), ct);
             if (batch.Count == 0) break;
+            var ids = batch.Select(goal => goal.Id).ToArray();
+            await using var logs = ReadPages<ExportedGoalProgressLogRow>(last => ReadProgressLogsAsync(ids, last, ct)).GetAsyncEnumerator(ct);
+            var hasLog = await logs.MoveNextAsync();
             foreach (var goal in batch)
             {
                 WriteWithoutArray(writer, ExportUserDataQueryHandler.MapGoal(goal, [], fresh), "progressLogs");
-                await WriteRows(output, "progressLogs", repos.GoalProgressLogs.StreamAsync(l => l.GoalId == goal.Id,
-                    q => q.OrderBy(l => l.CreatedAtUtc).ThenBy(l => l.Id).Select(l => new ExportedGoalProgressLog(l.Value, l.PreviousValue, l.Note, l.CreatedAtUtc)), ct), ct);
+                writer.WriteStartArray("progressLogs");
+                for (; hasLog && logs.Current.GoalId == goal.Id; hasLog = await logs.MoveNextAsync())
+                    await WriteRowAsync(output, logs.Current.Log, ct);
+                writer.WriteEndArray();
                 writer.WriteEndObject();
-                await output.FlushAsync(ct);
+                await output.FlushWhenFullAsync(ct);
             }
             cursor = batch[^1].Id;
         }
         writer.WriteEndArray();
+    }
+
+    /// <summary>
+    /// One statement reads the next logs of many habits, in the order of the habits, so the count of statements follows
+    /// the size of the history and not the count of habits.
+    /// </summary>
+    private Task<IReadOnlyList<ExportedHabitLogRow>> ReadHabitLogsAsync(Guid[] habitIds, ExportedHabitLogRow? last, CancellationToken ct)
+    {
+        var open = From(habitIds, last?.HabitId);
+        var (habitId, date, id) = (last?.HabitId, last?.Log.Date, last?.Id);
+        return repos.HabitLogs.ProjectAsync(
+            l => open.Contains(l.HabitId) && (habitId == null || l.HabitId != habitId || l.Date > date
+                || (l.Date == date && l.Id.CompareTo(id!.Value) > 0)),
+            q => q.OrderBy(l => l.HabitId).ThenBy(l => l.Date).ThenBy(l => l.Id).Take(ChildBatchSize)
+                .Select(l => new ExportedHabitLogRow(l.HabitId, l.Id, new ExportedHabitLog(l.Date, l.Value, l.Note, l.CreatedAtUtc))), ct);
+    }
+
+    private Task<IReadOnlyList<ExportedGoalProgressLogRow>> ReadProgressLogsAsync(Guid[] goalIds, ExportedGoalProgressLogRow? last, CancellationToken ct)
+    {
+        var open = From(goalIds, last?.GoalId);
+        var (goalId, createdAtUtc, id) = (last?.GoalId, last?.Log.CreatedAtUtc, last?.Id);
+        return repos.GoalProgressLogs.ProjectAsync(
+            l => open.Contains(l.GoalId) && (goalId == null || l.GoalId != goalId || l.CreatedAtUtc > createdAtUtc
+                || (l.CreatedAtUtc == createdAtUtc && l.Id.CompareTo(id!.Value) > 0)),
+            q => q.OrderBy(l => l.GoalId).ThenBy(l => l.CreatedAtUtc).ThenBy(l => l.Id).Take(ChildBatchSize)
+                .Select(l => new ExportedGoalProgressLogRow(l.GoalId, l.Id,
+                    new ExportedGoalProgressLog(l.Value, l.PreviousValue, l.Note, l.CreatedAtUtc))), ct);
+    }
+
+    private static Guid[] From(Guid[] ids, Guid? first) =>
+        first is { } id ? ids[Array.IndexOf(ids, id)..] : ids;
+
+    private static async IAsyncEnumerable<T> ReadPages<T>(Func<T?, Task<IReadOnlyList<T>>> read) where T : class
+    {
+        T? last = null;
+        while (true)
+        {
+            var page = await read(last);
+            foreach (var row in page)
+                yield return row;
+            if (page.Count < ChildBatchSize) yield break;
+            last = page[^1];
+        }
     }
 
     private static void WriteWithoutArray<T>(Utf8JsonWriter writer, T value, string array)
@@ -164,15 +218,19 @@ public sealed class StreamUserDataQueryHandler(
         var writer = output.Writer;
         writer.WriteStartArray(name);
         await foreach (var row in rows.WithCancellation(ct))
-        {
-            JsonSerializer.Serialize(writer, row, JsonOptions);
-            await output.FlushAsync(ct);
-        }
+            await WriteRowAsync(output, row, ct);
         writer.WriteEndArray();
+    }
+
+    private static Task WriteRowAsync<T>(JsonStream output, T row, CancellationToken ct)
+    {
+        JsonSerializer.Serialize(output.Writer, row, JsonOptions);
+        return output.FlushWhenFullAsync(ct);
     }
 
     private sealed class JsonStream : IDisposable
     {
+        private const int FullBytes = 32 * 1024;
         private readonly ArrayBufferWriter<byte> _buffer = new();
         private readonly Stream _destination;
         public Utf8JsonWriter Writer { get; }
@@ -182,6 +240,9 @@ public sealed class StreamUserDataQueryHandler(
             _destination = destination;
             Writer = new Utf8JsonWriter(_buffer);
         }
+
+        public Task FlushWhenFullAsync(CancellationToken ct) =>
+            Writer.BytesPending + _buffer.WrittenCount < FullBytes ? Task.CompletedTask : FlushAsync(ct);
 
         public async Task FlushAsync(CancellationToken ct)
         {

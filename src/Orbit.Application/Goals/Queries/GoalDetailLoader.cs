@@ -27,22 +27,24 @@ internal static class GoalDetailLoader
         IUserDateService userDateService,
         Guid goalId,
         Guid userId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool forMetrics = false)
     {
         var userToday = await userDateService.GetUserTodayAsync(userId, cancellationToken);
         var weekStartDay = await userDateService.GetUserWeekStartDayAsync(userId, cancellationToken);
         var timeZone = await userDateService.GetUserTimeZoneAsync(userId, cancellationToken);
-        var logCutoff = HabitMetricsCalculator.GetStreakLogCutoff(userToday);
         // ProgressHistory returns every goal progress entry. https://github.com/thomasluizon/orbit-tickets/issues/743
         var goals = await goalRepository.FindAsync(
             g => g.Id == goalId && g.UserId == userId,
-            q => q.Include(g => g.ProgressLogs)
-                  .Include(g => g.Habits).ThenInclude(h => h.Logs.Where(log => log.Date >= logCutoff)),
+            q => q.Include(g => g.ProgressLogs).Include(g => g.Habits),
             cancellationToken);
         var goal = goals.Count > 0 ? goals[0] : null;
 
         if (goal is null)
             return null;
+
+        if (forMetrics || goal.Type == GoalType.Streak)
+            await LoadHabitLogsAsync(goalRepository, goal, userToday, cancellationToken);
 
         if (goal.Type == GoalType.Standard && goal.HasActiveLinkedHabits && goal.Status == GoalStatus.Active)
         {
@@ -75,5 +77,21 @@ internal static class GoalDetailLoader
             goal.IsProgressDerived);
 
         return new GoalDetailResult(goal, userToday, weekStartDay, timeZone, dto);
+    }
+
+    /// <summary>The streak and the habit rates use the day and the value of a log. A standard goal gets its value from a count.</summary>
+    private static async Task LoadHabitLogsAsync(
+        IGenericRepository<Goal> goalRepository, Goal goal, DateOnly userToday, CancellationToken cancellationToken)
+    {
+        var logCutoff = HabitMetricsCalculator.GetStreakLogCutoff(userToday);
+        var rows = await goalRepository.ProjectAsync(
+            candidate => candidate.Id == goal.Id && candidate.UserId == goal.UserId,
+            query => query.SelectMany(candidate => candidate.Habits)
+                .SelectMany(habit => habit.Logs.Where(log => !log.IsDeleted && log.Date >= logCutoff))
+                .Select(log => new HabitMetricLog(log.HabitId, log.Date, log.Value, log.IsDeleted)),
+            cancellationToken);
+        var logsByHabit = rows.ToLookup(row => row.HabitId, row => HabitLog.FromSummaryRead(row.HabitId, row.Date, row.Value));
+        foreach (var habit in goal.Habits)
+            habit.LoadScheduleLogsForRead(logsByHabit[habit.Id]);
     }
 }

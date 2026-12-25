@@ -57,6 +57,7 @@ public static partial class ErrorCopy
         (DomainErrors.ChecklistItemRequired.Code, "Enter a checklist item.", "Digite um item do checklist."),
         (DomainErrors.ChecklistItemTooLong.Code, "Shorten the checklist item.", "Encurte o item da lista."),
         (DomainErrors.ChecklistFull.Code, "This checklist is full.", "Este checklist está cheio."),
+        (ErrorCodes.HabitEnded, "This habit has ended. Change its end date, then copy it.", "Este hábito já terminou. Mude a data de fim dele e faça a cópia depois."),
         (ErrorCodes.HabitNotFound, "That habit is not here any more. It may have been deleted on another device.", "Esse hábito não está mais aqui. Ele pode ter sido excluído em outro aparelho."),
         (ErrorCodes.HabitLimitReached, "You've reached the {0} habit limit.", "Você chegou ao limite de {0} hábitos."),
         (ErrorCodes.ParentHabitNotFound, "We could not find the habit this sits under. Pick another one.", "Não encontramos o hábito principal. Escolha outro."),

@@ -71,7 +71,7 @@ public partial class ProcessUserChatCommandHandler
                 return [.. writes.Select(call => ChangeResultOf(call, outcomes[call.Id]))];
             },
             execution.PendingOperationStore, ct,
-            withdraw: prepared => results.Previews.WithdrawList(request.UserId, execution.PendingOperationStore, mark,
+            withdraw: prepared => results.Previews.WithdrawListAsync(request.UserId, execution.PendingOperationStore, mark,
                 [.. prepared.Select(preview => preview.Id)]),
             refused: AskEnabled(request, context)
                 ? UnaskedDuplicates(request, changes, askRecords, results, DeclaresComplete(response, changeCalls))
@@ -128,7 +128,7 @@ public partial class ProcessUserChatCommandHandler
             return new ToolRoundResult(response with { ToolCalls = null, ReportedTokenCount = 0, RequestBudgetTokenCount = 0 });
         var toolResults = ChangeListToolResults(calls, changes, outcomes, errors);
         if (errors.Count == 0 && (CanCompleteChangeList(WithoutEdits(response, emptyEdits), changeCalls.Length - emptyEdits.Length, changes, compiled)
-            || changeCalls.Length == 0 && CanCompleteToolRound(response, request, context, results, iteration, ordered, outcomes, toolResults)))
+            || changeCalls.Length == 0 && await CanCompleteToolRoundAsync(response, request, context, results, iteration, ordered, outcomes, toolResults, ct)))
         {
             ct.ThrowIfCancellationRequested();
             return new ToolRoundResult(response with { ToolCalls = null, ReportedTokenCount = 0, RequestBudgetTokenCount = 0 });
@@ -139,7 +139,7 @@ public partial class ProcessUserChatCommandHandler
         if (continued.IsSuccess)
             return new ToolRoundResult(continued.Value);
         LogContinueWithToolResultsFailed(logger, continued.Error);
-        if (RecoverBudgetDeniedContinuation(continued.ErrorCode, request, results, language, ct) is { } recovery)
+        if (await RecoverBudgetDeniedContinuationAsync(continued.ErrorCode, request, results, language, ct) is { } recovery)
             return new ToolRoundResult(recovery);
         return new ToolRoundResult(response, ProviderError: new AppError(
             continued.ErrorCode ?? ErrorMessages.AiUnavailable.Code, continued.Error));

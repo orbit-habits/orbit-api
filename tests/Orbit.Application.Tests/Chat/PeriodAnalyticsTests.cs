@@ -290,8 +290,9 @@ public sealed class PeriodAnalyticsTests
         var habits = Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<Habit>>();
         var users = Substitute.For<Orbit.Domain.Interfaces.IGenericRepository<User>>();
         users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
-        habits.FindOneTrackedAsync(Arg.Any<System.Linq.Expressions.Expression<Func<Habit, bool>>>(),
-            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>>(), Arg.Any<CancellationToken>()).Returns(habit);
+        Orbit.Tests.Shared.RepositoryProjections.HabitReads(habits);
+        habits.FindAsync(Arg.Any<System.Linq.Expressions.Expression<Func<Habit, bool>>>(),
+            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>>(), Arg.Any<CancellationToken>()).Returns([habit]);
         var handler = new GetHabitMetricsQueryHandler(habits, users, Substitute.For<Orbit.Domain.Interfaces.IUserDateService>());
         return (await handler.Handle(new(user.Id, habit.Id, AsOf: today), default)).Value;
     }

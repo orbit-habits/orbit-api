@@ -24,10 +24,8 @@ public partial class ProcessUserChatCommandHandler
             return null;
         var today = await execution.UserDateService.GetUserTodayAsync(request.UserId, ct);
         var incoming = HabitDaySlots.Read(resolved.Name, resolved.Args, SelectedHabits(resolved, results), today);
-        var held = results.Previews.Prepared.Concat(roundPrepared).DistinctBy(pending => pending.Id)
-            .Select(pending => (Stored: execution.PendingOperationStore.GetExecution(request.UserId, pending.Id), pending.Items))
-            .Where(entry => entry.Stored is not null)
-            .SelectMany(entry => HabitDaySlots.ReadHeld(entry.Stored!.OperationId, entry.Stored.Arguments, entry.Items, today)).ToList();
+        var held = (await StoredPreviewsAsync(results.Previews.Prepared.Concat(roundPrepared).DistinctBy(pending => pending.Id), request.UserId, ct))
+            .SelectMany(entry => HabitDaySlots.ReadHeld(entry.Stored.OperationId, entry.Stored.Arguments, entry.Pending.Items, today)).ToList();
         if (incoming.Count == 0 || held.Count == 0)
             return null;
         var clashes = await HabitDaySlots.ClashesAsync(held, incoming,

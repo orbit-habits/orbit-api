@@ -118,7 +118,8 @@ internal static class BulkHabitSubtree
         if (days is null && frequencyUnit == FrequencyUnit.Day && frequencyQuantity == 1)
             days = item.InheritParentFrequency && item.InheritParentDays ? parent?.Days.ToList() : null;
 
-        var schedule = LegacyHabitSchedule.Resolve(parent is null ? item.IsGeneral : parent.Schedule == HabitSchedule.General, item.IsFlexible, frequencyUnit, frequencyQuantity, item.IsBadHabit, days, item.IntervalWeeks);
+        var isBadHabit = IsBadHabit(item, parent, underExistingParent);
+        var schedule = LegacyHabitSchedule.Resolve(parent is null ? item.IsGeneral : parent.Schedule == HabitSchedule.General, item.IsFlexible, frequencyUnit, frequencyQuantity, isBadHabit, days, item.IntervalWeeks);
         if (schedule.IsFailure)
             return schedule.PropagateError<Habit>();
 
@@ -131,7 +132,7 @@ internal static class BulkHabitSubtree
             initialDueDate, item.Description,
             Emoji: item.Emoji,
             Days: days,
-            IsBadHabit: item.IsBadHabit,
+            IsBadHabit: isBadHabit,
             SlipAlertEnabled: item.SlipAlertEnabled,
             StartDate: startDate,
             DueTime: item.DueTime,
@@ -151,6 +152,9 @@ internal static class BulkHabitSubtree
             WeekStartDay: weekStartDay));
         return created.IsFailure || !singleCreate || !startDate.HasValue ? created : CatchUp(created.Value, today, weekStartDay);
     }
+
+    private static bool IsBadHabit(BulkHabitItem item, Habit? parent, bool underExistingParent) =>
+        item.IsBadHabit || item.InheritParentBadHabit && !underExistingParent && HabitSemantics.TakesBadHabitMark(parent, item.Title);
 
     private static Result<Habit> CatchUp(Habit habit, DateOnly today, int weekStartDay)
     {

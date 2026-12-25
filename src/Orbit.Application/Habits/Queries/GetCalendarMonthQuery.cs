@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Orbit.Application.Habits.Services;
@@ -27,12 +28,16 @@ internal record CalendarMapContext(
     DateOnly? DateFrom = null,
     DateOnly? DateTo = null,
     DateOnly? ReferenceDate = null,
-    DateOnly? UserToday = null)
+    DateOnly? UserToday = null,
+    ILookup<Guid, LinkedGoalDto>? GoalsByHabit = null)
 {
     public IReadOnlyDictionary<Guid, string> ParentTitles { get; } = ChildLookup.SelectMany(group => group)
         .ToDictionary(habit => habit.Id, habit => habit.Title);
+    public List<LinkedGoalDto> LinkedGoals(Guid habitId) => GoalsByHabit?[habitId].ToList() ?? [];
     public string? ParentTitle(Guid? parentId) => parentId.HasValue ? ParentTitles.GetValueOrDefault(parentId.Value) : null;
 }
+
+public sealed record CalendarGoalRow(Guid HabitId, Guid GoalId, string Title);
 
 public class GetCalendarMonthQueryHandler(
     IGenericRepository<Habit> habitRepository,
@@ -60,7 +65,8 @@ public class GetCalendarMonthQueryHandler(
             .ThenBy(h => h.CreatedAtUtc)
             .ToList();
 
-        var ctx = new CalendarMapContext(lookup, weekStartDay, request.DateFrom, request.DateTo, request.DateFrom, today);
+        var ctx = new CalendarMapContext(lookup, weekStartDay, request.DateFrom, request.DateTo, request.DateFrom, today,
+            await LoadGoalsAsync(request.UserId, cancellationToken));
         var habitItems = await RepeatReminderResponseEnricher.EnrichAsync(
             BuildScheduleItems(topLevel, request.DateFrom, request.DateTo, lookup, ctx),
             request.UserId, repeatReminderReader, cancellationToken);
@@ -72,12 +78,23 @@ public class GetCalendarMonthQueryHandler(
     private async Task<IReadOnlyList<Habit>> LoadHabitsWithLogs(
         GetCalendarMonthQuery request, CancellationToken cancellationToken)
     {
-        var logFrom = request.DateFrom.AddDays(-31); return await habitRepository.FindAsync(
-            h => h.UserId == request.UserId && h.Schedule != HabitSchedule.General,
-            q => q.Include(h => h.Tags)
-                  .Include(h => h.Logs.Where(l => l.Date >= logFrom && l.Date <= request.DateTo))
-                  .Include(h => h.Goals),
+        Expression<Func<Habit, bool>> owner = h => h.UserId == request.UserId && h.Schedule != HabitSchedule.General;
+        var habits = await habitRepository.FindAsync(owner, q => q.Include(h => h.Tags), cancellationToken);
+        await HabitReadLogs.AttachAsync(
+            habitRepository, habits, owner, request.DateFrom.AddDays(-31), request.DateTo, cancellationToken);
+        return habits;
+    }
+
+    /// <summary>The answer names each goal by its id and title only, so the read takes no description.</summary>
+    private async Task<ILookup<Guid, LinkedGoalDto>> LoadGoalsAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        var rows = await habitRepository.ProjectAsync(
+            habit => habit.UserId == userId && habit.Schedule != HabitSchedule.General && habit.ParentHabitId == null,
+            query => query.SelectMany(habit => habit.Goals, (habit, goal) => new { HabitId = habit.Id, goal.Id, goal.Title })
+                .OrderBy(row => row.HabitId).ThenBy(row => row.Id)
+                .Select(row => new CalendarGoalRow(row.HabitId, row.Id, row.Title)),
             cancellationToken);
+        return rows.ToLookup(row => row.HabitId, row => new LinkedGoalDto(row.GoalId, row.Title));
     }
 
     private static List<HabitScheduleItem> BuildScheduleItems(
@@ -216,7 +233,7 @@ public class GetCalendarMonthQueryHandler(
             habit.ReminderEnabled, habit.ReminderTimes, habit.GetScheduledRemindersForLegacyClients(),
             habit.SlipAlertEnabled, habit.ChecklistItems,
             habit.Tags.Select(t => new HabitTagItem(t.Id, t.Name, t.Color)).ToList(),
-            habit.Goals.Select(g => new LinkedGoalDto(g.Id, g.Title)).ToList(),
+            ctx.LinkedGoals(habit.Id),
             children, children.Count > 0,
             flexibleTarget, flexibleCompleted, isLoggedInRange, instances,
             Emoji: habit.Emoji,

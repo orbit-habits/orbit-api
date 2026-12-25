@@ -47,6 +47,7 @@ public partial class ProcessUserChatCommandHandlerTests
         if (profile.ValueKind != JsonValueKind.Undefined)
             _mediator.Send(Arg.Any<GetProfileQuery>(), Arg.Any<CancellationToken>())
                 .Returns(Result.Success(profile.GetProperty("result").Deserialize<ProfileResponse>(options)!));
+        Orbit.Tests.Shared.RepositoryProjections.HabitReads(_habitRepo);
         var calendar = new GetCalendarMonthQueryHandler(_habitRepo, _userDateService, _unitOfWork,
             repeatReminderReader: Substitute.For<Orbit.Domain.Interfaces.IRepeatReminderReader>());
         _mediator.Send(Arg.Any<GetCalendarMonthQuery>(), Arg.Any<CancellationToken>())

@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -214,24 +215,20 @@ public class GetRecapQueryHandler(
         bool isClosedPeriod,
         CancellationToken cancellationToken)
     {
-        Func<IQueryable<Habit>, IQueryable<Habit>> includePeriodLogs =
-            q => q.Include(h => h.Logs.Where(l => !l.IsDeleted
-                && l.Date >= request.DateFrom
-                && l.Date <= request.DateTo));
         var periodStartUtc = TimeZoneHelper.StartOfDayUtc(request.DateFrom, userTimeZone);
-        return isClosedPeriod
-            ? await habitRepository.FindIgnoringFiltersAsync(
-                h => h.UserId == request.UserId
-                    && (!h.IsDeleted || !h.DeletedAtUtc.HasValue || h.DeletedAtUtc >= periodStartUtc
-                        || h.Logs.Any(l => !l.IsDeleted
-                            && l.Date >= request.DateFrom
-                            && l.Date <= request.DateTo)),
-                includePeriodLogs,
-                cancellationToken)
-            : await habitRepository.FindAsync(
-                h => h.UserId == request.UserId,
-                includePeriodLogs,
-                cancellationToken);
+        Expression<Func<Habit, bool>> owner = isClosedPeriod
+            ? h => h.UserId == request.UserId
+                && (!h.IsDeleted || !h.DeletedAtUtc.HasValue || h.DeletedAtUtc >= periodStartUtc
+                    || h.Logs.Any(l => !l.IsDeleted
+                        && l.Date >= request.DateFrom
+                        && l.Date <= request.DateTo))
+            : h => h.UserId == request.UserId;
+        var habits = isClosedPeriod
+            ? await habitRepository.FindIgnoringFiltersAsync(owner, cancellationToken: cancellationToken)
+            : await habitRepository.FindAsync(owner, cancellationToken);
+        await HabitReadLogs.AttachAsync(habitRepository, habits, owner, request.DateFrom, request.DateTo,
+            cancellationToken, includeDeletedHabits: isClosedPeriod);
+        return habits;
     }
 
     private static RetrospectiveMetrics ComputeMetrics(

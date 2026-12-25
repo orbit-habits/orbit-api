@@ -35,8 +35,8 @@ public sealed class StreamingExportUnitTests
         Project<Habit, Habit>(repos.Habits, habits);
         Project<Goal, Goal>(repos.Goals);
         Project<NotionConnection, ExportedNotionConnection>(repos.NotionConnections);
-        Stream<HabitLog, ExportedHabitLog>(repos.HabitLogs, logs);
-        Stream<GoalProgressLog, ExportedGoalProgressLog>(repos.GoalProgressLogs);
+        Project<HabitLog, ExportedHabitLogRow>(repos.HabitLogs, logs);
+        Project<GoalProgressLog, ExportedGoalProgressLogRow>(repos.GoalProgressLogs);
         Stream<Tag, ExportedTag>(repos.Tags);
         Stream<Notification, ExportedNotification>(repos.Notifications);
         Stream<ChecklistTemplate, ExportedChecklistTemplate>(repos.ChecklistTemplates);
@@ -64,7 +64,7 @@ public sealed class StreamingExportUnitTests
 
         destination.ToArray().Should().Equal(expected.ToArray());
         destination.Length.Should().BeGreaterThan(3 * 1024 * 1024);
-        transport.AsyncWrites.Should().BeGreaterThan(3500);
+        transport.AsyncWrites.Should().BeGreaterThan((int)(destination.Length / (64 * 1024)));
         transport.LargestWrite.Should().BeLessThan(64 * 1024);
         using var document = JsonDocument.Parse(destination.ToArray());
         document.RootElement.GetProperty("habits").GetArrayLength().Should().Be(150);

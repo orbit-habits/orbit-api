@@ -54,7 +54,7 @@ public sealed class AgentArgumentPreviewTests
         var args = Parse($$"""{"goal_id":"{{goal.Id}}","clear_fields":["description"],"title":null}""");
         SetupExecution(pendingId, "update_goal", args);
         JsonElement revised = default;
-        _store.Revise(_userId, pendingId, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<PendingOperationChangePreview?>())
+        _store.ReviseAsync(_userId, pendingId, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<PendingOperationChangePreview?>())
             .Returns(call => { revised = Parse(call.ArgAt<string>(3)); return true; });
         var previewer = CreatePreviewer();
         var preview = (await previewer.PreviewAsync(_userId, "update_goal", args)).Value;
@@ -177,7 +177,7 @@ public sealed class AgentArgumentPreviewTests
 
         result.IsSuccess.Should().BeFalse();
         result.Error.Should().Be("invalid_revision");
-        _store.DidNotReceiveWithAnyArgs().Revise(default, default, default!, default!, default!, default!);
+        await _store.DidNotReceiveWithAnyArgs().ReviseAsync(default, default, default!, default!, default!, default!);
     }
 
     [Theory]
@@ -187,7 +187,7 @@ public sealed class AgentArgumentPreviewTests
     public async Task ReviseAsync_EditInsideTheToolRules_IsAccepted(string operationId, string edits)
     {
         var (pendingId, preview) = await HoldAsync(operationId);
-        _store.Revise(_userId, pendingId, Arg.Any<string>(), Arg.Any<string>(),
+        _store.ReviseAsync(_userId, pendingId, Arg.Any<string>(), Arg.Any<string>(),
             Arg.Any<string>(), Arg.Any<string>(), Arg.Any<PendingOperationChangePreview?>()).Returns(true);
         using var document = JsonDocument.Parse(edits);
 
@@ -197,7 +197,7 @@ public sealed class AgentArgumentPreviewTests
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        _store.Received(1).Revise(_userId, pendingId, Arg.Any<string>(), Arg.Any<string>(),
+        await _store.Received(1).ReviseAsync(_userId, pendingId, Arg.Any<string>(), Arg.Any<string>(),
             Arg.Any<string>(), Arg.Any<string>(), Arg.Any<PendingOperationChangePreview?>());
     }
 
@@ -225,7 +225,7 @@ public sealed class AgentArgumentPreviewTests
         (await CreatePreviewer().PreviewAsync(_userId, operationId, Parse(json))).Value;
 
     private void SetupExecution(Guid pendingId, string operationId, JsonElement arguments) =>
-        _store.GetExecution(_userId, pendingId).Returns(new PendingAgentOperationExecution(
+        _store.GetExecutionAsync(_userId, pendingId, Arg.Any<CancellationToken>()).Returns(new PendingAgentOperationExecution(
             pendingId, AgentCapabilityIds.HabitsWrite, operationId, arguments,
             AgentExecutionSurface.Chat, AgentConfirmationRequirement.FreshConfirmation));
 

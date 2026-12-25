@@ -59,7 +59,7 @@ public class AiEvalUnmeteredFlagTests
         using var scope = services.CreateScope();
         var resolver = scope.ServiceProvider.GetRequiredService<IFeatureFlagService>();
 
-        resolver.ResolveForUser(account.Id).Single(flag => flag.Key == FlagKey).Enabled.Should().Be(enabled);
+        (await resolver.ResolveForUserAsync(account.Id)).Single(flag => flag.Key == FlagKey).Enabled.Should().Be(enabled);
         (await resolver.ResolveForUserAsync(account.Id)).Single(flag => flag.Key == FlagKey).Enabled.Should().Be(enabled);
         (await resolver.GetEnabledKeysForUserAsync(account.Id)).Contains(FlagKey).Should().Be(enabled);
         (await resolver.GetEnabledKeysForUserAsync(account.Id, forceRefresh: true)).Contains(FlagKey).Should().Be(enabled);

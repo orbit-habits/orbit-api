@@ -23,6 +23,7 @@ public class GetHabitMetricsQueryHandlerTests
     {
         var dates = Substitute.For<IUserDateService>();
         dates.GetUserTodayAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(Today);
+        Orbit.Tests.Shared.RepositoryProjections.HabitReads(_habitRepo);
         _handler = new GetHabitMetricsQueryHandler(_habitRepo, _userRepo, dates);
     }
 
@@ -44,11 +45,11 @@ public class GetHabitMetricsQueryHandlerTests
         var habit = CreateTestHabit();
         var user = CreateTestUser();
 
-        _habitRepo.FindOneTrackedAsync(
+        _habitRepo.FindAsync(
             Arg.Any<Expression<Func<Habit, bool>>>(),
             Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(),
             Arg.Any<CancellationToken>())
-            .Returns(habit);
+            .Returns([habit]);
 
         _userRepo.GetByIdAsync(UserId, Arg.Any<CancellationToken>()).Returns(user);
 
@@ -64,11 +65,11 @@ public class GetHabitMetricsQueryHandlerTests
     [Fact]
     public async Task Handle_HabitNotFound_ReturnsFailure()
     {
-        _habitRepo.FindOneTrackedAsync(
+        _habitRepo.FindAsync(
             Arg.Any<Expression<Func<Habit, bool>>>(),
             Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(),
             Arg.Any<CancellationToken>())
-            .Returns((Habit?)null);
+            .Returns([]);
 
         var query = new GetHabitMetricsQuery(UserId, HabitId);
 
@@ -84,11 +85,11 @@ public class GetHabitMetricsQueryHandlerTests
     {
         var habit = CreateTestHabit();
 
-        _habitRepo.FindOneTrackedAsync(
+        _habitRepo.FindAsync(
             Arg.Any<Expression<Func<Habit, bool>>>(),
             Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(),
             Arg.Any<CancellationToken>())
-            .Returns(habit);
+            .Returns([habit]);
 
         _userRepo.GetByIdAsync(UserId, Arg.Any<CancellationToken>()).Returns((User?)null);
 

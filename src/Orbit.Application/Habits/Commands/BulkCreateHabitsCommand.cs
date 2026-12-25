@@ -65,6 +65,9 @@ public record BulkHabitItem(
 
     /// <summary>False for a dated child of an AI call: it keeps the cadence of its parent but not the weekdays.</summary>
     internal bool InheritParentDays { get; init; } = true;
+
+    /// <summary>True for a child of an AI call that says nothing about the bad-habit mark, so it takes the mark of a parent made with it.</summary>
+    internal bool InheritParentBadHabit { get; init; }
 }
 
 public record BulkCreateResult(IReadOnlyList<BulkCreateItemResult> Results)
@@ -152,12 +155,7 @@ public partial class BulkCreateHabitsCommandHandler(
         var maxTags = await appConfigService.GetAsync(
             AppConfigKeys.MaxTagsPerHabit, AppConstants.MaxTagsPerHabit, cancellationToken);
 
-        var existingRoots = await repos.Habits.FindAsync(
-            h => h.UserId == request.UserId && h.ParentHabitId == null && !h.IsDeleted,
-            cancellationToken);
-        var rootPositionCursor = existingRoots.Count == 0
-            ? 0
-            : existingRoots.Max(h => h.Position ?? -1) + 1;
+        var rootPositionCursor = await HabitBranch.NextPositionAsync(repos.Habits, request.UserId, null, cancellationToken);
 
         var weekStartDay = request.Habits.Any(item => item.StartDate.HasValue)
             ? await userDateService.GetUserWeekStartDayAsync(request.UserId, cancellationToken) : 1;

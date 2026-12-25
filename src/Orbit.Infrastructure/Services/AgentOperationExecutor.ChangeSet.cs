@@ -8,10 +8,10 @@ namespace Orbit.Infrastructure.Services;
 
 public partial class AgentOperationExecutor
 {
-    private IReadOnlyDictionary<Guid, PendingAgentOperationExecution>? LoadChangeSetMembers(
-        AgentExecuteOperationRequest request, JsonElement arguments) =>
+    private async Task<IReadOnlyDictionary<Guid, PendingAgentOperationExecution>?> LoadChangeSetMembersAsync(
+        AgentExecuteOperationRequest request, JsonElement arguments, CancellationToken ct) =>
         request.OperationId == AccountChangeSet.OperationName && AccountChangeSet.Read(arguments) is { } members
-            ? pendingOperationStore.GetExecutions(request.UserId, members.Select(member => member.PendingOperationId).ToArray())
+            ? await pendingOperationStore.GetExecutionsAsync(request.UserId, members.Select(member => member.PendingOperationId).ToArray(), ct)
             : null;
 
     private async Task<AgentConfirmationRequirement?> ChangeSetConfirmationAsync(
@@ -46,7 +46,7 @@ public partial class AgentOperationExecutor
     private async Task<(OperationExecutionContext? Member, string? Error)> PrepareChangeSetMemberAsync(
         OperationExecutionContext execution, AccountChangeSet.Member member, CancellationToken ct)
     {
-        if (!IsCurrentMember(execution, member)) return (null, StalePreviewReason);
+        if (!await IsCurrentMemberAsync(execution, member, ct)) return (null, StalePreviewReason);
         var operation = catalogService.GetOperation(member.OperationId);
         var capability = operation is null ? null : catalogService.GetCapability(operation.CapabilityId);
         if (operation is not { IsMutation: true, IsAgentExecutable: true } || capability is null
@@ -65,11 +65,11 @@ public partial class AgentOperationExecutor
             : (null, access.Reason ?? "denied");
     }
 
-    private bool IsCurrentMember(OperationExecutionContext execution, AccountChangeSet.Member member)
+    private async Task<bool> IsCurrentMemberAsync(OperationExecutionContext execution, AccountChangeSet.Member member, CancellationToken ct)
     {
         var stored = execution.StoredChangeSetMembers is { } loaded
             ? loaded.GetValueOrDefault(member.PendingOperationId)
-            : pendingOperationStore.GetExecution(execution.Request.UserId, member.PendingOperationId);
+            : await pendingOperationStore.GetExecutionAsync(execution.Request.UserId, member.PendingOperationId, ct);
         return stored is not null && !stored.RequiresReproposal && stored.Surface == execution.Request.Surface
             && stored.OperationId == member.OperationId
             && AgentOperationFingerprint.Compute(stored.OperationId, stored.Arguments.GetRawText())
@@ -111,7 +111,7 @@ public partial class AgentOperationExecutor
         var reservations = AccountChangeSet.Reservations(execution.Arguments)
             .Select(member => (member.PendingOperationId, member.Fingerprint))
             .ToArray();
-        if (!pendingOperationStore.CancelAll(execution.Request.UserId, reservations))
+        if (!await pendingOperationStore.CancelAllAsync(execution.Request.UserId, reservations))
             throw new InvalidOperationException("An approved account change lost its reservation.");
         return new ToolResult(true, Payload: results);
     }

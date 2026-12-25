@@ -64,8 +64,8 @@ public partial class ProcessUserChatCommandHandler
 
         public abstract MessageIntent ReadIntent(ProcessUserChatCommand request, ChatContext context);
 
-        public abstract void SeedProposedNames(
-            ProcessUserChatCommandHandler handler, ProcessUserChatCommand request, ToolExecutionAccumulator results);
+        public abstract Task SeedProposedNamesAsync(
+            ProcessUserChatCommandHandler handler, ProcessUserChatCommand request, ToolExecutionAccumulator results, CancellationToken ct);
 
         public abstract Task<Result<ChatResponse>?> RecoverExplicitHeadingsAsync(
             ProcessUserChatCommandHandler handler, ProcessUserChatCommand request, ChatContext context,
@@ -186,9 +186,9 @@ public partial class ProcessUserChatCommandHandler
             RequestsExistingParent(request.Message, context.UserHabits),
             HabitHeadingParents.Read(request.Message, context.UserHabits));
 
-        public override void SeedProposedNames(
-            ProcessUserChatCommandHandler handler, ProcessUserChatCommand request, ToolExecutionAccumulator results) =>
-            handler.SeedProposedHabitNames(request, results);
+        public override Task SeedProposedNamesAsync(
+            ProcessUserChatCommandHandler handler, ProcessUserChatCommand request, ToolExecutionAccumulator results, CancellationToken ct) =>
+            handler.SeedProposedHabitNamesAsync(request, results, ct);
 
         public override Task<Result<ChatResponse>?> RecoverExplicitHeadingsAsync(
             ProcessUserChatCommandHandler handler, ProcessUserChatCommand request, ChatContext context,
@@ -329,9 +329,9 @@ public partial class ProcessUserChatCommandHandler
         /// An empty message holds no replacement phrase, so the seed takes only the stored previews that wait from earlier
         /// turns. A create that repeats one of them holds no second preview.
         /// </summary>
-        public override void SeedProposedNames(
-            ProcessUserChatCommandHandler handler, ProcessUserChatCommand request, ToolExecutionAccumulator results) =>
-            handler.SeedProposedHabitNames(request with { Message = string.Empty }, results);
+        public override Task SeedProposedNamesAsync(
+            ProcessUserChatCommandHandler handler, ProcessUserChatCommand request, ToolExecutionAccumulator results, CancellationToken ct) =>
+            handler.SeedProposedHabitNamesAsync(request with { Message = string.Empty }, results, ct);
 
         public override Task<Result<ChatResponse>?> RecoverExplicitHeadingsAsync(
             ProcessUserChatCommandHandler handler, ProcessUserChatCommand request, ChatContext context,

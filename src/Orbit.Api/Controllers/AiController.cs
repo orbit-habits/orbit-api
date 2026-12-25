@@ -197,7 +197,7 @@ public class AiController(
         var userId = HttpContext.GetUserId();
         if (!ClientContextQuery.TryParse(clientContext, out var parsedClientContext))
             return BadRequest(ErrorMessages.InvalidClientContext.ToErrorBody());
-        var execution = pendingStores.OperationStore.GetExecution(userId, id);
+        var execution = await pendingStores.OperationStore.GetExecutionAsync(userId, id, cancellationToken);
         if (execution?.RequiresReproposal == true)
         {
             LogPendingRejection(id, execution.OperationId, "pending_operation_schema_changed");
@@ -206,7 +206,7 @@ public class AiController(
         var approvalError = execution is null ? null
             : await revisionService.ApprovalErrorAsync(userId, execution, cancellationToken, parsedClientContext);
         var invalid = approvalError is not null;
-        var confirmation = invalid ? null : pendingStores.OperationStore.Confirm(userId, id);
+        var confirmation = invalid ? null : await pendingStores.OperationStore.ConfirmAsync(userId, id);
         await auditService.RecordAsync(new AgentAuditEntry(
             userId,
             AgentCapabilityIds.ChatInteract,
@@ -322,7 +322,7 @@ public class AiController(
 
         var userId = HttpContext.GetUserId();
         using var timing = new PendingOperationExecuteTiming(logger, id, HttpContext.TraceIdentifier, cancellationToken);
-        var pendingExecution = pendingStores.OperationStore.GetExecution(userId, id);
+        var pendingExecution = await pendingStores.OperationStore.GetExecutionAsync(userId, id, cancellationToken);
         if (pendingExecution is null)
         {
             LogPendingRejection(id, "unknown", "pending_operation_not_found");

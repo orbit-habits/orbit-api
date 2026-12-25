@@ -53,7 +53,7 @@ public partial class ProcessUserChatCommandHandlerTests
         result.Value.PendingOperations.Should().ContainSingle();
         result.Value.PendingOperations![0].Items.Should().ContainSingle(item => item.EntityName.Contains("Adaptação", StringComparison.Ordinal));
         await _habitRepo.DidNotReceive().AddAsync(Arg.Any<Habit>(), Arg.Any<CancellationToken>());
-        _pendingOperationStore.Received(1).Revise(UserId, Arg.Any<Guid>(), Arg.Any<string>(),
+        await _pendingOperationStore.Received(1).ReviseAsync(UserId, Arg.Any<Guid>(), Arg.Any<string>(),
             Arg.Is<string>(json => json.Contains("21:00", StringComparison.Ordinal)), Arg.Any<string>(), Arg.Any<string>());
     }
 
@@ -572,7 +572,7 @@ public partial class ProcessUserChatCommandHandlerTests
             return new AgentPolicyDecision(hold ? AgentPolicyDecisionStatus.ConfirmationRequired : AgentPolicyDecisionStatus.Allowed,
                 capability, PendingOperation: pending);
         });
-        _pendingOperationStore.Revise(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<string>(),
+        _pendingOperationStore.ReviseAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<string>(),
             Arg.Any<string>(), Arg.Any<string>(), Arg.Any<PendingOperationChangePreview?>()).Returns(true);
         var previewer = new PendingOperationChangePreviewer(_habitRepo, _goalRepo, _tagRepo, _userDateService, registry);
         var ownership = Substitute.For<IAgentTargetOwnershipService>();

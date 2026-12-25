@@ -43,16 +43,13 @@ public class DeleteHabitCommandHandler(
 
     private async Task<Result> DeleteSubtreeAsync(DeleteHabitCommand request, CancellationToken cancellationToken)
     {
-        var habit = await habitRepository.FindOneTrackedAsync(h => h.Id == request.HabitId && h.UserId == request.UserId, cancellationToken: cancellationToken);
-
+        var branch = await HabitBranch.LoadTrackedAsync(
+            habitRepository, request.UserId, [request.HabitId], query => query.Include(h => h.Goals), cancellationToken);
+        var habit = branch.FirstOrDefault(h => h.Id == request.HabitId);
         if (habit is null)
             return Result.Failure(ErrorMessages.HabitNotFound);
 
-        var userHabits = await habitRepository.FindTrackedAsync(
-            h => h.UserId == request.UserId,
-            query => query.Include(h => h.Goals),
-            cancellationToken);
-        var childrenByParentId = userHabits.ToLookup(h => h.ParentHabitId);
+        var childrenByParentId = branch.ToLookup(h => h.ParentHabitId);
 
         var deletedAtUtc = DateTime.UtcNow;
         HabitHierarchy.SoftDeleteSubtree(habit, childrenByParentId, new HashSet<Guid>(), deletedAtUtc);

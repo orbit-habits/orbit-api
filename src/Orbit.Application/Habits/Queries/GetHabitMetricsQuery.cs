@@ -1,5 +1,4 @@
 using MediatR;
-using Microsoft.EntityFrameworkCore;
 using Orbit.Application.Common;
 using Orbit.Application.Habits.Services;
 using Orbit.Domain.Common;
@@ -19,12 +18,13 @@ public class GetHabitMetricsQueryHandler(
     public async Task<Result<HabitMetrics>> Handle(GetHabitMetricsQuery request, CancellationToken cancellationToken)
     {
         // TotalCompletions and LastCompletedDate cover the complete habit history. https://github.com/thomasluizon/orbit-tickets/issues/743
-        var habit = await habitRepository.FindOneTrackedAsync(
-            h => h.Id == request.HabitId && h.UserId == request.UserId,
-            q => q.Include(h => h.Logs),
-            cancellationToken);
+        var habits = await habitRepository.FindAsync(
+            h => h.Id == request.HabitId && h.UserId == request.UserId, cancellationToken);
+        var habit = habits.Count > 0 ? habits[0] : null;
         if (habit is null)
             return Result.Failure<HabitMetrics>(ErrorMessages.HabitNotFound);
+        await HabitReadLogs.AttachAsync(habitRepository, habits,
+            h => h.Id == request.HabitId && h.UserId == request.UserId, null, null, cancellationToken);
 
         var user = await userRepository.GetByIdAsync(request.UserId, cancellationToken);
         if (user is null)

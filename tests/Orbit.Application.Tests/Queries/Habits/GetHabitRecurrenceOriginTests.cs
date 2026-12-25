@@ -77,6 +77,7 @@ public class GetHabitRecurrenceOriginTests
                 Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(),
                 Arg.Any<CancellationToken>())
             .Returns(new List<Habit> { habit }.AsReadOnly());
+        Orbit.Tests.Shared.RepositoryProjections.FromFind<HabitLog, Orbit.Application.Habits.Services.HabitMetricLog>(logs);
         logs.FindAsync(Arg.Any<Expression<Func<HabitLog, bool>>>(), Arg.Any<CancellationToken>())
             .Returns(habit.Logs.ToList().AsReadOnly());
         dates.GetUserTodayAsync(habit.UserId, Arg.Any<CancellationToken>()).Returns(habit.NextDueDate);

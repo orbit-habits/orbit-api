@@ -18,6 +18,7 @@
     <ProjectReference Include="../../src/Orbit.Api/Orbit.Api.csproj" />
     <Compile Include="../Shared/ChatRankingWorkload.cs" Link="ChatRankingWorkload.cs" />
     <Compile Include="../Shared/HabitCreationServices.cs" Link="HabitCreationServices.cs" />
+    <Compile Include="../Shared/PendingOperationStoreCalls.cs" Link="PendingOperationStoreCalls.cs" />
     <Compile Include="../Orbit.Infrastructure.Tests/Persistence/SqliteOrbitDbContextFactory.cs" Link="SqliteOrbitDbContextFactory.cs" />
     <Compile Include="../Orbit.Infrastructure.Tests/Persistence/CountingDbCommandInterceptor.cs" Link="CountingDbCommandInterceptor.cs" />
     <Compile Include="../Orbit.Infrastructure.Tests/Persistence/RowCountingDbDataReader.cs" Link="RowCountingDbDataReader.cs" />

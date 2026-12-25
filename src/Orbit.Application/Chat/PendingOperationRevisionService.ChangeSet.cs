@@ -22,7 +22,7 @@ public sealed partial class PendingOperationRevisionService
             is { } editError) return Failure(editError);
         var expected = AgentOperationFingerprint.Compute(execution.OperationId, execution.Arguments.GetRawText());
         if (request.Items.Count == 0)
-            return store.Cancel(userId, execution.PendingOperationId, expected)
+            return await store.CancelAsync(userId, execution.PendingOperationId, expected)
                 ? new(true, null, null, null, Cancelled: true,
                     Plan: await ConversationPlanUpdates.AfterCommitAsync(plans, userId, execution.PendingOperationId, "skipped",
                         logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<PendingOperationRevisionService>.Instance, ct)) : Failure("revision_conflict");
@@ -32,7 +32,7 @@ public sealed partial class PendingOperationRevisionService
         var preview = await previewer.PreviewAsync(userId, execution.OperationId, revised, ct, request.ClientContext);
         if (preview.IsFailure || preview.Value?.Items?.Count != request.Items.Count) return Failure("invalid_revision");
         var arguments = preview.Value.ExecutionArguments ?? revised;
-        var updated = store.Revise(userId, execution.PendingOperationId, expected, arguments.GetRawText(),
+        var updated = await store.ReviseAsync(userId, execution.PendingOperationId, expected, arguments.GetRawText(),
             AgentOperationFingerprint.Compute(execution.OperationId, arguments.GetRawText()), preview.Value.PreviewFingerprint!, preview.Value);
         if (updated) await RecordRemovedOffersAsync(userId, request, original.Value, ct);
         return updated ? new(true, null, execution.PendingOperationId, preview.Value) : Failure("revision_conflict");

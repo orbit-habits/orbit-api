@@ -233,7 +233,7 @@ public sealed partial class ChangeListCompiler(AiToolRegistry registry)
         var separate = new List<ChangeResult>();
         foreach (var result in results.Where(result => result.Preview is not null))
         {
-            var stored = store.GetExecution(userId, result.Preview!.Id);
+            var stored = await store.GetExecutionAsync(userId, result.Preview!.Id, ct);
             if (stored is not null && AiToolAtomicity.Supports(registry.GetTool(stored.OperationId), stored.Arguments))
                 atomic.Add(result);
             else
@@ -570,7 +570,7 @@ public sealed partial class ChangeListCompiler(AiToolRegistry registry)
     public async Task<ChangeListOutcome> CompileAsync(Guid userId, IReadOnlyList<ProposedChange> changes, IReadOnlySet<Guid> askRecords,
         Func<IReadOnlyList<AiToolCall>, CancellationToken, Task<IReadOnlyList<ChangeResult>>> dispatch,
         IPendingAgentOperationStore store, CancellationToken ct,
-        Action<IReadOnlyList<PendingAgentOperation>>? withdraw = null, IReadOnlyList<ChangeError>? refused = null,
+        Func<IReadOnlyList<PendingAgentOperation>, Task>? withdraw = null, IReadOnlyList<ChangeError>? refused = null,
         Func<IReadOnlyList<HeldPreview>>? earlier = null, IReadOnlyList<Habit[]>? indexed = null,
         HashSet<Guid>? checkedSplits = null, IReadOnlyList<ProposedChange>? kept = null,
         IReadOnlyCollection<string>? owed = null, IReadOnlyList<string>? personMessages = null,
@@ -613,18 +613,18 @@ public sealed partial class ChangeListCompiler(AiToolRegistry registry)
             return outcome;
         var prepared = ChangeListOutcome.Prepared(results);
         if (withdraw is not null)
-            withdraw(prepared);
+            await withdraw(prepared);
         else
             foreach (var preview in prepared)
-                Withdraw(userId, preview.Id, store);
+                await WithdrawAsync(userId, preview.Id, store);
         return outcome;
     }
 
     /// <summary>Withdraws a preview that a failed change list prepared.</summary>
-    private static void Withdraw(Guid userId, Guid pendingOperationId, IPendingAgentOperationStore store)
+    private static async Task WithdrawAsync(Guid userId, Guid pendingOperationId, IPendingAgentOperationStore store)
     {
-        if (store.GetExecution(userId, pendingOperationId) is { } stored)
-            store.Withdraw(userId, pendingOperationId,
+        if (await store.GetExecutionAsync(userId, pendingOperationId, CancellationToken.None) is { } stored)
+            await store.WithdrawAsync(userId, pendingOperationId,
                 AgentOperationFingerprint.Compute(stored.OperationId, stored.Arguments.GetRawText()));
     }
 

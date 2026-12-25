@@ -231,6 +231,34 @@ public partial class CreateHabitToolTests
     }
 
     [Fact]
+    public async Task WithInlineSubHabits_TakeTheBadHabitMarkAndTheWeekdaysOfTheParentUnlessTheyGiveTheirOwn()
+    {
+        var addedHabits = new List<Habit>();
+        await _habitRepo.AddAsync(Arg.Do<Habit>(addedHabits.Add), Arg.Any<CancellationToken>());
+
+        var result = await Execute("""
+        {
+            "title": "Junk food", "is_bad_habit": true,
+            "frequency_unit": "Day", "frequency_quantity": 1, "days": ["Monday", "Friday"],
+            "sub_habits": [
+                {"title": "Soda"},
+                {"title": "Fruit", "is_bad_habit": false, "frequency_unit": "Day", "frequency_quantity": 1, "days": ["Tuesday"]},
+                {"title": "No sugar"}
+            ]
+        }
+        """);
+
+        result.Success.Should().BeTrue(result.Error);
+        var soda = addedHabits.Single(habit => habit.Title == "Soda");
+        soda.IsBadHabit.Should().BeTrue();
+        soda.Days.Should().Equal(DayOfWeek.Monday, DayOfWeek.Friday);
+        var fruit = addedHabits.Single(habit => habit.Title == "Fruit");
+        fruit.IsBadHabit.Should().BeFalse();
+        fruit.Days.Should().Equal(DayOfWeek.Tuesday);
+        addedHabits.Single(habit => habit.Title == "No sugar").IsBadHabit.Should().BeFalse();
+    }
+
+    [Fact]
     public async Task WithInlineSubHabitExplicitCadence_DoesNotInheritParentInterval()
     {
         var addedHabits = new List<Habit>();

@@ -54,7 +54,7 @@ public sealed class BulkDuplicateChecklistLinksToolTests : IDisposable
     }
 
     [Fact]
-    public async Task Duplicate_EightyHabitsAndOneUnknown_AreOneLoadOneSaveAndTheUnknownIsNamed()
+    public async Task Duplicate_EightyHabitsAndOneUnknown_AreOneLoadForEachLevelOneSaveAndTheUnknownIsNamed()
     {
         var habits = AddHabits(80);
         var unknown = Guid.NewGuid();
@@ -65,11 +65,28 @@ public sealed class BulkDuplicateChecklistLinksToolTests : IDisposable
         result.Success.Should().BeTrue(result.Error);
         result.EntityName.Should().Contain("Duplicated 80 of 81");
         _pipeline.Habits.Should().HaveCount(160);
-        await _pipeline.HabitRepository.Received(1).FindTrackedAsync(
+        await _pipeline.HabitRepository.Received(2).FindTrackedAsync(
             Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>());
         await _pipeline.UnitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
         JsonSerializer.SerializeToElement(result.Payload).GetProperty("failed").EnumerateArray()
             .Should().ContainSingle().Which.GetProperty("habit_id").GetGuid().Should().Be(unknown);
+    }
+
+    [Fact]
+    public async Task Duplicate_AnEndedHabitFailsAloneWithItsOwnMessage()
+    {
+        var habit = AddHabits(1)[0];
+        var ended = Habit.Create(new HabitCreateParams(Orbit.Domain.Enums.HabitSchedule.Recurring, UserId, "Antibiotic",
+            Orbit.Domain.Enums.FrequencyUnit.Day, 1, new DateOnly(2020, 1, 1), EndDate: new DateOnly(2020, 1, 5))).Value;
+        _pipeline.Habits.Add(ended);
+        var args = JsonSerializer.SerializeToElement(new { items = new[] { new { habit_id = habit.Id }, new { habit_id = ended.Id } } });
+
+        var result = await Tool("duplicate_habit").ExecuteAsync(args, UserId, CancellationToken.None);
+
+        result.Success.Should().BeTrue(result.Error);
+        _pipeline.Habits.Count(item => item.Title == "Antibiotic").Should().Be(1);
+        JsonSerializer.SerializeToElement(result.Payload).GetProperty("failed").EnumerateArray()
+            .Should().ContainSingle().Which.GetProperty("error_code").GetString().Should().Be(ErrorCodes.HabitEnded);
     }
 
     [Fact]

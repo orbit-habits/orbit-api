@@ -291,7 +291,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var bulk = new BulkCreateHabitsTool(HabitCommands);
         var handler = CreateHandler(bulk);
         var held = HoldReplayWrites(bulk);
-        _pendingOperationStore.GetPendingHabitCreations(UserId).Returns([new PendingHabitCreation(waiting)]);
+        _pendingOperationStore.GetPendingHabitCreationsAsync(UserId, Arg.Any<CancellationToken>()).Returns([new PendingHabitCreation(waiting)]);
         _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(ReplayCall("bulk_create_habits", JsonSerializer.Serialize(new { habits = new[] { new { title = proposed } } })));
         ReplyToReplay("Revise a prévia.");
@@ -322,8 +322,8 @@ public partial class ProcessUserChatCommandHandlerTests
         var held = HoldReplayWrites(bulk, create);
         if (waiting)
         {
-            _pendingOperationStore.GetPendingHabitCreations(UserId).Returns([new PendingHabitCreation("Novo")]);
-            _pendingOperationStore.FindHabitCreationReplacement(UserId, "Novo", null).Returns([Guid.NewGuid()]);
+            _pendingOperationStore.GetPendingHabitCreationsAsync(UserId, Arg.Any<CancellationToken>()).Returns([new PendingHabitCreation("Novo")]);
+            _pendingOperationStore.FindHabitCreationReplacementAsync(UserId, "Novo", null, Arg.Any<CancellationToken>()).Returns([Guid.NewGuid()]);
         }
         _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(ReplayCall("bulk_create_habits", """{"habits":[{"title":"Novo","emoji":"🆕"}]}"""));
@@ -423,8 +423,8 @@ public partial class ProcessUserChatCommandHandlerTests
         var bulk = new BulkCreateHabitsTool(HabitCommands);
         var handler = CreateHandler(bulk);
         var held = HoldReplayWrites(bulk);
-        _pendingOperationStore.GetPendingHabitCreations(UserId).Returns([new PendingHabitCreation("Novo")]);
-        _pendingOperationStore.FindHabitCreationReplacement(UserId, "Novo", null).Returns([Guid.NewGuid()]);
+        _pendingOperationStore.GetPendingHabitCreationsAsync(UserId, Arg.Any<CancellationToken>()).Returns([new PendingHabitCreation("Novo")]);
+        _pendingOperationStore.FindHabitCreationReplacementAsync(UserId, "Novo", null, Arg.Any<CancellationToken>()).Returns([Guid.NewGuid()]);
         _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(ReplayCall("bulk_create_habits", """{"habits":[{"title":"NOVO"}]}"""));
         ReplyToReplay("Revise a prévia.");
@@ -550,7 +550,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var bulk = new BulkCreateHabitsTool(HabitCommands);
         var handler = CreateHandler(bulk);
         HoldReplayWrites(bulk);
-        _pendingOperationStore.GetPendingHabitCreations(UserId).Returns([new PendingHabitCreation("Novo")]);
+        _pendingOperationStore.GetPendingHabitCreationsAsync(UserId, Arg.Any<CancellationToken>()).Returns([new PendingHabitCreation("Novo")]);
         _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(ReplayCall("bulk_create_habits", """{"habits":[{"title":"Novo"}]}"""));
         ReplyToReplay("Review.");
@@ -572,9 +572,9 @@ public partial class ProcessUserChatCommandHandlerTests
         var stored = new PendingAgentOperationExecution(replaced, "habits.bulk.create", "bulk_create_habits",
             JsonDocument.Parse("""{"habits":[{"title":"Novo"}]}""").RootElement.Clone(), AgentExecutionSurface.Chat,
             AgentConfirmationRequirement.FreshConfirmation);
-        _pendingOperationStore.GetPendingHabitCreations(UserId).Returns([new PendingHabitCreation("Novo", PendingOperationId: replaced)]);
-        _pendingOperationStore.FindHabitCreationReplacement(UserId, "Novo", null).Returns([replaced]);
-        _pendingOperationStore.GetExecution(UserId, replaced).Returns(stored);
+        _pendingOperationStore.GetPendingHabitCreationsAsync(UserId, Arg.Any<CancellationToken>()).Returns([new PendingHabitCreation("Novo", PendingOperationId: replaced)]);
+        _pendingOperationStore.FindHabitCreationReplacementAsync(UserId, "Novo", null, Arg.Any<CancellationToken>()).Returns([replaced]);
+        _pendingOperationStore.GetExecutionAsync(UserId, replaced, Arg.Any<CancellationToken>()).Returns(stored);
         _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(ReplayCall("bulk_create_habits", """{"habits":[{"title":"Novo"}]}"""));
         ReplyToReplay("Revise a prévia.");
@@ -582,7 +582,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var result = await handler.Handle(new(UserId, "Crie Novo de novo.",
             History: [new ChatHistoryMessage("assistant", "Há uma proposta aguardando sua aprovação.")]), default);
 
-        _pendingOperationStore.Received(1).Cancel(UserId, replaced,
+        await _pendingOperationStore.Received(1).CancelAsync(UserId, replaced,
             AgentOperationFingerprint.Compute("bulk_create_habits", stored.Arguments.GetRawText()));
         held.Should().ContainSingle();
         result.Value.PendingOperations.Should().ContainSingle();
@@ -600,7 +600,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var bulk = new BulkCreateHabitsTool(HabitCommands);
         var handler = CreateHandler(bulk);
         var held = HoldReplayWrites(bulk);
-        _pendingOperationStore.GetPendingHabitCreations(UserId).Returns([
+        _pendingOperationStore.GetPendingHabitCreationsAsync(UserId, Arg.Any<CancellationToken>()).Returns([
             new PendingHabitCreation("Aquecimento"), new PendingHabitCreation("Treino"), new PendingHabitCreation("Alongamento")]);
         _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(ReplayCall("bulk_create_habits", """{"habits":[{"title":"Treino"}]}"""));

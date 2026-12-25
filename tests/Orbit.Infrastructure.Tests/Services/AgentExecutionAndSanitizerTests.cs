@@ -1103,7 +1103,7 @@ public partial class AgentExecutionAndSanitizerTests
                 .Returns(call => Result.Success(AgentArgumentPreview.Build(call.Arg<string>(), call.Arg<JsonElement>(), null, default)));
         }
         var pendingStore = Substitute.For<IPendingAgentOperationStore>();
-        pendingStore.Revise(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>()).Returns(true);
+        pendingStore.ReviseAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>()).Returns(true);
         if (unitOfWork is null)
         {
             unitOfWork = Substitute.For<IUnitOfWork>();

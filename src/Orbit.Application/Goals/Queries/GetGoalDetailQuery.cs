@@ -23,7 +23,7 @@ public class GetGoalDetailQueryHandler(
     public async Task<Result<GoalDetailWithMetricsResponse>> Handle(GetGoalDetailQuery request, CancellationToken cancellationToken)
     {
         var loaded = await GoalDetailLoader.BuildGoalDetailAsync(
-            goalRepository, userDateService, request.GoalId, request.UserId, cancellationToken);
+            goalRepository, userDateService, request.GoalId, request.UserId, cancellationToken, forMetrics: true);
         if (loaded is null)
             return Result.Failure<GoalDetailWithMetricsResponse>(ErrorMessages.GoalNotFound);
 

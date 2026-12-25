@@ -27,6 +27,7 @@ public class GetHabitByIdQueryHandlerTests
 
     public GetHabitByIdQueryHandlerTests()
     {
+        Orbit.Tests.Shared.RepositoryProjections.FromFind<HabitLog, Orbit.Application.Habits.Services.HabitMetricLog>(_habitLogRepo);
         _handler = new GetHabitByIdQueryHandler(_habitRepo, _habitLogRepo, _userDateService, repeatReminderReader: Substitute.For<IRepeatReminderReader>());
         _userDateService.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(Today);
         _habitLogRepo.FindAsync(

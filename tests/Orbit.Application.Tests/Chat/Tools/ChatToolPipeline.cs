@@ -108,6 +108,8 @@ internal sealed class ChatToolPipeline : IDisposable
         UserList = [User];
         Users = Repository(UserList);
         HabitRepository = Repository(Habits);
+        Orbit.Tests.Shared.RepositoryProjections.HabitReads(HabitRepository);
+        Orbit.Tests.Shared.RepositoryProjections.HabitBranchReads(HabitRepository);
         var habitLogs = Repository(HabitLogs);
         habitLogs.ProjectAsync(Arg.Any<Expression<Func<HabitLog, bool>>>(),
                 Arg.Any<Func<IQueryable<HabitLog>, IQueryable<SkipUndoLogState.LogState>>>(), Arg.Any<CancellationToken>())

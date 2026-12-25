@@ -208,7 +208,7 @@ internal static class McpToolHelpers
         string? Description = null,
         string? FrequencyUnit = null,
         int? FrequencyQuantity = null,
-        bool IsBadHabit = false,
+        bool? IsBadHabit = null,
         string? DueDate = null,
         string? DueTime = null,
         bool IsGeneral = false,

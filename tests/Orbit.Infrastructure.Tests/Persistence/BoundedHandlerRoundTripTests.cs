@@ -136,7 +136,7 @@ public class BoundedHandlerRoundTripTests
                     .Handle(new(user.Id, habits[0].Id, [goal.Id]), default)).IsSuccess.Should().BeTrue();
                 await unit.SaveChangesAsync();
                 break;
-            case "duplicate": Ensure(await new DuplicateHabitCommandHandler(hr, lr, gate, unit, dates, cache).Handle(new(user.Id, habits[0].Id), default)); break;
+            case "duplicate": Ensure(await new DuplicateHabitCommandHandler(hr, lr, gate, unit, dates, Substitute.For<IGoalCompletionService>(), cache).Handle(new(user.Id, habits[0].Id), default)); break;
         }
         return (counter.SelectCommandCount, counter.WriteCommandCount);
     }

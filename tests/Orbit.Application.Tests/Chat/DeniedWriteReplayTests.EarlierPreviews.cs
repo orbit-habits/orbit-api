@@ -59,9 +59,9 @@ public partial class ProcessUserChatCommandHandlerTests
         var earlier = Stored(EarlierTitle, "earlier-preview");
         _pendingOperationStore.GetAwaitingAsync(UserId, Arg.Any<CancellationToken>()).Returns([earlier]);
         _pendingOperationStore.GetOpenIdsAsync(UserId, Arg.Any<CancellationToken>()).Returns([EarlierPreviewId]);
-        _pendingOperationStore.IsAwaitingConfirmation(UserId, EarlierPreviewId).Returns(true);
-        _pendingOperationStore.GetRevision(UserId, EarlierPreviewId).Returns(EarlierRevision(children));
-        _pendingOperationStore.GetExecution(UserId, EarlierPreviewId)
+        _pendingOperationStore.IsAwaitingConfirmationAsync(UserId, EarlierPreviewId, Arg.Any<CancellationToken>()).Returns(true);
+        _pendingOperationStore.GetRevisionAsync(UserId, EarlierPreviewId, Arg.Any<CancellationToken>()).Returns(EarlierRevision(children));
+        _pendingOperationStore.GetExecutionAsync(UserId, EarlierPreviewId, Arg.Any<CancellationToken>())
             .Returns(revised ? Stored(RevisedTitle, "revised-preview") : earlier);
         var preview = new PendingAgentOperation(EarlierPreviewId, "habits.update", "update_habit", "update_habit", AgentRiskClass.Low,
             AgentConfirmationRequirement.FreshConfirmation, DateTime.UtcNow.AddMinutes(10), ChangeTargetCount: 1,
@@ -87,7 +87,7 @@ public partial class ProcessUserChatCommandHandlerTests
             children => ArrangeEarlierPreview(children, revised: false));
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
-        _pendingOperationStore.DidNotReceive().Cancel(UserId, EarlierPreviewId, Arg.Any<string>());
+        await _pendingOperationStore.DidNotReceive().CancelAsync(UserId, EarlierPreviewId, Arg.Any<string>());
         var denied = run.ToolResults[0].Should().ContainSingle(result => result.Id == "rename-one").Subject;
         JsonSerializer.Serialize(denied.Payload).Should().NotContain("correction_allowed", "no write of the turn prepared");
         run.Result.Value.AiMessage.Should().NotBe(NotPreparedFor(language)).And.NotBe(ToolFailureFor(language));
@@ -109,8 +109,8 @@ public partial class ProcessUserChatCommandHandlerTests
             children => ArrangeEarlierPreview(children, revised: true));
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
-        _pendingOperationStore.DidNotReceive().Cancel(UserId, EarlierPreviewId, Arg.Any<string>());
-        _pendingOperationStore.Received(1).Restore(UserId, EarlierPreviewId,
+        await _pendingOperationStore.DidNotReceive().CancelAsync(UserId, EarlierPreviewId, Arg.Any<string>());
+        await _pendingOperationStore.Received(1).RestoreAsync(UserId, EarlierPreviewId,
             AgentOperationFingerprint.Compute("update_habit", EarlierPreviewArguments(run.Children, RevisedTitle).GetRawText()),
             EarlierRevision(run.Children));
         run.Result.Value.PendingOperations.Should().BeNullOrEmpty("the revised card is not what the store holds");
@@ -133,7 +133,7 @@ public partial class ProcessUserChatCommandHandlerTests
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
         run.Held.Should().Contain(request => request.OperationId == "bulk_delete_habits", "the delete prepared");
-        _pendingOperationStore.DidNotReceive().Cancel(UserId, EarlierPreviewId, Arg.Any<string>());
+        await _pendingOperationStore.DidNotReceive().CancelAsync(UserId, EarlierPreviewId, Arg.Any<string>());
         run.Result.Value.PendingOperations.Should().ContainSingle("the turn withdrew its own delete").Which.Id.Should().Be(EarlierPreviewId);
         run.Result.Value.AiMessage.Should().Be(EarlierKeptFor(language));
     }
@@ -149,9 +149,9 @@ public partial class ProcessUserChatCommandHandlerTests
             AgentConfirmationRequirement.FreshConfirmation, "earlier-preview");
         _pendingOperationStore.GetAwaitingAsync(UserId, Arg.Any<CancellationToken>()).Returns([stored]);
         _pendingOperationStore.GetOpenIdsAsync(UserId, Arg.Any<CancellationToken>()).Returns([EarlierPreviewId]);
-        _pendingOperationStore.IsAwaitingConfirmation(UserId, EarlierPreviewId).Returns(true);
-        _pendingOperationStore.GetExecution(UserId, EarlierPreviewId).Returns(stored);
-        _pendingOperationStore.Cancel(UserId, EarlierPreviewId, Arg.Any<string>()).Returns(true);
+        _pendingOperationStore.IsAwaitingConfirmationAsync(UserId, EarlierPreviewId, Arg.Any<CancellationToken>()).Returns(true);
+        _pendingOperationStore.GetExecutionAsync(UserId, EarlierPreviewId, Arg.Any<CancellationToken>()).Returns(stored);
+        _pendingOperationStore.CancelAsync(UserId, EarlierPreviewId, Arg.Any<string>()).Returns(true);
         var title = new PendingOperationChange(children[2].Id, children[2].Title, "title", children[2].Title, RenameTitle, "string");
         var preview = new PendingAgentOperation(EarlierPreviewId, "habits.update", "update_habit", "update_habit", AgentRiskClass.Low,
             AgentConfirmationRequirement.FreshConfirmation, DateTime.UtcNow.AddMinutes(10), [title], ChangeTargetCount: 1,
@@ -181,7 +181,7 @@ public partial class ProcessUserChatCommandHandlerTests
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
         run.Held.Should().Contain(request => request.OperationId == "bulk_update_habits", "the bulk rename prepared");
-        _pendingOperationStore.DidNotReceive().Cancel(UserId, EarlierPreviewId, Arg.Any<string>());
+        await _pendingOperationStore.DidNotReceive().CancelAsync(UserId, EarlierPreviewId, Arg.Any<string>());
         run.Result.Value.PendingOperations.Should().ContainSingle("the turn withdrew its own rename").Which.Id.Should().Be(EarlierPreviewId);
         run.Result.Value.AiMessage.Should().Be(EarlierKeptFor(language));
     }
@@ -200,7 +200,7 @@ public partial class ProcessUserChatCommandHandlerTests
             _ => [Text(language), Text(language)], ArrangeCoveredEarlierPreview);
 
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
-        _pendingOperationStore.Received(1).Cancel(UserId, EarlierPreviewId,
+        await _pendingOperationStore.Received(1).CancelAsync(UserId, EarlierPreviewId,
             AgentOperationFingerprint.Compute("update_habit", EarlierPreviewArguments(run.Children, RenameTitle).GetRawText()));
         run.Result.Value.PendingOperations.Should().NotBeNullOrEmpty().And.NotContain(pending => pending.Id == EarlierPreviewId);
     }
@@ -220,7 +220,7 @@ public partial class ProcessUserChatCommandHandlerTests
 
         run.Result.ErrorCode.Should().Be(ErrorCodes.AiUnavailable, "the turn ends with the provider error");
         run.Held.Should().Contain(request => request.OperationId == "bulk_update_habits", "the bulk rename prepared");
-        _pendingOperationStore.DidNotReceive().Cancel(UserId, EarlierPreviewId, Arg.Any<string>());
+        await _pendingOperationStore.DidNotReceive().CancelAsync(UserId, EarlierPreviewId, Arg.Any<string>());
     }
 
     /// <summary>
@@ -242,7 +242,7 @@ public partial class ProcessUserChatCommandHandlerTests
                 : FailedReply(failure), tools: [ReadTool(ReviseTool, new ToolResult(true))]);
 
         run.Held.Should().Contain(request => request.OperationId == "bulk_update_habits", "the bulk rename prepared");
-        _pendingOperationStore.Received(1).Cancel(UserId, EarlierPreviewId,
+        await _pendingOperationStore.Received(1).CancelAsync(UserId, EarlierPreviewId,
             AgentOperationFingerprint.Compute("update_habit", EarlierPreviewArguments(run.Children, RenameTitle).GetRawText()));
     }
 
@@ -305,9 +305,9 @@ public partial class ProcessUserChatCommandHandlerTests
         run.Result.Value.AiMessage.Should().Be(CommittedFor(language));
         var (request, preview) = _heldPreviews.Values.Should()
             .ContainSingle(held => held.Request.OperationId == "bulk_update_habits", "the bulk rename prepared").Subject;
-        _pendingOperationStore.Received(1).Withdraw(UserId, preview.Id,
+        await _pendingOperationStore.Received(1).WithdrawAsync(UserId, preview.Id,
             AgentOperationFingerprint.Compute("bulk_update_habits", request.Arguments.GetRawText()));
-        _pendingOperationStore.DidNotReceive().Cancel(UserId, EarlierPreviewId, Arg.Any<string>());
+        await _pendingOperationStore.DidNotReceive().CancelAsync(UserId, EarlierPreviewId, Arg.Any<string>());
         _pendingOperationStore.IsAwaitingConfirmation(UserId, EarlierPreviewId).Should().BeTrue("the earlier preview stays approvable");
     }
 
@@ -335,7 +335,7 @@ public partial class ProcessUserChatCommandHandlerTests
             .And.Contain(request => request.OperationId == "bulk_delete_habits", "the delete prepared");
         await _blockStore.Received(2).CheckpointAnswerAsync(Arg.Any<Guid>(), UserId, Arg.Any<DateTime>(), Arg.Any<string>(),
             Arg.Any<CancellationToken>());
-        _pendingOperationStore.Received(1).Cancel(UserId, EarlierPreviewId,
+        await _pendingOperationStore.Received(1).CancelAsync(UserId, EarlierPreviewId,
             AgentOperationFingerprint.Compute("update_habit", EarlierPreviewArguments(run.Children, RenameTitle).GetRawText()));
     }
 
@@ -381,10 +381,10 @@ public partial class ProcessUserChatCommandHandlerTests
         run.Result.Value.PendingOperations.Should().BeNullOrEmpty();
         var (request, preview) = _heldPreviews.Values.Should()
             .ContainSingle(held => held.Request.OperationId == "bulk_update_habits", "the bulk rename prepared").Subject;
-        _pendingOperationStore.Received(1).Withdraw(UserId, preview.Id,
+        await _pendingOperationStore.Received(1).WithdrawAsync(UserId, preview.Id,
             AgentOperationFingerprint.Compute("bulk_update_habits", request.Arguments.GetRawText()));
         _pendingOperationStore.IsAwaitingConfirmation(UserId, preview.Id).Should().BeFalse("no later turn finds it open");
-        _pendingOperationStore.DidNotReceive().Cancel(UserId, EarlierPreviewId, Arg.Any<string>());
+        await _pendingOperationStore.DidNotReceive().CancelAsync(UserId, EarlierPreviewId, Arg.Any<string>());
         _pendingOperationStore.IsAwaitingConfirmation(UserId, EarlierPreviewId).Should().BeTrue("the earlier preview stays approvable");
     }
 }

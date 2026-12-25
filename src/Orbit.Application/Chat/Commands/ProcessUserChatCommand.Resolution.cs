@@ -33,10 +33,10 @@ public partial class ProcessUserChatCommandHandler
             || asksForChildren && HabitNameMatcher.NamesTitleAfter(message, @"\b(no|na|ao|do|da|of|em)\s+(?:habito\s+)?", habit.Title));
     }
 
-    private void SeedProposedHabitNames(ProcessUserChatCommand request, ToolExecutionAccumulator results)
+    private async Task SeedProposedHabitNamesAsync(ProcessUserChatCommand request, ToolExecutionAccumulator results, CancellationToken ct)
     {
         if (request.History is not { Count: > 0 }) return;
-        var proposals = execution.PendingOperationStore.GetPendingHabitCreations(request.UserId);
+        var proposals = await execution.PendingOperationStore.GetPendingHabitCreationsAsync(request.UserId, ct);
         var normalizedMessage = HabitNameMatcher.Normalize(request.Message);
         var asksForReplacement = Regex.IsMatch(normalizedMessage,
             @"\b(nova|new|outra|another)\s+(previa|preview)\b|\b(prepare|preparar|make)\s+(?:(?:um|uma|a)\s+)?(?:nova|new|outra|another)(?: one)?$|\b(again|de novo|reprepare)\b",
@@ -46,7 +46,7 @@ public partial class ProcessUserChatCommandHandler
             var named = HabitNameMatcher.Matches(request.Message, name.Title);
             if (asksForReplacement && (named || proposals.Count == 1))
             {
-                if (execution.PendingOperationStore.FindHabitCreationReplacement(request.UserId, name.Title, name.ParentHabitId)
+                if (await execution.PendingOperationStore.FindHabitCreationReplacementAsync(request.UserId, name.Title, name.ParentHabitId, ct)
                     is { Count: > 0 } replaced)
                 {
                     ReplaceWithTheTurn(request.UserId, replaced, results);
@@ -68,10 +68,10 @@ public partial class ProcessUserChatCommandHandler
     private void ReplaceWithTheTurn(Guid userId, IEnumerable<Guid> replaced, ToolExecutionAccumulator results)
     {
         foreach (var id in replaced)
-            results.Previews.Replace(id, _ => Task.FromResult(
-                execution.PendingOperationStore.GetExecution(userId, id) is { } stored
-                && execution.PendingOperationStore.Cancel(userId, id,
-                    AgentOperationFingerprint.Compute(stored.OperationId, stored.Arguments.GetRawText()))));
+            results.Previews.Replace(id, async _ =>
+                await execution.PendingOperationStore.GetExecutionAsync(userId, id, CancellationToken.None) is { } stored
+                && await execution.PendingOperationStore.CancelAsync(userId, id,
+                    AgentOperationFingerprint.Compute(stored.OperationId, stored.Arguments.GetRawText())));
     }
 
     private static bool HasResolutionQuestion(ToolExecutionAccumulator results) =>

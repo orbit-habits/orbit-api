@@ -127,10 +127,11 @@ public class GetHabitByIdQueryHandler(
             cancellationToken);
         var children = HabitDetailChildMapper.MapChildren(habit, userToday, weekStartDay, descendantLogsByHabitId);
         var movedResolved = HabitScheduleService.OpenFrom(habit) is var open && open != habit.NextDueDate
-            && (await habitLogRepository.FindAsync(log => log.HabitId == habit.Id && log.Date == open
-                && !log.IsDeleted && log.Value >= 0, cancellationToken)).Count > 0;
+            && await habitLogRepository.AnyAsync(log => log.HabitId == habit.Id && log.Date == open
+                && !log.IsDeleted && log.Value >= 0, cancellationToken);
         var parentTitle = habit.ParentHabitId is { } parentId
-            ? (await habitRepository.FindAsync(h => h.Id == parentId && h.UserId == request.UserId, cancellationToken)).FirstOrDefault()?.Title
+            ? (await habitRepository.ProjectAsync(h => h.Id == parentId && h.UserId == request.UserId,
+                query => query.Select(h => h.Title), cancellationToken)).FirstOrDefault()
             : null;
 
         var detail = HabitDetailMapper.Map(
@@ -161,14 +162,16 @@ internal static class HabitDetailDescendantLogLoader
             return new Dictionary<Guid, IReadOnlyCollection<HabitLog>>();
 
         var descendantLogCutoff = userToday.AddDays(-DescendantLogLookbackDays);
-        var descendantLogs = await habitLogRepository.FindAsync(
+        var descendantLogs = await habitLogRepository.ProjectAsync(
             l => descendantIds.Contains(l.HabitId)
                 && l.Date >= descendantLogCutoff
                 && l.Date <= userToday,
+            query => query.Select(l => new HabitMetricLog(l.HabitId, l.Date, l.Value, l.IsDeleted)),
             cancellationToken);
 
         return descendantLogs
-            .GroupBy(log => log.HabitId)
+            .Where(log => !log.IsDeleted)
+            .GroupBy(log => log.HabitId, log => HabitLog.FromSummaryRead(log.HabitId, log.Date, log.Value))
             .ToDictionary(
                 group => group.Key,
                 group => (IReadOnlyCollection<HabitLog>)group.ToList());

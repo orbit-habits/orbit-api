@@ -67,7 +67,7 @@ public class AiControllerTests
     public async Task LegacyNullClear_ReturnsClearReproposalMessageBeforeApproval(bool confirm)
     {
         var id = Guid.NewGuid();
-        _pendingOperationStore.GetExecution(UserId, id).Returns(new PendingAgentOperationExecution(
+        _pendingOperationStore.GetExecutionAsync(UserId, id, Arg.Any<CancellationToken>()).Returns(new PendingAgentOperationExecution(
             id, AgentCapabilityIds.GoalsWrite, "update_goal", Parse("""{"deadline":null}"""),
             AgentExecutionSurface.Chat, AgentConfirmationRequirement.FreshConfirmation, ArgumentSchemaVersion: 0));
         var result = confirm
@@ -76,7 +76,7 @@ public class AiControllerTests
         var body = JsonSerializer.SerializeToElement(result.Should().BeOfType<ConflictObjectResult>().Subject.Value);
         body.GetProperty("error").GetString().Should().Be("pending_operation_schema_changed");
         body.GetProperty("message").GetString().Should().Contain("Ask for the change again");
-        _pendingOperationStore.DidNotReceiveWithAnyArgs().Confirm(default, default);
+        await _pendingOperationStore.DidNotReceiveWithAnyArgs().ConfirmAsync(default, default);
         await _operationExecutor.DidNotReceiveWithAnyArgs().ExecuteAsync(default!, default);
     }
 
@@ -216,7 +216,7 @@ public class AiControllerTests
         var result = await _controller.RefreshPendingOperationPreview(Guid.NewGuid(), CancellationToken.None);
 
         result.Should().BeOfType<ForbidResult>();
-        _pendingOperationStore.DidNotReceiveWithAnyArgs().GetExecution(default, default);
+        await _pendingOperationStore.DidNotReceiveWithAnyArgs().GetExecutionAsync(default, default, Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -224,7 +224,7 @@ public class AiControllerTests
     {
         var pendingId = Guid.NewGuid();
         var arguments = JsonDocument.Parse("""{"habits":[{"title":"First"}]}""").RootElement.Clone();
-        _pendingOperationStore.GetExecution(UserId, pendingId).Returns(new PendingAgentOperationExecution(
+        _pendingOperationStore.GetExecutionAsync(UserId, pendingId, Arg.Any<CancellationToken>()).Returns(new PendingAgentOperationExecution(
             pendingId, AgentCapabilityIds.HabitsBulkWrite, "bulk_create_habits", arguments,
             AgentExecutionSurface.Chat, AgentConfirmationRequirement.FreshConfirmation,
             PreviewFingerprint: "old"));
@@ -232,7 +232,7 @@ public class AiControllerTests
         _changePreviewer.PreviewAsync(UserId, "bulk_create_habits", arguments,
                 Arg.Any<CancellationToken>())
             .Returns(Result.Success<PendingOperationChangePreview?>(new PendingOperationChangePreview([], 1, [item], "fresh")));
-        _pendingOperationStore.Revise(UserId, pendingId, Arg.Any<string>(), Arg.Any<string>(),
+        _pendingOperationStore.ReviseAsync(UserId, pendingId, Arg.Any<string>(), Arg.Any<string>(),
             Arg.Any<string>(), "fresh", Arg.Is<PendingOperationChangePreview?>(preview => preview!.PreviewFingerprint == "fresh"))
             .Returns(true);
 
@@ -260,7 +260,7 @@ public class AiControllerTests
         if (exists)
         {
             var arguments = JsonDocument.Parse("{}").RootElement.Clone();
-            _pendingOperationStore.GetExecution(UserId, pendingId).Returns(new PendingAgentOperationExecution(
+            _pendingOperationStore.GetExecutionAsync(UserId, pendingId, Arg.Any<CancellationToken>()).Returns(new PendingAgentOperationExecution(
                 pendingId, AgentCapabilityIds.HabitsBulkWrite, "bulk_create_habits", arguments,
                 AgentExecutionSurface.Chat, AgentConfirmationRequirement.FreshConfirmation));
         }
@@ -278,7 +278,7 @@ public class AiControllerTests
     public async Task ConfirmPendingOperation_NotFound_ReturnsNotFoundAndAudits()
     {
         var pendingOperationId = Guid.NewGuid();
-        _pendingOperationStore.Confirm(UserId, pendingOperationId).Returns((PendingAgentOperationConfirmation?)null);
+        _pendingOperationStore.ConfirmAsync(UserId, pendingOperationId).Returns((PendingAgentOperationConfirmation?)null);
 
         var result = await _controller.ConfirmPendingOperation(pendingOperationId, CancellationToken.None);
 
@@ -299,7 +299,7 @@ public class AiControllerTests
             pendingOperationId,
             "agc_token",
             DateTime.UtcNow.AddMinutes(5));
-        _pendingOperationStore.Confirm(UserId, pendingOperationId).Returns(confirmation);
+        _pendingOperationStore.ConfirmAsync(UserId, pendingOperationId).Returns(confirmation);
 
         var result = await _controller.ConfirmPendingOperation(pendingOperationId, CancellationToken.None);
 
@@ -326,7 +326,7 @@ public class AiControllerTests
                 new AiController.ExecutePendingOperationRequest("agc_token"), CancellationToken.None);
 
         result.Should().BeOfType<BadRequestObjectResult>();
-        _pendingOperationStore.DidNotReceiveWithAnyArgs().Confirm(default, default);
+        await _pendingOperationStore.DidNotReceiveWithAnyArgs().ConfirmAsync(default, default);
         await _operationExecutor.DidNotReceiveWithAnyArgs().ExecuteAsync(default!, default);
     }
 
@@ -336,7 +336,7 @@ public class AiControllerTests
     public async Task PendingOperation_ParentChoiceRequiredReturnsTypedErrorBeforeApproval(bool confirm)
     {
         var id = Guid.NewGuid();
-        _pendingOperationStore.GetExecution(UserId, id).Returns(new PendingAgentOperationExecution(id,
+        _pendingOperationStore.GetExecutionAsync(UserId, id, Arg.Any<CancellationToken>()).Returns(new PendingAgentOperationExecution(id,
             AgentCapabilityIds.HabitsBulkWrite, "bulk_create_habits", Parse("""{"habits":[{"title":"Take vitamin D","parent_habit_id":"Post Lunch"}]}"""),
             AgentExecutionSurface.Chat, AgentConfirmationRequirement.FreshConfirmation));
         _changePreviewer.PreviewAsync(UserId, "bulk_create_habits", Arg.Any<JsonElement>(), Arg.Any<CancellationToken>())
@@ -349,7 +349,7 @@ public class AiControllerTests
 
         var body = JsonSerializer.SerializeToElement(result.Should().BeOfType<BadRequestObjectResult>().Which.Value);
         body.GetProperty("error").GetString().Should().Be("parent_choice_required");
-        _pendingOperationStore.DidNotReceiveWithAnyArgs().Confirm(default, default);
+        await _pendingOperationStore.DidNotReceiveWithAnyArgs().ConfirmAsync(default, default);
         await _operationExecutor.DidNotReceiveWithAnyArgs().ExecuteAsync(default!, default);
     }
 
@@ -377,7 +377,7 @@ public class AiControllerTests
             return;
         }
         execution.Should().BeOfType<OkObjectResult>();
-        _pendingOperationStore.Received(1).Confirm(UserId, id);
+        await _pendingOperationStore.Received(1).ConfirmAsync(UserId, id);
         await _operationExecutor.Received(1).ExecuteAsync(
             Arg.Is<AgentExecuteOperationRequest>(request => request.OperationId == "bulk_create_habits"
                 && request.RequiresConfirmedOperation),
@@ -392,11 +392,11 @@ public class AiControllerTests
             Substitute.For<IGenericRepository<Goal>>(), Substitute.For<IGenericRepository<Tag>>(),
             Substitute.For<IUserDateService>(), new AiToolRegistry([]));
         var preview = (await previewer.PreviewAsync(UserId, "bulk_create_habits", arguments)).Value;
-        _pendingOperationStore.GetExecution(UserId, id).Returns(new PendingAgentOperationExecution(id,
+        _pendingOperationStore.GetExecutionAsync(UserId, id, Arg.Any<CancellationToken>()).Returns(new PendingAgentOperationExecution(id,
             AgentCapabilityIds.HabitsBulkWrite, "bulk_create_habits", arguments,
             AgentExecutionSurface.Chat, AgentConfirmationRequirement.FreshConfirmation,
             PreviewFingerprint: hasFingerprint ? preview!.PreviewFingerprint : null));
-        _pendingOperationStore.Confirm(UserId, id).Returns(new PendingAgentOperationConfirmation(
+        _pendingOperationStore.ConfirmAsync(UserId, id).Returns(new PendingAgentOperationConfirmation(
             id, "agc_token", DateTime.UtcNow.AddMinutes(5)));
         var controller = new AiController(_catalogService, _policyEvaluator,
             new AgentPendingStores(_pendingOperationStore, _pendingClarificationStore),
@@ -519,7 +519,7 @@ public class AiControllerTests
     [Fact]
     public async Task ExecutePendingOperation_NotFound_ReturnsNotFound()
     {
-        _pendingOperationStore.GetExecution(UserId, Arg.Any<Guid>()).Returns((PendingAgentOperationExecution?)null);
+        _pendingOperationStore.GetExecutionAsync(UserId, Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns((PendingAgentOperationExecution?)null);
 
         var result = await _controller.ExecutePendingOperation(
             Guid.NewGuid(),
@@ -535,7 +535,7 @@ public class AiControllerTests
         var pendingOperationId = Guid.NewGuid();
         using var argsDocument = JsonDocument.Parse("{\"habit_id\":\"habit-123\"}");
 
-        _pendingOperationStore.GetExecution(UserId, pendingOperationId)
+        _pendingOperationStore.GetExecutionAsync(UserId, pendingOperationId, Arg.Any<CancellationToken>())
             .Returns(new PendingAgentOperationExecution(
                 pendingOperationId,
                 AgentCapabilityIds.HabitsDelete,
@@ -590,7 +590,7 @@ public class AiControllerTests
             IsBadHabit: bad, ParentHabitId: parent.Id)).Value;
         var controller = ParentOfferController([parent, child], [new HabitScheduleLogDay(child.Id, Today, 1, 0, true)]);
         var id = Guid.NewGuid();
-        _pendingOperationStore.GetExecution(UserId, id).Returns(new PendingAgentOperationExecution(id,
+        _pendingOperationStore.GetExecutionAsync(UserId, id, Arg.Any<CancellationToken>()).Returns(new PendingAgentOperationExecution(id,
             AgentCapabilityIds.HabitsWrite, "log_habit", JsonSerializer.SerializeToElement(new { habit_id = child.Id }),
             AgentExecutionSurface.Chat, AgentConfirmationRequirement.FreshConfirmation, PreviewFingerprint: "prepared"));
         _changePreviewer.PreviewAsync(UserId, "log_habit", Arg.Any<JsonElement>(), Arg.Any<CancellationToken>(),
@@ -642,7 +642,7 @@ public class AiControllerTests
     {
         var pendingOperationId = Guid.NewGuid();
         var arguments = JsonDocument.Parse("""{"filter":{"all":true}}""").RootElement.Clone();
-        _pendingOperationStore.GetExecution(UserId, pendingOperationId)
+        _pendingOperationStore.GetExecutionAsync(UserId, pendingOperationId, Arg.Any<CancellationToken>())
             .Returns(new PendingAgentOperationExecution(pendingOperationId,
                 AgentCapabilityIds.HabitsBulkDelete, "bulk_delete_habits", arguments,
                 AgentExecutionSurface.Chat, AgentConfirmationRequirement.FreshConfirmation,

@@ -32,7 +32,7 @@ public partial class HabitSuggestionTests
             var request = call.Arg<AgentExecuteOperationRequest>();
             var pending = new PendingAgentOperation(Guid.NewGuid(), "habits", request.OperationId, "Preview", AgentRiskClass.Low,
                 AgentConfirmationRequirement.FreshConfirmation, DateTime.UtcNow.AddMinutes(10));
-            store.GetExecution(_userId, pending.Id).Returns(new PendingAgentOperationExecution(pending.Id, "habits",
+            store.GetExecutionAsync(_userId, pending.Id, Arg.Any<CancellationToken>()).Returns(new PendingAgentOperationExecution(pending.Id, "habits",
                 request.OperationId, request.Arguments, AgentExecutionSurface.Chat, AgentConfirmationRequirement.FreshConfirmation,
                 "member-preview"));
             return new AgentExecuteOperationResponse(new(request.OperationId, request.OperationId, AgentRiskClass.Low,

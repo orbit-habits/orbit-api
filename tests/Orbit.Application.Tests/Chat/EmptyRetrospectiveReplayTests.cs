@@ -32,6 +32,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var from = Today.AddDays(-4);
         var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId,
             "Reading", FrequencyUnit.Day, 1, DueDate: from)).Value;
+        Orbit.Tests.Shared.RepositoryProjections.HabitReads(_habitRepo);
         _habitRepo.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
             Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>())
             .Returns(hasHabits ? new List<Habit> { habit }.AsReadOnly() : new List<Habit>().AsReadOnly());

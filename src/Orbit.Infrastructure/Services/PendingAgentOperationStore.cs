@@ -21,7 +21,7 @@ public class PendingAgentOperationStore(
 {
     private readonly AgentPlatformSettings _settings = settings.Value;
 
-    public PendingAgentOperation Create(
+    public async Task<PendingAgentOperation> CreateAsync(
         Guid userId,
         AgentCapability capability,
         string operationId,
@@ -32,19 +32,19 @@ public class PendingAgentOperationStore(
         PendingOperationConversation? conversation = null)
     {
         if (conversation is not { UsesServerHistory: true })
-            return CreateCore(userId, capability, operationId, argumentsJson, summary, operationFingerprint, surface, conversation);
-        return ConversationWriteFence.Execute(dbContext, [userId], () =>
+            return await CreateCoreAsync(userId, capability, operationId, argumentsJson, summary, operationFingerprint, surface, conversation);
+        return await ConversationWriteFence.ExecuteAsync(dbContext, [userId], async () =>
         {
-            var user = dbContext.Users.AsNoTracking().SingleOrDefault(user => user.Id == userId);
+            var user = await dbContext.Users.AsNoTracking().SingleOrDefaultAsync(user => user.Id == userId);
             if (user is null || user.IsDeactivated || user.ConversationHistoryClearedAtUtc >= conversation.StartedAtUtc
-                || conversation.ExistingConversation && !dbContext.ConversationTurns.AsNoTracking()
-                    .Any(turn => turn.UserId == userId && turn.ConversationId == conversation.Id))
+                || conversation.ExistingConversation && !await dbContext.ConversationTurns.AsNoTracking()
+                    .AnyAsync(turn => turn.UserId == userId && turn.ConversationId == conversation.Id))
                 throw new ConversationErasedException();
-            return CreateCore(userId, capability, operationId, argumentsJson, summary, operationFingerprint, surface, conversation);
+            return await CreateCoreAsync(userId, capability, operationId, argumentsJson, summary, operationFingerprint, surface, conversation);
         });
     }
 
-    private PendingAgentOperation CreateCore(Guid userId, AgentCapability capability, string operationId,
+    private async Task<PendingAgentOperation> CreateCoreAsync(Guid userId, AgentCapability capability, string operationId,
         string argumentsJson, string summary, string operationFingerprint, AgentExecutionSurface surface,
         PendingOperationConversation? conversation)
     {
@@ -52,7 +52,7 @@ public class PendingAgentOperationStore(
 
         var conversationId = conversation?.Id;
         var startedAtUtc = conversation?.StartedAtUtc;
-        var existing = dbContext.PendingAgentOperations
+        var existing = await dbContext.PendingAgentOperations
             .Where(item =>
                 item.ArgumentSchemaVersion == PendingAgentOperationState.CurrentArgumentSchemaVersion &&
                 item.UserId == userId &&
@@ -63,7 +63,7 @@ public class PendingAgentOperationStore(
                 item.ConsumedAtUtc == null &&
                 item.ExpiresAtUtc > DateTime.UtcNow)
             .OrderByDescending(item => item.CreatedAtUtc)
-            .FirstOrDefault();
+            .FirstOrDefaultAsync();
 
         if (existing is not null)
             return Map(existing);
@@ -82,7 +82,7 @@ public class PendingAgentOperationStore(
         });
 
         dbContext.PendingAgentOperations.Add(entity);
-        SaveChangesWithConversationOutcomes();
+        await SaveChangesWithConversationOutcomesAsync();
 
         return Map(entity);
     }
@@ -116,20 +116,20 @@ public class PendingAgentOperationStore(
         return new(Map(state), outcome, state.RevisionNumber, ParseArguments(state.ArgumentsJson));
     }
 
-    public PendingAgentOperationConfirmation? Confirm(Guid userId, Guid pendingOperationId)
+    public async Task<PendingAgentOperationConfirmation?> ConfirmAsync(Guid userId, Guid pendingOperationId)
     {
-        var entity = dbContext.PendingAgentOperations
-            .FirstOrDefault(item => item.Id == pendingOperationId && item.UserId == userId);
+        var entity = await dbContext.PendingAgentOperations
+            .FirstOrDefaultAsync(item => item.Id == pendingOperationId && item.UserId == userId);
 
         if (entity is null || entity.ArgumentSchemaVersion != PendingAgentOperationState.CurrentArgumentSchemaVersion
-            || entity.IsExpired(DateTime.UtcNow) || entity.ConsumedAtUtc.HasValue || HasChangeSetOwner(userId, entity.Id))
+            || entity.IsExpired(DateTime.UtcNow) || entity.ConsumedAtUtc.HasValue || await HasChangeSetOwnerAsync(userId, entity.Id))
             return null;
 
         var confirmationToken = GenerateToken();
         entity.SetConfirmationTokenHash(HashToken(confirmationToken));
         try
         {
-            SaveChangesWithConversationOutcomes();
+            await SaveChangesWithConversationOutcomesAsync();
         }
         catch (DbUpdateConcurrencyException)
         {
@@ -140,27 +140,27 @@ public class PendingAgentOperationStore(
         return new PendingAgentOperationConfirmation(entity.Id, confirmationToken, entity.ExpiresAtUtc);
     }
 
-    public PendingAgentOperationExecution? GetExecution(Guid userId, Guid pendingOperationId)
+    public async Task<PendingAgentOperationExecution?> GetExecutionAsync(Guid userId, Guid pendingOperationId, CancellationToken cancellationToken = default)
     {
-        var entity = dbContext.PendingAgentOperations
+        var entity = await dbContext.PendingAgentOperations
             .AsNoTracking()
-            .FirstOrDefault(item => item.Id == pendingOperationId && item.UserId == userId);
+            .FirstOrDefaultAsync(item => item.Id == pendingOperationId && item.UserId == userId, cancellationToken);
 
         return entity is null || entity.IsExpired(DateTime.UtcNow) || entity.ConsumedAtUtc.HasValue
             ? null : MapExecution(entity);
     }
 
-    public IReadOnlyDictionary<Guid, PendingAgentOperationExecution> GetExecutions(
-        Guid userId, IReadOnlyCollection<Guid> pendingOperationIds)
+    public async Task<IReadOnlyDictionary<Guid, PendingAgentOperationExecution>> GetExecutionsAsync(
+        Guid userId, IReadOnlyCollection<Guid> pendingOperationIds, CancellationToken cancellationToken = default)
     {
         if (pendingOperationIds.Count == 0)
             return new Dictionary<Guid, PendingAgentOperationExecution>();
         var ids = pendingOperationIds.Distinct().ToArray();
         var checkedAtUtc = DateTime.UtcNow;
-        return dbContext.PendingAgentOperations
+        return (await dbContext.PendingAgentOperations
             .AsNoTracking()
             .Where(item => item.UserId == userId && ids.Contains(item.Id) && item.ConsumedAtUtc == null)
-            .ToList()
+            .ToListAsync(cancellationToken))
             .Where(item => !item.IsExpired(checkedAtUtc))
             .ToDictionary(item => item.Id, MapExecution);
     }
@@ -176,16 +176,6 @@ public class PendingAgentOperationStore(
         entity.ArgumentSchemaVersion,
         entity.ExpiresAtUtc,
         PendingOperationActionKeys.GetRequired(entity.OperationId, entity.ArgumentsJson));
-
-    public IReadOnlyList<PendingAgentOperationExecution> GetAwaiting(Guid userId)
-    {
-        var checkedAtUtc = TimeProvider.System.GetUtcNow().UtcDateTime;
-        var pending = dbContext.PendingAgentOperations.AsNoTracking()
-            .Where(item => item.UserId == userId && item.ConsumedAtUtc == null && item.ConfirmedAtUtc == null
-                && item.ExpiresAtUtc > checkedAtUtc && item.ArgumentSchemaVersion == PendingAgentOperationState.CurrentArgumentSchemaVersion)
-            .OrderByDescending(item => item.CreatedAtUtc).ToList();
-        return AwaitingExecutions(pending);
-    }
 
     public async Task<IReadOnlyList<PendingAgentOperationExecution>> GetAwaitingAsync(Guid userId, CancellationToken cancellationToken = default)
     {
@@ -216,14 +206,14 @@ public class PendingAgentOperationStore(
             PendingOperationActionKeys.GetRequired(item.OperationId, item.ArgumentsJson))).ToArray();
     }
 
-    public IReadOnlyList<PendingHabitCreation> GetPendingHabitCreations(Guid userId)
+    public async Task<IReadOnlyList<PendingHabitCreation>> GetPendingHabitCreationsAsync(Guid userId, CancellationToken cancellationToken = default)
     {
         var checkedAtUtc = TimeProvider.System.GetUtcNow().UtcDateTime;
-        var proposals = dbContext.PendingAgentOperations.AsNoTracking()
+        var proposals = await dbContext.PendingAgentOperations.AsNoTracking()
             .Where(item => item.UserId == userId && item.ConsumedAtUtc == null && item.ConfirmedAtUtc == null
                 && item.ExpiresAtUtc > checkedAtUtc
                 && (item.OperationId == "create_habit" || item.OperationId == "bulk_create_habits" || item.OperationId == "create_sub_habit"))
-            .ToList();
+            .ToListAsync(cancellationToken);
         var names = new List<PendingHabitCreation>();
         foreach (var proposal in proposals)
             names.AddRange(HabitCreations(ParseArguments(proposal.ArgumentsJson))
@@ -236,13 +226,13 @@ public class PendingAgentOperationStore(
         return names;
     }
 
-    public IReadOnlyList<Guid>? FindHabitCreationReplacement(Guid userId, string title, Guid? parentHabitId)
+    public async Task<IReadOnlyList<Guid>?> FindHabitCreationReplacementAsync(Guid userId, string title, Guid? parentHabitId, CancellationToken cancellationToken = default)
     {
         var checkedAtUtc = TimeProvider.System.GetUtcNow().UtcDateTime;
-        var pending = dbContext.PendingAgentOperations.AsNoTracking().Where(item => item.UserId == userId
+        var pending = await dbContext.PendingAgentOperations.AsNoTracking().Where(item => item.UserId == userId
             && item.ConsumedAtUtc == null && item.ConfirmedAtUtc == null && item.ExpiresAtUtc > checkedAtUtc
             && (item.OperationId == "create_habit" || item.OperationId == "bulk_create_habits" || item.OperationId == "create_sub_habit"))
-            .ToList();
+            .ToListAsync(cancellationToken);
         var matching = new List<Guid>();
         foreach (var item in pending)
         {
@@ -281,19 +271,19 @@ public class PendingAgentOperationStore(
         arguments.TryGetProperty("parent_habit_id", out var parent) && parent.ValueKind == JsonValueKind.String
             && Guid.TryParse(parent.GetString(), out var id) ? id : null;
 
-    public bool IsAwaitingConfirmation(Guid userId, Guid pendingOperationId)
+    public async Task<bool> IsAwaitingConfirmationAsync(Guid userId, Guid pendingOperationId, CancellationToken cancellationToken = default)
     {
         var checkedAtUtc = TimeProvider.System.GetUtcNow().UtcDateTime;
-        return dbContext.PendingAgentOperations.AsNoTracking().Any(item => item.Id == pendingOperationId
+        return await dbContext.PendingAgentOperations.AsNoTracking().AnyAsync(item => item.Id == pendingOperationId
             && item.UserId == userId && item.ConfirmedAtUtc == null && item.ConsumedAtUtc == null
-            && item.ExpiresAtUtc > checkedAtUtc);
+            && item.ExpiresAtUtc > checkedAtUtc, cancellationToken);
     }
 
-    public bool Revise(Guid userId, Guid pendingOperationId, string expectedFingerprint,
+    public async Task<bool> ReviseAsync(Guid userId, Guid pendingOperationId, string expectedFingerprint,
         string argumentsJson, string operationFingerprint, string previewFingerprint,
         PendingOperationChangePreview? revisedPreview = null)
     {
-        var entity = dbContext.PendingAgentOperations.FirstOrDefault(item =>
+        var entity = await dbContext.PendingAgentOperations.FirstOrDefaultAsync(item =>
             item.Id == pendingOperationId && item.UserId == userId);
         var checkedAtUtc = DateTime.UtcNow;
         var revisedPreviewJson = revisedPreview is not null
@@ -307,7 +297,7 @@ public class PendingAgentOperationStore(
 
         try
         {
-            SaveChangesWithConversationOutcomes();
+            await SaveChangesWithConversationOutcomesAsync();
             return true;
         }
         catch (DbUpdateConcurrencyException)
@@ -317,13 +307,13 @@ public class PendingAgentOperationStore(
         }
     }
 
-    public PendingAgentOperationRevision? GetRevision(Guid userId, Guid pendingOperationId) =>
-        dbContext.PendingAgentOperations.AsNoTracking()
-            .FirstOrDefault(item => item.Id == pendingOperationId && item.UserId == userId)?.CurrentRevision();
+    public async Task<PendingAgentOperationRevision?> GetRevisionAsync(Guid userId, Guid pendingOperationId, CancellationToken cancellationToken = default) =>
+        (await dbContext.PendingAgentOperations.AsNoTracking()
+            .FirstOrDefaultAsync(item => item.Id == pendingOperationId && item.UserId == userId, cancellationToken))?.CurrentRevision();
 
-    public bool Restore(Guid userId, Guid pendingOperationId, string expectedFingerprint, PendingAgentOperationRevision revision)
+    public async Task<bool> RestoreAsync(Guid userId, Guid pendingOperationId, string expectedFingerprint, PendingAgentOperationRevision revision)
     {
-        var entity = dbContext.PendingAgentOperations.FirstOrDefault(item =>
+        var entity = await dbContext.PendingAgentOperations.FirstOrDefaultAsync(item =>
             item.Id == pendingOperationId && item.UserId == userId);
         var checkedAtUtc = DateTime.UtcNow;
         if (entity is null || entity.OperationFingerprint != expectedFingerprint || !entity.Restore(revision, checkedAtUtc))
@@ -331,7 +321,7 @@ public class PendingAgentOperationStore(
 
         try
         {
-            SaveChangesWithConversationOutcomes();
+            await SaveChangesWithConversationOutcomesAsync();
             return true;
         }
         catch (DbUpdateConcurrencyException)
@@ -341,23 +331,23 @@ public class PendingAgentOperationStore(
         }
     }
 
-    public bool Cancel(Guid userId, Guid pendingOperationId, string expectedFingerprint) =>
-        Close(userId, pendingOperationId, expectedFingerprint, (entity, cancelledAtUtc) => entity.Cancel(cancelledAtUtc), []);
+    public Task<bool> CancelAsync(Guid userId, Guid pendingOperationId, string expectedFingerprint) =>
+        CloseAsync(userId, pendingOperationId, expectedFingerprint, (entity, cancelledAtUtc) => entity.Cancel(cancelledAtUtc), []);
 
-    public bool CancelAll(Guid userId, IReadOnlyList<(Guid PendingOperationId, string ExpectedFingerprint)> operations)
+    public async Task<bool> CancelAllAsync(Guid userId, IReadOnlyList<(Guid PendingOperationId, string ExpectedFingerprint)> operations)
     {
         if (operations.Count == 0)
             return true;
         if (operations.Count == 1)
-            return Cancel(userId, operations[0].PendingOperationId, operations[0].ExpectedFingerprint);
+            return await CancelAsync(userId, operations[0].PendingOperationId, operations[0].ExpectedFingerprint);
         var expected = operations.GroupBy(item => item.PendingOperationId)
             .ToDictionary(group => group.Key, group => group.Last().ExpectedFingerprint);
-        if (expected.Count != operations.Count || HasAnyChangeSetOwner(userId, expected.Keys))
+        if (expected.Count != operations.Count || await HasAnyChangeSetOwnerAsync(userId, expected.Keys))
             return false;
         var ids = expected.Keys.ToArray();
-        var entities = dbContext.PendingAgentOperations
+        var entities = await dbContext.PendingAgentOperations
             .Where(item => item.UserId == userId && ids.Contains(item.Id))
-            .ToList();
+            .ToListAsync();
         if (entities.Count != expected.Count)
             return false;
         var cancelledAtUtc = DateTime.UtcNow;
@@ -372,11 +362,11 @@ public class PendingAgentOperationStore(
             }
             closed.Add(entity);
             if (entity.OperationId == AccountChangeSet.OperationName)
-                closed.AddRange(CloseChangeSetMembers(entity, cancelledAtUtc, (member, at) => member.Cancel(at), []));
+                closed.AddRange(await CloseChangeSetMembersAsync(entity, cancelledAtUtc, (member, at) => member.Cancel(at), []));
         }
         try
         {
-            SaveChangesWithConversationOutcomes();
+            await SaveChangesWithConversationOutcomesAsync();
             return true;
         }
         catch (DbUpdateConcurrencyException)
@@ -387,26 +377,26 @@ public class PendingAgentOperationStore(
         }
     }
 
-    public bool Withdraw(Guid userId, Guid pendingOperationId, string expectedFingerprint,
+    public Task<bool> WithdrawAsync(Guid userId, Guid pendingOperationId, string expectedFingerprint,
         IReadOnlyCollection<Guid>? releasedMemberIds = null) =>
-        Close(userId, pendingOperationId, expectedFingerprint, (entity, cancelledAtUtc) => entity.Withdraw(cancelledAtUtc),
+        CloseAsync(userId, pendingOperationId, expectedFingerprint, (entity, cancelledAtUtc) => entity.Withdraw(cancelledAtUtc),
             releasedMemberIds ?? []);
 
-    private bool Close(Guid userId, Guid pendingOperationId, string expectedFingerprint,
+    private async Task<bool> CloseAsync(Guid userId, Guid pendingOperationId, string expectedFingerprint,
         Func<PendingAgentOperationState, DateTime, bool> close, IReadOnlyCollection<Guid> releasedMemberIds)
     {
-        var entity = dbContext.PendingAgentOperations.FirstOrDefault(item =>
+        var entity = await dbContext.PendingAgentOperations.FirstOrDefaultAsync(item =>
             item.Id == pendingOperationId && item.UserId == userId);
         var cancelledAtUtc = DateTime.UtcNow;
         if (entity is null || entity.OperationFingerprint != expectedFingerprint
-            || HasChangeSetOwner(userId, pendingOperationId)
+            || await HasChangeSetOwnerAsync(userId, pendingOperationId)
             || !close(entity, cancelledAtUtc))
             return false;
         var closedMembers = entity.OperationId == AccountChangeSet.OperationName
-            ? CloseChangeSetMembers(entity, cancelledAtUtc, close, releasedMemberIds) : [];
+            ? await CloseChangeSetMembersAsync(entity, cancelledAtUtc, close, releasedMemberIds) : [];
         try
         {
-            SaveChangesWithConversationOutcomes();
+            await SaveChangesWithConversationOutcomesAsync();
             return true;
         }
         catch (DbUpdateConcurrencyException)
@@ -418,15 +408,15 @@ public class PendingAgentOperationStore(
         }
     }
 
-    private bool HasChangeSetOwner(Guid userId, Guid pendingOperationId) =>
-        HasAnyChangeSetOwner(userId, [pendingOperationId]);
+    private Task<bool> HasChangeSetOwnerAsync(Guid userId, Guid pendingOperationId) =>
+        HasAnyChangeSetOwnerAsync(userId, [pendingOperationId]);
 
-    private bool HasAnyChangeSetOwner(Guid userId, IReadOnlyCollection<Guid> pendingOperationIds)
+    private async Task<bool> HasAnyChangeSetOwnerAsync(Guid userId, IReadOnlyCollection<Guid> pendingOperationIds)
     {
         var checkedAtUtc = TimeProvider.System.GetUtcNow().UtcDateTime;
-        return dbContext.PendingAgentOperations.AsNoTracking().Where(item => item.UserId == userId
+        return (await dbContext.PendingAgentOperations.AsNoTracking().Where(item => item.UserId == userId
                 && item.OperationId == AccountChangeSet.OperationName && item.ConsumedAtUtc == null && item.ExpiresAtUtc > checkedAtUtc)
-            .Select(item => item.ArgumentsJson).AsEnumerable()
+            .Select(item => item.ArgumentsJson).ToListAsync())
             .Any(json => AccountChangeSet.Reservations(ParseArguments(json))
                 .Any(member => pendingOperationIds.Contains(member.PendingOperationId)));
     }
@@ -436,35 +426,35 @@ public class PendingAgentOperationStore(
     /// and a withdrawal withdraws it. A released member stays open on its own. Returns the members that it closed, so a
     /// failed save can drop their closes with the close of the change set.
     /// </summary>
-    private List<PendingAgentOperationState> CloseChangeSetMembers(PendingAgentOperationState owner, DateTime cancelledAtUtc,
+    private async Task<List<PendingAgentOperationState>> CloseChangeSetMembersAsync(PendingAgentOperationState owner, DateTime cancelledAtUtc,
         Func<PendingAgentOperationState, DateTime, bool> close, IReadOnlyCollection<Guid> releasedMemberIds)
     {
         var reservations = AccountChangeSet.Reservations(ParseArguments(owner.ArgumentsJson))
             .Where(member => !releasedMemberIds.Contains(member.PendingOperationId)).ToDictionary(member => member.PendingOperationId);
         var ids = reservations.Keys.ToArray();
         var closed = new List<PendingAgentOperationState>();
-        foreach (var member in dbContext.PendingAgentOperations.Where(item => item.UserId == owner.UserId
-            && ids.Contains(item.Id) && item.ConsumedAtUtc == null))
+        foreach (var member in await dbContext.PendingAgentOperations.Where(item => item.UserId == owner.UserId
+            && ids.Contains(item.Id) && item.ConsumedAtUtc == null).ToListAsync())
             if (member.OperationFingerprint == reservations[member.Id].Fingerprint && close(member, cancelledAtUtc))
                 closed.Add(member);
         return closed;
     }
 
-    public PendingAgentOperationExecution? GetConfirmedExecution(Guid userId, string capabilityId,
-        string operationFingerprint, string confirmationToken)
+    public async Task<PendingAgentOperationExecution?> GetConfirmedExecutionAsync(Guid userId, string capabilityId,
+        string operationFingerprint, string confirmationToken, CancellationToken cancellationToken = default)
     {
         var hash = HashToken(confirmationToken);
         var checkedAtUtc = TimeProvider.System.GetUtcNow().UtcDateTime;
-        var entity = dbContext.PendingAgentOperations.AsNoTracking().FirstOrDefault(item => item.UserId == userId
+        var entity = await dbContext.PendingAgentOperations.AsNoTracking().FirstOrDefaultAsync(item => item.UserId == userId
             && item.CapabilityId == capabilityId && item.OperationFingerprint == operationFingerprint
             && item.ConfirmationTokenHash == hash && item.ConfirmedAtUtc != null
-            && item.ConsumedAtUtc == null && item.ExpiresAtUtc > checkedAtUtc);
+            && item.ConsumedAtUtc == null && item.ExpiresAtUtc > checkedAtUtc, cancellationToken);
         return entity is null ? null : new PendingAgentOperationExecution(entity.Id, entity.CapabilityId,
             entity.OperationId, ParseArguments(entity.ArgumentsJson), entity.Surface,
             entity.ConfirmationRequirement, entity.PreviewFingerprint, entity.ArgumentSchemaVersion, entity.ExpiresAtUtc, PendingOperationActionKeys.GetRequired(entity.OperationId, entity.ArgumentsJson));
     }
 
-    public bool TryConsumeFreshConfirmation(
+    public async Task<bool> TryConsumeFreshConfirmationAsync(
         Guid userId,
         string capabilityId,
         string operationFingerprint,
@@ -472,24 +462,24 @@ public class PendingAgentOperationStore(
         bool requireStepUp)
     {
         var tokenHash = HashToken(confirmationToken);
-        var entity = dbContext.PendingAgentOperations
+        var entity = await dbContext.PendingAgentOperations
             .Where(item =>
                 item.UserId == userId &&
                 item.CapabilityId == capabilityId &&
                 item.OperationFingerprint == operationFingerprint &&
                 item.ConfirmationTokenHash == tokenHash)
             .OrderByDescending(item => item.CreatedAtUtc)
-            .FirstOrDefault();
+            .FirstOrDefaultAsync();
 
         if (entity is null
-            || (entity.OperationId != AccountChangeSet.OperationName && HasChangeSetOwner(userId, entity.Id))
+            || (entity.OperationId != AccountChangeSet.OperationName && await HasChangeSetOwnerAsync(userId, entity.Id))
             || !entity.IsUsable(capabilityId, operationFingerprint, requireStepUp, DateTime.UtcNow))
             return false;
 
         entity.MarkConsumed();
         try
         {
-            SaveChangesWithConversationOutcomes();
+            await SaveChangesWithConversationOutcomesAsync();
             return true;
         }
         catch (DbUpdateConcurrencyException exception) when (
@@ -500,15 +490,15 @@ public class PendingAgentOperationStore(
         }
     }
 
-    public bool RecordExecution(Guid userId, Guid pendingOperationId, AgentOperationResult operation)
+    public async Task<bool> RecordExecutionAsync(Guid userId, Guid pendingOperationId, AgentOperationResult operation)
     {
         var entity = dbContext.PendingAgentOperations.Local.FirstOrDefault(item => item.Id == pendingOperationId && item.UserId == userId)
-            ?? dbContext.PendingAgentOperations.FirstOrDefault(item => item.Id == pendingOperationId && item.UserId == userId);
+            ?? await dbContext.PendingAgentOperations.FirstOrDefaultAsync(item => item.Id == pendingOperationId && item.UserId == userId);
         if (entity is null || !entity.RecordExecution(PendingOperationExecutionJson.Serialize(operation)))
             return false;
         try
         {
-            SaveChangesWithConversationOutcomes();
+            await SaveChangesWithConversationOutcomesAsync();
             return true;
         }
         catch (DbUpdateConcurrencyException)
@@ -526,20 +516,24 @@ public class PendingAgentOperationStore(
             entry.State = EntityState.Detached;
     }
 
-    private void SaveChangesWithConversationOutcomes()
+    private async Task SaveChangesWithConversationOutcomesAsync()
     {
         var changed = dbContext.ChangeTracker.Entries<PendingAgentOperationState>()
             .Where(entry => entry.State == EntityState.Modified && entry.Entity.ConversationId != null)
             .Select(entry => entry.Entity).ToArray();
-        var groups = changed.GroupBy(state => new { state.UserId, state.ConversationId })
-            .Where(group => flags?.ResolveForUser(group.Key.UserId)
-                .Any(flag => flag.Key == FeatureFlagKeys.AiConversationRecording && flag.Enabled) == true).ToArray();
+        var recorded = new HashSet<Guid>();
+        foreach (var userId in changed.Select(state => state.UserId).Distinct())
+            if (flags is not null && (await flags.ResolveForUserAsync(userId))
+                .Any(flag => flag.Key == FeatureFlagKeys.AiConversationRecording && flag.Enabled))
+                recorded.Add(userId);
+        var groups = changed.Where(state => recorded.Contains(state.UserId))
+            .GroupBy(state => new { state.UserId, state.ConversationId }).ToArray();
         if (groups.Length == 0)
         {
-            dbContext.SaveChanges();
+            await dbContext.SaveChangesAsync();
             return;
         }
-        ConversationWriteFence.Execute(dbContext, groups.Select(group => group.Key.UserId).Distinct().ToArray(), () =>
+        await ConversationWriteFence.ExecuteAsync(dbContext, groups.Select(group => group.Key.UserId).Distinct().ToArray(), async () =>
         {
             var patches = new List<ConversationOutcomeWriter.Patch>();
             foreach (var group in groups)
@@ -550,10 +544,10 @@ public class PendingAgentOperationStore(
                     && entry.Entity.ConversationId == group.Key.ConversationId && entry.Entity.Role == "assistant").ToArray())
                     entry.State = EntityState.Detached;
                 var previews = group.Select(ConversationTurnRecorder.Preview).ToDictionary(preview => preview.PendingOperationId);
-                var rows = dbContext.ConversationTurns.AsNoTracking().Where(turn => turn.UserId == group.Key.UserId
+                var rows = await dbContext.ConversationTurns.AsNoTracking().Where(turn => turn.UserId == group.Key.UserId
                     && turn.ConversationId == group.Key.ConversationId && turn.Role == "assistant"
                     && turn.CreatedAtUtc >= earliestAtUtc)
-                    .Select(turn => new { turn.Id, turn.PreviewOutcomesJson, turn.ResponseJson }).ToArray();
+                    .Select(turn => new { turn.Id, turn.PreviewOutcomesJson, turn.ResponseJson }).ToArrayAsync();
                 foreach (var row in rows)
                 {
                     var values = JsonSerializer.Deserialize<List<ConversationPreviewOutcome>>(row.PreviewOutcomesJson) ?? [];
@@ -567,12 +561,12 @@ public class PendingAgentOperationStore(
             }
             if (dbContext.Database.IsRelational())
             {
-                var saved = dbContext.SaveChanges(acceptAllChangesOnSuccess: false);
-                ConversationOutcomeWriter.Apply(dbContext, patches);
+                var saved = await dbContext.SaveChangesAsync(acceptAllChangesOnSuccess: false);
+                await ConversationOutcomeWriter.ApplyAsync(dbContext, patches);
                 return saved;
             }
-            ConversationOutcomeWriter.Apply(dbContext, patches);
-            return dbContext.SaveChanges(acceptAllChangesOnSuccess: false);
+            await ConversationOutcomeWriter.ApplyAsync(dbContext, patches);
+            return await dbContext.SaveChangesAsync(acceptAllChangesOnSuccess: false);
         });
         dbContext.ChangeTracker.AcceptAllChanges();
     }

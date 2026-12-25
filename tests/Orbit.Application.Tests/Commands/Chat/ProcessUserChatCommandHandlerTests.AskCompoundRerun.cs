@@ -131,12 +131,12 @@ public partial class ProcessUserChatCommandHandlerTests
         var previewer = new PendingOperationChangePreviewer(_habitRepo, _goalRepo, _tagRepo, _userDateService, registry);
         var held = new List<AgentExecuteOperationRequest>();
         var stored = new Dictionary<Guid, PendingAgentOperationExecution>();
-        _pendingOperationStore.GetExecution(UserId, Arg.Any<Guid>()).Returns(call => stored.GetValueOrDefault(call.ArgAt<Guid>(1)));
-        _pendingOperationStore.Create(UserId, Arg.Any<AgentCapability>(), Arg.Any<string>(), Arg.Any<string>(),
+        _pendingOperationStore.GetExecutionAsync(UserId, Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(call => stored.GetValueOrDefault(call.ArgAt<Guid>(1)));
+        _pendingOperationStore.CreateAsync(UserId, Arg.Any<AgentCapability>(), Arg.Any<string>(), Arg.Any<string>(),
             Arg.Any<string>(), Arg.Any<string>(), AgentExecutionSurface.Chat, Arg.Any<PendingOperationConversation?>()).Returns(call =>
                 new PendingAgentOperation(Guid.NewGuid(), call.Arg<AgentCapability>().Id, "Review", "Review",
                     AgentRiskClass.Low, AgentConfirmationRequirement.FreshConfirmation, DateTime.UtcNow.AddMinutes(10)));
-        _pendingOperationStore.Revise(UserId, Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<PendingOperationChangePreview?>())
+        _pendingOperationStore.ReviseAsync(UserId, Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<PendingOperationChangePreview?>())
             .Returns(true);
         _operationExecutor.ExecuteAsync(Arg.Any<AgentExecuteOperationRequest>(), Arg.Any<CancellationToken>()).Returns(async call =>
         {

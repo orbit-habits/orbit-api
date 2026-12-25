@@ -29,29 +29,29 @@ public class AgentPolicyEvaluator(
             ? declared with { ConfirmationRequirement = escalated }
             : declared;
 
-        var user = GetUser(context.UserId);
+        var user = await GetUserAsync(context.UserId);
         if (user is null)
             return new AgentPolicyDecision(AgentPolicyDecisionStatus.Denied, capability, "user_not_found");
 
         if (capability.Id == FeatureFlagActions.CapabilityId && !user.IsAdmin)
             return new AgentPolicyDecision(AgentPolicyDecisionStatus.Denied, capability, "tool_not_found");
 
-        var accessDecision = EvaluateAccessRequirements(context, capability, user);
+        var accessDecision = await EvaluateAccessRequirementsAsync(context, capability, user);
         if (accessDecision is not null)
             return accessDecision;
 
         return await EvaluateConfirmationRequirementAsync(context, capability);
     }
 
-    private User? GetUser(Guid userId)
+    private Task<User?> GetUserAsync(Guid userId)
     {
         return dbContext.Users
             .IgnoreQueryFilters()
             .AsNoTracking()
-            .FirstOrDefault(item => item.Id == userId);
+            .FirstOrDefaultAsync(item => item.Id == userId);
     }
 
-    private AgentPolicyDecision? EvaluateAccessRequirements(
+    private async Task<AgentPolicyDecision?> EvaluateAccessRequirementsAsync(
         AgentPolicyEvaluationContext context,
         AgentCapability capability,
         User user)
@@ -65,7 +65,7 @@ public class AgentPolicyEvaluator(
         var gamification = capability.Id is AgentCapabilityIds.GamificationRead
             or AgentCapabilityIds.GamificationRepair or AgentCapabilityIds.GamificationRepairGap;
         var meetsPlan = gamification
-            ? GamificationAccess.IsUnlocked(user, featureFlagService.ResolveForUser(user.Id).Where(flag => flag.Enabled).Select(flag => flag.Key))
+            ? GamificationAccess.IsUnlocked(user, (await featureFlagService.ResolveForUserAsync(user.Id)).Where(flag => flag.Enabled).Select(flag => flag.Key))
             : UserMeetsPlanRequirement(user, capability.PlanRequirement);
         if (!meetsPlan)
         {
@@ -75,7 +75,7 @@ public class AgentPolicyEvaluator(
                 $"plan_required:{capability.PlanRequirement}");
         }
 
-        var featureFlagDenial = EvaluateFeatureFlags(user, capability);
+        var featureFlagDenial = await EvaluateFeatureFlagsAsync(user, capability);
         if (featureFlagDenial is not null)
             return featureFlagDenial;
 
@@ -112,7 +112,7 @@ public class AgentPolicyEvaluator(
             return new AgentPolicyDecision(AgentPolicyDecisionStatus.Allowed, capability);
 
         var requireStepUp = capability.ConfirmationRequirement == AgentConfirmationRequirement.StepUp;
-        if (HasFreshConfirmation(context, capability, requireStepUp))
+        if (await HasFreshConfirmationAsync(context, capability, requireStepUp))
         {
             if (requireStepUp)
                 await stepUpAuthorizationBridge.OnStepUpVerifiedAsync(capability.Id, context.UserId);
@@ -122,7 +122,7 @@ public class AgentPolicyEvaluator(
         }
 
         var reason = requireStepUp ? "step_up_required" : "confirmation_required";
-        var pendingOperation = pendingOperationStore.Create(
+        var pendingOperation = await pendingOperationStore.CreateAsync(
             context.UserId,
             capability,
             context.SourceName,
@@ -139,13 +139,13 @@ public class AgentPolicyEvaluator(
             pendingOperation);
     }
 
-    private bool HasFreshConfirmation(
+    private async Task<bool> HasFreshConfirmationAsync(
         AgentPolicyEvaluationContext context,
         AgentCapability capability,
         bool requireStepUp)
     {
         return !string.IsNullOrWhiteSpace(context.ConfirmationToken) &&
-               pendingOperationStore.TryConsumeFreshConfirmation(
+               await pendingOperationStore.TryConsumeFreshConfirmationAsync(
                    context.UserId,
                    capability.Id,
                    context.OperationFingerprint!,
@@ -153,12 +153,12 @@ public class AgentPolicyEvaluator(
                    requireStepUp);
     }
 
-    private AgentPolicyDecision? EvaluateFeatureFlags(User user, AgentCapability capability)
+    private async Task<AgentPolicyDecision?> EvaluateFeatureFlagsAsync(User user, AgentCapability capability)
     {
         if (capability.FeatureFlagKeys is not { Count: > 0 })
             return null;
 
-        var flags = featureFlagService.ResolveForUser(user.Id);
+        var flags = await featureFlagService.ResolveForUserAsync(user.Id);
 
         foreach (var featureFlagKey in capability.FeatureFlagKeys)
         {

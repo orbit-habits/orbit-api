@@ -41,7 +41,7 @@ public partial class ProcessUserChatCommandHandler
         catch (Exception exception)
         {
             execution.UnitOfWork.ResetTracking();
-            WithdrawPartialPreview(request.UserId, executionResults, language, failed: exception is not OperationCanceledException);
+            await WithdrawPartialPreviewAsync(request.UserId, executionResults, language, failed: exception is not OperationCanceledException);
             throw;
         }
         var mustAsk = executionResults.ChangesNotPrepared
@@ -52,8 +52,8 @@ public partial class ProcessUserChatCommandHandler
                 && (HoldsOnlyEmptySelections(executionResults) || HoldsOnlyRefusals(executionResults)));
         if (await TryAskSameTitleAsync(request, context, executionResults, loop.FinalResponse.TextMessage, mustAsk, cancellationToken))
             return loop with { FinalResponse = new AiResponse(), HadToolFailure = false, ProviderError = null, TokenBudgetExceeded = false };
-        WithdrawPartialPreview(request.UserId, executionResults, language, failed: false);
-        EndOnFailedWrite(request, loop, executionResults, language);
+        await WithdrawPartialPreviewAsync(request.UserId, executionResults, language, failed: false);
+        await EndOnFailedWriteAsync(request, loop, executionResults, language);
         if (executionResults.RequestNotPrepared)
             executionResults.Recording?.MarkFailed(request, language, FailureCodesOf(executionResults));
         return executionResults.RequestNotPrepared
@@ -104,13 +104,13 @@ public partial class ProcessUserChatCommandHandler
     /// answer is a person error or a server error. A block answer keeps its failure path, which rolls back its writes and
     /// releases its claim.
     /// </summary>
-    private void EndOnFailedWrite(ProcessUserChatCommand request, ToolLoopResult loop, ToolExecutionAccumulator results, string? language)
+    private async Task EndOnFailedWriteAsync(ProcessUserChatCommand request, ToolLoopResult loop, ToolExecutionAccumulator results, string? language)
     {
         if (request.BlockAnswer is not null || !loop.HadToolFailure || results.RequestNotPrepared
             || results.PendingSelection is not null || results.AskBlock is not null || HasResolutionQuestion(results)
             || HasSucceededWrite(results) || !results.OperationResults.Any(IsUnsettledWrite))
             return;
-        results.Previews.ReadEarlierPreviews(request.UserId, execution.PendingOperationStore);
+        await results.Previews.ReadEarlierPreviewsAsync(request.UserId, execution.PendingOperationStore);
         results.SanitizeFailedActions(RequestNotPreparedMessage(results, language));
         results.RequestNotPrepared = true;
     }
@@ -128,11 +128,11 @@ public partial class ProcessUserChatCommandHandler
     /// The withdrawal decision of the turn. A turn that leaves part of the request withdraws what it prepared, and its
     /// answer says so.
     /// </summary>
-    private void WithdrawPartialPreview(Guid userId, ToolExecutionAccumulator results, string? language, bool failed)
+    private async Task WithdrawPartialPreviewAsync(Guid userId, ToolExecutionAccumulator results, string? language, bool failed)
     {
         if (LeavesPartOfTheRequest(results, failed))
         {
-            results.Previews.Withdraw(userId, execution.PendingOperationStore);
+            await results.Previews.WithdrawAsync(userId, execution.PendingOperationStore);
             results.SanitizeFailedActions(RequestNotPreparedMessage(results, language));
             results.RequestNotPrepared = true;
         }
@@ -253,14 +253,14 @@ public partial class ProcessUserChatCommandHandler
         /// Reads the stored state of each earlier preview that a revision in this round changes, before the revision
         /// runs, so a turn that ends without its whole request can put the preview back.
         /// </summary>
-        public Dictionary<string, (Guid Id, PendingAgentOperationRevision Revision)> ReadRevisions(
-            IEnumerable<AiToolCall> calls, Guid userId, IPendingAgentOperationStore store)
+        public async Task<Dictionary<string, (Guid Id, PendingAgentOperationRevision Revision)>> ReadRevisionsAsync(
+            IEnumerable<AiToolCall> calls, Guid userId, IPendingAgentOperationStore store, CancellationToken ct)
         {
             var revisions = new Dictionary<string, (Guid, PendingAgentOperationRevision)>(StringComparer.Ordinal);
             foreach (var call in calls.Where(call => call.Name == "revise_pending_changes" && !RevisePendingChangesTool.IsInspection(call.Args)))
                 if (Guid.TryParse(JsonArgumentParser.GetOptionalString(call.Args, "pending_operation_id"), out var id)
                     && earlierIds.Contains(id) && !_earlierRevisions.ContainsKey(id)
-                    && store.GetRevision(userId, id) is { } revision)
+                    && await store.GetRevisionAsync(userId, id, ct) is { } revision)
                     revisions[call.Id] = (id, revision);
             return revisions;
         }
@@ -272,7 +272,7 @@ public partial class ProcessUserChatCommandHandler
         public void KeepCombination(Guid changeSetId, IEnumerable<PendingAgentOperation> members) =>
             _combinedMembers[changeSetId] = [.. members];
 
-        /// <summary>Keeps the state that <see cref="ReadRevisions"/> read for each revision of the round that prepared.</summary>
+        /// <summary>Keeps the state that <see cref="ReadRevisionsAsync"/> read for each revision of the round that prepared.</summary>
         public void KeepRevisions(IReadOnlyDictionary<string, (Guid Id, PendingAgentOperationRevision Revision)> revisions,
             IReadOnlyDictionary<string, ToolCallOutcome> outcomes)
         {
@@ -287,12 +287,12 @@ public partial class ProcessUserChatCommandHandler
         /// withdrawn in the store, so no approval, replay or later turn brings it back. Each earlier preview that this turn
         /// revised, also in a change set of the turn, gets its earlier state back; any other earlier preview stays as it was.
         /// </summary>
-        public void Withdraw(Guid userId, IPendingAgentOperationStore store)
+        public async Task WithdrawAsync(Guid userId, IPendingAgentOperationStore store)
         {
             foreach (var close in _closes)
             {
                 if (_earlierRevisions.ContainsKey(close.Id))
-                    Restore(userId, store, close.Id, close.Card?.Preview.PreviewFingerprint);
+                    await RestoreAsync(userId, store, close.Id, close.Card?.Preview.PreviewFingerprint);
                 else if (close.Card is var (toolName, card))
                     results.KeepPendingOperation(toolName, card);
             }
@@ -301,19 +301,27 @@ public partial class ProcessUserChatCommandHandler
             foreach (var pending in Prepared.Concat(checkpointed).DistinctBy(pending => pending.Id).ToArray())
             {
                 if (_earlierRevisions.ContainsKey(pending.Id))
-                    Restore(userId, store, pending.Id, pending.PreviewFingerprint);
+                    await RestoreAsync(userId, store, pending.Id, pending.PreviewFingerprint);
                 else
-                    WithdrawCreated(userId, store, pending.Id);
+                    await WithdrawCreatedAsync(userId, store, pending.Id);
                 results.SupersedePendingOperation(pending.Id);
             }
-            ReadEarlierPreviews(userId, store);
+            await ReadEarlierPreviewsAsync(userId, store);
         }
 
         /// <summary>Sets <see cref="KeepsEarlierPreview"/> from the store.</summary>
-        public void ReadEarlierPreviews(Guid userId, IPendingAgentOperationStore store) =>
-            KeepsEarlierPreview = earlierIds.Any(id => store.IsAwaitingConfirmation(userId, id));
+        public async Task ReadEarlierPreviewsAsync(Guid userId, IPendingAgentOperationStore store)
+        {
+            KeepsEarlierPreview = false;
+            foreach (var id in earlierIds)
+                if (await store.IsAwaitingConfirmationAsync(userId, id, CancellationToken.None))
+                {
+                    KeepsEarlierPreview = true;
+                    return;
+                }
+        }
 
-        /// <summary>The state of the turn before a change list runs, for <see cref="WithdrawList"/>.</summary>
+        /// <summary>The state of the turn before a change list runs, for <see cref="WithdrawListAsync"/>.</summary>
         public ChangeListMark MarkList() => new(_closes.Count, [.. results.PreviewedCalls], results.PreviousWriteCalls.Count);
 
         /// <summary>
@@ -322,7 +330,7 @@ public partial class ProcessUserChatCommandHandler
         /// Each close that a write added and each write guard after <paramref name="mark"/> is dropped, so the repair
         /// round can send the same change again. A close that a read call made, such as a discard, commits with the turn.
         /// </summary>
-        public void WithdrawList(Guid userId, IPendingAgentOperationStore store, ChangeListMark mark,
+        public async Task WithdrawListAsync(Guid userId, IPendingAgentOperationStore store, ChangeListMark mark,
             IReadOnlyCollection<Guid> listPreviewIds)
         {
             var surviving = new List<DeferredClose>();
@@ -339,7 +347,7 @@ public partial class ProcessUserChatCommandHandler
             {
                 if (!earlierIds.Contains(id))
                 {
-                    WithdrawCreated(userId, store, id);
+                    await WithdrawCreatedAsync(userId, store, id);
                     results.SupersedePendingOperation(id);
                 }
                 else if (!_earlierRevisions.ContainsKey(id))
@@ -353,14 +361,14 @@ public partial class ProcessUserChatCommandHandler
         /// Withdraws a preview that a write of this turn created. A change set of the turn first puts back each earlier
         /// preview that it combines and releases it, so the store withdraws only the members that this turn created.
         /// </summary>
-        private void WithdrawCreated(Guid userId, IPendingAgentOperationStore store, Guid id)
+        private async Task WithdrawCreatedAsync(Guid userId, IPendingAgentOperationStore store, Guid id)
         {
             var earlierMembers = _combinedMembers.TryGetValue(id, out var members)
                 ? members.Where(member => _earlierRevisions.ContainsKey(member.Id)).ToArray() : null;
             foreach (var member in earlierMembers ?? [])
-                Restore(userId, store, member.Id, member.PreviewFingerprint);
-            if (store.GetExecution(userId, id) is { } stored)
-                store.Withdraw(userId, id, AgentOperationFingerprint.Compute(stored.OperationId, stored.Arguments.GetRawText()),
+                await RestoreAsync(userId, store, member.Id, member.PreviewFingerprint);
+            if (await store.GetExecutionAsync(userId, id, CancellationToken.None) is { } stored)
+                await store.WithdrawAsync(userId, id, AgentOperationFingerprint.Compute(stored.OperationId, stored.Arguments.GetRawText()),
                     earlierMembers?.Select(member => member.Id).ToArray());
         }
 
@@ -416,8 +424,8 @@ public partial class ProcessUserChatCommandHandler
         private async Task SettleFailureAsync(Guid userId, IPendingAgentOperationStore store)
         {
             foreach (var (id, members) in _combinedMembers)
-                if (store.GetExecution(userId, id) is { } stored)
-                    store.Withdraw(userId, id, AgentOperationFingerprint.Compute(stored.OperationId, stored.Arguments.GetRawText()),
+                if (await store.GetExecutionAsync(userId, id, CancellationToken.None) is { } stored)
+                    await store.WithdrawAsync(userId, id, AgentOperationFingerprint.Compute(stored.OperationId, stored.Arguments.GetRawText()),
                         [.. members.Select(member => member.Id)]);
             if (results.CommittedPendingOperations.Count > 0 || results.CommittedActions.Count > 0)
                 await CommitAsync(CancellationToken.None);
@@ -427,10 +435,10 @@ public partial class ProcessUserChatCommandHandler
         /// Puts back the state from before this turn's revision of an earlier preview, while the store still holds the
         /// preview of that revision.
         /// </summary>
-        private void Restore(Guid userId, IPendingAgentOperationStore store, Guid id, string? revisedFingerprint)
+        private async Task RestoreAsync(Guid userId, IPendingAgentOperationStore store, Guid id, string? revisedFingerprint)
         {
-            if (store.GetExecution(userId, id) is { } stored && stored.PreviewFingerprint == revisedFingerprint)
-                store.Restore(userId, id,
+            if (await store.GetExecutionAsync(userId, id, CancellationToken.None) is { } stored && stored.PreviewFingerprint == revisedFingerprint)
+                await store.RestoreAsync(userId, id,
                     AgentOperationFingerprint.Compute(stored.OperationId, stored.Arguments.GetRawText()), _earlierRevisions[id]);
         }
 

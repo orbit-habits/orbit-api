@@ -4,15 +4,17 @@ namespace Orbit.Infrastructure.Persistence;
 
 internal static class ConversationWriteFence
 {
-    public static T Execute<T>(OrbitDbContext db, IReadOnlyCollection<Guid> userIds, Func<T> operation)
+    public static Task<T> ExecuteAsync<T>(OrbitDbContext db, IReadOnlyCollection<Guid> userIds, Func<Task<T>> operation)
     {
-        T Locked()
+        async Task<T> Locked()
         {
             foreach (var userId in userIds.Order())
-                UserRowLock.Acquire(db, userId);
-            return operation();
+                await UserRowLock.AcquireAsync(db, userId, CancellationToken.None);
+            return await operation();
         }
 
-        return db.Database.IsRelational() ? VerifiedTransaction.Execute(db, Locked) : Locked();
+        return db.Database.IsRelational() && db.Database.CurrentTransaction is null
+            ? VerifiedTransaction.ExecuteAsync(db, _ => Locked(), () => { }, CancellationToken.None, CancellationToken.None)
+            : Locked();
     }
 }

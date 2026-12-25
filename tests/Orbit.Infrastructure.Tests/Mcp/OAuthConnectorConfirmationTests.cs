@@ -131,7 +131,7 @@ public class OAuthConnectorConfirmationTests : IDisposable
         ((await tools.DeleteHabit(user, habit.Id.ToString())).AsText()).Should().Contain("confirm_agent_operation_v2");
         habit.IsDeleted.Should().BeFalse();
         var id = _db.PendingAgentOperations.Single().Id;
-        var confirmation = Payload<PendingAgentOperationConfirmation>(_tools.ConfirmAgentOperation(user, id.ToString()));
+        var confirmation = Payload<PendingAgentOperationConfirmation>(await _tools.ConfirmAgentOperation(user, id.ToString()));
         ((await tools.DeleteHabit(user, habit.Id.ToString(), confirmation.ConfirmationToken)).AsText())
             .Should().Be($"Deleted habit {habit.Id}");
         habit.IsDeleted.Should().BeTrue();
@@ -153,7 +153,7 @@ public class OAuthConnectorConfirmationTests : IDisposable
         decision.Status.Should().Be(AgentPolicyDecisionStatus.ConfirmationRequired);
         var pending = decision.PendingOperation!;
         var confirmation = Payload<PendingAgentOperationConfirmation>(
-            _tools.ConfirmAgentOperation(user, pending.Id.ToString()));
+            await _tools.ConfirmAgentOperation(user, pending.Id.ToString()));
 
         (await _policy.EvaluateAsync(context with { UserId = Guid.NewGuid(), ConfirmationToken = confirmation.ConfirmationToken }))
             .Status.Should().Be(AgentPolicyDecisionStatus.Denied);
@@ -183,7 +183,7 @@ public class OAuthConnectorConfirmationTests : IDisposable
         refreshed.FindFirst("api_key_id")!.Value.Should().NotBe(original.FindFirst("api_key_id")!.Value);
 
         var confirmation = Payload<PendingAgentOperationConfirmation>(
-            _tools.ConfirmAgentOperation(refreshed, pending.Id.ToString()));
+            await _tools.ConfirmAgentOperation(refreshed, pending.Id.ToString()));
 
         (await _policy.EvaluateAsync(Context(refreshed, context.OperationFingerprint!) with
         { ConfirmationToken = confirmation.ConfirmationToken })).Status.Should().Be(AgentPolicyDecisionStatus.Allowed);
@@ -199,7 +199,7 @@ public class OAuthConnectorConfirmationTests : IDisposable
             var context = Context(user, $"delete_habit:{user.FindFirst("api_key_id")!.Value}");
             var pending = (await _policy.EvaluateAsync(context)).PendingOperation!;
             var confirmation = Payload<PendingAgentOperationConfirmation>(
-                _tools.ConfirmAgentOperation(user, pending.Id.ToString()));
+                await _tools.ConfirmAgentOperation(user, pending.Id.ToString()));
 
             (await _policy.EvaluateAsync(context with { ConfirmationToken = confirmation.ConfirmationToken }))
                 .Status.Should().Be(AgentPolicyDecisionStatus.Allowed);
@@ -217,7 +217,7 @@ public class OAuthConnectorConfirmationTests : IDisposable
         run.Result.Succeeded.Should().BeTrue();
         var user = run.Result.Principal!;
         user.GetAgentAuthMethod().Should().Be(AgentAuthMethod.ApiKey);
-        AssertError(_tools.ConfirmAgentOperation(user, Guid.NewGuid().ToString()), "interactive_confirmation_required");
+        AssertError(await _tools.ConfirmAgentOperation(user, Guid.NewGuid().ToString()), "interactive_confirmation_required");
     }
 
     [Theory]
@@ -229,7 +229,7 @@ public class OAuthConnectorConfirmationTests : IDisposable
         user.GetAgentAuthMethod().Should().Be(AgentAuthMethod.OAuth);
         var pending = (await _policy.EvaluateAsync(Context(user, "delete_habit:owner"))).PendingOperation!;
         var foreign = await Authenticate(Guid.NewGuid(), Guid.NewGuid());
-        var result = _tools.ConfirmAgentOperation(foreign, pending.Id.ToString());
+        var result = await _tools.ConfirmAgentOperation(foreign, pending.Id.ToString());
         result.Should().BeOfType<CallToolResult>().Which.IsError.Should().BeTrue();
         _db.PendingAgentOperations.Single().ConfirmedAtUtc.Should().BeNull();
     }
@@ -244,7 +244,7 @@ public class OAuthConnectorConfirmationTests : IDisposable
         var id = Guid.NewGuid().ToString();
         object? result = action switch
         {
-            "confirm" => _tools.ConfirmAgentOperation(user, id),
+            "confirm" => await _tools.ConfirmAgentOperation(user, id),
             "issue" => await _tools.StepUpAgentOperation(user, id),
             _ => await _tools.VerifyStepUpAgentOperation(user, id, id, "123456")
         };
@@ -267,7 +267,7 @@ public class OAuthConnectorConfirmationTests : IDisposable
         var id = pending.Id.ToString();
         object? result = action switch
         {
-            "confirm" => _tools.ConfirmAgentOperation(user, id),
+            "confirm" => await _tools.ConfirmAgentOperation(user, id),
             "issue" => await _tools.StepUpAgentOperation(user, id),
             _ => await _tools.VerifyStepUpAgentOperation(user, id, Guid.NewGuid().ToString(), "123456")
         };

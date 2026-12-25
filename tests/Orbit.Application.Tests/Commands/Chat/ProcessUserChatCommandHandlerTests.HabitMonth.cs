@@ -51,6 +51,7 @@ public partial class ProcessUserChatCommandHandlerTests
                 habit.Log(start.AddDays(day), advanceDueDate: false).IsSuccess.Should().BeTrue();
         child.SkipFlexible(start.AddDays(10)).IsSuccess.Should().BeTrue();
         child.SkipFlexible(start.AddDays(11)).IsSuccess.Should().BeTrue();
+        Orbit.Tests.Shared.RepositoryProjections.HabitReads(_habitRepo);
         _habitRepo.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
             Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>())
             .Returns(habits.AsReadOnly());

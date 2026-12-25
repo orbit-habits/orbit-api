@@ -283,7 +283,10 @@ public partial class BulkCreateHabitsTool(
             Tags: JsonArgumentParser.ParseStringArray(el, TagNames),
             SlipAlertEnabled: JsonArgumentParser.GetOptionalBool(el, "slip_alert_enabled") ?? false,
             StartDate: JsonArgumentParser.ParseDateOnly(el, StartDate))
-        { InheritParentFrequency = !oneTime };
+        {
+            InheritParentFrequency = !oneTime,
+            InheritParentBadHabit = JsonArgumentParser.GetOptionalBool(el, IsBadHabit) is null
+        };
     }
 
     private static (List<BulkHabitItem>? Items, bool Valid) ParseChildren(JsonElement el)

@@ -103,11 +103,11 @@ public sealed class ConversationPlanRepairTests
         (await fixture.Store.RecordAsync(capture with
         { ResponseJson = JsonSerializer.Serialize(new ChatResponse(null, [], Plan: plan), AiPlan.JsonOptions) })).Should().BeTrue();
         fixture.Flags.GetEnabledKeysForUserAsync(fixture.User.Id, Arg.Any<CancellationToken>(), Arg.Any<bool>()).Returns(Array.Empty<string>());
-        fixture.Flags.ResolveForUser(fixture.User.Id).Returns([new(FeatureFlagKeys.AiConversationRecording, false, null)]);
+        fixture.Flags.ResolveForUserAsync(fixture.User.Id, Arg.Any<CancellationToken>()).Returns([new(FeatureFlagKeys.AiConversationRecording, false, null)]);
         pending.Cancel(fixture.User.Id, proposal.Id, fingerprint).Should().BeTrue();
         fixture.Flags.GetEnabledKeysForUserAsync(fixture.User.Id, Arg.Any<CancellationToken>(), Arg.Any<bool>())
             .Returns([FeatureFlagKeys.AiConversationRecording]);
-        fixture.Flags.ResolveForUser(fixture.User.Id).Returns([new(FeatureFlagKeys.AiConversationRecording, true, null)]);
+        fixture.Flags.ResolveForUserAsync(fixture.User.Id, Arg.Any<CancellationToken>()).Returns([new(FeatureFlagKeys.AiConversationRecording, true, null)]);
         var stored = await fixture.Db.ConversationTurns.AsNoTracking().OrderBy(row => row.TurnOrder).ToArrayAsync();
         AiPlan.Read(stored[1].ResponseJson)!.Steps.Last().Status.Should().Be("pending");
         stored[1].ModelContextJson.Should().NotBeNull();

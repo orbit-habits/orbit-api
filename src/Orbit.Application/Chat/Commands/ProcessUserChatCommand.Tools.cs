@@ -91,7 +91,7 @@ public partial class ProcessUserChatCommandHandler
         if (correction is not null)
         {
             hadToolFailure = true;
-            aiResponse = MessageResponse(request.UserId, executionResults, language);
+            aiResponse = await MessageResponseAsync(request.UserId, executionResults, language);
         }
 
         return ValidateTerminalAnswer(new ToolLoopResult(
@@ -113,17 +113,17 @@ public partial class ProcessUserChatCommandHandler
     /// Keeps the current previews of a turn whose last continuation failed. The answer of a withdrawn turn is final, so
     /// no recovery replaces it.
     /// </summary>
-    private ToolLoopResult RecoverOutcomeContinuation(ProcessUserChatCommand request,
+    private async Task<ToolLoopResult> RecoverOutcomeContinuationAsync(ProcessUserChatCommand request,
         ToolExecutionAccumulator results, ToolLoopResult loop, string? language, CancellationToken cancellationToken)
     {
         if (request.BlockAnswer is not null || results.RequiresCreationProposal || results.RequestNotPrepared)
             return loop;
-        if (loop.TokenBudgetExceeded && RecoverBudgetOutcome(request, results, language, cancellationToken) is { } recovery)
+        if (loop.TokenBudgetExceeded && await RecoverBudgetOutcomeAsync(request, results, language, cancellationToken) is { } recovery)
             return loop with { FinalResponse = recovery, ProviderError = null };
         if (loop.ProviderError is null)
             return loop;
         foreach (var pending in results.PendingOperations.ToArray())
-            if (!IsCurrentPendingOutcome(request.UserId, pending, results))
+            if (!await IsCurrentPendingOutcomeAsync(request.UserId, pending, results, cancellationToken))
                 results.SupersedePendingOperation(pending.Id);
         if (results.PendingOperations.Count == 0
             && (loop.ProviderError.Code != ErrorCodes.AiEmptyResponse || !HasSucceededWrite(results)))
@@ -145,7 +145,7 @@ public partial class ProcessUserChatCommandHandler
                 ? creationError : ErrorMessages.AiUnavailable);
         if (results.PendingSelection is { } selection && results.AskBlock is null)
         {
-            results.Previews.Withdraw(request.UserId, execution.PendingOperationStore);
+            await results.Previews.WithdrawAsync(request.UserId, execution.PendingOperationStore);
             var cards = SelectionQuestion(selection, context.Language, request.ClientContext?.SupportsParts == true);
             return Result.Success(new ChatResponse(cards.AiMessage, [], results.OperationResults,
                 CorrelationId: request.CorrelationId, Parts: cards.Parts));
@@ -215,7 +215,7 @@ public partial class ProcessUserChatCommandHandler
 
         if (correction is not null)
             return correction.HasUnresolvedFailures
-                ? new ToolRoundResult(MessageResponse(request.UserId, executionResults, language), HadToolFailure: true)
+                ? new ToolRoundResult(await MessageResponseAsync(request.UserId, executionResults, language), HadToolFailure: true)
                 : new ToolRoundResult(new AiResponse());
 
         if (BulkNoChangesMessage(executionResults, language) is { } noChanges)
@@ -224,8 +224,8 @@ public partial class ProcessUserChatCommandHandler
         if (await EndsWithAskAsync(aiResponse, orderedCalls, outcomesByCallId, request, context, executionResults, cancellationToken))
             return new ToolRoundResult(aiResponse with { ToolCalls = null, ReportedTokenCount = 0, RequestBudgetTokenCount = 0 });
 
-        if (CanCompleteToolRound(aiResponse, request, context, executionResults, iteration,
-            orderedCalls, outcomesByCallId, toolResults))
+        if (await CanCompleteToolRoundAsync(aiResponse, request, context, executionResults, iteration,
+            orderedCalls, outcomesByCallId, toolResults, cancellationToken))
         {
             cancellationToken.ThrowIfCancellationRequested();
             return new ToolRoundResult(aiResponse with { ToolCalls = null, ReportedTokenCount = 0, RequestBudgetTokenCount = 0 });
@@ -240,7 +240,7 @@ public partial class ProcessUserChatCommandHandler
             correction = HasCorrectionAllowance(request, context, iteration, totalBudgetTokens)
                 ? ChooseCorrection(request, executionResults.CorrectionOccurrences, holdsChange) : null;
             if (correction is null)
-                return new ToolRoundResult(MessageResponse(request.UserId, executionResults, language), HadToolFailure: true);
+                return new ToolRoundResult(await MessageResponseAsync(request.UserId, executionResults, language), HadToolFailure: true);
             OfferCorrections(toolResults, outcomesByCallId, correction);
         }
 
@@ -256,8 +256,8 @@ public partial class ProcessUserChatCommandHandler
         {
             LogContinueWithToolResultsFailed(logger, continueResult.Error);
             if (correction is not null)
-                return new ToolRoundResult(MessageResponse(request.UserId, executionResults, language), HadToolFailure: true);
-            if (RecoverBudgetDeniedContinuation(continueResult.ErrorCode, request, executionResults, language, cancellationToken) is { } recovery)
+                return new ToolRoundResult(await MessageResponseAsync(request.UserId, executionResults, language), HadToolFailure: true);
+            if (await RecoverBudgetDeniedContinuationAsync(continueResult.ErrorCode, request, executionResults, language, cancellationToken) is { } recovery)
                 return new ToolRoundResult(recovery);
             return new ToolRoundResult(aiResponse, ProviderError: new AppError(
                 continueResult.ErrorCode ?? ErrorMessages.AiUnavailable.Code, continueResult.Error));
@@ -301,13 +301,14 @@ public partial class ProcessUserChatCommandHandler
             && outcomes.TryGetValue(call.Id, out var outcome)
             && (outcome.PendingOperation is { Items.Count: > 0 } || results.MergedCallIds.Contains(call.Id)));
 
-    private bool CanCompleteToolRound(AiResponse response, ProcessUserChatCommand request, ChatContext context,
+    private async Task<bool> CanCompleteToolRoundAsync(AiResponse response, ProcessUserChatCommand request, ChatContext context,
         ToolExecutionAccumulator results, int iteration, IReadOnlyList<AiToolCall> calls,
-        IReadOnlyDictionary<string, ToolCallOutcome> outcomes, IReadOnlyList<AiToolCallResult> toolResults) =>
+        IReadOnlyDictionary<string, ToolCallOutcome> outcomes, IReadOnlyList<AiToolCallResult> toolResults,
+        CancellationToken cancellationToken) =>
         CanCompleteStartingStepRound(response, calls, outcomes)
         || CanCompleteVerificationRound(request, calls, outcomes)
         || CanCompleteWriteRound(response, calls, outcomes, results)
-        || CanCompleteRevisionRound(response, request, results, calls, outcomes)
+        || await CanCompleteRevisionRoundAsync(response, request, results, calls, outcomes, cancellationToken)
         || CanCompleteReadRound(response, request, context, results, iteration, calls, outcomes, toolResults);
 
     private bool CanCompleteReadRound(AiResponse response, ProcessUserChatCommand request, ChatContext context,
@@ -329,15 +330,15 @@ public partial class ProcessUserChatCommandHandler
         && TerminalReadDirective.IsComplete(response)
         && response.ToolCalls!.All(call => ai.ToolRegistry.GetTool(call.Name)?.IsReadOnly == true);
 
-    private AiResponse? RecoverBudgetDeniedContinuation(string? errorCode, ProcessUserChatCommand request,
+    private async Task<AiResponse?> RecoverBudgetDeniedContinuationAsync(string? errorCode, ProcessUserChatCommand request,
         ToolExecutionAccumulator results, string? language, CancellationToken cancellationToken)
     {
         if (errorCode != "AI_DAILY_BUDGET_EXCEEDED" || request.BlockAnswer is not null)
             return null;
-        return RecoverBudgetOutcome(request, results, language, cancellationToken);
+        return await RecoverBudgetOutcomeAsync(request, results, language, cancellationToken);
     }
 
-    private AiResponse? RecoverBudgetOutcome(ProcessUserChatCommand request,
+    private async Task<AiResponse?> RecoverBudgetOutcomeAsync(ProcessUserChatCommand request,
         ToolExecutionAccumulator results, string? language, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -347,9 +348,11 @@ public partial class ProcessUserChatCommandHandler
                 && ai.ToolRegistry.GetTool(operation.OperationId) is { IsReadOnly: false }
                 && ToolNameToPascalCase(operation.OperationId) == action.Type
                 && operation.TargetId == action.EntityId?.ToString()));
-        var invalidPending = results.PendingOperations.Where(pending =>
-            !IsCurrentPendingOutcome(request.UserId, pending, results)).ToArray();
-        if (!hasSavedActions && invalidPending.Length == results.PendingOperations.Count)
+        var invalidPending = new List<PendingAgentOperation>();
+        foreach (var pending in results.PendingOperations.ToArray())
+            if (!await IsCurrentPendingOutcomeAsync(request.UserId, pending, results, cancellationToken))
+                invalidPending.Add(pending);
+        if (!hasSavedActions && invalidPending.Count == results.PendingOperations.Count)
             return null;
         foreach (var pending in invalidPending)
             results.SupersedePendingOperation(pending.Id);
@@ -357,14 +360,15 @@ public partial class ProcessUserChatCommandHandler
         return new AiResponse { TextMessage = CommittedWriteMessage(language, hasSavedActions) };
     }
 
-    private bool IsCurrentPendingOutcome(Guid userId, PendingAgentOperation pending, ToolExecutionAccumulator results)
+    private async Task<bool> IsCurrentPendingOutcomeAsync(Guid userId, PendingAgentOperation pending,
+        ToolExecutionAccumulator results, CancellationToken cancellationToken)
     {
         if (pending.Items is not { Count: > 0 } || pending.ChangeTargetCount is not > 0
             || string.IsNullOrWhiteSpace(pending.PreviewFingerprint)
             || !results.PendingWriteCalls.TryGetValue(pending.Id, out var bound)
-            || !execution.PendingOperationStore.IsAwaitingConfirmation(userId, pending.Id))
+            || !await execution.PendingOperationStore.IsAwaitingConfirmationAsync(userId, pending.Id, cancellationToken))
             return false;
-        var stored = execution.PendingOperationStore.GetExecution(userId, pending.Id);
+        var stored = await execution.PendingOperationStore.GetExecutionAsync(userId, pending.Id, cancellationToken);
         return stored is { RequiresReproposal: false, Surface: AgentExecutionSurface.Chat }
             && stored.OperationId == bound.ToolName
             && stored.CapabilityId == pending.CapabilityId
@@ -435,9 +439,9 @@ public partial class ProcessUserChatCommandHandler
         AppError? ProviderError = null,
         ICallCorrection? Correction = null);
 
-    private AiResponse MessageResponse(Guid userId, ToolExecutionAccumulator results, string? language) => new()
+    private async Task<AiResponse> MessageResponseAsync(Guid userId, ToolExecutionAccumulator results, string? language) => new()
     {
-        TextMessage = FailedTurnMessage(userId, results, language)
+        TextMessage = await FailedTurnMessageAsync(userId, results, language)
     };
 
     /// <summary>
@@ -445,18 +449,18 @@ public partial class ProcessUserChatCommandHandler
     /// failure copy. Any other one names what the person must change or a fault of ours, and says whether an earlier
     /// preview still waits.
     /// </summary>
-    private string FailedTurnMessage(Guid userId, ToolExecutionAccumulator results, string? language)
+    private async Task<string> FailedTurnMessageAsync(Guid userId, ToolExecutionAccumulator results, string? language)
     {
         if (!results.OperationResults.Any(IsUnsettledWrite) && results.OperationResults.Any(operation =>
             operation.Status is AgentOperationStatus.Failed or AgentOperationStatus.Denied))
             return ToolFailureMessage(language);
-        results.Previews.ReadEarlierPreviews(userId, execution.PendingOperationStore);
+        await results.Previews.ReadEarlierPreviewsAsync(userId, execution.PendingOperationStore);
         return RequestNotPreparedMessage(results, language);
     }
 
-    private void EndFailedTurn(Guid userId, ToolExecutionAccumulator results, string? language)
+    private async Task EndFailedTurnAsync(Guid userId, ToolExecutionAccumulator results, string? language)
     {
-        var answer = FailedTurnMessage(userId, results, language);
+        var answer = await FailedTurnMessageAsync(userId, results, language);
         results.SanitizeFailedActions(answer);
         results.FailedWriteAnswer = results.OperationResults.Any(IsUnsettledWrite) ? answer : null;
     }
@@ -506,7 +510,8 @@ public partial class ProcessUserChatCommandHandler
 
         var excessReads = readOnlyCalls.Skip(ChatTurnLimits.MaxReadCallsPerRound).ToArray();
         readOnlyCalls = readOnlyCalls.Take(ChatTurnLimits.MaxReadCallsPerRound).ToList();
-        var earlierRevisions = executionResults.Previews.ReadRevisions(readOnlyCalls, request.UserId, execution.PendingOperationStore);
+        var earlierRevisions = await executionResults.Previews.ReadRevisionsAsync(
+            readOnlyCalls, request.UserId, execution.PendingOperationStore, cancellationToken);
         var readOnlyTasks = readOnlyCalls
             .Select(call => ExecuteReadOnlyToolCallOnIsolatedScopeAsync(call, request, executionResults, cancellationToken))
             .ToList();
@@ -728,6 +733,17 @@ public partial class ProcessUserChatCommandHandler
         }
     }
 
+    /// <summary>Each of these previews that still waits in the store, with what the store holds of it.</summary>
+    private async Task<IReadOnlyList<(PendingAgentOperation Pending, PendingAgentOperationExecution Stored)>> StoredPreviewsAsync(
+        IEnumerable<PendingAgentOperation> previews, Guid userId, CancellationToken ct)
+    {
+        var stored = new List<(PendingAgentOperation, PendingAgentOperationExecution)>();
+        foreach (var pending in previews.ToArray())
+            if (await execution.PendingOperationStore.GetExecutionAsync(userId, pending.Id, ct) is { } found)
+                stored.Add((pending, found));
+        return stored;
+    }
+
     /// <summary>
     /// Takes out of each call the records that a preview of this turn already holds with the same values, so a record that two
     /// rounds name counts one time in the one approval. A call with nothing left is answered as merged into the held preview.
@@ -736,8 +752,8 @@ public partial class ProcessUserChatCommandHandler
         Dictionary<string, ToolCallOutcome> outcomes, IReadOnlyDictionary<string, WriteRefusal> refused,
         ToolExecutionAccumulator results, Guid userId, CancellationToken ct)
     {
-        var held = results.Previews.Prepared.Select(pending => execution.PendingOperationStore.GetExecution(userId, pending.Id))
-            .OfType<PendingAgentOperationExecution>().Select(stored => new AiToolCall(stored.OperationId, string.Empty, stored.Arguments)).ToArray();
+        var held = (await StoredPreviewsAsync(results.Previews.Prepared, userId, ct))
+            .Select(entry => new AiToolCall(entry.Stored.OperationId, string.Empty, entry.Stored.Arguments)).ToArray();
         if (held.Length == 0)
             return;
         var today = (await execution.UserDateService.GetUserTodayAsync(userId, ct)).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
@@ -896,7 +912,7 @@ public partial class ProcessUserChatCommandHandler
             return;
         if (tool.Name == "revise_pending_changes")
         {
-            if (execution.PendingOperationStore.GetExecution(userId, replacement.Id) is { } stored)
+            if (await execution.PendingOperationStore.GetExecutionAsync(userId, replacement.Id, cancellationToken) is { } stored)
                 results.PendingWriteCalls[replacement.Id] = (stored.OperationId, replacement);
             return;
         }
@@ -907,7 +923,7 @@ public partial class ProcessUserChatCommandHandler
             if (id == replacement.Id || !IsOneKind(previous.ToolName, tool.Name)
                 || !CoversPendingChanges(replacement, previous.Preview))
                 continue;
-            var stored = execution.PendingOperationStore.GetExecution(userId, id);
+            var stored = await execution.PendingOperationStore.GetExecutionAsync(userId, id, cancellationToken);
             if (stored is null)
             {
                 results.SupersedePendingOperation(id);
@@ -918,7 +934,7 @@ public partial class ProcessUserChatCommandHandler
             var fingerprint = AgentOperationFingerprint.Compute(
                 stored.OperationId, stored.Arguments.GetRawText());
             await results.Previews.CloseAsync(id,
-                _ => Task.FromResult(execution.PendingOperationStore.Cancel(userId, id, fingerprint)), cancellationToken);
+                _ => execution.PendingOperationStore.CancelAsync(userId, id, fingerprint), cancellationToken);
         }
         results.PendingWriteCalls[replacement.Id] = (tool.Name, replacement);
     }

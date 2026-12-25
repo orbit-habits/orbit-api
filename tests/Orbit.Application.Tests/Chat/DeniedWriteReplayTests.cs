@@ -200,7 +200,7 @@ public partial class ProcessUserChatCommandHandlerTests
     public async Task DeniedWrite_Run4AnswerTurnWhoseCorrectionFailsCancelsTheWithdrawnDeleteInTheStore(string language)
     {
         var run = await RunDeniedAnswerTurnAsync(language, _ => [Text(language), Text(language)], children =>
-            _pendingOperationStore.GetExecution(UserId, Arg.Any<Guid>()).Returns(call => new PendingAgentOperationExecution(
+            _pendingOperationStore.GetExecutionAsync(UserId, Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(call => new PendingAgentOperationExecution(
                 call.ArgAt<Guid>(1), "habits.bulk.delete", "bulk_delete_habits", Run4Delete(children).Args,
                 AgentExecutionSurface.Chat, AgentConfirmationRequirement.FreshConfirmation)));
 
@@ -211,7 +211,7 @@ public partial class ProcessUserChatCommandHandlerTests
             .SelectMany(call => JsonSerializer.Deserialize<ChatResponse>((string)call.GetArguments()[3]!,
                 ChatStreamEvent.SerializerOptions)!.PendingOperations ?? []).ToArray();
         var withdrawn = checkpointed.Should().ContainSingle("the answer checkpoint holds the delete-only preview").Subject;
-        _pendingOperationStore.Received(1).Withdraw(UserId, withdrawn.Id,
+        await _pendingOperationStore.Received(1).WithdrawAsync(UserId, withdrawn.Id,
             AgentOperationFingerprint.Compute("bulk_delete_habits", Run4Delete(run.Children).Args.GetRawText()));
     }
 
@@ -488,11 +488,11 @@ public partial class ProcessUserChatCommandHandlerTests
             ? new(id, held.Preview.CapabilityId, held.Request.OperationId, held.Request.Arguments, AgentExecutionSurface.Chat,
                 held.Preview.ConfirmationRequirement, held.Preview.PreviewFingerprint)
             : null;
-        _pendingOperationStore.IsAwaitingConfirmation(UserId, Arg.Any<Guid>()).Returns(call => Stored(call.ArgAt<Guid>(1)) is not null);
-        _pendingOperationStore.GetExecution(UserId, Arg.Any<Guid>()).Returns(call => Stored(call.ArgAt<Guid>(1)));
-        _pendingOperationStore.Cancel(UserId, Arg.Any<Guid>(), Arg.Any<string>())
+        _pendingOperationStore.IsAwaitingConfirmationAsync(UserId, Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(call => Stored(call.ArgAt<Guid>(1)) is not null);
+        _pendingOperationStore.GetExecutionAsync(UserId, Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(call => Stored(call.ArgAt<Guid>(1)));
+        _pendingOperationStore.CancelAsync(UserId, Arg.Any<Guid>(), Arg.Any<string>())
             .Returns(call => Stored(call.ArgAt<Guid>(1)) is not null && closed.Add(call.ArgAt<Guid>(1)));
-        _pendingOperationStore.Withdraw(UserId, Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<IReadOnlyCollection<Guid>?>())
+        _pendingOperationStore.WithdrawAsync(UserId, Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<IReadOnlyCollection<Guid>?>())
             .Returns(call => Stored(call.ArgAt<Guid>(1)) is not null && closed.Add(call.ArgAt<Guid>(1)));
     }
 
@@ -507,11 +507,11 @@ public partial class ProcessUserChatCommandHandlerTests
         _ => Task.FromException<Result<AiResponse>>(new OperationCanceledException())
     };
 
-    private void ShouldHaveClosedTheDelete()
+    private async Task ShouldHaveClosedTheDeleteAsync()
     {
         var (request, preview) = _heldPreviews.Values.Should()
             .ContainSingle(held => held.Request.OperationId == "bulk_delete_habits", "the sibling delete prepared").Subject;
-        _pendingOperationStore.Received(1).Withdraw(UserId, preview.Id,
+        await _pendingOperationStore.Received(1).WithdrawAsync(UserId, preview.Id,
             AgentOperationFingerprint.Compute("bulk_delete_habits", request.Arguments.GetRawText()));
         _pendingOperationStore.IsAwaitingConfirmation(UserId, preview.Id).Should().BeFalse("no approval brings the delete back");
     }
@@ -533,7 +533,7 @@ public partial class ProcessUserChatCommandHandlerTests
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
         run.Result.Value.PendingOperations.Should().BeNullOrEmpty("the rename half of the request was not prepared");
         run.Result.Value.AiMessage.Should().Be(NotPreparedFor(language));
-        ShouldHaveClosedTheDelete();
+        await ShouldHaveClosedTheDeleteAsync();
     }
 
     private static string CommittedFor(string language) => language == "en"
@@ -559,7 +559,7 @@ public partial class ProcessUserChatCommandHandlerTests
         run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
         run.Result.Value.PendingOperations.Should().BeNullOrEmpty("the rename half of the request was not prepared");
         run.Result.Value.AiMessage.Should().Be(failure == "cancel" ? CommittedFor(language) : NotPreparedFor(language));
-        ShouldHaveClosedTheDelete();
+        await ShouldHaveClosedTheDeleteAsync();
     }
 
     /// <summary>

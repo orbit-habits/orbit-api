@@ -2,6 +2,7 @@ using FluentAssertions;
 using Microsoft.Extensions.Caching.Memory;
 using NSubstitute;
 using Orbit.Application.Common;
+using Orbit.Application.Goals.Services;
 using Orbit.Application.Habits.Commands;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
@@ -19,6 +20,7 @@ public class DuplicateHabitCommandHandlerTests
     private readonly IUnitOfWork _unitOfWork = Substitute.For<IUnitOfWork>();
     private readonly MemoryCache _cache = new MemoryCache(new MemoryCacheOptions());
     private readonly IUserDateService _userDateService = Substitute.For<IUserDateService>();
+    private readonly IGoalCompletionService _goalCompletion = Substitute.For<IGoalCompletionService>();
     private readonly DuplicateHabitCommandHandler _handler;
 
     private static readonly Guid UserId = Guid.NewGuid();
@@ -26,7 +28,8 @@ public class DuplicateHabitCommandHandlerTests
 
     public DuplicateHabitCommandHandlerTests()
     {
-        _handler = new DuplicateHabitCommandHandler(_habitRepo, _habitLogRepo, _payGate, _unitOfWork, _userDateService, _cache);
+        Orbit.Tests.Shared.RepositoryProjections.HabitBranchReads(_habitRepo);
+        _handler = new DuplicateHabitCommandHandler(_habitRepo, _habitLogRepo, _payGate, _unitOfWork, _userDateService, _goalCompletion, _cache);
         _userDateService.GetUserTodayAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(Today);
 
         _payGate.CanCreateHabits(Arg.Any<Guid>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
@@ -272,13 +275,66 @@ public class DuplicateHabitCommandHandlerTests
         matches(HabitLog.Create(Guid.NewGuid(), new DateOnly(2026, 6, 2), 1)).Should().BeFalse("a completion log for a habit the user does not own must be excluded");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Handle_TakesTheSwitchesAndTheGoalsOfTheHabitAndOfItsSubHabits(bool slipAlertsAllowed)
+    {
+        _payGate.CanUseSlipAlerts(UserId, Arg.Any<CancellationToken>())
+            .Returns(slipAlertsAllowed ? Result.Success() : Result.PayGateFailure("Pro"));
+        var original = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, "Smoking", FrequencyUnit.Day, 1, Today,
+            IsBadHabit: true, ReminderEnabled: true, SlipAlertEnabled: true)).Value;
+        var child = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, "Vaping", FrequencyUnit.Day, 1, Today,
+            ParentHabitId: original.Id, IsBadHabit: true, ReminderEnabled: true, SlipAlertEnabled: true)).Value;
+        var goal = Goal.Create(new Goal.CreateGoalParams(UserId, "Health", 10, "days")).Value;
+        var childGoal = Goal.Create(new Goal.CreateGoalParams(UserId, "Lungs", 10, "days")).Value;
+        original.AddGoal(goal);
+        child.AddGoal(childGoal);
+        SetupAllHabitsForUser([original, child]);
+        var copies = CaptureAddedHabits();
+
+        (await _handler.Handle(new DuplicateHabitCommand(UserId, original.Id), CancellationToken.None)).IsSuccess.Should().BeTrue();
+
+        copies.Should().HaveCount(2).And.OnlyContain(copy => copy.ReminderEnabled && copy.SlipAlertEnabled == slipAlertsAllowed);
+        copies.Single(copy => copy.Title == "Smoking").Goals.Should().Equal(goal);
+        copies.Single(copy => copy.Title == "Vaping").Goals.Should().Equal(childGoal);
+        await _goalCompletion.Received(1).SyncDerivedGoalsAsync(UserId,
+            Arg.Is<IReadOnlyCollection<Guid>>(ids => ids.Count == 2 && ids.Contains(goal.Id) && ids.Contains(childGoal.Id)),
+            Today, cancellationToken: Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(-1, false)]
+    [InlineData(-1, true)]
+    [InlineData(0, false)]
+    public async Task Handle_EndedHabit_SaysSoInBothLanguagesAndMakesNoCopy(int endsIn, bool stillDue)
+    {
+        var end = Today.AddDays(endsIn);
+        var original = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, "Antibiotic", FrequencyUnit.Day, 1,
+            end, EndDate: end)).Value;
+        if (!stillDue)
+            original.Log(end).IsSuccess.Should().BeTrue();
+        SetupAllHabitsForUser([original]);
+        var copies = CaptureAddedHabits();
+
+        var result = await _handler.Handle(new DuplicateHabitCommand(UserId, original.Id), CancellationToken.None);
+
+        result.ErrorCode.Should().Be(ErrorCodes.HabitEnded);
+        ErrorCopy.TryResolve(result.ErrorCode, false, result.ErrorArgs, out var english).Should().BeTrue();
+        ErrorCopy.TryResolve(result.ErrorCode, true, result.ErrorArgs, out var portuguese).Should().BeTrue();
+        english.Should().Be("This habit has ended. Change its end date, then copy it.");
+        portuguese.Should().Be("Este hábito já terminou. Mude a data de fim dele e faça a cópia depois.");
+        copies.Should().BeEmpty();
+    }
+
     private void SetupAllHabitsForUser(List<Habit> habits)
     {
         _habitRepo.FindTrackedAsync(
             Arg.Any<Expression<Func<Habit, bool>>>(),
             Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(),
             Arg.Any<CancellationToken>())
-            .Returns(habits);
+            .Returns(call => habits.Where(call.Arg<Expression<Func<Habit, bool>>>().Compile()).ToList());
+        _habitRepo.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<CancellationToken>()).Returns(habits);
     }
 
     private void SetupCompletionLogs(IEnumerable<HabitLog> logs)

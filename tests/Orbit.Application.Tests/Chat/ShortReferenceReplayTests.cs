@@ -87,7 +87,7 @@ public partial class ProcessUserChatCommandHandlerTests
             JsonSerializer.SerializeToElement(new { habit_id = water.Id, title = "Water" }), AgentExecutionSurface.Chat,
             AgentConfirmationRequirement.FreshConfirmation, "preview");
         _pendingOperationStore.GetAwaitingAsync(UserId, Arg.Any<CancellationToken>()).Returns([stored]);
-        _pendingOperationStore.GetExecution(UserId, pendingId).Returns(stored);
+        _pendingOperationStore.GetExecutionAsync(UserId, pendingId, Arg.Any<CancellationToken>()).Returns(stored);
         var handler = CreateHandler(ReadTool(ReviseTool, new ToolResult(true)));
         SetupAiResponse(ToolResponse(ReviseTool, "revise", JsonSerializer.Serialize(new
         {

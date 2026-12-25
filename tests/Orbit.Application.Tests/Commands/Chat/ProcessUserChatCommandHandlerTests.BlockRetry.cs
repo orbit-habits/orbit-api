@@ -180,8 +180,8 @@ public partial class ProcessUserChatCommandHandlerTests
         _operationExecutor.ExecuteAsync(Arg.Any<AgentExecuteOperationRequest>(), Arg.Any<CancellationToken>())
             .Returns(new AgentExecuteOperationResponse(new("delete_habit", "delete_habit", AgentRiskClass.Low,
                 AgentConfirmationRequirement.FreshConfirmation, AgentOperationStatus.PendingConfirmation), pending));
-        _pendingOperationStore.IsAwaitingConfirmation(UserId, pending.Id).Returns(true);
-        _pendingOperationStore.GetExecution(UserId, pending.Id).Returns(new PendingAgentOperationExecution(pending.Id,
+        _pendingOperationStore.IsAwaitingConfirmationAsync(UserId, pending.Id, Arg.Any<CancellationToken>()).Returns(true);
+        _pendingOperationStore.GetExecutionAsync(UserId, pending.Id, Arg.Any<CancellationToken>()).Returns(new PendingAgentOperationExecution(pending.Id,
             pending.CapabilityId, "delete_habit", ParseArguments("{}"), AgentExecutionSurface.Chat, pending.ConfirmationRequirement));
         SetupAiResponse(ToolResponse("delete_habit", "write", "{}"));
         _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolCallResult>>(),
@@ -471,8 +471,8 @@ public partial class ProcessUserChatCommandHandlerTests
             AgentConfirmationRequirement.FreshConfirmation, AgentOperationStatus.PendingConfirmation);
         _operationExecutor.ExecuteAsync(Arg.Any<AgentExecuteOperationRequest>(), Arg.Any<CancellationToken>())
             .Returns(new AgentExecuteOperationResponse(operation), new AgentExecuteOperationResponse(operation, pending));
-        _pendingOperationStore.IsAwaitingConfirmation(UserId, pending.Id).Returns(true);
-        _pendingOperationStore.GetExecution(UserId, pending.Id).Returns(new PendingAgentOperationExecution(pending.Id,
+        _pendingOperationStore.IsAwaitingConfirmationAsync(UserId, pending.Id, Arg.Any<CancellationToken>()).Returns(true);
+        _pendingOperationStore.GetExecutionAsync(UserId, pending.Id, Arg.Any<CancellationToken>()).Returns(new PendingAgentOperationExecution(pending.Id,
             pending.CapabilityId, "bulk_create_habits", ParseArguments("""{"habits":[{"title":"Walk"}]}"""),
             AgentExecutionSurface.Chat, pending.ConfirmationRequirement));
         var request = new ProcessUserChatCommand(UserId, "Walk", BlockAnswer: new(block.Id, ["a"]),
@@ -488,7 +488,7 @@ public partial class ProcessUserChatCommandHandlerTests
         (await handler.Handle(request with { BlockAnswer = new(block.Id, ["b"]) }, default))
             .ErrorCode.Should().Be(ErrorCodes.AiBlockAnswered);
 
-        _pendingOperationStore.IsAwaitingConfirmation(UserId, pending.Id).Returns(false);
+        _pendingOperationStore.IsAwaitingConfirmationAsync(UserId, pending.Id, Arg.Any<CancellationToken>()).Returns(false);
         var closed = await handler.Handle(request, default);
         closed.IsSuccess.Should().BeTrue();
         closed.Value.PendingOperations.Should().BeEmpty();

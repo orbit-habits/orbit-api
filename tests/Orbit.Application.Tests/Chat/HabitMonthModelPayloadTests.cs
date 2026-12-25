@@ -59,6 +59,7 @@ public sealed class HabitMonthModelPayloadTests
         var dates = Substitute.For<IUserDateService>();
         dates.GetUserTodayAsync(user, Arg.Any<CancellationToken>()).Returns(to);
         var repository = Substitute.For<IGenericRepository<Habit>>();
+        Orbit.Tests.Shared.RepositoryProjections.HabitReads(repository);
         repository.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
             Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>())
             .Returns(habits.AsReadOnly());
@@ -132,6 +133,7 @@ public sealed class HabitMonthModelPayloadTests
         var dates = Substitute.For<IUserDateService>();
         dates.GetUserTodayAsync(user, Arg.Any<CancellationToken>()).Returns(today);
         var repository = Substitute.For<IGenericRepository<Habit>>();
+        Orbit.Tests.Shared.RepositoryProjections.HabitReads(repository);
         repository.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
             Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>())
             .Returns(new List<Habit> { habit }.AsReadOnly());

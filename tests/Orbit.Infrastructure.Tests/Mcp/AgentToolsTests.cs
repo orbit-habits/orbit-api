@@ -170,29 +170,29 @@ public class AgentToolsTests
     }
 
     [Fact]
-    public void ConfirmAgentOperation_RefusesApiKeyCredentials()
+    public async Task ConfirmAgentOperation_RefusesApiKeyCredentials()
     {
-        var result = _tools.ConfirmAgentOperation(CreateUser(isApiKey: true), Guid.NewGuid().ToString());
+        var result = await _tools.ConfirmAgentOperation(CreateUser(isApiKey: true), Guid.NewGuid().ToString());
         OAuthConnectorConfirmationTests.AssertError(result, "interactive_confirmation_required");
-        _pendingOperationStore.DidNotReceiveWithAnyArgs().Confirm(default, default);
+        await _pendingOperationStore.DidNotReceiveWithAnyArgs().ConfirmAsync(default, default);
     }
 
     [Fact]
-    public void ConfirmAgentOperation_RejectsInvalidGuid()
+    public async Task ConfirmAgentOperation_RejectsInvalidGuid()
     {
         OAuthConnectorConfirmationTests.AssertError(
-            _tools.ConfirmAgentOperation(CreateUser(), "bad-guid"), "invalid_pending_operation_id");
+            await _tools.ConfirmAgentOperation(CreateUser(), "bad-guid"), "invalid_pending_operation_id");
     }
 
     [Fact]
-    public void ConfirmAgentOperation_ReturnsStoreResult()
+    public async Task ConfirmAgentOperation_ReturnsStoreResult()
     {
         var id = Guid.NewGuid();
         var confirmation = new PendingAgentOperationConfirmation(id, "agc_token", DateTime.UtcNow.AddMinutes(5));
-        _pendingOperationStore.Confirm(UserId, id).Returns(confirmation);
+        _pendingOperationStore.ConfirmAsync(UserId, id).Returns(confirmation);
 
         OAuthConnectorConfirmationTests.Payload<PendingAgentOperationConfirmation>(
-            _tools.ConfirmAgentOperation(CreateUser(), id.ToString())).Should().Be(confirmation);
+            await _tools.ConfirmAgentOperation(CreateUser(), id.ToString())).Should().Be(confirmation);
     }
 
     [Fact]

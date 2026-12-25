@@ -66,18 +66,16 @@ public class RepairStreakGapConcurrencyTests
                 return releaseRepair.Task;
             });
 
-        _habits.FindOneTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
-                Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>())
-            .Returns(call =>
-            {
-                _unitOfWork.Record("delete:load");
-                return call.Arg<Expression<Func<Habit, bool>>>().Compile()(habit) ? habit : null;
-            });
         _habits.FindTrackedAsync(
                 Arg.Any<Expression<Func<Habit, bool>>>(),
                 Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>>(),
                 Arg.Any<CancellationToken>())
-            .Returns(new List<Habit> { habit });
+            .Returns(call =>
+            {
+                var found = new[] { habit }.Where(call.Arg<Expression<Func<Habit, bool>>>().Compile()).ToList();
+                if (found.Count > 0) _unitOfWork.Record("delete:load");
+                return found;
+            });
         _streakService.RecalculateAsync(_user.Id, cancellationToken: Arg.Any<CancellationToken>())
             .Returns(_ => { _unitOfWork.Record("delete:recalculate"); return new UserStreakState(0, 0, null); });
 

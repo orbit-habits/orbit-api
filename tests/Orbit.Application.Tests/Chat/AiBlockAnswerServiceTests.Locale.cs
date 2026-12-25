@@ -73,8 +73,8 @@ public partial class AiBlockAnswerServiceTests
         block.MarkAnswered(block.CreatedAtUtc);
         typeof(IssuedAiBlock).GetProperty(nameof(block.AnswerJson))!.SetValue(block, IssuedAiBlock.SerializeAnswer(answer.BlockAnswer!));
         typeof(IssuedAiBlock).GetProperty(nameof(block.ResponseJson))!.SetValue(block, storedResponse);
-        pendingOperations.IsAwaitingConfirmation(UserId, pendingId).Returns(true);
-        pendingOperations.GetExecution(UserId, pendingId).Returns(new PendingAgentOperationExecution(pendingId, "habits",
+        pendingOperations.IsAwaitingConfirmationAsync(UserId, pendingId, Arg.Any<CancellationToken>()).Returns(true);
+        pendingOperations.GetExecutionAsync(UserId, pendingId, Arg.Any<CancellationToken>()).Returns(new PendingAgentOperationExecution(pendingId, "habits",
             captured.OperationId, captured.Arguments, AgentExecutionSurface.Chat, AgentConfirmationRequirement.FreshConfirmation,
             first.Value.Response!.PendingOperations![0].PreviewFingerprint));
 

@@ -86,8 +86,8 @@ public partial class ProcessUserChatCommandHandler
                 .IsCurrentAsync(request.UserId, selected, ct);
         if (selected.PendingOperationId is { } pendingId)
         {
-            var pending = execution.PendingOperationStore.GetExecution(request.UserId, pendingId);
-            if (pending is null || pending.RequiresReproposal || !execution.PendingOperationStore.IsAwaitingConfirmation(request.UserId, pendingId)) return false;
+            var pending = await execution.PendingOperationStore.GetExecutionAsync(request.UserId, pendingId, ct);
+            if (pending is null || pending.RequiresReproposal || !await execution.PendingOperationStore.IsAwaitingConfirmationAsync(request.UserId, pendingId, ct)) return false;
             var previewer = execution.PendingOperationPreviewer ?? new PendingOperationChangePreviewer(data.HabitRepository,
                 data.GoalRepository, data.TagRepository, execution.UserDateService, ai.ToolRegistry);
             var current = await previewer.PreviewAsync(request.UserId, pending.OperationId, pending.Arguments, ct, request.ClientContext);

@@ -167,12 +167,12 @@ public sealed class SetProactiveAiToolTests
             Substitute.For<IUserDateService>(), registry);
         var approved = (await previewer.PreviewAsync(user.Id, "set_proactive_astra", arguments, CancellationToken.None)).Value!;
         var store = Substitute.For<IPendingAgentOperationStore>();
-        store.GetConfirmedExecution(user.Id, operation.CapabilityId,
-                AgentOperationFingerprint.Compute(operation.Id, arguments.GetRawText()), "stored-token")
+        store.GetConfirmedExecutionAsync(user.Id, operation.CapabilityId,
+                AgentOperationFingerprint.Compute(operation.Id, arguments.GetRawText()), "stored-token", Arg.Any<CancellationToken>())
             .Returns(new PendingAgentOperationExecution(Guid.NewGuid(), operation.CapabilityId, "set_proactive_astra",
                 arguments, AgentExecutionSurface.Chat, AgentConfirmationRequirement.FreshConfirmation,
                 approved.PreviewFingerprint));
-        store.RecordExecution(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<AgentOperationResult>()).Returns(true);
+        store.RecordExecutionAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<AgentOperationResult>()).Returns(true);
         var policy = Substitute.For<IAgentPolicyEvaluator>();
         policy.EvaluateAsync(Arg.Any<AgentPolicyEvaluationContext>()).Returns(call => new AgentPolicyDecision(
             AgentPolicyDecisionStatus.Allowed, catalog.GetCapability(call.Arg<AgentPolicyEvaluationContext>().CapabilityId)!));
@@ -191,7 +191,7 @@ public sealed class SetProactiveAiToolTests
 
         response.Operation.Status.Should().Be(AgentOperationStatus.Succeeded, response.Operation.PolicyReason);
         user.ProactiveAiEnabled.Should().Be(enabled);
-        store.Received(1).RecordExecution(user.Id, Arg.Any<Guid>(), Arg.Any<AgentOperationResult>());
+        await store.Received(1).RecordExecutionAsync(user.Id, Arg.Any<Guid>(), Arg.Any<AgentOperationResult>());
     }
 
     private static JsonElement Arguments(bool enabled) =>
