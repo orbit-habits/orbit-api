@@ -7,6 +7,8 @@ using Orbit.Domain.Interfaces;
 
 namespace Orbit.Application.Gamification.Services;
 
+public sealed record GoalTotals(int Created, int Completed);
+
 public interface IAchievementProgressService
 {
     /// <summary>
@@ -51,9 +53,11 @@ public class AchievementProgressService(
             : await habitLogRepository.CountAsync(
                 l => habitIds.Contains(l.HabitId) && l.Value > 0 && l.Date >= totalCompletionCutoff, cancellationToken);
 
-        var goalsCreated = await goalRepository.CountAsync(g => g.UserId == user.Id, cancellationToken);
-        var goalsCompleted = await goalRepository.CountAsync(
-            g => g.UserId == user.Id && g.Status == GoalStatus.Completed, cancellationToken);
+        var goals = (await goalRepository.ProjectAsync(
+            goal => goal.UserId == user.Id,
+            query => query.GroupBy(goal => goal.UserId).Select(group => new GoalTotals(
+                group.Count(), group.Count(goal => goal.Status == GoalStatus.Completed))),
+            cancellationToken)).SingleOrDefault(new GoalTotals(0, 0));
 
         var (earlyLogs, nightLogs) = await CountTimeOfDayLogsAsync(
             habitIds, earnedIds, userTimeZone, cancellationToken);
@@ -61,8 +65,8 @@ public class AchievementProgressService(
         return new AchievementProgressMetrics(
             maxCurrentStreak,
             totalCompletions,
-            goalsCreated,
-            goalsCompleted,
+            goals.Created,
+            goals.Completed,
             earlyLogs,
             nightLogs,
             cleanDays);

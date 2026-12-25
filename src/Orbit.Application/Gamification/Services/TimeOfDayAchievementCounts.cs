@@ -8,13 +8,20 @@ public sealed record TimeOfDayCounts(int Early, int Night);
 
 public static class TimeOfDayAchievementCounts
 {
+    /// <summary>
+    /// Counts the completions of the last 90 days in the early and the night hours of the user.
+    /// A log is never updated before it is created, so the bound on the update time drops no row and lets the
+    /// index on habit and update time skip the older logs. The extra day covers two clock reads in one save.
+    /// </summary>
     public static async Task<TimeOfDayCounts> ReadAsync(IGenericRepository<HabitLog> repository,
         IReadOnlyCollection<Guid> habitIds, IReadOnlySet<string> earned, TimeZoneInfo zone, CancellationToken ct, TimeProvider? clock = null)
     {
         if (habitIds.Count == 0 || earned.Contains(AchievementDefinitions.EarlyBird) && earned.Contains(AchievementDefinitions.NightOwl))
             return new(0, 0);
         var createdAtUtcCutoff = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime.AddDays(-90);
-        var minutes = await repository.ProjectAsync(l => habitIds.Contains(l.HabitId) && l.Value > 0 && l.CreatedAtUtc >= createdAtUtcCutoff,
+        var updatedAtUtcCutoff = createdAtUtcCutoff.AddDays(-1);
+        var minutes = await repository.ProjectAsync(l => habitIds.Contains(l.HabitId) && l.Value > 0
+                && l.CreatedAtUtc >= createdAtUtcCutoff && l.UpdatedAtUtc >= updatedAtUtcCutoff,
             q => q.GroupBy(l => new { Date = l.CreatedAtUtc.Date, l.CreatedAtUtc.Hour, l.CreatedAtUtc.Minute })
                 .Select(g => new CompletionMinute(g.Key.Date, g.Key.Hour, g.Key.Minute, g.Count())), ct);
         var early = 0;

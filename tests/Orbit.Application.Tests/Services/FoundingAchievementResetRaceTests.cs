@@ -19,7 +19,7 @@ public class FoundingAchievementResetRaceTests
 {
     [Theory]
     [InlineData(false, 2, AchievementDefinitions.Liftoff)]
-    [InlineData(true, 1, AchievementDefinitions.BadHabitBreaker)]
+    [InlineData(true, 2, AchievementDefinitions.BadHabitBreaker)]
     public async Task ResetRequestedAfterEvidence_WaitsThenRemovesReconciledState(
         bool cleanDayPath, int evidenceRead, string grantedAchievement)
     {
@@ -51,6 +51,7 @@ public class FoundingAchievementResetRaceTests
                 Arg.Any<Func<IQueryable<User>, IQueryable<User>>?>(),
                 Arg.Any<CancellationToken>())
             .Returns(user);
+        userRepository.GetByIdAsync(userId, Arg.Any<CancellationToken>()).Returns(user);
         achievementRepository.FindAsync(
                 Arg.Any<Expression<Func<UserAchievement, bool>>>(),
                 Arg.Any<CancellationToken>())
