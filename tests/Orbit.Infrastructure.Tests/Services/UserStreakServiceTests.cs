@@ -472,6 +472,8 @@ public class UserStreakServiceTests
         result.RepairedState!.CurrentStreak.Should().Be(5);
         result.RepairedState.LongestStreak.Should().Be(5);
         result.RepairedState.LastActiveDate.Should().Be(new DateOnly(2026, 4, 6));
+        result.RepairedState.PrecedingScheduledDate.Should().Be(new DateOnly(2026, 4, 5));
+        result.RepairedState.PreGapStreak.Should().Be(5);
         user.StreakFreezesAccumulated.Should().Be(1);
         await _streakFreezeRepository.DidNotReceive().AddAsync(
             Arg.Any<StreakFreeze>(), Arg.Any<CancellationToken>());

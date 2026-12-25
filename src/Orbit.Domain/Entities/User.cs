@@ -733,20 +733,34 @@ public partial class User : Entity
     public void SetStreakState(int currentStreak, int longestStreak, DateOnly? lastActiveDate)
     {
         var normalizedStreak = Math.Max(0, currentStreak);
+        var earnedMilestone = GetEligibleFreezeAwardStreak(normalizedStreak, DefaultStreakDaysPerFreeze);
         if (normalizedStreak < CurrentStreak)
         {
-            if (PreGapFreezeAwardStreak is null)
+            var keepsSavedRun = PreGapFreezeAwardStreak.HasValue
+                && (LastFreezeAwardStreak == 0
+                    || (LastFreezeAwardStreak < PreGapFreezeAwardStreak && ReachesSavedRun(CurrentStreak, LastActiveDate)));
+            if (!keepsSavedRun)
             {
                 PreGapFreezeAwardStreak = LastFreezeAwardStreak;
                 PreGapLastActiveDate = LastActiveDate;
             }
 
-            LastFreezeAwardStreak = 0;
+            LastFreezeAwardStreak = Math.Min(LastFreezeAwardStreak, earnedMilestone);
         }
+        if (PreGapFreezeAwardStreak is { } savedCursor && ReachesSavedRun(normalizedStreak, lastActiveDate))
+            LastFreezeAwardStreak = Math.Max(LastFreezeAwardStreak, Math.Min(savedCursor, earnedMilestone));
         CurrentStreak = normalizedStreak;
         LongestStreak = Math.Max(CurrentStreak, longestStreak);
         LastActiveDate = lastActiveDate;
     }
+
+    /// <summary>
+    /// True when a streak of this length and end covers a day of the run that the saved award cursor describes.
+    /// Each counted day is another calendar day, so a streak longer than the days after that run must reach into it.
+    /// </summary>
+    private bool ReachesSavedRun(int streak, DateOnly? lastActiveDate) =>
+        streak > 0 && lastActiveDate is { } last && PreGapLastActiveDate is { } savedEnd
+        && streak > last.DayNumber - savedEnd.DayNumber;
 
     public void RestoreStreakAfterGapRepair(
         int currentStreak, int longestStreak, DateOnly? lastActiveDate, DateOnly precedingDate,

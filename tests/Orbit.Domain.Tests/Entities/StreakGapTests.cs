@@ -147,4 +147,41 @@ public class StreakGapTests
         if (count > 2)
             result.ErrorCode.Should().Be(DomainErrors.InsufficientStreakFreezes.Code);
     }
+
+    [Theory]
+    [InlineData(6, 1)]
+    [InlineData(3, 0)]
+    public void SetStreakState_UnlogThenLogOfADayInTheRun_GivesNoSecondFreeze(int streakAfterUnlog, int lastActiveDaysAgo)
+    {
+        var user = User.Create("Test", "test@example.com").Value;
+        user.SetStreakState(7, 7, Today);
+        user.AwardStreakFreezeIfEligible().Should().BeTrue();
+
+        for (var round = 0; round < 3; round++)
+        {
+            user.SetStreakState(streakAfterUnlog, 7, Today.AddDays(-lastActiveDaysAgo));
+            user.AwardStreakFreezeIfEligible().Should().BeFalse();
+            user.SetStreakState(7, 7, Today);
+            user.AwardStreakFreezeIfEligible().Should().BeFalse();
+        }
+
+        user.StreakFreezesAccumulated.Should().Be(1);
+    }
+
+    [Fact]
+    public void SetStreakState_NewRunAfterALostStreak_EarnsItsOwnFreeze()
+    {
+        var user = User.Create("Test", "test@example.com").Value;
+        user.SetStreakState(7, 7, Today.AddDays(-20));
+        user.AwardStreakFreezeIfEligible().Should().BeTrue();
+        user.SetStreakState(0, 7, null);
+
+        for (var day = 1; day <= 7; day++)
+        {
+            user.SetStreakState(day, 7, Today.AddDays(day - 7));
+            user.AwardStreakFreezeIfEligible().Should().Be(day == 7);
+        }
+
+        user.StreakFreezesAccumulated.Should().Be(2);
+    }
 }

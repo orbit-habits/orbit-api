@@ -290,9 +290,15 @@ public class UserStreakService(
             user.LongestStreak,
             Math.Max(repairedLongestStreak, repairedStreak));
 
+        var precedingDate = expectedDates.Where(date => date < missedDate).Select(date => (DateOnly?)date).Max();
+        int? preGapStreak = precedingDate is { } preceding
+            ? HabitScheduleService.ComputeStreakAsOf(
+                expectedDates, completionDateSet, freezeDateSet, lookbackStart, preceding).Streak
+            : null;
+
         return StreakRepairEvaluation.Available(
             missedDate,
-            new UserStreakState(repairedStreak, repairedLongestStreak, repairedLastActiveDate));
+            new UserStreakState(repairedStreak, repairedLongestStreak, repairedLastActiveDate, precedingDate, preGapStreak));
     }
 
     private async Task<(HashSet<DateOnly> CompletionDates, HashSet<DateOnly> FreezeDates, List<Habit> EligibleHabits)>
