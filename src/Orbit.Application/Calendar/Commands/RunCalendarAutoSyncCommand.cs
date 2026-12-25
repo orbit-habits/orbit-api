@@ -193,10 +193,11 @@ public partial class RunCalendarAutoSyncCommandHandler(
         var reconciled = ReconcileExistingHabits(user, habits, normalizedFetched, timeZone, utcNow);
         var newSuggestions = await CreateSuggestions(user, habits, normalizedFetched, fetched, timeZone, utcNow, ct);
 
-        if (newSuggestions > 0 && IsInQuietHours(timeZone, utcNow)
-            && !await HasRecentSuggestionNotification(user.Id, utcNow, ct))
+        if (IsInQuietHours(timeZone, utcNow))
         {
-            await CreateSuggestionNotification(user, newSuggestions, ct);
+            var unannounced = newSuggestions + await CountRecentPendingSuggestions(user.Id, utcNow, ct);
+            if (unannounced > 0 && !await HasRecentSuggestionNotification(user.Id, utcNow, ct))
+                await CreateSuggestionNotification(user, unannounced, ct);
         }
 
         await deps.UnitOfWork.SaveChangesAsync(ct);
@@ -284,22 +285,23 @@ public partial class RunCalendarAutoSyncCommandHandler(
             .GroupBy(ev => ev.Id, StringComparer.Ordinal)
             .Where(group => group.Count() == 1)
             .ToDictionary(group => group.Key, group => group.Single(), StringComparer.Ordinal);
-        var legacyPendingIds = existingSuggestions
-            .Where(s => s.DismissedAtUtc is null && s.ImportedAtUtc is null
-                && StoredCalendarEventJson.NeedsRecurrenceEvidenceRefresh(s.RawEventJson)
-                && fetchedById.TryGetValue(s.GoogleEventId, out var ev)
-                && !ev.NeedsRecurrenceEvidenceRefresh)
-            .Select(s => s.GoogleEventId)
-            .ToHashSet(StringComparer.Ordinal);
-        if (legacyPendingIds.Count > 0)
+        var changedPending = new Dictionary<string, (CalendarEventItem Event, string RawJson)>(StringComparer.Ordinal);
+        foreach (var pending in existingSuggestions)
+        {
+            if (!fetchedById.TryGetValue(pending.GoogleEventId, out var current) || current.NeedsRecurrenceEvidenceRefresh)
+                continue;
+            var currentJson = StoredCalendarEventJson.Serialize(current);
+            if (!string.Equals(currentJson, pending.RawEventJson, StringComparison.Ordinal))
+                changedPending[pending.GoogleEventId] = (current, currentJson);
+        }
+        if (changedPending.Count > 0)
         {
             var pendingTracked = await deps.SuggestionRepository.FindTrackedAsync(
                 s => s.UserId == user.Id && s.DismissedAtUtc == null && s.ImportedAtUtc == null, ct);
-            foreach (var suggestion in pendingTracked.Where(s => legacyPendingIds.Contains(s.GoogleEventId)))
+            foreach (var suggestion in pendingTracked)
             {
-                var refreshed = fetchedById[suggestion.GoogleEventId];
-                suggestion.RefreshPendingEvent(
-                    refreshed.Title, ResolveStartDateUtc(refreshed), StoredCalendarEventJson.Serialize(refreshed));
+                if (changedPending.TryGetValue(suggestion.GoogleEventId, out var change))
+                    suggestion.RefreshPendingEvent(change.Event.Title, ResolveStartDateUtc(change.Event), change.RawJson);
             }
         }
 
@@ -345,10 +347,21 @@ public partial class RunCalendarAutoSyncCommandHandler(
         await deps.UnitOfWork.SaveChangesAsync(ct);
     }
 
+    /// <summary>
+    /// Counts the stored suggestions of the last day that still wait for the person. With no notice in the same
+    /// day, none of them was announced, for example because the sync found them at night.
+    /// </summary>
+    private Task<int> CountRecentPendingSuggestions(Guid userId, DateTime utcNow, CancellationToken ct)
+    {
+        var cutoff = utcNow - NotificationRateLimitWindow;
+        return deps.SuggestionRepository.CountAsync(
+            s => s.UserId == userId && s.DismissedAtUtc == null && s.ImportedAtUtc == null && s.DiscoveredAtUtc > cutoff, ct);
+    }
+
     private async Task<bool> HasRecentSuggestionNotification(Guid userId, DateTime utcNow, CancellationToken ct)
     {
         var cutoff = utcNow - NotificationRateLimitWindow;
-        return await deps.NotificationRepository.AnyAsync(
+        return await deps.NotificationRepository.AnyIgnoringFiltersAsync(
             n => n.UserId == userId
                 && n.Url == NotificationUrls.CalendarSyncReview
                 && n.CreatedAtUtc > cutoff,
