@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Orbit.Application.Common;
+using Orbit.Application.Habits.Services;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
 
@@ -41,8 +42,7 @@ public sealed partial class AiSummaryService
                     id = nextStep.Id,
                     title = nextStep.Title,
                     parentTitle = nextStep.ParentTitle,
-                    orderBasis = nextStep.IsOverdue ? "oldest overdue occurrence"
-                        : nextStep.DueTime.HasValue || nextStep.DueEndTime.HasValue ? "first scheduled time" : "personal day order"
+                    orderBasis = DailySummaryPendingProjection.OrderBasis(nextStep)
                 }
             };
             return "Daily facts (JSON):\n" + JsonSerializer.Serialize(facts, JsonSerializerOptions.Web);
