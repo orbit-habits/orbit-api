@@ -11,6 +11,7 @@ using Orbit.Application.Auth.Commands;
 using Orbit.Application.ApiKeys.Services;
 using Orbit.Application.Auth.Services;
 using Orbit.Application.Common;
+using Orbit.Application.Tests.Common;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
@@ -62,6 +63,7 @@ public class ApiKeyCreationChallengeFlowTests
             _challengeService,
             new ApiKeyManagementAuthorization(_appConfigService, _challengeService),
             _userRepository);
+        _unitOfWork.PassThroughTransactions<Result<CreateApiKeyResponse>>();
         _createHandler = new CreateApiKeyCommandHandler(
             _apiKeyRepository,
             _payGate,

@@ -766,6 +766,17 @@ public class UserTests
     }
 
     [Fact]
+    public void ResetAccount_ForgetsTheLastCompletionOfADeletedHabit()
+    {
+        var user = CreateValidUser();
+        user.RecordPurgedCompletion(new DateOnly(2026, 3, 1));
+
+        user.ResetAccount();
+
+        user.GetLastCompletionDate(null).Should().BeNull();
+    }
+
+    [Fact]
     public void ResetAccount_ClearsOnboardingChecklistEvidence()
     {
         var user = CreateValidUser();

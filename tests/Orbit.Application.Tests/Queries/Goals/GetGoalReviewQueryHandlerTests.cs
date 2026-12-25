@@ -300,4 +300,21 @@ public class GetGoalReviewQueryHandlerTests
         result.IsFailure.Should().BeTrue();
         result.Error.Should().Contain("AI service error");
     }
+
+    [Fact]
+    public async Task Handle_AiFails_GivesTheMessageBack()
+    {
+        _goalRepo.FindAsync(
+                Arg.Any<Expression<Func<Goal, bool>>>(),
+                Arg.Any<Func<IQueryable<Goal>, IQueryable<Goal>>?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(new List<Goal> { CreateTestGoal() }.AsReadOnly());
+        _reviewService.GenerateReviewAsync(
+                Arg.Any<string>(), "en", Arg.Any<CancellationToken>(), Arg.Any<IReadOnlyList<string>?>())
+            .Returns(Result.Failure<string>("AI review temporarily unavailable"));
+
+        await _handler.Handle(new GetGoalReviewQuery(UserId, "en"), CancellationToken.None);
+
+        await _payGate.Received(1).RefundLastAiMessage(UserId, _unitOfWork, Arg.Any<CancellationToken>());
+    }
 }

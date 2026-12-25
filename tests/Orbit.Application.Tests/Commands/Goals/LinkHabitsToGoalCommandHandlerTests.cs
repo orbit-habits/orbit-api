@@ -49,7 +49,6 @@ public class LinkHabitsToGoalCommandHandlerTests
 
         _habitRepo.FindTrackedAsync(
             Arg.Any<Expression<Func<Habit, bool>>>(),
-            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(),
             Arg.Any<CancellationToken>())
             .Returns(new List<Habit> { habit1, habit2 });
 
@@ -110,7 +109,6 @@ public class LinkHabitsToGoalCommandHandlerTests
 
         _habitRepo.FindTrackedAsync(
             Arg.Any<Expression<Func<Habit, bool>>>(),
-            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(),
             Arg.Any<CancellationToken>())
             .Returns(new List<Habit>());
 
@@ -138,7 +136,6 @@ public class LinkHabitsToGoalCommandHandlerTests
 
         _habitRepo.FindTrackedAsync(
             Arg.Any<Expression<Func<Habit, bool>>>(),
-            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(),
             Arg.Any<CancellationToken>())
             .Returns(new List<Habit> { newHabit });
 
@@ -167,7 +164,6 @@ public class LinkHabitsToGoalCommandHandlerTests
 
         _habitRepo.FindTrackedAsync(
             Arg.Any<Expression<Func<Habit, bool>>>(),
-            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(),
             Arg.Any<CancellationToken>())
             .Returns(new List<Habit>());
 
@@ -197,7 +193,6 @@ public class LinkHabitsToGoalCommandHandlerTests
             Arg.Any<CancellationToken>()).Returns(goal);
         _habitRepo.FindTrackedAsync(
             Arg.Any<Expression<Func<Habit, bool>>>(),
-            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(),
             Arg.Any<CancellationToken>()).Returns(new List<Habit> { habit });
 
         var result = await _handler.Handle(
@@ -228,7 +223,6 @@ public class LinkHabitsToGoalCommandHandlerTests
             Arg.Any<CancellationToken>()).Returns(goal);
         _habitRepo.FindTrackedAsync(
             Arg.Any<Expression<Func<Habit, bool>>>(),
-            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(),
             Arg.Any<CancellationToken>()).Returns(new List<Habit> { habit });
 
         var result = await _handler.Handle(
@@ -259,7 +253,6 @@ public class LinkHabitsToGoalCommandHandlerTests
             Arg.Any<CancellationToken>()).Returns(goal);
         _habitRepo.FindTrackedAsync(
             Arg.Any<Expression<Func<Habit, bool>>>(),
-            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(),
             Arg.Any<CancellationToken>()).Returns(new List<Habit>());
 
         var result = await _handler.Handle(
@@ -270,5 +263,30 @@ public class LinkHabitsToGoalCommandHandlerTests
         goal.CurrentValue.Should().Be(0);
         goal.IsProgressDerived.Should().BeFalse();
         goal.UpdateProgress(4).IsSuccess.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Handle_SameHabitsAgain_KeepsTheProgressAndTheLinks()
+    {
+        var goal = Goal.Create(new Goal.CreateGoalParams(UserId, "30 days", 30, "days", Type: GoalType.Streak)).Value;
+        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring,
+            UserId, "Exercise", FrequencyUnit.Day, 1, DueDate: Today)).Value;
+        goal.AddHabit(habit);
+        goal.SyncStreakProgress(12).IsSuccess.Should().BeTrue();
+        _goalRepo.FindOneTrackedAsync(
+            Arg.Any<Expression<Func<Goal, bool>>>(),
+            Arg.Any<Func<IQueryable<Goal>, IQueryable<Goal>>?>(),
+            Arg.Any<CancellationToken>()).Returns(goal);
+        _habitRepo.FindTrackedAsync(
+            Arg.Any<Expression<Func<Habit, bool>>>(),
+            Arg.Any<CancellationToken>()).Returns(new List<Habit> { habit });
+
+        var result = await _handler.Handle(
+            new LinkHabitsToGoalCommand(UserId, goal.Id, [habit.Id]), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        goal.CurrentValue.Should().Be(12);
+        goal.Habits.Should().ContainSingle().Which.Should().BeSameAs(habit);
+        habit.Goals.Should().ContainSingle().Which.Should().BeSameAs(goal);
     }
 }

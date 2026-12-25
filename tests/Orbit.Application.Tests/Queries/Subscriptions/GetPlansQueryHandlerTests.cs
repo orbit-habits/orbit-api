@@ -152,4 +152,25 @@ public class GetPlansQueryHandlerTests
         await _geoLocationService.DidNotReceive()
             .GetCountryCodeAsync(Arg.Any<string?>(), Arg.Any<CancellationToken>());
     }
+
+    /// <summary>The Android app asks Google Play for the referral offer only when this response shows the discount.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Handle_UnusedCoupon_ShowsTheDiscountOfTheNextOne(bool readyPlaceIsEmpty)
+    {
+        var user = CreateTestUser();
+        user.AddReferralCoupon("coupon_ready");
+        user.AddReferralCoupon("coupon_waiting");
+        if (readyPlaceIsEmpty)
+            user.SetReferralCoupon(null);
+        _userRepo.GetByIdAsync(UserId, Arg.Any<CancellationToken>()).Returns(user);
+        _billingService.TryGetCouponPercentOffAsync("coupon_ready", Arg.Any<CancellationToken>()).Returns(10);
+        _billingService.TryGetCouponPercentOffAsync("coupon_waiting", Arg.Any<CancellationToken>()).Returns(20);
+
+        var result = await _handler.Handle(new GetPlansQuery(UserId, "US", null), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value.CouponPercentOff.Should().Be(readyPlaceIsEmpty ? 20 : 10);
+    }
 }

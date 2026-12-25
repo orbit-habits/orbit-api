@@ -149,6 +149,27 @@ public class BulkGoalRoundTripTests
         (await world.CompletionAwardsAsync(world.Goals[0].Id)).Should().Be(0);
     }
 
+    [Fact]
+    public async Task Update_TitleKeepsAStoredPastDeadlineAndTheStatusSetByHand()
+    {
+        using var world = await World.CreateAsync(1);
+        var id = world.Goals[0].Id;
+        var past = Today.AddDays(-1);
+        await world.Handle(new BulkUpdateGoalsCommand(world.User.Id,
+            [new BulkGoalUpdateItem(id, Status: GoalStatus.Completed)]));
+        await world.Db.Goals.Where(g => g.Id == id).ExecuteUpdateAsync(s => s.SetProperty(g => g.Deadline, past));
+        world.Db.ChangeTracker.Clear();
+
+        var result = await world.Handle(new BulkUpdateGoalsCommand(world.User.Id,
+            [new BulkGoalUpdateItem(id, Title: "Renamed", Deadline: past)]));
+
+        result.Results.Single().Status.Should().Be(BulkGoalStatus.Success);
+        var goal = (await world.GoalsAsync()).Single();
+        goal.Title.Should().Be("Renamed");
+        goal.Deadline.Should().Be(past);
+        goal.Status.Should().Be(GoalStatus.Completed);
+    }
+
     [Theory]
     [MemberData(nameof(BadItems))]
     public async Task Update_RefusesAnItemOverALimitOrWithAClearFlagBesideItsValue(BulkGoalUpdateItem template)

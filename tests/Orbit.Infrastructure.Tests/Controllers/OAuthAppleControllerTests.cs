@@ -162,7 +162,7 @@ public partial class OAuthAppleControllerTests
         _controller.Response.Headers.Remove("Set-Cookie");
         _controller.Consent(ticket).Should().BeOfType<ContentResult>();
         _controller.Response.Headers.SetCookie.Should().ContainSingle().Which.Should().Contain("max-age=1800");
-        (await _controller.AppleCallback(_flow, new() { State = state, Code = "code" }, default)).Should().BeOfType<UnauthorizedResult>();
+        OAuthTestClient.ErrorPage(await _controller.AppleCallback(_flow, new() { State = state, Code = "code" }, default));
     }
 
     [Theory]
@@ -210,7 +210,7 @@ public partial class OAuthAppleControllerTests
             Error = failure == "error" ? "access_denied" : null,
             User = failure == "user-length" ? new string('u', 16_385) : null
         };
-        (await _controller.AppleCallback(_flow, request, default)).Should().BeOfType<UnauthorizedResult>();
+        OAuthTestClient.ErrorPage(await _controller.AppleCallback(_flow, request, default));
         await _apple.DidNotReceive().AuthenticateWebAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
@@ -228,9 +228,6 @@ public partial class OAuthAppleControllerTests
         var context = failure == "null" ? "null" : JsonSerializer.Serialize(new ConsentEntry(Guid.Empty, "challenge", failure == "unregistered" ? "https://untrusted.example/callback" : "javascript:alert(1)", "https://claude.ai/oauth/mcp-oauth-client-metadata", "state", null, "en", [], ClientName: "Claude"));
         _entries[key] = JsonSerializer.Serialize(request with { McpContext = context });
         var result = await _controller.AppleCallback(_flow, new() { State = state, Code = "code" }, default);
-        if (failure == "null")
-            result.Should().BeOfType<UnauthorizedResult>();
-        else
-            OAuthTestClient.ErrorPage(result);
+        OAuthTestClient.ErrorPage(result);
     }
 }

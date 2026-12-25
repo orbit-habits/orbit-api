@@ -65,7 +65,9 @@ public sealed class GooglePlayBillingService(
             lineItem?.OfferDetails?.OfferId,
             purchase.SubscriptionState == "SUBSCRIPTION_STATE_IN_GRACE_PERIOD",
             purchase.SubscriptionState is not ("SUBSCRIPTION_STATE_CANCELED" or "SUBSCRIPTION_STATE_EXPIRED")
-                && purchase.LineItems?.Any(item => item.AutoRenewingPlan is { AutoRenewEnabled: not false }) == true);
+                && purchase.LineItems?.Any(item => item.AutoRenewingPlan is { AutoRenewEnabled: not false }) == true,
+            purchase.OutOfAppPurchaseContext?.ExpiredExternalAccountIdentifiers?.ObfuscatedExternalAccountId,
+            purchase.OutOfAppPurchaseContext?.ExpiredPurchaseToken);
     }
 
     public async Task CancelAsync(string purchaseToken, CancellationToken cancellationToken)
@@ -90,12 +92,19 @@ public sealed class GooglePlayBillingService(
         }
     }
 
-    public async Task AcknowledgeAsync(string productId, string purchaseToken, CancellationToken cancellationToken)
+    public async Task AcknowledgeAsync(string productId, string purchaseToken, CancellationToken cancellationToken,
+        Guid? resubscribedAccountId = null)
     {
+        var request = new SubscriptionPurchasesAcknowledgeRequest
+        {
+            ExternalAccountIds = resubscribedAccountId is { } accountId
+                ? new ExternalAccountIds { ObfuscatedAccountId = accountId.ToString() }
+                : null
+        };
         try
         {
             await androidPublisher.Purchases.Subscriptions
-                .Acknowledge(new SubscriptionPurchasesAcknowledgeRequest(), _settings.PackageName, productId, purchaseToken)
+                .Acknowledge(request, _settings.PackageName, productId, purchaseToken)
                 .ExecuteAsync(cancellationToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

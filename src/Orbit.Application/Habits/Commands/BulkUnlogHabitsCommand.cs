@@ -92,10 +92,11 @@ public class BulkUnlogHabitsCommandHandler(
                 return allowance.PropagateError<BulkUnlogResult>();
         }
 
+        var weekStartDay = await userDateService.GetUserWeekStartDayAsync(request.UserId, cancellationToken);
         foreach (var (index, habit, completion) in pending)
         {
             var item = request.Items[index];
-            var unlogged = habit.Unlog(completion.Date, completion.Id);
+            var unlogged = habit.Unlog(completion.Date, completion.Id, weekStartDay);
             if (unlogged.IsSuccess && habit is { IsBadHabit: true, ParentHabitId: not null })
                 unlogged = (await BadHabitParentSlipService.RemoveIfIncompleteAsync(
                     habit, completion.Date, habitRepository, cancellationToken)).IsSuccess

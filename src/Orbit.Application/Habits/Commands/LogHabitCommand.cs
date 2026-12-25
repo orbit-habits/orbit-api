@@ -253,6 +253,7 @@ public partial class LogHabitCommandHandler(
         Habit habit, DateOnly targetDate, DateOnly today, CancellationToken cancellationToken)
     {
         var previousStreak = await services.UserStreakService.CalculateAsync(habit.UserId, cancellationToken);
+        var weekStartDay = await services.UserDateService.GetUserWeekStartDayAsync(habit.UserId, cancellationToken);
         var habitMissing = false;
         var unlogAttempt = await ConcurrencyRetry.RunAsync(async ct =>
         {
@@ -260,7 +261,7 @@ public partial class LogHabitCommandHandler(
             var completion = HabitCompletionLogResolver.Resolve(habit, targetDate);
             if (completion is null)
                 return Result.Failure<(HabitLog Log, LinkedGoalSyncResult Goals)>(DomainErrors.LogNotFoundForDate);
-            var unlogResult = habit.Unlog(completion.Date, completion.Id);
+            var unlogResult = habit.Unlog(completion.Date, completion.Id, weekStartDay);
             if (unlogResult.IsFailure)
                 return unlogResult.PropagateError<(HabitLog Log, LinkedGoalSyncResult Goals)>();
             var unlogEntity = unlogResult.Value;
@@ -302,7 +303,8 @@ public partial class LogHabitCommandHandler(
     }
 
     /// <summary>The rows a log persists, carried out of the lock so the derived work below can run outside it.</summary>
-    internal sealed record PersistedLog(Guid LogId, bool IsFirstCompletionToday, LinkedGoalSyncResult GoalSync, int PreviousStreak);
+    internal sealed record PersistedLog(Guid LogId, bool IsFirstCompletionToday, LinkedGoalSyncResult GoalSync, int PreviousStreak,
+        StreakCompletionDates? CompletionDates = null);
 
     private async Task<Result<LogHabitResponse>> HandleLogAsync(
         Habit habit, LogHabitCommand request, DateOnly targetDate, DateOnly today, int weekStartDay,
@@ -341,20 +343,16 @@ public partial class LogHabitCommandHandler(
         var logId = persisted.Value.LogId;
         var isFirstCompletionToday = persisted.Value.IsFirstCompletionToday;
         var goalSync = persisted.Value.GoalSync;
-        var streakState = await services.UserStreakService.RecalculateAsync(request.UserId, cancellationToken: cancellationToken);
+        var streakState = await services.UserStreakService.RecalculateAsync(
+            request.UserId, cancellationToken: cancellationToken, completionDates: persisted.Value.CompletionDates);
         /**
-         * Inside a transaction gamification runs in a savepoint, and a savepoint rollback clears the change
-         * tracker, so the streak saves first. With no transaction the gamification save carries the streak, and
-         * the streak saves alone only when gamification failed.
+         * The streak saves before gamification. A conflict there clears the change tracker, inside a transaction by a
+         * savepoint rollback and outside one by the retry, and an unsaved streak would be lost with it. The save costs one
+         * statement on the first completion of a day and none when the streak did not change.
          */
-        var savesStreakBeforeSavepoint = unitOfWork.HasActiveTransaction;
-        if (savesStreakBeforeSavepoint)
-            await PersistStreakRecalcAsync(request.UserId, cancellationToken);
+        await PersistStreakSafeAsync(request.UserId, cancellationToken);
         var gamificationResult = await ProcessGamificationSafeAsync(request.UserId, request.HabitId, cancellationToken);
         await ProcessOnboardingChecklistSafeAsync(request.UserId, OnboardingChecklistSignal.HabitLogged, cancellationToken);
-
-        if (!savesStreakBeforeSavepoint && gamificationResult is null)
-            await PersistStreakRecalcAsync(request.UserId, cancellationToken);
 
         await CacheInvalidationHelper.InvalidateUserAiCachesAsync(cache, request.UserId, today, preserveDailyNarrative: true);
 
@@ -374,7 +372,8 @@ public partial class LogHabitCommandHandler(
         Habit habit, LogHabitCommand request, DateOnly targetDate, DateOnly today, int weekStartDay,
         User? user, CancellationToken cancellationToken)
     {
-        var previousStreak = await services.UserStreakService.CalculateAsync(request.UserId, cancellationToken);
+        var completionDates = await services.UserStreakService.LoadCompletionDatesAsync(request.UserId, today, cancellationToken);
+        var previousStreak = await services.UserStreakService.CalculateAsync(request.UserId, cancellationToken, completionDates);
         var isFirstCompletionToday = user is not null
             && !await repos.HabitRepository.AnyAsync(
                 h => h.UserId == request.UserId && h.Logs.Any(l => l.Date == targetDate && l.Value > 0),
@@ -422,7 +421,8 @@ public partial class LogHabitCommandHandler(
                 today,
                 cancellationToken: cancellationToken);
             return Result.Success(new PersistedLog(
-                logEntity.Id, isFirstCompletionToday, ToLinkedGoalSyncResult(updates), previousStreak?.CurrentStreak ?? 0));
+                logEntity.Id, isFirstCompletionToday, ToLinkedGoalSyncResult(updates), previousStreak?.CurrentStreak ?? 0,
+                habit.IsBadHabit ? completionDates : completionDates?.With([logEntity.Date])));
         }, async ct =>
         {
             unitOfWork.ResetTracking();
@@ -447,6 +447,24 @@ public partial class LogHabitCommandHandler(
                 q => q.Include(h => h.Logs).Include(h => h.Goals).AsSplitQuery(),
                 cancellationToken);
         return habit;
+    }
+
+    /// <summary>
+    /// With no open transaction the log is already stored, so a conflict after the last try must not answer that the tap
+    /// failed: the person would tap again and undo it. The next tap computes the streak again. Inside a transaction the
+    /// conflict goes up, because the rollback removes the log too and the error is then true.
+    /// </summary>
+    private async Task PersistStreakSafeAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await PersistStreakRecalcAsync(userId, cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException exception) when (!unitOfWork.HasActiveTransaction)
+        {
+            unitOfWork.ResetTracking();
+            LogStreakSaveFailed(logger, exception, userId);
+        }
     }
 
     private async Task PersistStreakRecalcAsync(Guid userId, CancellationToken cancellationToken)
@@ -525,6 +543,9 @@ public partial class LogHabitCommandHandler(
 
     [LoggerMessage(EventId = 2, Level = LogLevel.Error, Message = "Referral completion check failed for user {UserId}")]
     private static partial void LogReferralCompletionCheckFailed(ILogger logger, Exception ex, Guid userId);
+
+    [LoggerMessage(EventId = 5, Level = LogLevel.Warning, Message = "Streak save failed after a stored log for user {UserId}")]
+    private static partial void LogStreakSaveFailed(ILogger logger, Exception ex, Guid userId);
 
     [LoggerMessage(EventId = 4, Level = LogLevel.Warning, Message = "Onboarding checklist processing failed for user {UserId}")]
     private static partial void LogOnboardingChecklistFailed(ILogger logger, Exception ex, Guid userId);

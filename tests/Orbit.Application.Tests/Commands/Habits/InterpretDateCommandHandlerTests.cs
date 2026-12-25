@@ -186,4 +186,16 @@ public class InterpretDateCommandHandlerTests
         (await Handler.Handle(command, CancellationToken.None)).IsFailure.Should().BeTrue();
         _gate.ReceivedCalls().Should().BeEmpty();
     }
+
+    [Fact]
+    public async Task Handle_AiFails_GivesTheMessageBack()
+    {
+        _service.InterpretAsync(_user, Arg.Any<DateInterpretationInput>(), Reference, TimeZoneInfo.Utc, Arg.Any<CancellationToken>())
+            .Returns(Result.Failure<DateOnly?>(ErrorMessages.AiUnavailable));
+
+        var result = await Handler.Handle(new(_user, "next Monday", "en"), CancellationToken.None);
+
+        result.IsFailure.Should().BeTrue();
+        await _gate.Received(1).RefundLastAiMessage(_user, _work, Arg.Any<CancellationToken>());
+    }
 }

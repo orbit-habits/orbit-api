@@ -1,5 +1,5 @@
 using Microsoft.EntityFrameworkCore;
-using Orbit.Application.Common;
+using Orbit.Application.Habits.Services;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
@@ -48,7 +48,7 @@ public class GoalProgressReadSyncer(
             return freshValues;
 
         var weekStartDay = await userDateService.GetUserWeekStartDayAsync(userId, cancellationToken);
-        var streakWindowStart = userToday.AddDays(-AppConstants.MaxStreakLookbackDays);
+        var streakWindowStart = HabitMetricsCalculator.GetStreakLogCutoff(userToday);
         var streakGoals = await goalRepository.FindAsync(
             g => streakIds.Contains(g.Id),
             q => q.Include(g => g.Habits).ThenInclude(h => h.Logs.Where(l => l.Date >= streakWindowStart)),

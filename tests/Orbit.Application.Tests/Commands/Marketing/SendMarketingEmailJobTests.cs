@@ -15,7 +15,8 @@ public class SendMarketingEmailJobTests
     [Fact]
     public async Task ExecuteAsync_SendsMarketingEmailWithGivenArguments()
     {
-        var job = new SendMarketingEmailJob(_emailService, Substitute.For<IGenericRepository<MarketingDelivery>>(), Substitute.For<IUnitOfWork>(), Substitute.For<IMarketingUnsubscribeTokenService>(), Options.Create(new MarketingSettings()));
+        var job = new SendMarketingEmailJob(_emailService, Substitute.For<IGenericRepository<MarketingDelivery>>(), Substitute.For<IUnitOfWork>(), Substitute.For<IMarketingUnsubscribeTokenService>(), Options.Create(new MarketingSettings()),
+            Substitute.For<IGenericRepository<User>>(), Substitute.For<IGenericRepository<MarketingContact>>());
 
         await job.ExecuteAsync(
             "user@test.com", "Subject", "<p>Body</p>", "pt-BR", "https://api.useorbit.org/api/marketing/unsubscribe?token=abc");
@@ -33,7 +34,8 @@ public class SendMarketingEmailJobTests
                 Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromException(new InvalidOperationException("provider down")));
 
-        var job = new SendMarketingEmailJob(_emailService, Substitute.For<IGenericRepository<MarketingDelivery>>(), Substitute.For<IUnitOfWork>(), Substitute.For<IMarketingUnsubscribeTokenService>(), Options.Create(new MarketingSettings()));
+        var job = new SendMarketingEmailJob(_emailService, Substitute.For<IGenericRepository<MarketingDelivery>>(), Substitute.For<IUnitOfWork>(), Substitute.For<IMarketingUnsubscribeTokenService>(), Options.Create(new MarketingSettings()),
+            Substitute.For<IGenericRepository<User>>(), Substitute.For<IGenericRepository<MarketingContact>>());
 
         var act = () => job.ExecuteAsync("user@test.com", "Subject", "<p>Body</p>", "en", "https://x/unsub");
 

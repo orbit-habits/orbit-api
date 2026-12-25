@@ -11,7 +11,7 @@ public class UserReferralRewardTests
     [Fact]
     public void GrantBonusProDays_ExpiresWithoutAnotherWrite()
     {
-        var user = User.Create("Alex", "alex@example.com", _clock).Value;
+        var user = UserAfterTheTrial();
         user.GrantBonusProDays(7);
         var expiry = user.PlanExpiresAt;
         user.Plan.Should().Be(UserPlan.Pro);
@@ -27,7 +27,7 @@ public class UserReferralRewardTests
     [Fact]
     public void GrantBonusProDays_StacksFromUnexpiredBonus()
     {
-        var user = User.Create("Alex", "alex@example.com", _clock).Value;
+        var user = UserAfterTheTrial();
         user.GrantBonusProDays(7);
         _clock.Advance(TimeSpan.FromDays(1));
         user.GrantBonusProDays(7);
@@ -56,7 +56,7 @@ public class UserReferralRewardTests
     [InlineData(true)]
     public void GrantBonusProDays_ExpiredSubscriptionStartsFromNowAndKeepsProvider(bool play)
     {
-        var user = User.Create("Alex", "alex@example.com", _clock).Value;
+        var user = UserAfterTheTrial();
         var expired = _clock.GetUtcNow().UtcDateTime.AddDays(-1);
         if (play)
             user.SetPlaySubscription("play-token", expired);
@@ -72,6 +72,40 @@ public class UserReferralRewardTests
             user.PlayPurchaseToken.Should().Be("play-token");
         else
             user.StripeSubscriptionId.Should().Be("sub_expired");
+    }
+
+    [Fact]
+    public void GrantBonusProDays_DuringTheTrial_AddsEachDayAfterTheTrial()
+    {
+        var user = User.Create("Alex", "alex@example.com", _clock).Value;
+        _clock.Advance(TimeSpan.FromDays(3));
+
+        user.GrantBonusProDays(7);
+
+        user.PlanExpiresAt.Should().Be(new DateTime(2026, 1, 15, 12, 0, 0, DateTimeKind.Utc));
+        _clock.Advance(TimeSpan.FromDays(11) - TimeSpan.FromMinutes(1));
+        user.HasProAccess.Should().BeTrue();
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        user.HasProAccess.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Plan_RewardDaysEnded_IsFree()
+    {
+        var user = UserAfterTheTrial();
+        user.GrantBonusProDays(7);
+        user.Plan.Should().Be(UserPlan.Pro);
+
+        _clock.Advance(TimeSpan.FromDays(7));
+
+        user.Plan.Should().Be(UserPlan.Free);
+    }
+
+    private User UserAfterTheTrial()
+    {
+        var user = User.Create("Alex", "alex@example.com", _clock).Value;
+        user.StartTrial(_clock.GetUtcNow().UtcDateTime.AddDays(-1));
+        return user;
     }
 
     [Theory]

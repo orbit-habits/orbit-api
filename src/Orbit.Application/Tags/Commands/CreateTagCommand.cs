@@ -1,4 +1,5 @@
 using MediatR;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Orbit.Application.Common;
 using Orbit.Domain.Common;
@@ -19,9 +20,9 @@ public class CreateTagCommandHandler(
 {
     public async Task<Result<Guid>> Handle(CreateTagCommand request, CancellationToken cancellationToken)
     {
-        var trimmedName = request.Name.Trim();
+        var storedName = BulkTagRules.Normalize(request.Name);
         var nameAlreadyExists = await tagRepository.AnyAsync(
-            t => t.UserId == request.UserId && t.Name == trimmedName,
+            t => t.UserId == request.UserId && t.Name == storedName,
             cancellationToken);
 
         if (nameAlreadyExists)
@@ -32,7 +33,15 @@ public class CreateTagCommandHandler(
             return result.PropagateError<Guid>();
 
         await tagRepository.AddAsync(result.Value, cancellationToken);
-        await unitOfWork.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException exception) when (DbUniqueViolation.IsUniqueViolation(exception))
+        {
+            tagRepository.Remove(result.Value);
+            return Result.Failure<Guid>(ErrorMessages.DuplicateTagName);
+        }
 
         await CacheInvalidationHelper.InvalidateReferenceCacheAsync(cache, request.UserId, ReferenceCacheKeys.Tags(request.UserId));
 

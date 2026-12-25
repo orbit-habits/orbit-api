@@ -5,6 +5,7 @@ using MediatR;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using NSubstitute;
+using Orbit.Application.ApiKeys.Commands;
 using Orbit.Application.ApiKeys.Services;
 using Orbit.Application.Auth.Services;
 using Orbit.Application.Behaviors;
@@ -21,6 +22,7 @@ using Orbit.Application.FeatureFlags;
 using Orbit.Application.Goals.Services;
 using Orbit.Application.Profile.Queries;
 using Orbit.Application.Referrals.Commands;
+using Orbit.Application.Tests.Common;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
@@ -33,7 +35,8 @@ internal sealed class ChatToolPipeline : IDisposable
 
     public User User { get; } = User.Create("Alex", "alex@example.com").Value;
     public List<User> UserList { get; }
-    public IUnitOfWork UnitOfWork { get; } = Substitute.For<IUnitOfWork>();
+    public IUnitOfWork UnitOfWork { get; } = Substitute.For<IUnitOfWork>()
+        .PassThroughTransactions<Result<CreateApiKeyResponse>>();
     public IUserDateService UserDates { get; } = Substitute.For<IUserDateService>();
     public IGenericRepository<User> Users { get; }
     public IGenericRepository<ChecklistTemplate> ChecklistTemplateRepository { get; }

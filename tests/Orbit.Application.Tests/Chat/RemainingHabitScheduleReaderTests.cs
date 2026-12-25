@@ -111,7 +111,7 @@ public class RemainingHabitScheduleReaderTests
         AchievementChecks.CheckPerfectWeekAndMonth([habit], Today, earned, user, awards);
 
         earned.Should().BeEquivalentTo(schedule is HabitSchedule.Recurring or HabitSchedule.Flexible
-            ? new[] { AchievementDefinitions.PerfectDay, AchievementDefinitions.PerfectWeek, AchievementDefinitions.PerfectMonth }
+            ? new[] { AchievementDefinitions.PerfectDay }
             : Array.Empty<string>());
     }
 

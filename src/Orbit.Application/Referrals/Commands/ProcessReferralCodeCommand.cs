@@ -54,7 +54,7 @@ public class ProcessReferralCodeCommandHandler(
 
         var promoCodeId = await referralRewardService.CreateReferralCouponAsync(
             newUser.Id, $"orbit-referral-signup-{newUser.Id}", cancellationToken);
-        newUser.SetReferralCoupon(promoCodeId);
+        newUser.AddReferralCoupon(promoCodeId);
 
         await unitOfWork.SaveChangesAsync(cancellationToken);
 

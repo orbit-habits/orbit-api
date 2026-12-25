@@ -20,12 +20,12 @@ public class HabitLog : Entity, ITimestamped, ISoftDeletable
 
     private HabitLog() { }
 
-    public static HabitLog FromSummaryRead(Guid habitId, DateOnly date, decimal value)
+    public static HabitLog FromSummaryRead(Guid habitId, DateOnly date, decimal value, bool isSlip = false)
     {
         if (habitId == Guid.Empty)
             throw new ArgumentException("Summary log habit id must be set.");
 
-        return new HabitLog { HabitId = habitId, Date = date, Value = value };
+        return new HabitLog { HabitId = habitId, Date = date, Value = value, IsSlip = isSlip };
     }
 
     public static HabitLog FromScheduleRead(

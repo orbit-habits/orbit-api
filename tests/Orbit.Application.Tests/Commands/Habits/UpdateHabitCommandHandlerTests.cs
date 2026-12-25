@@ -3,6 +3,7 @@ using Microsoft.Extensions.Caching.Memory;
 using NSubstitute;
 using Orbit.Application.Goals.Services;
 using Orbit.Application.Habits.Commands;
+using Orbit.Application.Habits.Services;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
@@ -546,6 +547,88 @@ public class UpdateHabitCommandHandlerTests
         habit.IntervalWeeks.Should().Be(2);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Handle_EveryTwoWeeksBecomesMonthlyWithNoInterval_IsDueEveryMonth(bool fieldsOnly, bool chosenDays)
+    {
+        var start = new DateOnly(2027, 1, 15);
+        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, "Alternating week habit",
+            FrequencyUnit.Day, 1, DueDate: start, Days: [start.DayOfWeek], IntervalWeeks: 2)).Value;
+        _habitRepo.FindOneTrackedAsync(
+            Arg.Any<Expression<Func<Habit, bool>>>(),
+            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(),
+            Arg.Any<CancellationToken>())
+            .Returns(habit);
+        _unitOfWork.ExecuteInTransactionAsync(
+                Arg.Any<Func<CancellationToken, Task<Result<string>>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.ArgAt<Func<CancellationToken, Task<Result<string>>>>(0)(call.ArgAt<CancellationToken>(1)));
+        IReadOnlyList<int>? monthDays = chosenDays ? [1, 15] : null;
+
+        Result result = fieldsOnly
+            ? await _handler.Handle(new UpdateHabitFieldsCommand(UserId, habit.Id, new BulkHabitChanges(
+                HasFrequencyUnit: true, FrequencyUnit: FrequencyUnit.Month, HasDays: true, Days: [],
+                HasMonthDays: chosenDays, MonthDays: monthDays)), CancellationToken.None)
+            : await _handler.Handle(new UpdateHabitCommand(UserId, habit.Id, habit.Title, habit.Description,
+                FrequencyUnit.Month, 1, DueDate: habit.NextDueDate, MonthDays: monthDays), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue(result.Error);
+        var from = habit.NextDueDate;
+        Enumerable.Range(0, 12).Select(month => new DateOnly(from.Year, from.Month, 15).AddMonths(month))
+            .Where(date => date >= from)
+            .Should().OnlyContain(date => HabitScheduleService.IsHabitDueOnDate(habit, date, 1));
+    }
+
+    /// <summary>
+    /// The phone app from before the redesign sends the stored interval with each edit, also when only the unit changed:
+    /// https://github.com/thomasluizon/orbit-ui-mobile/blob/b2b0a7ffcd/packages/shared/src/utils/habit-request-builders.ts#L155
+    /// </summary>
+    [Theory]
+    [InlineData(FrequencyUnit.Month, false)]
+    [InlineData(FrequencyUnit.Month, true)]
+    [InlineData(FrequencyUnit.Year, false)]
+    public async Task Handle_OldAppSendsTheStoredIntervalWithANewUnit_IsDueEachTime(FrequencyUnit unit, bool chosenDays)
+    {
+        var start = new DateOnly(2027, 1, 15);
+        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, "Alternating week habit",
+            FrequencyUnit.Day, 1, DueDate: start, Days: [start.DayOfWeek], IntervalWeeks: 2)).Value;
+        _habitRepo.FindOneTrackedAsync(
+            Arg.Any<Expression<Func<Habit, bool>>>(),
+            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(),
+            Arg.Any<CancellationToken>())
+            .Returns(habit);
+
+        var result = await _handler.Handle(new UpdateHabitCommand(UserId, habit.Id, habit.Title, habit.Description,
+            unit, 1, DueDate: habit.NextDueDate, IntervalWeeks: 2, MonthDays: chosenDays ? [1, 15] : null), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue(result.Error);
+        var from = habit.NextDueDate;
+        var months = unit == FrequencyUnit.Year ? 12 : 1;
+        Enumerable.Range(0, 12).Select(turn => from.AddMonths(turn * months))
+            .Where(date => !chosenDays || date.Day is 1 or 15)
+            .Should().OnlyContain(date => HabitScheduleService.IsHabitDueOnDate(habit, date, 1));
+    }
+
+    [Fact]
+    public async Task Handle_StoredIntervalWithTheSameUnit_KeepsTheInterval()
+    {
+        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, "Alternating week habit",
+            FrequencyUnit.Day, 1, DueDate: Today, IntervalWeeks: 2)).Value;
+        _habitRepo.FindOneTrackedAsync(
+            Arg.Any<Expression<Func<Habit, bool>>>(),
+            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(),
+            Arg.Any<CancellationToken>())
+            .Returns(habit);
+
+        var result = await _handler.Handle(new UpdateHabitCommand(UserId, habit.Id, "New title", habit.Description,
+            habit.FrequencyUnit, habit.FrequencyQuantity, IntervalWeeks: 2), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue(result.Error);
+        habit.IntervalWeeks.Should().Be(2);
+    }
+
     [Fact]
     public async Task Handle_HabitNotFound_ReturnsFailure()
     {
@@ -867,5 +950,35 @@ public class UpdateHabitCommandHandlerTests
         result.IsFailure.Should().BeTrue();
         result.ErrorCode.Should().Be(Orbit.Application.Common.ErrorCodes.GeneralMismatchWithChildren);
         await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Handle_TitleEditOfADoneUndatedTask_KeepsItDone(bool fields)
+    {
+        var task = Habit.Create(new HabitCreateParams(HabitSchedule.General, UserId, "Buy a lamp", null, null, Today)).Value;
+        task.Log(Today).IsSuccess.Should().BeTrue();
+        _habitRepo.FindOneTrackedAsync(
+                Arg.Any<Expression<Func<Habit, bool>>>(),
+                Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(task);
+        _habitRepo.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns(Array.Empty<Habit>());
+        _unitOfWork.ExecuteInTransactionAsync(
+                Arg.Any<Func<CancellationToken, Task<Result<string>>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.ArgAt<Func<CancellationToken, Task<Result<string>>>>(0)(call.ArgAt<CancellationToken>(1)));
+
+        Result result = fields
+            ? await _handler.Handle(new UpdateHabitFieldsCommand(UserId, task.Id,
+                new BulkHabitChanges(HasTitle: true, Title: "Buy a desk lamp", HasIsGeneral: true, IsGeneral: true)), CancellationToken.None)
+            : await _handler.Handle(new UpdateHabitCommand(UserId, task.Id, "Buy a desk lamp", null, null, null,
+                IsGeneral: true), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue(result.Error);
+        task.Title.Should().Be("Buy a desk lamp");
+        task.IsCompleted.Should().BeTrue();
+        await _payGate.DidNotReceive().CanCreateHabits(Arg.Any<Guid>(), Arg.Any<int>(), Arg.Any<CancellationToken>());
     }
 }

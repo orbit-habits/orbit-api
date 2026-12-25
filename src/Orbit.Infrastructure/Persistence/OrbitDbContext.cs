@@ -1205,13 +1205,17 @@ public class OrbitDbContext : DbContext
         });
     }
 
+    /// <summary>PostgreSQL keeps microseconds. A finer value in memory never equals the stored one, so a compare of the two fails.</summary>
+    internal static DateTime StoredPrecision(DateTime atUtc) =>
+        atUtc.AddTicks(-(atUtc.Ticks % TimeSpan.TicksPerMicrosecond));
+
     public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (Database.CurrentTransaction is not null && TransactionCompletionToken is { } completionToken)
             cancellationToken = completionToken;
         WriteLegacyUserColumns();
-        var nowAtUtc = DateTime.UtcNow;
+        var nowAtUtc = StoredPrecision(DateTime.UtcNow);
         foreach (var entry in ChangeTracker.Entries<ITimestamped>().Where(entry => entry.State is EntityState.Modified or EntityState.Added))
             entry.Entity.UpdatedAtUtc = nowAtUtc;
         var owners = CacheOwners();

@@ -478,6 +478,20 @@ public sealed class ProactiveEngineServiceTests
     }
 
     [Fact]
+    public async Task Current_WithAnOpenCard_ReadsNoNote()
+    {
+        var interceptor = new CountingDbCommandInterceptor();
+        using var h = new Harness(19, interceptor);
+        h.SeedTrigger(ProactiveTrigger.EveningCheckin);
+        await h.Run();
+        interceptor.Reset();
+
+        (await h.Engine.GetCurrentAsync(h.User.Id, default)).Should().NotBeNull();
+
+        interceptor.Commands.Should().OnlyContain(command => !command.Sql.Contains("\"Note\"", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task MorningPlan_LoggedChildrenKeepParentsOutAfterTheirDueDatesAdvance()
     {
         using var h = new Harness(8);
@@ -1007,7 +1021,7 @@ public sealed class ProactiveEngineServiceTests
         h.User.StartTrial(h.Clock.Now.AddDays(-1));
         var grantClock = new FixedClock(h.Clock.Now.AddDays(daysUntilExpiry - AppConstants.ReferralBonusProDays));
         var user = User.Create("Bonus", "bonus@example.com", grantClock).Value;
-        user.StartTrial(h.Clock.Now.AddDays(-1));
+        user.StartTrial(grantClock.GetUtcNow().UtcDateTime.AddDays(-1));
         user.GrantBonusProDays(AppConstants.ReferralBonusProDays);
         h.Db.Users.Add(user);
         await h.Db.SaveChangesAsync();

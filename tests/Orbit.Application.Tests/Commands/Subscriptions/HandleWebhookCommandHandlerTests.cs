@@ -22,7 +22,7 @@ using Stripe.Checkout;
 
 namespace Orbit.Application.Tests.Commands.Subscriptions;
 
-public class HandleWebhookCommandHandlerTests
+public partial class HandleWebhookCommandHandlerTests
 {
     private const string WebhookSecret = "whsec_test_secret";
 
@@ -327,6 +327,7 @@ public class HandleWebhookCommandHandlerTests
             .Returns(call => call.Arg<Expression<Func<User, bool>>>().Compile()(user) ? user : null);
         _subscriptionService.GetAsync("sub_event", Arg.Any<SubscriptionGetOptions>(), Arg.Any<RequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(CreateMockSubscription("sub_event"));
+        StubSubscription("sub_replacement", FirstPaidAtUtc, "canceled");
         var (json, signature) = BuildSignedEvent("checkout.session.completed", BuildCheckoutSessionJson(
             user.Id.ToString(), "sub_event", currentCustomer ? "cus_replacement" : "cus_retired"));
 
@@ -357,6 +358,8 @@ public class HandleWebhookCommandHandlerTests
         user.SetReferralCoupon("REF10");
         _userRepo.FindOneTrackedIgnoringFiltersAsync(Arg.Any<Expression<Func<User, bool>>>(), Arg.Any<CancellationToken>())
             .Returns(call => call.Arg<Expression<Func<User, bool>>>().Compile()(user) ? user : null);
+        StubSubscription("sub_replacement", FirstPaidAtUtc, "canceled");
+        _subscriptionService.ClearReceivedCalls();
         var session = new Session
         {
             Id = "cs_expanded",
@@ -374,7 +377,10 @@ public class HandleWebhookCommandHandlerTests
         user.StripeCustomerId.Should().Be("cus_replacement");
         user.StripeSubscriptionId.Should().Be(currentCustomer ? "sub_event" : "sub_replacement");
         user.ReferralCouponId.Should().Be(currentCustomer ? null : "REF10");
-        await _subscriptionService.DidNotReceiveWithAnyArgs().GetAsync(default!, default, default, default);
+        await _subscriptionService.DidNotReceive().GetAsync("sub_event", Arg.Any<SubscriptionGetOptions>(),
+            Arg.Any<RequestOptions>(), Arg.Any<CancellationToken>());
+        await _subscriptionService.Received(currentCustomer ? 1 : 0).GetAsync("sub_replacement", Arg.Any<SubscriptionGetOptions>(),
+            Arg.Any<RequestOptions>(), Arg.Any<CancellationToken>());
         await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
         await _processedRepo.Received(1).AddAsync(Arg.Any<ProcessedStripeEvent>(), Arg.Any<CancellationToken>());
     }

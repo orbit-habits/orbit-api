@@ -4,7 +4,6 @@ using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using Orbit.Application.Common;
 using Orbit.Application.Goals.Services;
-using Orbit.Application.Habits.Services;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
@@ -19,7 +18,7 @@ public record CreateGoalCommand(
     decimal TargetValue,
     string Unit,
     DateOnly? Deadline,
-    int Position = 0,
+    int? Position = null,
     GoalType Type = GoalType.Standard,
     IReadOnlyList<Guid>? HabitIds = null) : IRequest<Result<Guid>>, IIdempotentCommand;
 
@@ -36,7 +35,6 @@ public partial class CreateGoalCommandHandler(
     public async Task<Result<Guid>> Handle(CreateGoalCommand request, CancellationToken cancellationToken)
     {
         var today = await userDateService.GetUserTodayAsync(request.UserId, cancellationToken);
-        var logCutoff = HabitMetricsCalculator.GetStreakLogCutoff(today);
         if (request.Deadline is { } deadline && deadline < today)
             return Result.Failure<Guid>(ErrorMessages.DeadlineInPast);
 
@@ -47,7 +45,7 @@ public partial class CreateGoalCommandHandler(
             request.Unit,
             request.Description,
             request.Deadline,
-            request.Position,
+            request.Position ?? await GoalPositions.NextAsync(goalRepository, request.UserId, cancellationToken),
             request.Type));
 
         if (goalResult.IsFailure)
@@ -63,7 +61,6 @@ public partial class CreateGoalCommandHandler(
 
             var habits = await habitRepository.FindTrackedAsync(
                 h => habitIds.Contains(h.Id) && h.UserId == request.UserId,
-                q => q.Include(h => h.Logs.Where(log => log.Date >= logCutoff)),
                 cancellationToken);
 
             var habitsResolved = OwnershipValidation.AllResolved(habitIds, habits, h => h.Id, ErrorMessages.HabitNotFound);

@@ -3,6 +3,7 @@ using System.Text.Json;
 using MediatR;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
+using Orbit.Application.ApiKeys.Commands;
 using Orbit.Application.Auth.Services;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Tools;
@@ -79,6 +80,7 @@ internal sealed class HeldWriteTestContext : IDisposable
         RunTransactions<Result<BulkSkipResult>>();
         RunTransactions<Result<BulkHabitMutationResult>>();
         RunTransactions<Result<DateTime>>();
+        RunTransactions<Result<CreateApiKeyResponse>>();
         RunTransactions<IReadOnlyList<GoalCompletionUpdate>>();
         RunTransactions<GoalCompletionUpdate?>();
         RunTransactions<AgentExecuteOperationResponse>();

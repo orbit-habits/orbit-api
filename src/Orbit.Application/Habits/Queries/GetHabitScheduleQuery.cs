@@ -148,6 +148,18 @@ internal record ScheduleMapContext(
     IReadOnlySet<Guid>? DueDateResolution = null,
     HabitScheduleLogFacts? LogFacts = null)
 {
+    private Dictionary<Guid, string>? _titles;
+
+    /// <summary>The title of a parent that this response loaded, or null.</summary>
+    public string? ParentTitle(Habit habit)
+    {
+        if (habit.ParentHabitId is not { } parentId)
+            return null;
+        _titles ??= ChildLookup.SelectMany(group => group).DistinctBy(loaded => loaded.Id)
+            .ToDictionary(loaded => loaded.Id, loaded => loaded.Title);
+        return _titles.GetValueOrDefault(parentId);
+    }
+
     /// <summary>
     /// Returns cached scheduled dates for a habit, computing and caching on first access.
     /// Falls back to direct computation when no cache or no date range is available.
@@ -547,17 +559,10 @@ public class GetHabitScheduleQueryHandler(
         int weekStartDay,
         CancellationToken cancellationToken)
     {
-        const int batchSize = 100;
-        var generalHabits = new List<Habit>();
-        for (var offset = 0; ; offset += batchSize)
-        {
-            var batch = await habitRepository.ProjectAsync(
-                habit => habit.UserId == request.UserId && habit.Schedule == HabitSchedule.General,
-                query => query.OrderBy(habit => habit.Id).Skip(offset).Take(batchSize), cancellationToken);
-            await pageLoader.LoadAsync(batch, completionDate, completionDate, cancellationToken);
-            generalHabits.AddRange(batch);
-            if (batch.Count < batchSize) break;
-        }
+        var generalHabits = await habitRepository.ProjectAsync(
+            habit => habit.UserId == request.UserId && habit.Schedule == HabitSchedule.General,
+            query => query.OrderBy(habit => habit.Id), cancellationToken);
+        await pageLoader.LoadAsync(generalHabits, completionDate, completionDate, cancellationToken);
         var generalLookup = generalHabits.ToLookup(h => h.ParentHabitId);
         var generalTopLevel = generalLookup[null]
             .OrderBy(h => h.Position ?? int.MaxValue)

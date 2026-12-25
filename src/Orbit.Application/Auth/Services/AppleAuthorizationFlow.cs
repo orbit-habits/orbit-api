@@ -69,6 +69,8 @@ public sealed class AppleAuthorizationFlow(IOAuthStateStore states, IAppleIdenti
             : Result.Success($"{_settings.WebOrigin.TrimEnd('/')}/auth-callback#provider=apple&handoff={Uri.EscapeDataString(handoff)}&state={Uri.EscapeDataString(result.Value.Request.ClientState)}");
     }
 
+    public string? WebErrorPage() => apple.IsConfigured ? $"{_settings.WebOrigin.TrimEnd('/')}/login?appleError=1" : null;
+
     public string? IssueHandoff(AppleCallbackResult result)
     {
         var handoff = NewSecret();

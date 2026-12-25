@@ -102,10 +102,12 @@ public class RepairStreakCommandHandler(
         if (consumeResult.IsFailure)
             return Result.Failure(ErrorMessages.StreakRepairUnavailable);
 
-        user.SetStreakState(
+        user.RestoreStreakAfterGapRepair(
             repair.RepairedState.CurrentStreak,
             repair.RepairedState.LongestStreak,
-            repair.RepairedState.LastActiveDate);
+            repair.RepairedState.LastActiveDate,
+            repair.RepairedState.PrecedingScheduledDate ?? missedDate.AddDays(-1),
+            repair.RepairedState.PreGapStreak);
         await streakFreezeRepository.AddAsync(
             StreakFreeze.Create(request.UserId, missedDate, StreakFreezeOrigin.Manual),
             cancellationToken);

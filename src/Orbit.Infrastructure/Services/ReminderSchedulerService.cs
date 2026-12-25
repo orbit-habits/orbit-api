@@ -1,4 +1,6 @@
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -23,6 +25,7 @@ public partial class ReminderSchedulerService(
 {
     private const int MinRelativeDayOffset = -1;
     private static readonly TimeSpan MaxReminderLateness = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan ReminderPushLifetime = TimeSpan.FromHours(1);
     private const int MaxRelativeLookaheadDays = DomainConstants.MaxReminderMinutesBefore / 1440 + 1;
     private const string ReminderProbeSql = """
         SELECT p."UserId", p."Version" AS "ScheduleVersion",
@@ -72,15 +75,7 @@ public partial class ReminderSchedulerService(
                 _snapshots.Remove(removed);
             foreach (var probe in probes)
             {
-                if (!_snapshots.TryGetValue(probe.UserId, out var snapshot) || nowUtc < snapshot.LoadedAtUtc
-                    || nowUtc - snapshot.LoadedAtUtc >= TimeSpan.FromHours(1) || probe != snapshot.Probe)
-                {
-                    snapshot = await LoadSnapshotAsync(dbContext, probe, nowUtc, ct);
-                    _snapshots[probe.UserId] = snapshot;
-                }
-                ProcessRelativeReminders(snapshot, pending, nowUtc, ct);
-                ProcessScheduledReminders(snapshot, pending, nowUtc, ct);
-                ProcessRepeatReminders(snapshot, pending, nowUtc, ct);
+                await ProcessAccountAsync(dbContext, probe, pending, nowUtc, ct);
             }
             var accepted = await FlushRemindersAsync(dbContext, ct);
             pending.RemoveAll(p => !accepted.Contains(p.ReminderId));
@@ -110,6 +105,36 @@ public partial class ReminderSchedulerService(
         await SendPushesAsync(pending, pushDeadline.Token);
     }
 
+    /// <summary>
+    /// Stages every reminder of one account or none of them, so one failing account never holds up the others.
+    /// A database outage still ends the tick, because it is no fault of one account.
+    /// </summary>
+    private async Task ProcessAccountAsync(OrbitDbContext dbContext, ReminderProbe probe,
+        List<PendingReminderPush> pending, DateTime nowUtc, CancellationToken ct)
+    {
+        var (writeCount, pendingCount) = (_writes.Count, pending.Count);
+        try
+        {
+            if (!_snapshots.TryGetValue(probe.UserId, out var snapshot) || nowUtc < snapshot.LoadedAtUtc
+                || nowUtc - snapshot.LoadedAtUtc >= TimeSpan.FromHours(1) || probe != snapshot.Probe)
+            {
+                snapshot = await LoadSnapshotAsync(dbContext, probe, nowUtc, ct);
+                _snapshots[probe.UserId] = snapshot;
+            }
+            ProcessRelativeReminders(snapshot, pending, nowUtc, ct);
+            ProcessScheduledReminders(snapshot, pending, nowUtc, ct);
+            ProcessRepeatReminders(snapshot, pending, nowUtc, ct);
+        }
+        catch (Exception ex) when (ex is not (OperationCanceledException or RetryLimitExceededException
+            or DbException { IsTransient: true }))
+        {
+            _snapshots.Remove(probe.UserId);
+            _writes.RemoveRange(writeCount, _writes.Count - writeCount);
+            pending.RemoveRange(pendingCount, pending.Count - pendingCount);
+            LogAccountFailed(logger, probe.UserId, ex);
+        }
+    }
+
     private async Task<ReminderSnapshot> LoadSnapshotAsync(
         OrbitDbContext dbContext, ReminderProbe probe, DateTime nowUtc, CancellationToken ct)
     {
@@ -131,14 +156,8 @@ public partial class ReminderSchedulerService(
         var minWindowDate = minLocalDate.AddDays(MinRelativeDayOffset);
         var maxWindowDate = maxLocalDate;
 
-        var loggedHabitDates = (await dbContext.HabitLogs
-            .AsNoTracking()
-            .Where(l => habitIds.Contains(l.HabitId)
-                && l.Date >= minWindowDate && l.Date <= maxWindowDate)
-            .Select(l => new { l.HabitId, l.Date })
-            .ToListAsync(ct))
-            .Select(l => (l.HabitId, l.Date))
-            .ToHashSet();
+        var logs = await LoadLogsAsync(dbContext, [.. relativeHabits, .. scheduledHabits],
+            users.GetValueOrDefault(probe.UserId)?.WeekStartDay ?? 1, minWindowDate, maxWindowDate, ct);
 
         var sentReminderKeys = await dbContext.SentReminders
             .AsNoTracking()
@@ -173,8 +192,41 @@ public partial class ReminderSchedulerService(
             .ToHashSet();
 
         return new ReminderSnapshot(nowUtc, probe, relativeHabits, scheduledHabits,
-            users, loggedHabitDates, sentReminderSet, sentClockSet, sentScheduledSet, repeatHabits, repeatAnchors, repeatEligibility, repeatSent);
+            users, logs, sentReminderSet, sentClockSet, sentScheduledSet, repeatHabits, repeatAnchors, repeatEligibility, repeatSent);
     }
+
+    /// <summary>
+    /// The logs of the reminder days, and for a flexible habit also the logs since its window opened,
+    /// because its target counts the whole window.
+    /// </summary>
+    private static async Task<ILookup<Guid, HabitLog>> LoadLogsAsync(OrbitDbContext dbContext, List<Habit> habits,
+        int weekStartDay, DateOnly from, DateOnly to, CancellationToken ct)
+    {
+        var habitIds = habits.Select(habit => habit.Id).ToList();
+        var flexible = habits.Where(habit => habit.Schedule == HabitSchedule.Flexible).ToList();
+        var flexibleIds = flexible.Select(habit => habit.Id).ToList();
+        var flexibleFrom = flexible.Select(habit => HabitScheduleService.GetWindowStart(habit, from, weekStartDay))
+            .DefaultIfEmpty(from).Min();
+
+        return (await dbContext.HabitLogs.AsNoTracking()
+            .Where(log => habitIds.Contains(log.HabitId) && log.Date <= to
+                && (log.Date >= from || (log.Date >= flexibleFrom && flexibleIds.Contains(log.HabitId))))
+            .ToListAsync(ct))
+            .ToLookup(log => log.HabitId);
+    }
+
+    private static bool IsOpenOn(Habit habit, DateOnly date, List<HabitLog> logs, int weekStartDay) =>
+        HabitScheduleService.IsHabitDueOnDate(habit, date, weekStartDay)
+        && (habit.Schedule != HabitSchedule.Flexible
+            || HabitScheduleService.IsFlexibleHabitDueOnDate(habit, date, logs, weekStartDay));
+
+    /// <summary>
+    /// A log closes its day, except for a target of several times a day, which stays open until the last one.
+    /// </summary>
+    private static bool NeedsReminderOn(Habit habit, DateOnly date, List<HabitLog> logs, int weekStartDay) =>
+        IsOpenOn(habit, date, logs, weekStartDay)
+        && (habit is { Schedule: HabitSchedule.Flexible, FrequencyUnit: FrequencyUnit.Day }
+            || !logs.Any(log => log.Date == date));
 
     private void ProcessRelativeReminders(ReminderSnapshot snapshot,
         List<PendingReminderPush> pending, DateTime nowUtc, CancellationToken ct)
@@ -184,7 +236,7 @@ public partial class ReminderSchedulerService(
         foreach (var habit in snapshot.RelativeHabits)
         {
             ProcessSingleRelativeReminder(
-                habit, snapshot.Users, snapshot.LoggedHabitDates, snapshot.SentReminderSet,
+                habit, snapshot.Users, snapshot.Logs[habit.Id].ToList(), snapshot.SentReminderSet,
                 snapshot.SentClockSet, sentByHabit[habit.Id], clocksByHabit[habit.Id], pending, nowUtc, ct);
         }
     }
@@ -233,8 +285,7 @@ public partial class ReminderSchedulerService(
     }
 
     private void ProcessSingleRelativeReminder(
-        Habit habit, Dictionary<Guid, User> users,
-        HashSet<(Guid HabitId, DateOnly Date)> loggedHabitDates,
+        Habit habit, Dictionary<Guid, User> users, List<HabitLog> logs,
         HashSet<(Guid HabitId, DateOnly Date, int MinutesBefore)> sentReminderSet,
         HashSet<(Guid HabitId, DateOnly Date, TimeOnly Time, ScheduledReminderWhen? When)> sentClockSet,
         IEnumerable<(Guid HabitId, DateOnly Date, int MinutesBefore)> sentForHabit,
@@ -257,8 +308,7 @@ public partial class ReminderSchedulerService(
         for (var dayOffset = MinRelativeDayOffset; dayOffset <= MaxRelativeLookaheadDays; dayOffset++)
         {
             var occurrenceDate = userToday.AddDays(dayOffset);
-            if (!HabitScheduleService.IsHabitDueOnDate(habit, occurrenceDate, user.WeekStartDay)) continue;
-            if (loggedHabitDates.Contains((habit.Id, occurrenceDate))) continue;
+            if (!NeedsReminderOn(habit, occurrenceDate, logs, user.WeekStartDay)) continue;
 
             var dueUtc = LocalDueInstantUtc(occurrenceDate.ToDateTime(habit.DueTime!.Value), tz);
             foreach (var minutesBefore in habit.ReminderTimes.Concat(
@@ -322,12 +372,12 @@ public partial class ReminderSchedulerService(
         foreach (var habit in snapshot.ScheduledHabits)
         {
             ProcessSingleScheduledReminder(
-                habit, snapshot.Users, snapshot.SentScheduledSet, pending, nowUtc, ct);
+                habit, snapshot.Users, snapshot.Logs[habit.Id].ToList(), snapshot.SentScheduledSet, pending, nowUtc, ct);
         }
     }
 
     private void ProcessSingleScheduledReminder(
-        Habit habit, Dictionary<Guid, User> users,
+        Habit habit, Dictionary<Guid, User> users, List<HabitLog> logs,
         HashSet<(Guid HabitId, DateOnly Date, TimeOnly ReminderTimeUtc, ScheduledReminderWhen? When)> sentScheduledSet,
         List<PendingReminderPush> pending, DateTime nowUtc, CancellationToken ct)
     {
@@ -341,14 +391,15 @@ public partial class ReminderSchedulerService(
         var userTomorrow = userToday.AddDays(1);
         var userTimeNow = TimeOnly.FromDateTime(userNow);
 
-        var isDueToday = HabitScheduleService.IsHabitDueOnDate(habit, userToday, user.WeekStartDay);
-        var isDueTomorrow = HabitScheduleService.IsHabitDueOnDate(habit, userTomorrow, user.WeekStartDay);
+        var isDueToday = NeedsReminderOn(habit, userToday, logs, user.WeekStartDay);
+        var isDueTomorrow = NeedsReminderOn(habit, userTomorrow, logs, user.WeekStartDay);
 
         foreach (var sr in habit.ScheduledReminders)
         {
             if (!ShouldSendScheduledReminder(sr, isDueToday, isDueTomorrow, userTimeNow))
                 continue;
-            if (userTimeNow - sr.Time > MaxReminderLateness) continue;
+            var reminderUtc = LocalReminderInstantUtc(userToday.ToDateTime(sr.Time), tz);
+            if (nowUtc < reminderUtc || nowUtc - reminderUtc > MaxReminderLateness) continue;
 
             if (sentScheduledSet.Contains((habit.Id, userToday, sr.Time, sr.When))
                 || sentScheduledSet.Contains((habit.Id, userToday, sr.Time, null))) continue;
@@ -445,7 +496,7 @@ public partial class ReminderSchedulerService(
         try
         {
             await scope.ServiceProvider.GetRequiredService<IPushNotificationService>().TrySendManyAsync(pending.Select(p =>
-                new Orbit.Domain.Models.PushDelivery(p.UserId, p.Title, p.Body, NotificationUrls.Home, p.Data)).ToArray(), async index =>
+                new Orbit.Domain.Models.PushDelivery(p.UserId, p.Title, p.Body, NotificationUrls.Home, p.Data, ReminderPushLifetime)).ToArray(), async index =>
                 {
                     using var completionDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
                     await progressGate.WaitAsync(completionDeadline.Token);
@@ -491,7 +542,7 @@ public partial class ReminderSchedulerService(
         List<Habit> RelativeHabits,
         List<Habit> ScheduledHabits,
         Dictionary<Guid, User> Users,
-        HashSet<(Guid HabitId, DateOnly Date)> LoggedHabitDates,
+        ILookup<Guid, HabitLog> Logs,
         HashSet<(Guid HabitId, DateOnly Date, int MinutesBefore)> SentReminderSet,
         HashSet<(Guid HabitId, DateOnly Date, TimeOnly Time, ScheduledReminderWhen? When)> SentClockSet,
         HashSet<(Guid HabitId, DateOnly Date, TimeOnly ReminderTimeUtc, ScheduledReminderWhen? When)> SentScheduledSet,
@@ -508,19 +559,21 @@ public partial class ReminderSchedulerService(
     private static string FormatReminderText(int minutesBefore, string lang)
     {
         var isPt = LocaleHelper.IsPortuguese(lang);
-        return minutesBefore switch
+        if (minutesBefore == 0)
+            return isPt ? "Agora" : "Due now";
+
+        var parts = new[]
         {
-            0 => isPt ? "Agora" : "Due now",
-            < 60 => isPt
-                ? $"Em {minutesBefore} {Pluralize("minuto", minutesBefore)}"
-                : $"Due in {minutesBefore} {Pluralize("minute", minutesBefore)}",
-            < 1440 => isPt
-                ? $"Em {minutesBefore / 60} {Pluralize("hora", minutesBefore / 60)}"
-                : $"Due in {minutesBefore / 60} {Pluralize("hour", minutesBefore / 60)}",
-            _ => isPt
-                ? $"Em {minutesBefore / 1440} {Pluralize("dia", minutesBefore / 1440)}"
-                : $"Due in {minutesBefore / 1440} {Pluralize("day", minutesBefore / 1440)}"
-        };
+            (Count: minutesBefore / 1440, Unit: isPt ? "dia" : "day"),
+            (Count: minutesBefore % 1440 / 60, Unit: isPt ? "hora" : "hour"),
+            (Count: minutesBefore % 60, Unit: isPt ? "minuto" : "minute")
+        }.Where(part => part.Count > 0).Select(part => $"{part.Count} {Pluralize(part.Unit, part.Count)}").ToList();
+        if (!isPt)
+            return $"Due in {string.Join(' ', parts)}";
+
+        return parts.Count == 1
+            ? $"Em {parts[0]}"
+            : $"Em {string.Join(", ", parts.SkipLast(1))} e {parts[^1]}";
     }
 
     private static string FormatScheduledReminderText(ScheduledReminderWhen when, string lang)
@@ -560,5 +613,8 @@ public partial class ReminderSchedulerService(
 
     [LoggerMessage(EventId = 9, Level = LogLevel.Warning, Message = "Reminder push batch reached its deadline with {ReminderCount} reminders; pending deliveries will retry")]
     private static partial void LogReminderPushDeadline(ILogger logger, int reminderCount);
+
+    [LoggerMessage(EventId = 10, Level = LogLevel.Error, Message = "Failed to process the reminders of user {UserId}; continuing with the other accounts")]
+    private static partial void LogAccountFailed(ILogger logger, Guid userId, Exception ex);
 
 }

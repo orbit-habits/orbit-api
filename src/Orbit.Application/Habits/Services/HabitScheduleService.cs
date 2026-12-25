@@ -701,8 +701,8 @@ public static class HabitScheduleService
             FrequencyUnit.Week => target.DayOfWeek == anchor.DayOfWeek && TrueMod(WeekDiff(target, anchor), qty) == 0,
             FrequencyUnit.Month => habit.MonthDays.Count > 0
                 ? IsMonthDaysMatch(habit.MonthDays, target, anchor, qty)
-                : IsMonthlyMatch(target, anchor, qty),
-            FrequencyUnit.Year => IsYearlyMatch(target, anchor, qty),
+                : IsMonthlyMatch(target, anchor, OwnDayOfMonth(habit, anchor), qty),
+            FrequencyUnit.Year => IsYearlyMatch(target, anchor, OwnDayOfMonth(habit, anchor), qty),
             _ => false
         };
     }
@@ -724,13 +724,22 @@ public static class HabitScheduleService
     }
 
     /// <summary>
-    /// Monthly match: target day must equal anchor day (clamped to last day of month),
+    /// The day of the month that the habit repeats on. A short month moves the due date to its last day, so the
+    /// anchor day alone would lose day 29, 30 or 31.
+    /// </summary>
+    private static int OwnDayOfMonth(Habit habit, DateOnly anchor) =>
+        habit.OriginalDayOfMonth is { } day && Math.Min(day, DateTime.DaysInMonth(anchor.Year, anchor.Month)) == anchor.Day
+            ? day
+            : anchor.Day;
+
+    /// <summary>
+    /// Monthly match: target day must equal the day of the habit (clamped to last day of month),
     /// and the month interval must align. This prevents anchor drift after short months
     /// (e.g., Jan 31 anchor still fires on Mar 31, not Mar 28).
     /// </summary>
-    private static bool IsMonthlyMatch(DateOnly target, DateOnly anchor, int qty)
+    private static bool IsMonthlyMatch(DateOnly target, DateOnly anchor, int day, int qty)
     {
-        var expectedDay = Math.Min(anchor.Day, DateTime.DaysInMonth(target.Year, target.Month));
+        var expectedDay = Math.Min(day, DateTime.DaysInMonth(target.Year, target.Month));
         return target.Day == expectedDay && TrueMod(MonthDiff(target, anchor), qty) == 0;
     }
 
@@ -743,25 +752,12 @@ public static class HabitScheduleService
 
     /// <summary>
     /// Yearly match: same month and day with interval alignment.
-    /// For Feb 29 anchors in non-leap years, Feb 28 is used as the fallback firing date.
+    /// A Feb 29 habit fires on Feb 28 in a year that is not a leap year.
     /// </summary>
-    private static bool IsYearlyMatch(DateOnly target, DateOnly anchor, int qty)
-    {
-        if (TrueMod(target.Year - anchor.Year, qty) != 0)
-            return false;
-
-        if (target.Month == anchor.Month && target.Day == anchor.Day)
-            return true;
-
-        if (anchor.Month == 2 && anchor.Day == 29
-            && target.Month == 2 && target.Day == 28
-            && !DateTime.IsLeapYear(target.Year))
-        {
-            return true;
-        }
-
-        return false;
-    }
+    private static bool IsYearlyMatch(DateOnly target, DateOnly anchor, int day, int qty) =>
+        TrueMod(target.Year - anchor.Year, qty) == 0
+        && target.Month == anchor.Month
+        && target.Day == Math.Min(day, DateTime.DaysInMonth(target.Year, target.Month));
 
     private static int TrueMod(int n, int m)
     {

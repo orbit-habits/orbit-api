@@ -33,7 +33,8 @@ public record HabitCreateParams(
     DateOnly? StartDate = null,
     int WeekStartDay = 1,
     RepeatReminderOptions? RepeatReminder = null,
-    IReadOnlyList<int>? MonthDays = null);
+    IReadOnlyList<int>? MonthDays = null,
+    int? OriginalDayOfMonth = null);
 
 public record HabitUpdateParams(
     HabitSchedule Schedule,
@@ -332,7 +333,7 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
             Schedule = schedule,
             ScheduledStartDate = startDate,
             OriginalDayOfMonth = p.FrequencyUnit is Enums.FrequencyUnit.Month or Enums.FrequencyUnit.Year
-                ? startDate.Day
+                ? p.OriginalDayOfMonth ?? startDate.Day
                 : null,
             DueTime = p.DueTime,
             DueEndTime = p.DueEndTime,
@@ -739,6 +740,10 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
         UpdatedAtUtc = DateTime.UtcNow;
     }
 
+    /// <summary>Moves a skipped one-time task to the day after today, or after its own due date when that is later.</summary>
+    public void PostponePast(DateOnly today) =>
+        PostponeTo((NextDueDate > today ? NextDueDate : today).AddDays(1));
+
     public void InheritResolvedOccurrence(Habit parent)
     {
         if (ParentHabitId != parent.Id || UserId != parent.UserId)
@@ -802,13 +807,13 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
         return result;
     }
 
-    public Result<HabitLog> Unlog(DateOnly date) =>
-        Unlog(date, _logs.Find(l => l.Date == date && l.Value > 0 && !l.IsDeleted));
+    public Result<HabitLog> Unlog(DateOnly date, int weekStartDay = 1) =>
+        Unlog(date, _logs.Find(l => l.Date == date && l.Value > 0 && !l.IsDeleted), weekStartDay);
 
-    public Result<HabitLog> Unlog(DateOnly date, Guid logId) =>
-        Unlog(date, _logs.Find(l => l.Id == logId && l.Date == date && l.Value > 0 && !l.IsDeleted));
+    public Result<HabitLog> Unlog(DateOnly date, Guid logId, int weekStartDay = 1) =>
+        Unlog(date, _logs.Find(l => l.Id == logId && l.Date == date && l.Value > 0 && !l.IsDeleted), weekStartDay);
 
-    private Result<HabitLog> Unlog(DateOnly date, HabitLog? log)
+    private Result<HabitLog> Unlog(DateOnly date, HabitLog? log, int weekStartDay)
     {
         if (log is null)
             return Result.Failure<HabitLog>(DomainErrors.LogNotFoundForDate);
@@ -822,13 +827,68 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
         else if (Schedule == HabitSchedule.Recurring)
         {
             if (date != MovedOccurrenceDate)
-                NextDueDate = date;
+                NextDueDate = LatestPatternDayThrough(date, weekStartDay);
             if (IsCompleted)
                 IsCompleted = false;
         }
 
         UpdatedAtUtc = DateTime.UtcNow;
         return Result.Success(log);
+    }
+
+    /// <summary>
+    /// The last day of the pattern on or before <paramref name="date"/>, found by stepping back from <see cref="NextDueDate"/>.
+    /// An overdue occurrence can be completed on a day outside the pattern, so the day of the completion is not a due date.
+    /// A due date that is still on or before <paramref name="date"/> was not advanced by the completion and stays.
+    /// The first occurrence can stand outside the weekdays of the habit, so the search ends at the start date.
+    /// </summary>
+    private DateOnly LatestPatternDayThrough(DateOnly date, int weekStartDay)
+    {
+        if (NextDueDate <= date)
+            return NextDueDate;
+
+        var anchor = ScheduledStartDate ?? NextDueDate;
+        for (var steps = 1; StepBack(steps) is { } candidate; steps++)
+        {
+            if (candidate <= ScheduledStartDate)
+                return ScheduledStartDate.Value;
+            if (candidate <= date && IsPatternDayOfStep(candidate)
+                && IsInActiveWeek(candidate, anchor, IntervalWeeks ?? 1, weekStartDay) is { IsSuccess: true, Value: true })
+                return candidate;
+        }
+        return date;
+    }
+
+    private bool IsPatternDayOfStep(DateOnly candidate)
+    {
+        if (MonthDays.Count == 0)
+            return Days.Count == 0 || Days.Contains(candidate.DayOfWeek);
+        var months = (NextDueDate.Year - candidate.Year) * 12 + NextDueDate.Month - candidate.Month;
+        return MonthDaySchedule.Matches(MonthDays, candidate) && months % (FrequencyQuantity ?? 1) == 0;
+    }
+
+    private DateOnly? StepBack(int steps)
+    {
+        long quantity = FrequencyQuantity ?? 1;
+        if (FrequencyUnit is Enums.FrequencyUnit.Month or Enums.FrequencyUnit.Year && MonthDays.Count == 0)
+        {
+            var monthsBack = steps * quantity * (FrequencyUnit == Enums.FrequencyUnit.Year ? 12 : 1);
+            var monthIndex = NextDueDate.Year * 12L + NextDueDate.Month - 1 - monthsBack;
+            if (monthIndex < 12)
+                return null;
+            var (year, month) = ((int)(monthIndex / 12), (int)(monthIndex % 12) + 1);
+            return new DateOnly(year, month,
+                Math.Min(OriginalDayOfMonth ?? NextDueDate.Day, DateTime.DaysInMonth(year, month)));
+        }
+
+        var daysPerStep = FrequencyUnit switch
+        {
+            Enums.FrequencyUnit.Day => quantity,
+            Enums.FrequencyUnit.Week => DaysInWeek * quantity,
+            _ => 1
+        };
+        var dayNumber = NextDueDate.DayNumber - steps * daysPerStep;
+        return dayNumber < 0 ? null : DateOnly.FromDayNumber((int)dayNumber);
     }
 
     public Result Update(HabitUpdateParams p, IReadOnlyCollection<Tag>? tags, int maxTags)
@@ -1307,13 +1367,15 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
     /// Soft-deletes the habit at a caller-supplied instant so a parent and the sub-habits cascaded
     /// with it share one <see cref="DeletedAtUtc"/>. Restore uses that shared instant to bring back
     /// exactly the subtree a single delete removed, without resurrecting a child deleted earlier in
-    /// an unrelated action.
+    /// an unrelated action. The loaded goals keep their link and stop counting the habit.
     /// </summary>
     public void SoftDelete(DateTime deletedAtUtc)
     {
         IsDeleted = true;
         DeletedAtUtc = deletedAtUtc;
         UpdatedAtUtc = deletedAtUtc;
+        foreach (var goal in _goals)
+            goal.ReleaseDerivedProgress();
     }
 
     public void Restore()
@@ -1345,12 +1407,14 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
     }
 
     /// <summary>
-    /// Removes every goal link through the bidirectional entity methods so each affected goal can
-    /// restore manual progress or preserve an earned completion according to its own invariants.
+    /// Makes <paramref name="goals"/> the linked goals. A goal that stays linked is not touched,
+    /// so a save of the same list keeps its progress.
     /// </summary>
-    public void RemoveAllGoals()
+    public void ReplaceGoals(IReadOnlyCollection<Goal> goals)
     {
-        foreach (var goal in _goals.ToList())
-            RemoveGoal(goal);
+        foreach (var existing in _goals.Where(existing => !goals.Contains(existing)).ToList())
+            RemoveGoal(existing);
+        foreach (var goal in goals)
+            AddGoal(goal);
     }
 }

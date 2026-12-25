@@ -10,7 +10,9 @@ using Orbit.Application.Common;
 using Orbit.Application.Goals.Commands;
 using Orbit.Application.Goals.Queries;
 using Orbit.Domain.Common;
+using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
+using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
 
 namespace Orbit.Infrastructure.Tests.Controllers;
@@ -150,13 +152,18 @@ public class GoalsControllerTests
         objectResult.StatusCode.Should().Be(403);
     }
 
+    private static GoalsController.UpdateGoalRequest RenameRequest() =>
+        System.Text.Json.JsonSerializer.Deserialize<GoalsController.UpdateGoalRequest>(
+            """{"title":"Updated","description":null,"targetValue":200,"unit":"pages"}""",
+            System.Text.Json.JsonSerializerOptions.Web)!;
+
     [Fact]
     public async Task UpdateGoal_Success_ReturnsNoContent()
     {
         _mediator.Send(Arg.Any<UpdateGoalCommand>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success());
 
-        var request = new GoalsController.UpdateGoalRequest("Updated", null, 200m, "pages");
+        var request = RenameRequest();
         var result = await _controller.UpdateGoal(Guid.NewGuid(), request, CancellationToken.None);
 
         result.Should().BeOfType<NoContentResult>();
@@ -168,7 +175,7 @@ public class GoalsControllerTests
         _mediator.Send(Arg.Any<UpdateGoalCommand>(), Arg.Any<CancellationToken>())
             .Returns(Result.Failure("Error"));
 
-        var request = new GoalsController.UpdateGoalRequest("Updated", null, 200m, "pages");
+        var request = RenameRequest();
         var result = await _controller.UpdateGoal(Guid.NewGuid(), request, CancellationToken.None);
 
         result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(400);
@@ -180,7 +187,7 @@ public class GoalsControllerTests
         _mediator.Send(Arg.Any<UpdateGoalCommand>(), Arg.Any<CancellationToken>())
             .Returns(Result.PayGateFailure("Pro required"));
 
-        var request = new GoalsController.UpdateGoalRequest("Updated", null, 200m, "pages");
+        var request = RenameRequest();
         var result = await _controller.UpdateGoal(Guid.NewGuid(), request, CancellationToken.None);
 
         var objectResult = result.Should().BeOfType<ObjectResult>().Subject;
@@ -458,5 +465,36 @@ public class GoalsControllerTests
 
         var objectResult = result.Should().BeOfType<ObjectResult>().Subject;
         objectResult.StatusCode.Should().Be(403);
+    }
+
+    [Theory]
+    [InlineData("""{"title":"Renamed","targetValue":10,"unit":"km","deadline":null}""", "Kept text")]
+    [InlineData("""{"title":"Renamed","description":null,"targetValue":10,"unit":"km"}""", null)]
+    [InlineData("""{"title":"Renamed","description":"New text","targetValue":10,"unit":"km"}""", "New text")]
+    public async Task UpdateGoal_KeepsTheDescriptionOnlyWhenTheRequestDoesNotHaveIt(string body, string? expected)
+    {
+        var goal = Goal.Create(new Goal.CreateGoalParams(UserId, "Run", 10, "km", "Kept text")).Value;
+        var goals = Substitute.For<IGenericRepository<Goal>>();
+        goals.FindOneTrackedAsync(
+            Arg.Any<System.Linq.Expressions.Expression<Func<Goal, bool>>>(),
+            Arg.Any<Func<IQueryable<Goal>, IQueryable<Goal>>?>(),
+            Arg.Any<CancellationToken>()).Returns(goal);
+        using var cache = new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions());
+        var dates = Substitute.For<IUserDateService>();
+        dates.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(new DateOnly(2026, 8, 22));
+        var handler = new UpdateGoalCommandHandler(
+            new GoalRepositories(goals, Substitute.For<IGenericRepository<GoalProgressLog>>()),
+            dates, Substitute.For<Orbit.Application.Goals.Services.IGoalCompletionService>(),
+            Substitute.For<IUnitOfWork>(), cache);
+        _mediator.Send(Arg.Any<UpdateGoalCommand>(), Arg.Any<CancellationToken>())
+            .Returns(call => handler.Handle(call.Arg<UpdateGoalCommand>(), CancellationToken.None));
+        var request = System.Text.Json.JsonSerializer.Deserialize<GoalsController.UpdateGoalRequest>(
+            body, System.Text.Json.JsonSerializerOptions.Web)!;
+
+        var result = await _controller.UpdateGoal(goal.Id, request, CancellationToken.None);
+
+        result.Should().BeOfType<NoContentResult>();
+        goal.Title.Should().Be("Renamed");
+        goal.Description.Should().Be(expected);
     }
 }

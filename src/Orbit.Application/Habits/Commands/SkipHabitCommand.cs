@@ -87,7 +87,7 @@ public class SkipHabitCommandHandler(
 
         if (habit.Schedule == HabitSchedule.OneTime)
         {
-            habit.PostponeTo(today.AddDays(1));
+            habit.PostponePast(today);
             await HabitReminderInbox.MarkReadAsync(repos.Notifications, request.UserId, habit.Id, today, cancellationToken);
             await SaveUndoAsync(receipt.Value, habit, previousLogIds, cancellationToken);
             await CacheInvalidationHelper.InvalidateUserAiCachesAsync(cache, habit.UserId, today, preserveDailyNarrative: true);

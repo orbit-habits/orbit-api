@@ -221,7 +221,7 @@ public partial class OAuthController(
             return BadRequest(new { error = MissingStateError });
 
         var result = await mediator.Send(
-            new VerifyCodeCommand(request.Email, request.Code), ct);
+            new VerifyCodeCommand(request.Email, request.Code, ResolveLanguage()), ct);
 
         if (result.IsFailure)
             return result.ToErrorResult();

@@ -9,11 +9,6 @@ public static class AiAllowanceReset
     {
         var period = AiAllowancePeriod.ActiveFor(userToday, user.HasProAccess, user.WeekStartDay, user.AiMessagesWeekStart);
         var zone = TimeZoneHelper.FindTimeZone(user.TimeZone, userId: user.Id);
-        var midnight = period.End.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified);
-        while (zone.IsInvalidTime(midnight))
-            midnight = midnight.AddMinutes(1);
-        if (zone.IsAmbiguousTime(midnight))
-            return new DateTimeOffset(midnight, zone.GetAmbiguousTimeOffsets(midnight).Max()).UtcDateTime;
-        return TimeZoneInfo.ConvertTimeToUtc(midnight, zone);
+        return TimeZoneHelper.StartOfDayUtc(period.End, zone);
     }
 }

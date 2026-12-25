@@ -41,18 +41,33 @@ public partial class AuthControllerTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task AppleCallback_MissingCodeOrAppleError_RejectsBeforeDispatch(bool appleError)
+    public async Task AppleCallback_MissingCodeOrAppleError_ReturnsToSignInWithoutReadingTheState(bool appleError)
     {
         var result = await _controller.AppleCallback(new() { State = "state", Code = appleError ? "code" : null, Error = appleError ? "access_denied" : null }, default);
-        result.Should().BeOfType<UnauthorizedResult>();
+        ShouldReturnToSignIn(result);
         _states.ReceivedCalls().Should().BeEmpty();
     }
 
     [Fact]
-    public async Task AppleCallback_InvalidServerState_DoesNotRedirect()
+    public async Task AppleCallback_InvalidOrExpiredServerState_ReturnsToSignInWithoutASession()
     {
-        ((ObjectResult)await _controller.AppleCallback(new() { State = "unknown", Code = "code" }, default)).StatusCode.Should().Be(StatusCodes.Status401Unauthorized);
+        ShouldReturnToSignIn(await _controller.AppleCallback(new() { State = "unknown", Code = "code" }, default));
+        await _sessions.DidNotReceiveWithAnyArgs().CreateSessionAsync(default, default!, default);
+    }
+
+    [Fact]
+    public async Task AppleCallback_AppleSignInIsOff_AnswersUnauthorized()
+    {
+        _apple.IsConfigured.Returns(false);
+        var result = await _controller.AppleCallback(new() { State = "state", Error = "user_cancelled_authorize" }, default);
+        result.Should().BeOfType<UnauthorizedResult>();
         _controller.Response.Headers.Location.Should().BeEmpty();
+    }
+
+    private void ShouldReturnToSignIn(IActionResult result)
+    {
+        ((StatusCodeResult)result).StatusCode.Should().Be(StatusCodes.Status303SeeOther);
+        _controller.Response.Headers.Location.ToString().Should().Be("https://app.example.com/login?appleError=1");
     }
 
     [Fact]

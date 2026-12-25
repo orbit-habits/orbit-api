@@ -326,7 +326,7 @@ internal static class HabitScheduleFilters
             Schedule: h.Schedule,
             StartDate: h.StartDate,
             ParentHabitId: h.ParentHabitId,
-            ParentTitle: ctx.ChildLookup.SelectMany(group => group).FirstOrDefault(parent => parent.Id == h.ParentHabitId)?.Title,
+            ParentTitle: ctx.ParentTitle(h),
             CompletedOn: GetCompletedOn(h),
             IsSkippedOnDate: IsSkippedOnDate(h, ctx));
     }
@@ -531,7 +531,7 @@ internal static class HabitScheduleFilters
             RepeatReminder: c.RepeatReminder,
             SlipAlertEnabled: c.SlipAlertEnabled,
             ParentHabitId: c.ParentHabitId,
-            ParentTitle: ctx.ChildLookup.SelectMany(group => group).FirstOrDefault(parent => parent.Id == c.ParentHabitId)?.Title,
+            ParentTitle: ctx.ParentTitle(c),
             CompletedOn: GetCompletedOn(c),
             IsSkippedOnDate: IsSkippedOnDate(c, ctx));
     }

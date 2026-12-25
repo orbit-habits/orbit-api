@@ -14,7 +14,7 @@ public interface IAchievementProgressService
     /// <summary>
     /// Loads the user's current values for every quantifiable achievement metric in a bounded number
     /// of queries independent of the achievement count, expanding the log window for long streaks.
-    /// <paramref name="earnedIds"/> skips streak and time-of-day reads when their achievements are earned.
+    /// <paramref name="earnedIds"/> skips streak, completion count and time-of-day reads when their achievements are earned.
     /// </summary>
     Task<AchievementProgressMetrics> LoadAsync(User user, IReadOnlySet<string> earnedIds, CancellationToken cancellationToken);
 }
@@ -48,7 +48,7 @@ public class AchievementProgressService(
                 .Values.DefaultIfEmpty().Max();
 
         var totalCompletionCutoff = today.AddDays(-AppConstants.TotalCompletionWindowDays);
-        var totalCompletions = habitIds.Count == 0
+        var totalCompletions = habitIds.Count == 0 || AllEarned(ProgressMetric.TotalCompletions, earnedIds)
             ? 0
             : await habitLogRepository.CountAsync(
                 l => habitIds.Contains(l.HabitId) && l.Value > 0 && l.Date >= totalCompletionCutoff, cancellationToken);
@@ -72,13 +72,15 @@ public class AchievementProgressService(
             cleanDays);
     }
 
+    private static bool AllEarned(ProgressMetric metric, IReadOnlySet<string> earnedIds) =>
+        AchievementDefinitions.All.Where(definition => definition.Metric == metric)
+            .All(definition => earnedIds.Contains(definition.Id));
+
     private async Task<int> LoadMaxCurrentStreakAsync(
         IReadOnlyList<Habit> goodHabits, IReadOnlySet<string> earnedIds, DateOnly today,
         int weekStartDay, TimeZoneInfo userTimeZone, CancellationToken cancellationToken)
     {
-        if (goodHabits.Count == 0 || AchievementDefinitions.All
-            .Where(definition => definition.Metric == ProgressMetric.CurrentStreak)
-            .All(definition => earnedIds.Contains(definition.Id)))
+        if (goodHabits.Count == 0 || AllEarned(ProgressMetric.CurrentStreak, earnedIds))
             return 0;
 
         var pendingHabits = goodHabits.ToList();

@@ -261,6 +261,26 @@ public class CreateCheckoutCommandHandlerTests
             Arg.Any<string>(), Arg.Any<string>(), UserId, "REF10", Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task Handle_WaitingCouponBehindAnEmptyPlace_OffersTheOldestOne()
+    {
+        var user = User.Create("Test", "test@example.com").Value;
+        user.SetStripeCustomerId("cus_existing");
+        foreach (var coupon in new[] { "coupon_used", "coupon_next", "coupon_last" })
+            user.AddReferralCoupon(coupon);
+        user.SetReferralCoupon(null);
+        SetupExistingUser(user);
+
+        var result = await _handler.Handle(new CreateCheckoutCommand(UserId, "monthly", "US", null), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        await _billingService.Received(1).CreateCheckoutSessionAsync("cus_existing", "price_monthly_usd",
+            Arg.Any<string>(), Arg.Any<string>(), UserId, "coupon_next", Arg.Any<CancellationToken>());
+        user.ReferralCouponId.Should().Be("coupon_next");
+        user.WaitingReferralCouponIds.Should().Be("coupon_last");
+        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+
     private void SetupExistingUser(User user)
     {
         _userRepo.FindOneTrackedAsync(
@@ -268,5 +288,44 @@ public class CreateCheckoutCommandHandlerTests
             Arg.Any<Func<IQueryable<User>, IQueryable<User>>?>(),
             Arg.Any<CancellationToken>())
             .Returns(user);
+    }
+
+    [Theory]
+    [InlineData("stripe")]
+    [InlineData("play")]
+    [InlineData("app-store")]
+    public async Task Handle_ActivePaidSubscription_RefusesASecondOne(string source)
+    {
+        var user = User.Create("Test", "test@example.com").Value;
+        user.SetStripeCustomerId("cus_existing");
+        var expiresAt = DateTime.UtcNow.AddDays(20);
+        if (source == "stripe")
+            user.SetStripeSubscription("sub_active", expiresAt);
+        else if (source == "play")
+            user.SetPlaySubscription("play_active", expiresAt);
+        else
+            user.ApplyAppStoreSubscription("1000", "Production", expiresAt,
+                Orbit.Domain.Enums.SubscriptionInterval.Monthly, DateTime.UtcNow, true, null);
+        SetupExistingUser(user);
+
+        var result = await _handler.Handle(new CreateCheckoutCommand(UserId, "monthly", null, null), CancellationToken.None);
+
+        result.IsFailure.Should().BeTrue();
+        result.ErrorCode.Should().Be("SUBSCRIPTION_ALREADY_ACTIVE");
+        await _billingService.DidNotReceiveWithAnyArgs().CreateCheckoutSessionAsync(
+            default!, default!, default!, default!, default, default, default);
+    }
+
+    [Fact]
+    public async Task Handle_OnlyRewardDays_CanSubscribe()
+    {
+        var user = User.Create("Test", "test@example.com").Value;
+        user.SetStripeCustomerId("cus_existing");
+        user.GrantBonusProDays(7);
+        SetupExistingUser(user);
+
+        var result = await _handler.Handle(new CreateCheckoutCommand(UserId, "monthly", null, null), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
     }
 }

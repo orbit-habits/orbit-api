@@ -1315,4 +1315,32 @@ public class HabitScheduleServiceTests
             .Returns(habits.ToList().AsReadOnly());
         return (repo, Substitute.For<IUnitOfWork>());
     }
+
+    [Theory]
+    [InlineData(29, 29)]
+    [InlineData(30, 30)]
+    [InlineData(31, 31)]
+    public void IsHabitDueOnDate_MonthlyHabitDueOnAClampedDay_ReturnsToItsOwnDayNextMonth(int originalDay, int marchDay)
+    {
+        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, "Pay the rent",
+            FrequencyUnit.Month, 1, DueDate: new DateOnly(2026, 1, originalDay))).Value;
+        habit.Log(new DateOnly(2026, 1, originalDay)).IsSuccess.Should().BeTrue();
+        habit.NextDueDate.Should().Be(new DateOnly(2026, 2, 28));
+
+        HabitScheduleService.IsHabitDueOnDate(habit, new DateOnly(2026, 2, 28)).Should().BeTrue();
+        HabitScheduleService.GetScheduledDates(habit, new DateOnly(2026, 3, 1), new DateOnly(2026, 3, 31))
+            .Should().Equal(new DateOnly(2026, 3, marchDay));
+    }
+
+    [Fact]
+    public void IsHabitDueOnDate_LeapDayHabitDueOnAClampedDay_ReturnsToTheLeapDay()
+    {
+        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, "Leap day",
+            FrequencyUnit.Year, 1, DueDate: new DateOnly(2024, 2, 29))).Value;
+        habit.Log(new DateOnly(2024, 2, 29)).IsSuccess.Should().BeTrue();
+        habit.NextDueDate.Should().Be(new DateOnly(2025, 2, 28));
+
+        HabitScheduleService.GetScheduledDates(habit, new DateOnly(2028, 2, 1), new DateOnly(2028, 3, 1))
+            .Should().Equal(new DateOnly(2028, 2, 29));
+    }
 }

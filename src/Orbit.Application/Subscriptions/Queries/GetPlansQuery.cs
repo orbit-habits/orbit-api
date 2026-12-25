@@ -45,12 +45,12 @@ public partial class GetPlansQueryHandler(
                 : 0;
 
             int? couponPercentOff = null;
-            if (!string.IsNullOrEmpty(user.ReferralCouponId))
+            if (user.NextReferralCoupon() is { } couponId)
             {
-                couponPercentOff = await billingService.TryGetCouponPercentOffAsync(user.ReferralCouponId, cancellationToken);
+                couponPercentOff = await billingService.TryGetCouponPercentOffAsync(couponId, cancellationToken);
                 if (couponPercentOff is null)
                 {
-                    LogFetchReferralCouponFailed(logger, user.ReferralCouponId, request.UserId);
+                    LogFetchReferralCouponFailed(logger, couponId, request.UserId);
                 }
             }
 

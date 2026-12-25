@@ -81,7 +81,7 @@ public class RestoreHabitCommandHandler(
         CancellationToken cancellationToken)
     {
         var today = await HabitRestoration.ApplyAsync(
-            userId, state.RestoredHabits, goalCompletionService, userStreakService, unitOfWork, userDateService, cancellationToken);
+            userId, state.RestoredHabits, habitRepository, goalCompletionService, userStreakService, unitOfWork, userDateService, cancellationToken);
 
         await CacheInvalidationHelper.InvalidateUserAiCachesAsync(cache, userId, today);
 
@@ -94,23 +94,18 @@ public class RestoreHabitCommandHandler(
 /// <summary>The steps that the single and the bulk restore share after each has its list of habits.</summary>
 internal static class HabitRestoration
 {
-    /// <summary>Restores the habits, syncs their live derived goals and recalculates the streak. Returns the day of the user.</summary>
+    /// <summary>Restores the habits, counts their goals again and recalculates the streak. Returns the day of the user.</summary>
     public static async Task<DateOnly> ApplyAsync(
         Guid userId,
         IReadOnlyCollection<Habit> habits,
+        IGenericRepository<Habit> habitRepository,
         IGoalCompletionService goalCompletionService,
         IUserStreakService userStreakService,
         IUnitOfWork unitOfWork,
         IUserDateService userDateService,
         CancellationToken cancellationToken)
     {
-        var goalIds = habits
-            .SelectMany(habit => habit.Goals)
-            .Where(goal => !goal.IsDeleted && goal.UserId == userId && goal.IsProgressDerived)
-            .Select(goal => goal.Id)
-            .Distinct()
-            .ToList();
-
+        var goalIds = await HabitHierarchy.GoalsToSyncOnRestoreAsync(habits, userId, habitRepository, cancellationToken);
         foreach (var habit in habits)
             habit.Restore();
 

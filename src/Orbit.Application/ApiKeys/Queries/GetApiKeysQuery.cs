@@ -43,7 +43,7 @@ public class GetApiKeysQueryHandler(
             return Result.Success(cached);
 
         var keys = await apiKeyRepository.FindAsync(
-            k => k.UserId == request.UserId,
+            ActiveApiKeyPredicate.ForUser(request.UserId, DateTime.UtcNow),
             cancellationToken);
 
         var result = keys

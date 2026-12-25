@@ -3127,6 +3127,9 @@ namespace Orbit.Infrastructure.Migrations
                     b.Property<bool?>("Uses24HourClockPreference")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("WaitingReferralCouponIds")
+                        .HasColumnType("text");
+
                     b.Property<int>("WeekStartDay")
                         .HasColumnType("integer");
 

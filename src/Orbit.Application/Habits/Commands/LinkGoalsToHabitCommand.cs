@@ -32,7 +32,7 @@ public class LinkGoalsToHabitCommandHandler(
         var affectedGoalIds = habit.Goals.Select(g => g.Id).Concat(request.GoalIds).ToHashSet();
         var goals = await goalRepository.FindTrackedAsync(
             g => affectedGoalIds.Contains(g.Id) && g.UserId == request.UserId,
-            q => q.Include(g => g.Habits).ThenInclude(h => h.Logs),
+            q => q.Include(g => g.Habits),
             cancellationToken);
 
         var requestedGoals = goals.Where(g => request.GoalIds.Contains(g.Id)).ToList();
@@ -40,11 +40,7 @@ public class LinkGoalsToHabitCommandHandler(
         if (goalsResolved.IsFailure)
             return goalsResolved;
 
-        foreach (var existing in habit.Goals.ToList())
-            habit.RemoveGoal(existing);
-
-        foreach (var goal in requestedGoals)
-            habit.AddGoal(goal);
+        habit.ReplaceGoals(requestedGoals);
 
         var today = await userDateService.GetUserTodayAsync(request.UserId, cancellationToken);
         await goalCompletionService.SyncDerivedGoalsAsync(

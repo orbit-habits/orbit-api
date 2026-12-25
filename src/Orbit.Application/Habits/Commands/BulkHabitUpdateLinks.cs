@@ -34,7 +34,7 @@ internal sealed class BulkHabitUpdateLinks
 
     internal static async Task<BulkHabitUpdateLinks> LoadAsync(
         BulkUpdateLinkPorts ports, IGenericRepository<Habit> habits, Guid userId,
-        IReadOnlyList<BulkHabitItemChanges> items, IReadOnlyCollection<Habit> targets, DateOnly today,
+        IReadOnlyList<BulkHabitItemChanges> items, IReadOnlyCollection<Habit> targets,
         bool tracked, CancellationToken ct)
     {
         var links = new BulkHabitUpdateLinks();
@@ -63,9 +63,8 @@ internal sealed class BulkHabitUpdateLinks
             .Distinct().ToArray();
         if (goalIds.Length > 0)
         {
-            var cutoff = HabitMetricsCalculator.GetStreakLogCutoff(today);
             Func<IQueryable<Goal>, IQueryable<Goal>> include = query =>
-                query.Include(goal => goal.Habits).ThenInclude(habit => habit.Logs.Where(log => log.Date >= cutoff));
+                query.Include(goal => goal.Habits);
             var goals = tracked
                 ? await ports.Goals.FindTrackedAsync(goal => goalIds.Contains(goal.Id) && goal.UserId == userId && !goal.IsDeleted, include, ct)
                 : await ports.Goals.FindAsync(goal => goalIds.Contains(goal.Id) && goal.UserId == userId && !goal.IsDeleted, include, ct);
@@ -236,10 +235,7 @@ internal sealed class BulkHabitUpdateLinks
     internal IReadOnlyCollection<Guid> ReplaceGoals(Habit habit, IReadOnlyList<Guid> goalIds)
     {
         var affected = habit.Goals.Select(goal => goal.Id).Concat(goalIds).ToHashSet();
-        foreach (var existing in habit.Goals.ToList())
-            habit.RemoveGoal(existing);
-        foreach (var id in goalIds.Distinct())
-            habit.AddGoal(_goals[id]);
+        habit.ReplaceGoals(goalIds.Distinct().Select(id => _goals[id]).ToList());
         return affected;
     }
 }

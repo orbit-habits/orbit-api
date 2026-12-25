@@ -174,7 +174,7 @@ public partial class BulkCreateHabitsCommandHandler(
 
         var links = await BulkHabitLinks.LoadAsync(repos, request.UserId,
             plans.Where(plan => plan.Subtree.IsSuccess).SelectMany(plan => plan.Subtree.Value).ToList(),
-            userToday, cancellationToken);
+            cancellationToken);
         var results = new List<BulkCreateItemResult>();
         var planned = new List<IReadOnlyList<BulkHabitSubtree.Node>>();
         for (int i = 0; i < plans.Count; i++)
@@ -264,7 +264,7 @@ public partial class BulkCreateHabitsCommandHandler(
             planned.Add(subtree.Value);
         }
         var links = await BulkHabitLinks.LoadAsync(
-            repos, request.UserId, planned.SelectMany(nodes => nodes).ToList(), today, ct, tracked: false);
+            repos, request.UserId, planned.SelectMany(nodes => nodes).ToList(), ct, tracked: false);
         return planned.Select(nodes => links.Check(nodes, maxTags, out _)).FirstOrDefault(check => check.IsFailure)
             ?? Result.Success();
     }

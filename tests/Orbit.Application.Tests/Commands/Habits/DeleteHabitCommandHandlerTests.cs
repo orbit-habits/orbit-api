@@ -140,8 +140,8 @@ public class DeleteHabitCommandHandlerTests
         var result = await _handler.Handle(new DeleteHabitCommand(UserId, habit.Id), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        habit.Goals.Should().BeEmpty();
-        goal.Habits.Should().BeEmpty();
+        habit.Goals.Should().ContainSingle().Which.Should().Be(goal);
+        goal.HasActiveLinkedHabits.Should().BeFalse();
         goal.CurrentValue.Should().Be(0);
         goal.IsProgressDerived.Should().BeFalse();
         goal.UpdatedAtUtc.Should().BeOnOrAfter(updatedBeforeDelete);

@@ -46,7 +46,10 @@ public class SuggestTagsQueryHandler(
             cancellationToken);
 
         if (suggestionResult.IsFailure)
+        {
+            await payGate.RefundLastAiMessage(request.UserId, unitOfWork, CancellationToken.None);
             return suggestionResult.PropagateError<SuggestTagsResponse>();
+        }
 
         var suggestions = MapSuggestions(suggestionResult.Value, existingTags);
 

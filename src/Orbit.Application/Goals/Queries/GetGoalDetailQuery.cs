@@ -27,7 +27,7 @@ public class GetGoalDetailQueryHandler(
         if (loaded is null)
             return Result.Failure<GoalDetailWithMetricsResponse>(ErrorMessages.GoalNotFound);
 
-        var goalMetrics = GoalMetricsCalculator.Calculate(loaded.Goal, loaded.UserToday, loaded.WeekStartDay);
+        var goalMetrics = GoalMetricsCalculator.Calculate(loaded.Goal, loaded.UserToday, loaded.WeekStartDay, loaded.TimeZone);
 
         return Result.Success(new GoalDetailWithMetricsResponse(loaded.Dto, goalMetrics));
     }

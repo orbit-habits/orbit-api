@@ -90,6 +90,22 @@ public class PlayReferralCouponConsumerTests
     }
 
     [Fact]
+    public void CouponWaitsBehindAnEmptyPlace_ConsumesTheOldestOne()
+    {
+        var user = User.Create("Alex", "test@example.com").Value;
+        user.AddReferralCoupon("coupon_gone");
+        user.AddReferralCoupon("coupon_next");
+        user.AddReferralCoupon("coupon_last");
+        user.SetReferralCoupon(null);
+
+        var couponId = CreateConsumer().ConsumeOnNewPurchase(user, StateWithOffer("referral10"), "tok_new");
+
+        couponId.Should().Be("coupon_next");
+        user.ReferralCouponId.Should().Be("coupon_last");
+        user.WaitingReferralCouponIds.Should().BeNull();
+    }
+
+    [Fact]
     public void ReferralOfferWithoutCoupon_ReturnsNull()
     {
         var user = User.Create("Alex", "test@example.com").Value;

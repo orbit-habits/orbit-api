@@ -19,6 +19,7 @@ public sealed class DeliverReferralRewardJob(
         unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
             await unitOfWork.AcquireAdvisoryLockAsync($"referral-delivery:{referralId}:{userId}", ct);
+            await unitOfWork.AcquireUserRowLockAsync(userId, ct);
             var referral = await repos.ReferralRepository.FindOneTrackedAsync(r => r.Id == referralId, cancellationToken: ct);
             if (referral is null)
                 return;
@@ -40,7 +41,7 @@ public sealed class DeliverReferralRewardJob(
                     && !string.IsNullOrWhiteSpace(user.StripeSubscriptionId))
                     await rewards.ApplyCouponToSubscriptionAsync(user.StripeSubscriptionId, couponId, ct);
                 else
-                    user.SetReferralCoupon(couponId);
+                    user.AddReferralCoupon(couponId);
             }
 
             var (title, body) = GetNotificationContent(user, userId == referral.ReferrerId, kind);

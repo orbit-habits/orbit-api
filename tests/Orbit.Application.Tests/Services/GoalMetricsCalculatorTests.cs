@@ -180,4 +180,20 @@ public class GoalMetricsCalculatorTests
         metrics.VelocityPerDay.Should().Be(0.01m);
         metrics.TrackingStatus.Should().Be("no_deadline");
     }
+
+    [Theory]
+    [InlineData(1, 12, 70, 770)]
+    [InlineData(1, 3, 300, 600)]
+    [InlineData(3, 5, 3, 2)]
+    public void Calculate_SlowGoal_ProjectsFromTheExactSpeed(int current, int target, int elapsedDays, int daysLeft)
+    {
+        var goal = CreateGoal(targetValue: target);
+        goal.UpdateProgress(current).IsSuccess.Should().BeTrue();
+        var userToday = DateOnly.FromDateTime(goal.CreatedAtUtc).AddDays(elapsedDays);
+
+        var metrics = GoalMetricsCalculator.Calculate(goal, userToday, 1);
+
+        metrics.ProjectedCompletionDate.Should().Be(userToday.AddDays(daysLeft));
+        metrics.VelocityPerDay.Should().Be(Math.Round((decimal)current / elapsedDays, 2));
+    }
 }

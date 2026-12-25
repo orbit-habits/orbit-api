@@ -662,4 +662,20 @@ public class CreateHabitCommandHandlerTests
             Arg.Any<Func<IQueryable<Goal>, IQueryable<Goal>>?>(),
             Arg.Any<CancellationToken>());
     }
+
+    [Fact]
+    public async Task Handle_FlexibleParent_GivesItsSubHabitsTheSameWeeklyCount()
+    {
+        _userDateService.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(Today);
+        var created = new List<Habit>();
+        _habitRepo.AddAsync(Arg.Do<Habit>(created.Add), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
+        var command = new CreateHabitCommand(UserId, "Gym", null, FrequencyUnit.Week, 3,
+            SubHabits: ["Stretch"], Options: new HabitCommandOptions(IsFlexible: true));
+
+        (await _handler.Handle(command, CancellationToken.None)).IsSuccess.Should().BeTrue();
+
+        var child = created.Single(habit => habit.ParentHabitId is not null);
+        child.Schedule.Should().Be(HabitSchedule.Flexible);
+        (child.FrequencyUnit, child.FrequencyQuantity).Should().Be((FrequencyUnit.Week, 3));
+    }
 }

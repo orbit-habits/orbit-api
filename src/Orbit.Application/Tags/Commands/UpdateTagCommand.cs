@@ -1,4 +1,5 @@
 using MediatR;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Orbit.Application.Common;
 using Orbit.Domain.Common;
@@ -27,18 +28,28 @@ public class UpdateTagCommandHandler(
         if (tag is null)
             return Result.Failure(ErrorMessages.TagNotFound);
 
+        var storedName = BulkTagRules.Normalize(request.Name);
         var existing = await tagRepository.FindAsync(
-            t => t.UserId == request.UserId && t.Name == request.Name.Trim() && t.Id != request.TagId,
+            t => t.UserId == request.UserId && t.Name == storedName && t.Id != request.TagId,
             cancellationToken);
 
         if (existing.Count > 0)
             return Result.Failure(ErrorMessages.DuplicateTagName);
 
+        var (previousName, previousColor) = (tag.Name, tag.Color);
         var result = tag.Update(request.Name, request.Color);
         if (result.IsFailure)
             return result;
 
-        await unitOfWork.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException exception) when (DbUniqueViolation.IsUniqueViolation(exception))
+        {
+            tag.Update(previousName, previousColor);
+            return Result.Failure(ErrorMessages.DuplicateTagName);
+        }
 
         await CacheInvalidationHelper.InvalidateReferenceCacheAsync(cache, request.UserId, ReferenceCacheKeys.Tags(request.UserId));
 

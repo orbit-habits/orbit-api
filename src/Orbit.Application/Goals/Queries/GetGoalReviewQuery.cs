@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Orbit.Application.Common;
 using Orbit.Application.Goals.Services;
+using Orbit.Application.Habits.Services;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
@@ -35,16 +36,17 @@ public class GetGoalReviewQueryHandler(
             return Result.Success(new GoalReviewResponse(cached, FromCache: true));
 
         var weekStartDay = await userDateService.GetUserWeekStartDayAsync(request.UserId, cancellationToken);
+        var timeZone = await userDateService.GetUserTimeZoneAsync(request.UserId, cancellationToken);
         var freshValues = await goalProgressReadSyncer.ComputeFreshValuesAsync(
             request.UserId,
             userToday,
             cancellationToken);
-        var streakWindowStart = userToday.AddDays(-AppConstants.MaxStreakLookbackDays);
+        var logCutoff = HabitMetricsCalculator.GetStreakLogCutoff(userToday);
 
         var goals = await goalRepository.FindAsync(
             g => g.UserId == request.UserId && g.Status == GoalStatus.Active,
             q => q.Include(g => g.ProgressLogs)
-                  .Include(g => g.Habits).ThenInclude(h => h.Logs.Where(l => l.Date >= streakWindowStart)),
+                  .Include(g => g.Habits).ThenInclude(h => h.Logs.Where(l => l.Date >= logCutoff)),
             cancellationToken);
 
         var goalList = goals.ToList();
@@ -56,7 +58,7 @@ public class GetGoalReviewQueryHandler(
             if (freshValues.TryGetValue(goal.Id, out var freshValue))
                 GoalProgressSyncService.ApplyReadValue(goal, freshValue);
 
-        var goalsContext = BuildGoalsContext(goalList, userToday, weekStartDay);
+        var goalsContext = BuildGoalsContext(goalList, userToday, weekStartDay, timeZone);
 
         var reservation = await payGate.TryConsumeAiMessage(
             request.UserId,
@@ -72,7 +74,10 @@ public class GetGoalReviewQueryHandler(
             goalList.Select(g => g.Title).Concat(goalList.SelectMany(g => g.Habits).Select(h => h.Title)).ToArray());
 
         if (result.IsFailure)
+        {
+            await payGate.RefundLastAiMessage(request.UserId, unitOfWork, CancellationToken.None);
             return result.PropagateError<GoalReviewResponse>();
+        }
 
         cache.Set(cacheKey, result.Value, new MemoryCacheEntryOptions
         {
@@ -82,13 +87,13 @@ public class GetGoalReviewQueryHandler(
         return Result.Success(new GoalReviewResponse(result.Value, FromCache: false));
     }
 
-    private static string BuildGoalsContext(List<Goal> goals, DateOnly userToday, int weekStartDay)
+    private static string BuildGoalsContext(List<Goal> goals, DateOnly userToday, int weekStartDay, TimeZoneInfo timeZone)
     {
         var lines = new List<string>();
 
         foreach (var goal in goals)
         {
-            var metrics = GoalMetricsCalculator.Calculate(goal, userToday, weekStartDay);
+            var metrics = GoalMetricsCalculator.Calculate(goal, userToday, weekStartDay, timeZone);
             lines.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"Goal: \"{goal.Title}\" | {goal.CurrentValue}/{goal.TargetValue} {goal.Unit} ({metrics.ProgressPercentage}%)"));
             lines.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"  Status: {metrics.TrackingStatus} | Velocity: {metrics.VelocityPerDay} {goal.Unit}/day"));
 

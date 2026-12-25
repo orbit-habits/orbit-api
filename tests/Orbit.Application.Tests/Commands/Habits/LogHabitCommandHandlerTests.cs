@@ -389,7 +389,7 @@ public class LogHabitCommandHandlerTests
         var result = await _handler.Handle(command, CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        habit.NextDueDate.Should().Be(Today);
+        habit.NextDueDate.Should().Be(missedDate);
         habit.Logs.Should().NotContain(l => l.Date == Today && !l.IsDeleted);
     }
 

@@ -120,9 +120,9 @@ public sealed class GoalCompletionService(
         var streakLogCutoff = HabitMetricsCalculator.GetStreakLogCutoff(userToday);
         var candidates = await goalRepository.FindAsync(
             goal => candidateIds.Contains(goal.Id) && goal.UserId == userId,
-            query => query.Include(goal => goal.Habits)
-                .ThenInclude(habit => habit.Logs.Where(log => log.Date >= streakLogCutoff)),
+            query => query.Include(goal => goal.Habits),
             cancellationToken);
+        await LoadStreakLogsAsync(candidates, streakLogCutoff, cancellationToken);
         var standardIds = candidates.Where(goal => goal.Type == GoalType.Standard)
             .Select(goal => goal.Id).ToList();
         var standardCounts = await GoalStandardCompletionReader.ReadCountsAsync(
@@ -155,6 +155,30 @@ public sealed class GoalCompletionService(
         }
 
         return updates;
+    }
+
+    private sealed record StreakLogRow(Guid Id, Guid HabitId, DateOnly Date, decimal Value);
+
+    /// <summary>Only an active streak goal reads the log days of its habits. A standard goal gets its value from a count.</summary>
+    private async Task LoadStreakLogsAsync(
+        IReadOnlyList<Goal> candidates, DateOnly from, CancellationToken cancellationToken)
+    {
+        var streakGoals = candidates
+            .Where(goal => goal.Type == GoalType.Streak && goal.Status == GoalStatus.Active && goal.Habits.Count > 0)
+            .ToList();
+        if (streakGoals.Count == 0)
+            return;
+
+        var goalIds = streakGoals.Select(goal => goal.Id).ToList();
+        var rows = await goalRepository.ProjectAsync(
+            goal => goalIds.Contains(goal.Id),
+            query => query.SelectMany(goal => goal.Habits)
+                .SelectMany(habit => habit.Logs.Where(log => log.Date >= from))
+                .Select(log => new StreakLogRow(log.Id, log.HabitId, log.Date, log.Value)).Distinct(),
+            cancellationToken);
+        var logsByHabit = rows.ToLookup(row => row.HabitId, row => HabitLog.FromSummaryRead(row.HabitId, row.Date, row.Value));
+        foreach (var habit in streakGoals.SelectMany(goal => goal.Habits))
+            habit.LoadScheduleLogsForRead(logsByHabit[habit.Id]);
     }
 
     private readonly record struct DerivedGoalSnapshot(

@@ -22,7 +22,7 @@ internal sealed class BulkHabitLinks
     internal IReadOnlyCollection<Guid> GoalIds => _linkedGoalIds;
 
     internal static async Task<BulkHabitLinks> LoadAsync(
-        BulkCreateHabitsRepositories repos, Guid userId, IReadOnlyList<BulkHabitSubtree.Node> nodes, DateOnly today,
+        BulkCreateHabitsRepositories repos, Guid userId, IReadOnlyList<BulkHabitSubtree.Node> nodes,
         CancellationToken ct, bool tracked = true)
     {
         var links = new BulkHabitLinks();
@@ -41,9 +41,8 @@ internal sealed class BulkHabitLinks
         var goalIds = nodes.SelectMany(node => node.GoalIds).Distinct().ToList();
         if (goalIds.Count > 0)
         {
-            var cutoff = HabitMetricsCalculator.GetStreakLogCutoff(today);
             Func<IQueryable<Goal>, IQueryable<Goal>> include = query =>
-                query.Include(g => g.Habits).ThenInclude(h => h.Logs.Where(log => log.Date >= cutoff));
+                query.Include(g => g.Habits);
             var goals = tracked
                 ? await repos.Goals.FindTrackedAsync(g => goalIds.Contains(g.Id) && g.UserId == userId && !g.IsDeleted, include, ct)
                 : await repos.Goals.FindAsync(g => goalIds.Contains(g.Id) && g.UserId == userId && !g.IsDeleted, include, ct);

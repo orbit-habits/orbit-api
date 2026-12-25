@@ -30,6 +30,7 @@ public class HandlePlayNotificationCommandHandlerTests
     private readonly IGenericRepository<ProcessedPlayNotification> _processedRepo = Substitute.For<IGenericRepository<ProcessedPlayNotification>>();
     private readonly HandlePlayNotificationCommandHandler _handler;
     private ProcessedPlayNotification? _claim;
+    private int _acknowledged;
 
     private static readonly IOptions<GooglePlaySettings> Settings = Options.Create(
         new GooglePlaySettings { PackageName = "org.useorbit.app", ProductId = "orbit_pro", MonthlyBasePlanId = "monthly", YearlyBasePlanId = "yearly" });
@@ -55,6 +56,20 @@ public class HandlePlayNotificationCommandHandlerTests
             Arg.Any<Expression<Func<User, bool>>>(),
             Arg.Any<CancellationToken>())
             .Returns(user);
+
+    private void StubStoredUsers(params User[] users) =>
+        _userRepo.FindOneTrackedIgnoringFiltersAsync(
+            Arg.Any<Expression<Func<User, bool>>>(),
+            Arg.Any<CancellationToken>())
+            .Returns(call => users.SingleOrDefault(call.Arg<Expression<Func<User, bool>>>().Compile()));
+
+    private void UseGoogle(PlayBillingTestClient google)
+    {
+        _playBilling.VerifyAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call => google.Billing.VerifyAsync(call.ArgAt<string>(0), call.ArgAt<string>(1), default));
+        _playBilling.WhenForAnyArgs(play => play.AcknowledgeAsync(default!, default!, default))
+            .Do(_ => _acknowledged++);
+    }
 
     private void StubVerify(PlaySubscriptionState? state) =>
         _playBilling.VerifyAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
@@ -428,6 +443,26 @@ public class HandlePlayNotificationCommandHandlerTests
         result.IsSuccess.Should().BeTrue();
         user.PlayPurchaseToken.Should().Be("tok_new");
         await _unitOfWork.Received().SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Handle_PlanChangeThatIsNotGranted_KeepsThePaidPurchase(bool resubscribed)
+    {
+        var user = User.Create("Alex", "plan-change@example.com").Value;
+        var paidUntil = DateTime.UtcNow.AddDays(20);
+        user.SetPlaySubscription("tok_paid", paidUntil, SubscriptionInterval.Monthly);
+        StubStoredUsers(user);
+        StubVerify(new PlaySubscriptionState(false, DateTime.UtcNow, SubscriptionInterval.Yearly, false, "orbit_pro",
+            resubscribed ? null : "tok_paid", null, ExpiredPurchaseToken: resubscribed ? "tok_paid" : null));
+
+        var result = await _handler.Handle(new HandlePlayNotificationCommand(BuildPushBody(20, "tok_change", "orbit_pro")), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        user.PlayPurchaseToken.Should().Be("tok_paid");
+        user.SubscriptionExpiresAtUtc.Should().Be(paidUntil);
+        user.HasActivePaidSubscription.Should().BeTrue();
     }
 
     [Fact]
@@ -811,6 +846,99 @@ public class HandlePlayNotificationCommandHandlerTests
         (await _handler.Handle(new HandlePlayNotificationCommand(BuildPushBody(2, "tok_renew", "orbit_pro")), default))
             .IsSuccess.Should().BeTrue();
         completionSaves.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Handle_PurchaseThatThePhoneNeverReported_GrantsProToTheBuyerAndAcknowledges()
+    {
+        var other = User.Create("Other", "other@example.com").Value;
+        var buyer = User.Create("Alex", "buyer@example.com").Value;
+        StubStoredUsers(other, buyer);
+        using var google = new PlayBillingTestClient("SUBSCRIPTION_STATE_ACTIVE", DateTime.UtcNow.AddMonths(1),
+            buyer.Id, Settings, isAcknowledged: false);
+        UseGoogle(google);
+
+        var result = await _handler.Handle(new HandlePlayNotificationCommand(
+            BuildPushBody(4, "tok_unreported", "orbit_pro")), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        buyer.IsPro.Should().BeTrue();
+        buyer.PlayPurchaseToken.Should().Be("tok_unreported");
+        other.IsPro.Should().BeFalse();
+        _acknowledged.Should().Be(1);
+        _claim!.ProcessingLeaseId.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Handle_AcknowledgementFails_KeepsProAndAsksForTheMessageAgain()
+    {
+        var buyer = User.Create("Alex", "buyer@example.com").Value;
+        StubStoredUsers(buyer);
+        using var google = new PlayBillingTestClient("SUBSCRIPTION_STATE_ACTIVE", DateTime.UtcNow.AddMonths(1),
+            buyer.Id, Settings, isAcknowledged: false);
+        _playBilling.AcknowledgeAsync(default!, default!, default)
+            .ReturnsForAnyArgs(Task.FromException(new BillingProviderException("Google is not answering")), Task.CompletedTask);
+        UseGoogle(google);
+        var command = new HandlePlayNotificationCommand(BuildPushBody(4, "tok_unreported", "orbit_pro"));
+
+        (await _handler.Handle(command, CancellationToken.None)).IsFailure.Should().BeTrue();
+
+        buyer.IsPro.Should().BeTrue();
+        await _processedRepo.Received(1).DeleteAsync(
+            Arg.Any<Expression<Func<ProcessedPlayNotification, bool>>>(), CancellationToken.None);
+
+        (await _handler.Handle(command, CancellationToken.None)).IsSuccess.Should().BeTrue();
+
+        _acknowledged.Should().Be(2);
+        buyer.PlayPurchaseToken.Should().Be("tok_unreported");
+        _claim!.ProcessingLeaseId.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("SUBSCRIPTION_STATE_EXPIRED", 13, -1)]
+    [InlineData("SUBSCRIPTION_STATE_CANCELED", 3, 5)]
+    public async Task Handle_LateMessageOfAnOlderPurchase_KeepsTheNewerSubscription(
+        string state, int notificationType, int expiresInDays)
+    {
+        var buyer = User.Create("Alex", "buyer@example.com").Value;
+        var newerExpiry = DateTime.UtcNow.AddMonths(1);
+        buyer.SetPlaySubscription("tok_newer", newerExpiry, SubscriptionInterval.Monthly);
+        StubStoredUsers(buyer);
+        using var google = new PlayBillingTestClient(state, DateTime.UtcNow.AddDays(expiresInDays), buyer.Id, Settings);
+        UseGoogle(google);
+
+        var result = await _handler.Handle(new HandlePlayNotificationCommand(
+            BuildPushBody(notificationType, "tok_older", "orbit_pro")), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        buyer.PlayPurchaseToken.Should().Be("tok_newer");
+        buyer.PlanExpiresAt.Should().Be(newerExpiry);
+        buyer.SubscriptionLapseReason.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Handle_SubscriptionMadeAgainInThePlayStore_GrantsProAndGivesGoogleTheAccount(bool googleKnowsTheAccount)
+    {
+        var buyer = User.Create("Alex", "buyer@example.com").Value;
+        if (!googleKnowsTheAccount)
+            buyer.SetPlaySubscription("tok_expired", DateTime.UtcNow.AddDays(-2), SubscriptionInterval.Monthly);
+        StubStoredUsers(User.Create("Other", "other@example.com").Value, buyer);
+        using var google = new PlayBillingTestClient("SUBSCRIPTION_STATE_ACTIVE", DateTime.UtcNow.AddMonths(1),
+            null, Settings, isAcknowledged: false, expiredUserId: googleKnowsTheAccount ? buyer.Id : null,
+            expiredPurchaseToken: "tok_expired");
+        var handler = new HandlePlayNotificationCommandHandler(
+            _userRepo, _unitOfWork, google.Billing, _referralConsumer, _processedRepo, _cancellations, Settings,
+            Substitute.For<ILogger<HandlePlayNotificationCommandHandler>>());
+
+        var result = await handler.Handle(new HandlePlayNotificationCommand(
+            BuildPushBody(4, "tok_store", "orbit_pro")), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        buyer.IsPro.Should().BeTrue();
+        buyer.PlayPurchaseToken.Should().Be("tok_store");
+        google.Acknowledgements.Should().ContainSingle().Which.Should().Contain(buyer.Id.ToString());
     }
 
     private sealed class UniqueViolation : System.Data.Common.DbException

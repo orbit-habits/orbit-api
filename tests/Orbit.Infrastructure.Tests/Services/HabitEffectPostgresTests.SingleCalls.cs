@@ -111,11 +111,12 @@ public sealed partial class HabitEffectPostgresTests
 
     /// <summary>
     /// The tripwire for one more save on each REST log. A log with no open transaction and a streak change makes
-    /// three saves: the log, gamification with the streak, and the onboarding checklist. The row of the person
-    /// takes two UPDATE statements, not a third one for the streak alone.
+    /// four saves: the log, the streak, gamification, and the onboarding checklist. The streak saves before gamification,
+    /// so a conflict there cannot lose it. The row of the person takes three UPDATE statements: the streak, gamification,
+    /// and the checklist.
     /// </summary>
     [PostgresFact]
-    public async Task LogWithNoOpenTransaction_SendsTheStreakInTheGamificationSave()
+    public async Task LogWithNoOpenTransaction_SavesTheStreakOnceBeforeGamification()
     {
         await using var app = await StartAsync();
         var user = await SeedUserAsync(app);
@@ -134,7 +135,7 @@ public sealed partial class HabitEffectPostgresTests
         logged.Value.CurrentStreak.Should().Be(1);
         logged.Value.PreviousStreak.Should().Be(0);
         (await app.ReadAsync(db => db.Users.SingleAsync(saved => saved.Id == user.Id))).CurrentStreak.Should().Be(1);
-        (saves, userUpdates).Should().Be((3, 2), "the gamification save carries the streak change");
+        (saves, userUpdates).Should().Be((4, 3), "the streak takes one save of its own, and nothing else is added");
     }
 
     private void InferEmoji(string emoji) => _emojiInference

@@ -34,9 +34,12 @@ public partial class NotificationController(
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    public async Task<IActionResult> GetNotifications(CancellationToken cancellationToken)
+    public async Task<IActionResult> GetNotifications(
+        CancellationToken cancellationToken,
+        [FromQuery] int offset = 0,
+        [FromQuery] int limit = AppConstants.MaxNotificationsReturned)
     {
-        var query = new GetNotificationsQuery(HttpContext.GetUserId());
+        var query = new GetNotificationsQuery(HttpContext.GetUserId(), offset, limit);
         var result = await mediator.Send(query, cancellationToken);
         return result.ToPayGateAwareResult(v => Ok(v));
     }

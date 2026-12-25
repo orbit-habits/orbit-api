@@ -62,6 +62,42 @@ public class GoalCompletionServiceTests
         await gamification.Received(1).ProcessGoalCompleted(user.Id, goal.Id, Arg.Any<CancellationToken>());
     }
 
+    [Theory]
+    [InlineData(GoalType.Standard, 0)]
+    [InlineData(GoalType.Streak, 1)]
+    public async Task SyncDerivedGoals_ReadsLogRowsOnlyForStreakGoalsAndNeverTheNote(GoalType type, int logReads)
+    {
+        var counter = new CountingDbCommandInterceptor();
+        using var factory = new SqliteOrbitDbContextFactory(counter);
+        var dbContext = factory.Context;
+        var user = User.Create("Goal User", "goal-reads@example.com").Value;
+        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Flexible,
+            user.Id, "Water", FrequencyUnit.Day, 2, DueDate: Today.AddDays(-10),
+            CreatedAtUtc: Today.AddDays(-10).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc))).Value;
+        var goals = Enumerable.Range(0, 2).Select(index => Goal.Create(new Goal.CreateGoalParams(
+            user.Id, $"Goal {index}", 100, "times", Type: type)).Value).ToList();
+        for (var day = 0; day < 4; day++)
+            for (var dose = 0; dose < 2; dose++)
+                habit.Log(Today.AddDays(-day), note: "Private", advanceDueDate: false).IsSuccess.Should().BeTrue();
+        foreach (var goal in goals)
+            goal.AddHabit(habit);
+        dbContext.Add(user);
+        dbContext.Add(habit);
+        dbContext.AddRange(goals);
+        await dbContext.SaveChangesAsync();
+        dbContext.ChangeTracker.Clear();
+        counter.Reset();
+
+        await RealGoalCompletion.Create(dbContext, CreateUnitOfWork(dbContext), StubGoalDate(user.Id))
+            .SyncDerivedGoalsAsync(user.Id, goals.Select(goal => goal.Id).ToList(), Today);
+
+        counter.Commands.Should().OnlyContain(command => !command.Sql.Contains("\"Note\"", StringComparison.Ordinal));
+        counter.Commands.Count(command => command.Sql.Contains("HabitLogs", StringComparison.Ordinal)
+            && !command.Sql.Contains("COUNT(", StringComparison.OrdinalIgnoreCase)).Should().Be(logReads);
+        (await dbContext.Goals.AsNoTracking().Where(goal => goal.UserId == user.Id).ToListAsync())
+            .Should().OnlyContain(goal => goal.CurrentValue == (type == GoalType.Streak ? 4 : 8));
+    }
+
     [Fact]
     public async Task SyncDerivedGoals_PassiveSyncWithTheSameCount_WritesNothingAndKeepsTheCacheVersion()
     {

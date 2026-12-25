@@ -870,4 +870,20 @@ public class HabitsControllerTests
         item.StartDate.Should().Be(new DateOnly(2026, 5, 4));
         item.SlipAlertEnabled.Should().BeTrue();
     }
+
+    [Fact]
+    public async Task CreateSubHabit_IntervalWeeksAndStartDate_ReachTheCommand()
+    {
+        CreateSubHabitCommand? captured = null;
+        _mediator.Send(Arg.Do<CreateSubHabitCommand>(command => captured = command), Arg.Any<CancellationToken>())
+            .Returns(Result.Success(Guid.NewGuid()));
+        var request = System.Text.Json.JsonSerializer.Deserialize<HabitsController.CreateSubHabitRequest>(
+            """{"title":"Sub","frequencyQuantity":1,"intervalWeeks":2,"startDate":"2026-12-28"}""",
+            System.Text.Json.JsonSerializerOptions.Web)!;
+
+        await _controller.CreateSubHabit(Guid.NewGuid(), request, CancellationToken.None);
+
+        captured!.IntervalWeeks.Should().Be(2);
+        captured.StartDate.Should().Be(new DateOnly(2026, 12, 28));
+    }
 }

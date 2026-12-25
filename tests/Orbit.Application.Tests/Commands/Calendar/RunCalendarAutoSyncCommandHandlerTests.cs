@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
 using Orbit.Application.Behaviors;
+using Orbit.Application.Calendar;
 using Orbit.Application.Calendar.Commands;
 using Orbit.Application.Calendar.Queries;
 using Orbit.Application.Calendar.Services;
@@ -340,6 +341,73 @@ public class RunCalendarAutoSyncCommandHandlerTests
         await _notificationRepo.DidNotReceive().AddAsync(Arg.Any<Notification>(), Arg.Any<CancellationToken>());
     }
 
+    private List<GoogleCalendarSyncSuggestion> StubStoredSuggestions(User user, params CalendarEventItem[] events)
+    {
+        var stored = events.Select(ev => GoogleCalendarSyncSuggestion.Create(user.Id, ev.Id, ev.Title,
+            ev.StartUtc ?? DateTime.MinValue, StoredCalendarEventJson.Serialize(ev), _timeProvider.GetUtcNow().UtcDateTime)).ToList();
+        _suggestionRepo.FindAsync(Arg.Any<Expression<Func<GoogleCalendarSyncSuggestion, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => stored.Where(call.Arg<Expression<Func<GoogleCalendarSyncSuggestion, bool>>>().Compile()).ToList());
+        _suggestionRepo.FindTrackedAsync(Arg.Any<Expression<Func<GoogleCalendarSyncSuggestion, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => stored.Where(call.Arg<Expression<Func<GoogleCalendarSyncSuggestion, bool>>>().Compile()).ToList());
+        _suggestionRepo.CountAsync(Arg.Any<Expression<Func<GoogleCalendarSyncSuggestion, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => stored.Count(call.Arg<Expression<Func<GoogleCalendarSyncSuggestion, bool>>>().Compile()));
+        return stored;
+    }
+
+    private void StubFetch(User user, params CalendarEventItem[] events)
+    {
+        _tokenService.TryRefreshAsync(user, Arg.Any<CancellationToken>())
+            .Returns(new GoogleTokenRefreshOutcome("new_access", GoogleTokenRefreshResult.Success, null));
+        _fetcher.FetchAsync(Arg.Any<string>(), Arg.Any<IReadOnlyCollection<string>?>(), Arg.Any<DateTime?>(), Arg.Any<CancellationToken>())
+            .Returns(events.ToList());
+    }
+
+    [Theory]
+    [InlineData("Dentist", "2026-04-17", "09:00")]
+    [InlineData("Dentist, new room", "2026-04-10", "09:00")]
+    [InlineData("Dentist", "2026-04-10", "15:30")]
+    public async Task Handle_EventChangedInGoogle_UpdatesTheWaitingSuggestion(string title, string date, string time)
+    {
+        var user = CreateEnabledProUser();
+        StubUser(user);
+        var start = DateTime.SpecifyKind(DateTime.Parse("2026-04-10T09:00:00", System.Globalization.CultureInfo.InvariantCulture), DateTimeKind.Utc);
+        var newStart = DateTime.SpecifyKind(DateTime.Parse($"{date}T{time}:00", System.Globalization.CultureInfo.InvariantCulture), DateTimeKind.Utc);
+        var before = new CalendarEventItem("evt_a", "Dentist", null, "2026-04-10", "09:00", null, false, null, [], start);
+        var stored = StubStoredSuggestions(user, before);
+        var changed = before with { Title = title, StartDate = date, StartTime = time, StartUtc = newStart };
+        StubFetch(user, changed);
+
+        await _handler.Handle(new RunCalendarAutoSyncCommand(user.Id), default);
+
+        stored[0].Title.Should().Be(title);
+        stored[0].StartDateUtc.Should().Be(newStart);
+        var imported = StoredCalendarEventJson.Deserialize(stored[0].RawEventJson)!;
+        imported.StartDate.Should().Be(date);
+        imported.StartTime.Should().Be(time);
+        await _suggestionRepo.DidNotReceive().AddAsync(Arg.Any<GoogleCalendarSyncSuggestion>(), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(false, 1)]
+    [InlineData(true, 0)]
+    public async Task Handle_SuggestionFoundAtNight_IsAnnouncedOnceInTheMorning(bool alreadyAnnounced, int notices)
+    {
+        var user = CreateEnabledProUser();
+        StubUser(user);
+        _timeProvider.SetUtcNow(new DateTime(2026, 4, 9, 3, 0, 0, DateTimeKind.Utc));
+        var found = new CalendarEventItem("evt_a", "Event", null, "2026-04-10", null, null, false, null, []);
+        StubStoredSuggestions(user, found);
+        StubFetch(user, found);
+        _notificationRepo.AnyIgnoringFiltersAsync(Arg.Any<Expression<Func<Notification, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns(alreadyAnnounced);
+
+        _timeProvider.SetUtcNow(new DateTime(2026, 4, 9, 9, 0, 0, DateTimeKind.Utc));
+        await _handler.Handle(new RunCalendarAutoSyncCommand(user.Id), default);
+
+        await _notificationRepo.Received(notices).AddAsync(
+            Arg.Is<Notification>(notice => notice.Title == "1 new calendar event"), Arg.Any<CancellationToken>());
+    }
+
     [Fact]
     public async Task Handle_Success_RateLimit_DoesNotCreateNotificationIfRecentExists()
     {
@@ -347,7 +415,7 @@ public class RunCalendarAutoSyncCommandHandlerTests
         StubUser(user);
         _tokenService.TryRefreshAsync(user, Arg.Any<CancellationToken>())
             .Returns(new GoogleTokenRefreshOutcome("new_access", GoogleTokenRefreshResult.Success, null));
-        _notificationRepo.AnyAsync(Arg.Any<Expression<Func<Notification, bool>>>(), Arg.Any<CancellationToken>())
+        _notificationRepo.AnyIgnoringFiltersAsync(Arg.Any<Expression<Func<Notification, bool>>>(), Arg.Any<CancellationToken>())
             .Returns(true);
 
         _fetcher.FetchAsync(Arg.Any<string>(), Arg.Any<IReadOnlyCollection<string>?>(), Arg.Any<DateTime?>(), Arg.Any<CancellationToken>())

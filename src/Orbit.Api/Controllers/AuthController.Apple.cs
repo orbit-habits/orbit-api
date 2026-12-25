@@ -60,11 +60,21 @@ public partial class AuthController
         Response.Headers.CacheControl = AppleCacheControl;
         Response.Headers["Referrer-Policy"] = "no-referrer";
         if (request.Error is not null || string.IsNullOrEmpty(request.Code))
-            return Unauthorized();
+            return await AppleErrorAsync(cancellationToken);
         var result = await mediator.Send(new CompleteAppleCallbackCommand(request.State, request.Code, request.User), cancellationToken);
         if (result.IsFailure)
-            return result.ToErrorResult(StatusCodes.Status401Unauthorized);
+            return await AppleErrorAsync(cancellationToken);
         Response.Headers.Location = result.Value;
+        return StatusCode(StatusCodes.Status303SeeOther);
+    }
+
+    /// <summary>The browser of the person loads the callback itself, so a failure needs a page and not a bare status.</summary>
+    private async Task<IActionResult> AppleErrorAsync(CancellationToken cancellationToken)
+    {
+        var page = await mediator.Send(new GetAppleSignInErrorPageQuery(), cancellationToken);
+        if (page is null)
+            return Unauthorized();
+        Response.Headers.Location = page;
         return StatusCode(StatusCodes.Status303SeeOther);
     }
 

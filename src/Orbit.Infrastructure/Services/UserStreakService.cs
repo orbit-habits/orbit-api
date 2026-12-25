@@ -21,7 +21,8 @@ public class UserStreakService(
     public async Task<UserStreakState?> RecalculateAsync(
         Guid userId,
         bool awardFreezeIfEligible = true,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        StreakCompletionDates? completionDates = null)
     {
         var user = await repos.Users.FindOneTrackedAsync(
             u => u.Id == userId,
@@ -29,7 +30,7 @@ public class UserStreakService(
         if (user is null)
             return null;
 
-        var state = await CalculateStateAsync(userId, user, cancellationToken);
+        var state = await CalculateStateAsync(userId, user, cancellationToken, completionDates: completionDates);
         user.SetStreakState(state.CurrentStreak, state.LongestStreak, state.LastActiveDate);
         if (awardFreezeIfEligible)
         {
@@ -42,7 +43,8 @@ public class UserStreakService(
 
     public async Task<UserStreakState?> CalculateAsync(
         Guid userId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        StreakCompletionDates? completionDates = null)
     {
         var users = await repos.Users.FindAsync(
             user => user.Id == userId,
@@ -50,21 +52,23 @@ public class UserStreakService(
         var user = users.SingleOrDefault();
         return user is null
             ? null
-            : await CalculateStateAsync(userId, user, cancellationToken);
+            : await CalculateStateAsync(userId, user, cancellationToken, completionDates: completionDates);
     }
 
-    public async Task<UserStreakState?> CalculateAtAsync(Guid userId, DateOnly asOf, CancellationToken cancellationToken = default)
+    public async Task<UserStreakState?> CalculateAtAsync(Guid userId, DateOnly asOf, CancellationToken cancellationToken = default,
+        StreakCompletionDates? completionDates = null)
     {
         var users = await repos.Users.FindAsync(user => user.Id == userId, cancellationToken);
         var user = users.SingleOrDefault();
-        return user is null ? null : await CalculateStateAsync(userId, user, cancellationToken, asOf);
+        return user is null ? null : await CalculateStateAsync(userId, user, cancellationToken, asOf, completionDates);
     }
 
     public async Task<StreakRepairEvaluation?> EvaluateRepairAsync(
         Guid userId,
         DateOnly userToday,
         DateOnly missedDate,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        StreakCompletionDates? completionDates = null)
     {
         var user = await repos.Users.FindOneTrackedAsync(
             u => u.Id == userId,
@@ -74,7 +78,7 @@ public class UserStreakService(
 
         var lookbackStart = userToday.AddDays(-AppConstants.StreakRepairWindowDays);
         var (completionDateSet, freezeDateSet, eligibleHabits) =
-            await LoadStreakDataAsync(userId, lookbackStart, cancellationToken);
+            await LoadStreakDataAsync(userId, lookbackStart, cancellationToken, completionDates);
 
         return EvaluateRepair(
             user,
@@ -116,7 +120,8 @@ public class UserStreakService(
     public async Task<IReadOnlyList<DateOnly>> GetRepairableGapDatesAsync(
         Guid userId,
         DateOnly userToday,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        StreakCompletionDates? completionDates = null)
     {
         var user = await repos.Users.FindOneTrackedAsync(
             candidate => candidate.Id == userId,
@@ -126,7 +131,7 @@ public class UserStreakService(
 
         var lookbackStart = userToday.AddDays(-AppConstants.StreakRepairWindowDays);
         var (completions, freezes, eligibleHabits) =
-            await LoadStreakDataAsync(userId, lookbackStart, cancellationToken);
+            await LoadStreakDataAsync(userId, lookbackStart, cancellationToken, completionDates);
         var expectedDates = GetExpectedDates(user, lookbackStart, userToday, eligibleHabits);
         if (expectedDates is null)
             return [];
@@ -290,29 +295,51 @@ public class UserStreakService(
             user.LongestStreak,
             Math.Max(repairedLongestStreak, repairedStreak));
 
+        var precedingDate = expectedDates.Where(date => date < missedDate).Select(date => (DateOnly?)date).Max();
+        int? preGapStreak = precedingDate is { } preceding
+            ? HabitScheduleService.ComputeStreakAsOf(
+                expectedDates, completionDateSet, freezeDateSet, lookbackStart, preceding).Streak
+            : null;
+
         return StreakRepairEvaluation.Available(
             missedDate,
-            new UserStreakState(repairedStreak, repairedLongestStreak, repairedLastActiveDate));
+            new UserStreakState(repairedStreak, repairedLongestStreak, repairedLastActiveDate, precedingDate, preGapStreak));
     }
 
-    private async Task<(HashSet<DateOnly> CompletionDates, HashSet<DateOnly> FreezeDates, List<Habit> EligibleHabits)>
-        LoadStreakDataAsync(Guid userId, DateOnly lookbackStart, CancellationToken cancellationToken)
+    public async Task<StreakCompletionDates?> LoadCompletionDatesAsync(
+        Guid userId, DateOnly userToday, CancellationToken cancellationToken = default)
     {
-        var eligibleHabits = (await scheduleSnapshots.GetAsync(userId, cancellationToken))
+        var from = userToday.AddDays(-AppConstants.StreakRepairWindowDays);
+        var eligibleHabits = await LoadEligibleHabitsAsync(userId, cancellationToken);
+        return new StreakCompletionDates(from, await ReadCompletionDatesAsync(eligibleHabits, from, cancellationToken));
+    }
+
+    private async Task<List<Habit>> LoadEligibleHabitsAsync(Guid userId, CancellationToken cancellationToken) =>
+        (await scheduleSnapshots.GetAsync(userId, cancellationToken))
             .Where(snapshot => !snapshot.IsDeleted && !snapshot.IsBadHabit)
             .Select(snapshot => Habit.FromScheduleSnapshot(snapshot, userId))
             .ToList();
-        var streakEligibleHabitIds = eligibleHabits
-            .Select(h => h.Id)
-            .ToHashSet();
 
-        var completionDateSet = streakEligibleHabitIds.Count == 0
-            ? new HashSet<DateOnly>()
-            : (await repos.HabitLogs.ProjectAsync(
-                l => streakEligibleHabitIds.Contains(l.HabitId) && l.Value > 0 && l.Date >= lookbackStart,
-                query => query.Select(log => log.Date).Distinct(),
-                cancellationToken))
-                .ToHashSet();
+    private async Task<HashSet<DateOnly>> ReadCompletionDatesAsync(
+        List<Habit> eligibleHabits, DateOnly from, CancellationToken cancellationToken)
+    {
+        if (eligibleHabits.Count == 0)
+            return [];
+        var habitIds = eligibleHabits.Select(habit => habit.Id).ToHashSet();
+        return (await repos.HabitLogs.ProjectAsync(
+            log => habitIds.Contains(log.HabitId) && log.Value > 0 && log.Date >= from,
+            query => query.Select(log => log.Date).Distinct(),
+            cancellationToken)).ToHashSet();
+    }
+
+    private async Task<(HashSet<DateOnly> CompletionDates, HashSet<DateOnly> FreezeDates, List<Habit> EligibleHabits)>
+        LoadStreakDataAsync(Guid userId, DateOnly lookbackStart, CancellationToken cancellationToken,
+            StreakCompletionDates? completionDates = null)
+    {
+        var eligibleHabits = await LoadEligibleHabitsAsync(userId, cancellationToken);
+        var completionDateSet = completionDates?.From == lookbackStart
+            ? completionDates.Dates.ToHashSet()
+            : await ReadCompletionDatesAsync(eligibleHabits, lookbackStart, cancellationToken);
 
         var freezeDateSet = (await repos.StreakFreezes.FindAsync(
             sf => sf.UserId == userId && sf.UsedOnDate >= lookbackStart,
@@ -326,18 +353,18 @@ public class UserStreakService(
     private async Task<UserStreakState> CalculateStateAsync(
         Guid userId,
         User user,
-        CancellationToken cancellationToken, DateOnly? asOf = null)
+        CancellationToken cancellationToken, DateOnly? asOf = null, StreakCompletionDates? completionDates = null)
     {
         var userToday = asOf ?? await userDateService.GetUserTodayAsync(userId, cancellationToken);
         var lookbackStart = userToday.AddDays(-AppConstants.StreakRepairWindowDays);
         var (completionDateSet, freezeDateSet, eligibleHabits) =
-            await LoadStreakDataAsync(userId, lookbackStart, cancellationToken);
+            await LoadStreakDataAsync(userId, lookbackStart, cancellationToken, completionDates);
         completionDateSet.RemoveWhere(date => date > userToday);
         freezeDateSet.RemoveWhere(date => date > userToday);
         var contributingHabits = GetContributingHabits(eligibleHabits);
 
         if (!contributingHabits.Any(habit => habit.Schedule == HabitSchedule.Recurring))
-            return CalendarFallback(completionDateSet, freezeDateSet);
+            return CalendarFallback(completionDateSet, freezeDateSet, userToday);
 
         var userTimeZone = TimeZoneHelper.FindTimeZone(user.TimeZone, userId: user.Id);
         var expectedDates = HabitScheduleService.GetUnionScheduledDatesForStreak(
@@ -392,7 +419,8 @@ public class UserStreakService(
 
     private static UserStreakState CalendarFallback(
         HashSet<DateOnly> completionDateSet,
-        HashSet<DateOnly> freezeDateSet)
+        HashSet<DateOnly> freezeDateSet,
+        DateOnly userToday)
     {
         var orderedDates = completionDateSet
             .Concat(freezeDateSet)
@@ -428,6 +456,8 @@ public class UserStreakService(
             lastActiveDate = date;
         }
 
+        if (lastActiveDate < userToday.AddDays(-1))
+            currentStreak = 0;
         return new UserStreakState(currentStreak, longestStreak, lastActiveDate);
     }
 }

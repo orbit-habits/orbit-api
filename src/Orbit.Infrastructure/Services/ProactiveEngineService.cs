@@ -119,10 +119,11 @@ public sealed partial class ProactiveEngineService(
         var habits = await db.Habits.IgnoreQueryFilters().AsNoTracking()
             .Where(h => ids.Contains(h.UserId)).ToListAsync(ct);
         var habitIds = habits.Select(h => h.Id).ToList();
-        var logs = await db.HabitLogs.AsNoTracking().Where(l => habitIds.Contains(l.HabitId) && l.Date >= logStart).ToListAsync(ct);
-        var logsByHabit = logs.ToLookup(l => l.HabitId);
+        var logs = await db.HabitLogs.AsNoTracking().Where(l => habitIds.Contains(l.HabitId) && l.Date >= logStart)
+            .Select(l => new { l.HabitId, l.Date, l.Value, l.IsSlip }).ToListAsync(ct);
+        var logsByHabit = logs.Select(l => HabitLog.FromSummaryRead(l.HabitId, l.Date, l.Value, l.IsSlip)).ToLookup(l => l.HabitId);
         foreach (var habit in habits) habit.LoadScheduleLogsForRead(logsByHabit[habit.Id]);
-        var goalRows = await db.Goals.IgnoreQueryFilters().AsNoTracking().Include(g => g.Habits)
+        var goalRows = await db.Goals.IgnoreQueryFilters().AsNoTracking().Include(g => g.Habits.Where(habit => !habit.IsDeleted))
             .Where(g => ids.Contains(g.UserId)).Select(goal => new
             {
                 Goal = goal,
@@ -353,7 +354,8 @@ db.ProactiveItems.Where(i => ids.Contains(i.UserId)
                 GoalProgressSyncService.ApplyReadValue(goal, count);
             else GoalProgressSyncService.ApplyReadValue(goal, today, user.WeekStartDay);
             if (goal.CurrentValue >= goal.TargetValue) continue;
-            var metrics = GoalMetricsCalculator.Calculate(goal, today, user.WeekStartDay);
+            var metrics = GoalMetricsCalculator.Calculate(goal, today, user.WeekStartDay,
+                TimeZoneHelper.FindTimeZone(user.TimeZone, userId: user.Id));
             if (metrics.TrackingStatus is "behind" or "at_risk")
                 yield return new(ProactiveTrigger.GoalBehind, [], GoalId: goal.Id, GoalTitle: goal.Title,
                     TrackingStatus: metrics.TrackingStatus);

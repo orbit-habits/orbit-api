@@ -108,7 +108,7 @@ internal static class HabitUpdateValidation
             ScheduledReminders: scheduledReminders,
             Emoji: changes.HasEmoji ? changes.Emoji : habit.Emoji,
             UserToday: today,
-            IntervalWeeks: intervalWeeks), changes));
+            IntervalWeeks: intervalWeeks), changes, habit.Schedule));
     }
 
     /// <summary>
@@ -128,29 +128,41 @@ internal static class HabitUpdateValidation
             : changes;
     }
 
+    /// <summary>
+    /// The week interval of an update that names none, or that sends the stored one again, as the phone app from before the
+    /// redesign does with each edit. A change to monthly or yearly drops it, because a kept interval skips each month or
+    /// year whose day falls in an inactive week.
+    /// </summary>
+    internal static int? KeptIntervalWeeks(Habit habit, FrequencyUnit? frequencyUnit) =>
+        frequencyUnit != habit.FrequencyUnit && frequencyUnit is FrequencyUnit.Month or FrequencyUnit.Year
+            ? null
+            : habit.IntervalWeeks;
+
     private static (FrequencyUnit? Unit, int? Quantity, int? Interval, IReadOnlyList<DayOfWeek>? Days)
         ResolveCadence(Habit habit, BulkHabitChanges changes, bool single)
     {
         var frequencyUnit = changes.HasFrequencyUnit ? changes.FrequencyUnit : habit.FrequencyUnit;
         var frequencyQuantity = changes.HasFrequencyQuantity
             ? single ? changes.FrequencyQuantity ?? habit.FrequencyQuantity : changes.FrequencyQuantity : habit.FrequencyQuantity;
+        var keptIntervalWeeks = KeptIntervalWeeks(habit, frequencyUnit);
         var intervalWeeks = changes.HasIntervalWeeks
-            ? single ? changes.IntervalWeeks ?? habit.IntervalWeeks : changes.IntervalWeeks : habit.IntervalWeeks;
+            ? single ? changes.IntervalWeeks ?? keptIntervalWeeks : changes.IntervalWeeks : keptIntervalWeeks;
         var days = !single && changes.HasIsFlexible && changes.IsFlexible ? []
             : changes.HasDays ? changes.Days : habit.Days.ToList();
         return (frequencyUnit, frequencyQuantity, intervalWeeks, days);
     }
 
-    private static HabitUpdateParams ApplyExtendedFields(HabitUpdateParams update, BulkHabitChanges changes) => update with
-    {
-        DueEndTime = changes.HasDueEndTime ? changes.DueEndTime : update.DueEndTime,
-        ResetCompletion = changes.HasIsGeneral && changes.IsGeneral,
-        SlipAlertEnabled = changes.HasSlipAlertEnabled ? changes.SlipAlertEnabled : null,
-        RelativeReminders = changes.HasRelativeReminders ? changes.RelativeReminders ?? [] : null,
-        StartDate = changes.HasStartDate ? changes.StartDate : null,
-        MonthDays = changes.HasMonthDays ? changes.MonthDays ?? [] : null,
-        RepeatReminder = changes.HasRepeatReminder ? changes.RepeatReminder : null,
-        ClearRepeatReminder = changes.HasRepeatReminder && changes.RepeatReminder is null
-    };
+    private static HabitUpdateParams ApplyExtendedFields(
+        HabitUpdateParams update, BulkHabitChanges changes, HabitSchedule currentSchedule) => update with
+        {
+            DueEndTime = changes.HasDueEndTime ? changes.DueEndTime : update.DueEndTime,
+            ResetCompletion = changes.HasIsGeneral && changes.IsGeneral && currentSchedule != HabitSchedule.General,
+            SlipAlertEnabled = changes.HasSlipAlertEnabled ? changes.SlipAlertEnabled : null,
+            RelativeReminders = changes.HasRelativeReminders ? changes.RelativeReminders ?? [] : null,
+            StartDate = changes.HasStartDate ? changes.StartDate : null,
+            MonthDays = changes.HasMonthDays ? changes.MonthDays ?? [] : null,
+            RepeatReminder = changes.HasRepeatReminder ? changes.RepeatReminder : null,
+            ClearRepeatReminder = changes.HasRepeatReminder && changes.RepeatReminder is null
+        };
 
 }

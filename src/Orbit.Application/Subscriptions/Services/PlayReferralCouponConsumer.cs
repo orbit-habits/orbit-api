@@ -25,6 +25,7 @@ public partial class PlayReferralCouponConsumer(
         if (!string.Equals(state.OfferId, _settings.ReferralOfferId, StringComparison.OrdinalIgnoreCase))
             return null;
 
+        user.ReadyWaitingReferralCoupon();
         var couponId = user.ReferralCouponId;
         if (string.IsNullOrEmpty(couponId))
         {
@@ -32,7 +33,7 @@ public partial class PlayReferralCouponConsumer(
             return null;
         }
 
-        user.SetReferralCoupon(null);
+        user.UseReferralCoupon();
         LogConsumedReferralCoupon(logger, couponId, user.Id);
         return couponId;
     }

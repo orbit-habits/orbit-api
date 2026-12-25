@@ -14,9 +14,12 @@ public class HabitLogReader(OrbitDbContext context) : IHabitLogReader
             .AsNoTracking()
             .IgnoreQueryFilters()
             .Where(habit => habit.UserId == userId)
-            .SelectMany(habit => context.HabitLogs
-                .Where(log => log.HabitId == habit.Id && log.Value > 0 && !log.IsSlip && !log.IsDeleted))
-            .MaxAsync(log => (DateOnly?)log.Date, cancellationToken);
+            .Select(habit => context.HabitLogs
+                .Where(log => log.HabitId == habit.Id && log.Value > 0 && !log.IsSlip && !log.IsDeleted)
+                .OrderByDescending(log => log.Date)
+                .Select(log => (DateOnly?)log.Date)
+                .FirstOrDefault())
+            .MaxAsync(cancellationToken);
     }
 
     public async Task<IReadOnlyList<HabitLog>> ReadRecentLogsAsync(

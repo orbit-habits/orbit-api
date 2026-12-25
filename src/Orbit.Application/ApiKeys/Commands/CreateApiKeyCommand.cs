@@ -43,6 +43,17 @@ public class CreateApiKeyCommandHandler(
         if (gateCheck.IsFailure)
             return gateCheck.PropagateError<CreateApiKeyResponse>();
 
+        var created = await unitOfWork.ExecuteInTransactionAsync(
+            ct => CreateUnderLockAsync(request, requiresStepUp, ct), cancellationToken);
+        if (created.IsSuccess)
+            await CacheInvalidationHelper.InvalidateReferenceCacheAsync(cache, request.UserId, ReferenceCacheKeys.ApiKeys(request.UserId));
+        return created;
+    }
+
+    private async Task<Result<CreateApiKeyResponse>> CreateUnderLockAsync(
+        CreateApiKeyCommand request, bool requiresStepUp, CancellationToken cancellationToken)
+    {
+        await unitOfWork.AcquireUserRowLockAsync(request.UserId, cancellationToken);
         var nowAtUtc = DateTime.UtcNow;
         var activeKeyCount = await apiKeyRepository.CountAsync(
             ActiveApiKeyPredicate.ForUser(request.UserId, nowAtUtc),
@@ -68,8 +79,6 @@ public class CreateApiKeyCommandHandler(
 
         await apiKeyRepository.AddAsync(apiKey, cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
-
-        await CacheInvalidationHelper.InvalidateReferenceCacheAsync(cache, request.UserId, ReferenceCacheKeys.ApiKeys(request.UserId));
 
         return Result.Success(new CreateApiKeyResponse(
             apiKey.Id,
