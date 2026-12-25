@@ -28,7 +28,7 @@ public class GetGoalMetricsQueryHandlerTests
             _userDateService,
             _goalProgressReadSyncer);
         _userDateService.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(Today);
-        _goalProgressReadSyncer.ComputeFreshValuesAsync(UserId, Today, Arg.Any<CancellationToken>())
+        _goalProgressReadSyncer.ComputeFreshValuesForGoalsAsync(UserId, Today, Arg.Is<IReadOnlyCollection<Guid>>(ids => ids.Single() == GoalId), Arg.Any<CancellationToken>())
             .Returns(new Dictionary<Guid, int>());
     }
 
@@ -109,7 +109,7 @@ public class GetGoalMetricsQueryHandlerTests
         badHabit.AddGoal(goal);
         goal.AddHabit(badHabit);
         ArrangeGoal(goal);
-        _goalProgressReadSyncer.ComputeFreshValuesAsync(UserId, Today, Arg.Any<CancellationToken>())
+        _goalProgressReadSyncer.ComputeFreshValuesForGoalsAsync(UserId, Today, Arg.Is<IReadOnlyCollection<Guid>>(ids => ids.Single() == GoalId), Arg.Any<CancellationToken>())
             .Returns(new Dictionary<Guid, int> { [goal.Id] = 2 });
 
         var result = await _handler.Handle(new GetGoalMetricsQuery(UserId, GoalId), CancellationToken.None);
@@ -131,7 +131,7 @@ public class GetGoalMetricsQueryHandlerTests
             DueDate: Today)).Value;
         goal.AddHabit(habit);
         ArrangeGoal(goal);
-        _goalProgressReadSyncer.ComputeFreshValuesAsync(UserId, Today, Arg.Any<CancellationToken>())
+        _goalProgressReadSyncer.ComputeFreshValuesForGoalsAsync(UserId, Today, Arg.Is<IReadOnlyCollection<Guid>>(ids => ids.Single() == GoalId), Arg.Any<CancellationToken>())
             .Returns(new Dictionary<Guid, int> { [goal.Id] = 3 });
 
         var result = await _handler.Handle(new GetGoalMetricsQuery(UserId, GoalId), CancellationToken.None);
@@ -153,7 +153,7 @@ public class GetGoalMetricsQueryHandlerTests
         _userDateService.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(today);
         _userDateService.GetUserTimeZoneAsync(UserId, Arg.Any<CancellationToken>())
             .Returns(TimeZoneInfo.FindSystemTimeZoneById("America/Sao_Paulo"));
-        _goalProgressReadSyncer.ComputeFreshValuesAsync(UserId, today, Arg.Any<CancellationToken>())
+        _goalProgressReadSyncer.ComputeFreshValuesForGoalsAsync(UserId, today, Arg.Is<IReadOnlyCollection<Guid>>(ids => ids.Single() == GoalId), Arg.Any<CancellationToken>())
             .Returns(new Dictionary<Guid, int>());
 
         var result = await _handler.Handle(new GetGoalMetricsQuery(UserId, GoalId), CancellationToken.None);

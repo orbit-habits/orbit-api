@@ -23,7 +23,7 @@ public class GetGoalsQueryHandlerTests
     {
         _handler = new GetGoalsQueryHandler(_goalRepo, _userDateService, _goalProgressReadSyncer);
         _userDateService.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(Today);
-        _goalProgressReadSyncer.ComputeFreshValuesAsync(Arg.Any<Guid>(), Arg.Any<DateOnly>(), Arg.Any<CancellationToken>())
+        _goalProgressReadSyncer.ComputeFreshValuesForGoalsAsync(Arg.Any<Guid>(), Arg.Any<DateOnly>(), Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<CancellationToken>())
             .Returns(new Dictionary<Guid, int>());
     }
 
@@ -146,30 +146,16 @@ public class GetGoalsQueryHandlerTests
     }
 
     [Fact]
-    public async Task Handle_ComputesFreshStreakValuesBeforeReadingThem()
+    public async Task Handle_ComputesFreshValuesOnlyForTheActiveGoalsOfThePage()
     {
-        var computed = false;
-        _goalProgressReadSyncer
-            .ComputeFreshValuesAsync(UserId, Today, Arg.Any<CancellationToken>())
-            .Returns(_ => { computed = true; return new Dictionary<Guid, int>(); });
+        var active = CreateTestGoal("Active");
+        ArrangePage(new List<Goal> { active, CreateTestGoal("Completed", target: 10, current: 10) }, 40);
 
-        _goalRepo.FindPagedAsync(
-            Arg.Any<Expression<Func<Goal, bool>>>(),
-            Arg.Any<Func<IQueryable<Goal>, IOrderedQueryable<Goal>>>(),
-            Arg.Any<int>(),
-            Arg.Any<int>(),
-            Arg.Any<Func<IQueryable<Goal>, IQueryable<Goal>>?>(),
-            Arg.Any<CancellationToken>())
-            .Returns(_ =>
-            {
-                computed.Should().BeTrue();
-                return ((IReadOnlyList<Goal>)new List<Goal> { CreateTestGoal() }, 1);
-            });
+        await _handler.Handle(new GetGoalsQuery(UserId, Page: 1, PageSize: 2), CancellationToken.None);
 
-        var result = await _handler.Handle(new GetGoalsQuery(UserId), CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        await _goalProgressReadSyncer.Received(1).ComputeFreshValuesAsync(UserId, Today, Arg.Any<CancellationToken>());
+        await _goalProgressReadSyncer.Received(1).ComputeFreshValuesForGoalsAsync(
+            UserId, Today, Arg.Is<IReadOnlyCollection<Guid>>(ids => ids.Single() == active.Id), Arg.Any<CancellationToken>());
+        await _goalProgressReadSyncer.DidNotReceiveWithAnyArgs().ComputeFreshValuesAsync(default, default, default);
     }
 
     [Fact]
@@ -179,7 +165,7 @@ public class GetGoalsQueryHandlerTests
             UserId, "Avoid doom scrolling", 7, "days", Type: GoalType.Streak)).Value;
 
         _goalProgressReadSyncer
-            .ComputeFreshValuesAsync(UserId, Today, Arg.Any<CancellationToken>())
+            .ComputeFreshValuesForGoalsAsync(UserId, Today, Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<CancellationToken>())
             .Returns(new Dictionary<Guid, int> { [goal.Id] = 5 });
         ArrangePage(new List<Goal> { goal }, 1);
 

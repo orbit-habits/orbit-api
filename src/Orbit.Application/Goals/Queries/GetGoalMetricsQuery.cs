@@ -22,9 +22,10 @@ public class GetGoalMetricsQueryHandler(
         var userToday = await userDateService.GetUserTodayAsync(request.UserId, cancellationToken);
         var weekStartDay = await userDateService.GetUserWeekStartDayAsync(request.UserId, cancellationToken);
         var timeZone = await userDateService.GetUserTimeZoneAsync(request.UserId, cancellationToken);
-        var freshValues = await goalProgressReadSyncer.ComputeFreshValuesAsync(
+        var freshValues = await goalProgressReadSyncer.ComputeFreshValuesForGoalsAsync(
             request.UserId,
             userToday,
+            [request.GoalId],
             cancellationToken);
         var logCutoff = HabitMetricsCalculator.GetStreakLogCutoff(userToday);
 

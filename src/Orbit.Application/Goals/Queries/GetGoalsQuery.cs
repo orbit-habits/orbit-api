@@ -44,8 +44,6 @@ public class GetGoalsQueryHandler(
     public async Task<Result<PaginatedResponse<GoalDto>>> Handle(GetGoalsQuery request, CancellationToken cancellationToken)
     {
         var userToday = await userDateService.GetUserTodayAsync(request.UserId, cancellationToken);
-        var freshProgressValues = await goalProgressReadSyncer.ComputeFreshValuesAsync(request.UserId, userToday, cancellationToken);
-
         var statusFilter = request.StatusFilter;
         Expression<Func<Goal, bool>> predicate = statusFilter.HasValue
             ? g => g.UserId == request.UserId && g.Status == statusFilter.Value
@@ -58,6 +56,10 @@ public class GetGoalsQueryHandler(
             request.PageSize,
             q => q.Include(g => g.Habits),
             cancellationToken);
+
+        var activeIds = pageGoals.Where(g => g.Status == GoalStatus.Active).Select(g => g.Id).ToList();
+        var freshProgressValues = await goalProgressReadSyncer.ComputeFreshValuesForGoalsAsync(
+            request.UserId, userToday, activeIds, cancellationToken);
 
         var totalPages = (int)Math.Ceiling((double)totalCount / request.PageSize);
 
