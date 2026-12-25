@@ -426,6 +426,59 @@ public class CheckReferralCompletionCommandHandlerTests : IDisposable
         stored.ReferralCouponId.Should().BeNull();
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExecuteAsync_Coupon_CallsStripeAndPushWhileTheAccountIsFree(bool stripe)
+    {
+        if (stripe)
+            _referrer.SetStripeSubscription("sub_paid", _nowAtUtc.AddDays(30));
+        else
+            _referrer.SetPlaySubscription("play_current", _nowAtUtc.AddDays(30));
+        await _db.SaveChangesAsync();
+        await QualifyingLogsAsync();
+        await RunAsync();
+        var accountLocked = false;
+        var savedUnderLock = false;
+        var slowCalls = new List<(string Call, bool AccountLocked)>();
+        _work.AcquireUserRowLockAsync(_referrer.Id, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            accountLocked = true;
+            return Task.CompletedTask;
+        });
+        _work.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task>>(), Arg.Any<CancellationToken>()).Returns(async call =>
+        {
+            await call.ArgAt<Func<CancellationToken, Task>>(0)(call.ArgAt<CancellationToken>(1));
+            accountLocked = false;
+        });
+        _beforeSave = () => savedUnderLock = accountLocked;
+        var rewards = Substitute.For<IReferralRewardService>();
+        rewards.CreateReferralCouponAsync(_referrer.Id, Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            slowCalls.Add(("coupon", accountLocked));
+            return "coupon_new";
+        });
+        rewards.ApplyCouponToSubscriptionAsync("sub_paid", "coupon_new", Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            slowCalls.Add(("subscription", accountLocked));
+            return Task.CompletedTask;
+        });
+        var push = Substitute.For<IPushNotificationService>();
+        push.SendToUserAsync(_referrer.Id, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            slowCalls.Add(("push", accountLocked));
+            return Task.CompletedTask;
+        });
+
+        await new DeliverReferralRewardJob(_repos, rewards, push, _work).ExecuteAsync(_referral.Id, _referrer.Id, CancellationToken.None);
+
+        slowCalls.Should().Equal(stripe
+            ? [("coupon", false), ("subscription", false), ("push", false)]
+            : [("coupon", false), ("push", false)]);
+        savedUnderLock.Should().Be(!stripe, "only a coupon kept on the account writes the account");
+        _referrer.ReferralCouponId.Should().Be(stripe ? null : "coupon_new");
+    }
+
     [Fact]
     public async Task ExecuteAsync_JobArrivingBeforeCommit_IsRetryableAndGrantsNothing()
     {
