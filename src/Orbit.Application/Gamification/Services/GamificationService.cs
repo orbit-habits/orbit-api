@@ -228,11 +228,15 @@ public partial class GamificationService(
     {
         var (earned, newAchievements) = accumulator;
         var xp = 10 + currentStreak;
-        var habitLogId = logs
+        var completion = await ReadCompletionAwardAsync(user.Id, habit.Id, today, ct);
+        var habitLogId = completion.LogId ?? logs
             .Where(l => l.Date == today && l.Value > 0)
             .Select(l => (Guid?)l.Id)
             .FirstOrDefault();
-        await AwardXpAsync(user, xp, XpAwardSource.HabitLog, habitLogId, awardedAtUtc: DateTime.UtcNow, ct);
+        if (completion.AlreadyAwarded)
+            xp = 0;
+        else
+            await AwardXpAsync(user, xp, XpAwardSource.HabitLog, habitLogId, awardedAtUtc: DateTime.UtcNow, ct);
 
         AchievementChecks.CheckConsistencyAchievements(currentStreak, earned, user, newAchievements);
         if (habit.LongestRecordedStreak >= AchievementChecks.TargetFor(AchievementDefinitions.StreakImmortal))
@@ -261,6 +265,30 @@ public partial class GamificationService(
             AchievementChecks.TryGrant(AchievementDefinitions.Comeback, user, earned, newAchievements);
 
         return xp;
+    }
+
+    /// <summary>
+    /// Finds the completion just logged and tells if its day was already paid. An unlog keeps the deleted row and its
+    /// award, so a new log of the same habit and day pays only when the live completions outnumber the awards.
+    /// </summary>
+    private async Task<(Guid? LogId, bool AlreadyAwarded)> ReadCompletionAwardAsync(
+        Guid userId, Guid habitId, DateOnly today, CancellationToken ct)
+    {
+        var windowStart = today.AddDays(-AppConstants.DefaultOverdueWindowDays);
+        var rows = await repos.HabitLogRepository.FindIgnoringFiltersAsync(
+            log => log.HabitId == habitId && log.Date >= windowStart && log.Value > 0, cancellationToken: ct);
+        var completion = rows.Where(log => !log.IsDeleted).MaxBy(log => log.CreatedAtUtc);
+        if (completion is null)
+            return (null, false);
+
+        var sameDay = rows.Where(log => log.Date == completion.Date).ToList();
+        if (!sameDay.Any(log => log.IsDeleted))
+            return (completion.Id, false);
+
+        var logIds = sameDay.Select(log => (Guid?)log.Id).ToList();
+        var awards = await repos.XpAwardLogRepository.CountAsync(
+            award => award.UserId == userId && award.Source == XpAwardSource.HabitLog && logIds.Contains(award.SourceId), ct);
+        return (completion.Id, awards >= sameDay.Count(log => !log.IsDeleted));
     }
 
     public async Task ProcessHabitCreated(Guid userId, CancellationToken ct = default, int createdRoots = 1)
