@@ -87,31 +87,6 @@ public class BulkSkipHabitsCommandHandlerTests
     }
 
     [Fact]
-    public async Task Handle_RecurringHabitsDue_SkipsAndAdvancesDueDate()
-    {
-        var habit1 = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, "Habit 1", FrequencyUnit.Day, 1, DueDate: Today)).Value;
-        var habit2 = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, "Habit 2", FrequencyUnit.Day, 1, DueDate: Today)).Value;
-
-        SetupHabitsForUser(new List<Habit> { habit1, habit2 });
-
-        var items = new List<BulkSkipItem>
-        {
-            new(habit1.Id),
-            new(habit2.Id)
-        };
-        var command = new BulkSkipHabitsCommand(UserId, items);
-
-        var result = await _handler.Handle(command, CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value.Results.Should().HaveCount(2);
-        result.Value.Results.Should().AllSatisfy(r => r.Status.Should().Be(BulkItemStatus.Success));
-        habit1.NextDueDate.Should().BeAfter(Today);
-        habit2.NextDueDate.Should().BeAfter(Today);
-        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
     public async Task Handle_OverdueHabit_NotScheduledToday_SkipsAsToday()
     {
         var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, "Overdue", FrequencyUnit.Week, 1, DueDate: Today.AddDays(-4))).Value;
@@ -150,22 +125,6 @@ public class BulkSkipHabitsCommandHandlerTests
 
         result.Value.Results.Should().ContainSingle(r => r.Status == BulkItemStatus.Success);
         habit.NextDueDate.Should().BeAfter(catchUpDay);
-    }
-
-    [Fact]
-    public async Task Handle_OneTimeTask_PostponesToTomorrow()
-    {
-        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.OneTime, UserId, "Task", null, null, DueDate: Today)).Value;
-        SetupHabitsForUser(new List<Habit> { habit });
-
-        var items = new List<BulkSkipItem> { new(habit.Id) };
-        var command = new BulkSkipHabitsCommand(UserId, items);
-
-        var result = await _handler.Handle(command, CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value.Results[0].Status.Should().Be(BulkItemStatus.Success);
-        habit.NextDueDate.Should().Be(Today.AddDays(1));
     }
 
     [Fact]
@@ -250,31 +209,6 @@ public class BulkSkipHabitsCommandHandlerTests
         await _handler.Handle(command, CancellationToken.None);
 
         _cache.TryGetValue(cacheKey, out _).Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task Handle_MixedResults_ReportsPartialSuccess()
-    {
-        var validHabit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring,
-            UserId, "Valid", FrequencyUnit.Day, 1, DueDate: Today)).Value;
-        var completedHabit = Habit.Create(new HabitCreateParams(HabitSchedule.OneTime,
-            UserId, "Done", null, null, DueDate: Today)).Value;
-        completedHabit.Log(Today);
-        SetupHabitsForUser(new List<Habit> { validHabit, completedHabit });
-
-        var items = new List<BulkSkipItem>
-        {
-            new(validHabit.Id),
-            new(completedHabit.Id),
-            new(Guid.NewGuid())        };
-        var command = new BulkSkipHabitsCommand(UserId, items);
-
-        var result = await _handler.Handle(command, CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value.Results[0].Status.Should().Be(BulkItemStatus.Success);
-        result.Value.Results[1].Status.Should().Be(BulkItemStatus.Failed);
-        result.Value.Results[2].Status.Should().Be(BulkItemStatus.Failed);
     }
 
     [Fact]

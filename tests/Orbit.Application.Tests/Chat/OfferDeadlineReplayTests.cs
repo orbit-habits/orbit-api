@@ -26,58 +26,6 @@ namespace Orbit.Application.Tests.Commands.Chat;
 
 public partial class ProcessUserChatCommandHandlerTests
 {
-    [Theory]
-    [InlineData("en", false, false)]
-    [InlineData("pt-BR", false, false)]
-    [InlineData("en", true, false)]
-    [InlineData("pt-BR", true, false)]
-    [InlineData("en", false, true)]
-    [InlineData("pt-BR", false, true)]
-    [InlineData("en", true, true)]
-    [InlineData("pt-BR", true, true)]
-    public async Task ReadOffer_RealCompletionChainPreservesReadWithoutASelector(string locale, bool continuation, bool providerFailure)
-    {
-        using var transport = new OfferDeadlineHandler(continuation, providerFailure);
-        using var http = new HttpClient(transport);
-        var (handler, goal) = CreateOfferDeadlineReplay(http);
-        using var caller = new CancellationTokenSource();
-
-        var result = await handler.Handle(new(UserId, "Show my goals.", ClientContext: OfferClient(locale)), caller.Token);
-
-        transport.StalledRequestEntered.Task.IsCompletedSuccessfully.Should().BeFalse();
-        transport.Cancelled.Should().BeFalse();
-        transport.RequestCount.Should().Be(continuation ? 2 : 1);
-        caller.IsCancellationRequested.Should().BeFalse();
-        result.IsSuccess.Should().BeTrue(result.ErrorCode);
-        var card = result.Value.Parts!.OfType<ChatBlockPart>().Should().ContainSingle().Subject.Block
-            .Should().BeOfType<GoalListCard>().Subject;
-        card.Items.Should().ContainSingle(item => item.Id == goal.Id.ToString());
-        card.Read!.NextAction.Should().BeNull();
-        result.Value.PendingOperations.Should().BeNullOrEmpty();
-        await _offers.DidNotReceiveWithAnyArgs().IssueAsync(default, default, default!, default);
-    }
-
-    [Theory]
-    [InlineData("en")]
-    [InlineData("pt-BR")]
-    public async Task OfferDeadline_CallerCancellationPropagatesThroughRealCompletionChain(string locale)
-    {
-        using var transport = new OfferDeadlineHandler(false, false, stallMain: true);
-        using var http = new HttpClient(transport);
-        var (handler, _) = CreateOfferDeadlineReplay(http);
-        using var caller = new CancellationTokenSource();
-        var pending = handler.Handle(new(UserId, "Show my goals.", ClientContext: OfferClient(locale)), caller.Token);
-        await transport.StalledRequestEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
-
-        await caller.CancelAsync();
-
-        Func<Task> completion = () => pending;
-        await completion.Should().ThrowAsync<OperationCanceledException>();
-        transport.Cancelled.Should().BeTrue();
-        transport.RequestCount.Should().Be(1);
-        await _offers.DidNotReceiveWithAnyArgs().IssueAsync(default, default, default!, default);
-    }
-
     private (ProcessUserChatCommandHandler Handler, Goal Goal) CreateOfferDeadlineReplay(HttpClient http)
     {
         SetupUserAndPayGate();

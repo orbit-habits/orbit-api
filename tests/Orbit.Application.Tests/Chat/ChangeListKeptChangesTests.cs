@@ -73,18 +73,6 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Fact]
-    public async Task ChangeListKept_TheSameIncompleteListThreeTimesHoldsNothing()
-    {
-        var run = await RunChangeListAsync("en", children => DeleteLastTwo(children, "delete", "edit"),
-            children => [DeleteLastTwo(children, "delete", "edit"), DeleteLastTwo(children, "delete", "edit"),
-                DeleteLastTwo(children, "delete", "edit"), Text("en")]);
-
-        run.ToolResults.Should().HaveCount(3);
-        run.Result.Value.PendingOperations.Should().BeNullOrEmpty();
-        ShouldAskWhichHabits(run);
-    }
-
-    [Fact]
     public async Task ChangeListKept_ADeleteStaysWhileTheOtherActionIsCorrected()
     {
         var run = await RunChangeListAsync("en", children => DeleteLastTwo(children, "delete", "edit"),

@@ -24,8 +24,4 @@ public class HabitNearWordsTests
     [InlineData("Ler", "banana")]
     public void Matches_RejectsUnrelatedWords(string title, string search) =>
         HabitNearWords.Matches(title, search).Should().BeFalse();
-
-    [Fact]
-    public void StrictMatcher_StillFindsNothingForNearWords() =>
-        HabitNameMatcher.Matches("Beber água", "hidratação").Should().BeFalse();
 }

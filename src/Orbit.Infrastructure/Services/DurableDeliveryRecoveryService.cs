@@ -15,8 +15,8 @@ public sealed class DurableDeliveryRecoveryService(IServiceScopeFactory scopes, 
     : ScheduledServiceBase, IScheduledJob
 {
     public string Name => "durable-delivery-recovery";
-    public string CronExpression => "* * * * *";
-    protected override TimeSpan Interval => TimeSpan.FromMinutes(1);
+    public string CronExpression => "*/5 * * * *";
+    protected override TimeSpan Interval => TimeSpan.FromMinutes(5);
 
     public async Task RunAsync(CancellationToken cancellationToken)
     {

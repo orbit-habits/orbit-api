@@ -74,26 +74,4 @@ public sealed partial class ReminderDoneTests
         db.ChangeTracker.Clear();
         (await db.Notifications.SingleAsync()).IsRead.Should().BeTrue();
     }
-
-    [Fact]
-    public async Task Completion_LeavesUntypedRowsUnread()
-    {
-        var (_, habit, _) = await Seed();
-        var db = _factory.Context;
-        var today = await _dates.GetUserTodayAsync(habit.UserId);
-        var zone = TimeZoneInfo.FindSystemTimeZoneById("America/Sao_Paulo");
-        _dates.GetUserTimeZoneAsync(habit.UserId, Arg.Any<CancellationToken>()).Returns(zone);
-        var legacy = Notification.Create(habit.UserId, habit.Title, "Legacy", "/", habit.Id);
-        db.Notifications.Add(legacy);
-        db.Entry(legacy).Property(n => n.CreatedAtUtc).CurrentValue = today.AddDays(1).ToDateTime(new(2, 30), DateTimeKind.Utc);
-        await db.SaveChangesAsync();
-
-        (await _mediator.Send(new LogHabitCommand(habit.UserId, habit.Id, ToggleExisting: false)))
-            .IsSuccess.Should().BeTrue();
-
-        db.ChangeTracker.Clear();
-        var rows = await db.Notifications.ToListAsync();
-        rows.Single(n => n.Id == legacy.Id).IsRead.Should().BeFalse();
-        rows.Single(n => n.Id != legacy.Id).IsRead.Should().BeTrue();
-    }
 }

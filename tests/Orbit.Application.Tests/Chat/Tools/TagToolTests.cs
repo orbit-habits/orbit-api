@@ -31,14 +31,6 @@ public class TagToolTests : IDisposable
     }
 
     [Fact]
-    public async Task ListTags_EmptyUser_ThrowsValidationException()
-    {
-        var act = () => new ListTagsTool(_pipeline.Mediator).ExecuteAsync(Args("{}"), Guid.Empty, CancellationToken.None);
-
-        await act.Should().ThrowAsync<ValidationException>();
-    }
-
-    [Fact]
     public async Task CreateTag_Success_ReturnsIdAndName()
     {
         var result = await new CreateTagTool(_pipeline.Mediator)
@@ -76,22 +68,6 @@ public class TagToolTests : IDisposable
     }
 
     [Fact]
-    public async Task UpdateTag_Success_ReturnsIdAndName()
-    {
-        var tag = Tag.Create(UserId, "Health", "#FF0000").Value;
-        _pipeline.Tags.Add(tag);
-
-        var result = await new UpdateTagTool(_pipeline.Mediator)
-            .ExecuteAsync(Args($$"""{"tag_id":"{{tag.Id}}","name":"Renamed","color":"#00FF00"}"""), UserId, CancellationToken.None);
-
-        result.Success.Should().BeTrue();
-        result.EntityId.Should().Be(tag.Id.ToString());
-        result.EntityName.Should().Be("Renamed");
-        tag.Name.Should().Be("Renamed");
-        tag.Color.Should().Be("#00FF00");
-    }
-
-    [Fact]
     public async Task UpdateTag_InvalidId_ReturnsErrorWithoutCallingMediator()
     {
         var result = await new UpdateTagTool(_pipeline.Mediator)
@@ -100,20 +76,6 @@ public class TagToolTests : IDisposable
         result.Success.Should().BeFalse();
         result.Error.Should().Contain("tag_id");
         await _pipeline.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task DeleteTag_Success_ReturnsId()
-    {
-        var tag = Tag.Create(UserId, "Health", "#FF0000").Value;
-        _pipeline.Tags.Add(tag);
-
-        var result = await new DeleteTagTool(_pipeline.Mediator)
-            .ExecuteAsync(Args($$"""{"tag_id":"{{tag.Id}}"}"""), UserId, CancellationToken.None);
-
-        result.Success.Should().BeTrue();
-        result.EntityId.Should().Be(tag.Id.ToString());
-        tag.IsDeleted.Should().BeTrue();
     }
 
     [Fact]

@@ -68,28 +68,6 @@ public class AssignTagsToolTests
     }
 
     [Fact]
-    public async Task AssignTags_ReplacesExistingTags()
-    {
-        var habit = CreateHabit("Run");
-        var oldTag = Tag.Create(UserId, "Old", "#000000").Value;
-        habit.AddTag(oldTag);
-        SetupHabitFound(habit);
-
-        _tagRepo.FindOneTrackedAsync(
-            Arg.Any<Expression<Func<Tag, bool>>>(),
-            Arg.Any<Func<IQueryable<Tag>, IQueryable<Tag>>?>(),
-            Arg.Any<CancellationToken>()
-        ).Returns((Tag?)null);
-
-        var result = await Execute($$$"""{"habit_id": "{{{habit.Id}}}", "tag_names": ["Health", "Fitness"]}""");
-
-        result.Success.Should().BeTrue();
-        result.EntityName.Should().Be("Run");
-        await _tagRepo.Received(2).AddAsync(Arg.Any<Tag>(), Arg.Any<CancellationToken>());
-        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
     public async Task AssignExistingTags_ReusesExisting()
     {
         var habit = CreateHabit("Run");

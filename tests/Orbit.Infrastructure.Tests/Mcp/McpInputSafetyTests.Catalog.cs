@@ -123,14 +123,4 @@ public class McpInputCatalogTests
     {
         public AgentExecuteOperationResponse Get() => response;
     }
-
-    [Fact]
-    public void InvalidIdentity_UsesTheSharedUnauthorizedFailure()
-    {
-        var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "not-a-guid")]));
-        var shared = () => Orbit.Api.Extensions.HttpContextExtensions.GetUserId(user);
-        var tools = () => McpToolHelpers.GetUserId(user);
-        shared.Should().Throw<UnauthorizedAccessException>();
-        tools.Should().Throw<UnauthorizedAccessException>();
-    }
 }

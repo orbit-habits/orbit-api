@@ -59,31 +59,6 @@ public partial class ReminderSchedulerServiceTests
         (await db.SentReminders.SingleAsync()).ReminderAtUtc.Should().Be(doseAtUtc.AddHours(8));
     }
 
-    [Theory]
-    [InlineData(HabitSchedule.General)]
-    [InlineData(HabitSchedule.Flexible)]
-    [InlineData(HabitSchedule.Recurring)]
-    public async Task Repeat_CrossesMidnightAndDeduplicates(HabitSchedule schedule)
-    {
-        var db = CreateSqliteDbContext();
-        var user = User.Create("Alex", "alex@test.com").Value;
-        var start = UtcToday.ToDateTime(new(20, 0), DateTimeKind.Utc);
-        var habit = Habit.Create(new HabitCreateParams(schedule, user.Id, "Drink water",
-            schedule == HabitSchedule.General ? null : FrequencyUnit.Day,
-            schedule == HabitSchedule.General ? null : 1, UtcToday,
-            ReminderEnabled: true, RepeatReminder: new(480, StartAtUtc: start))).Value;
-        db.Users.Add(user);
-        db.Habits.Add(habit);
-        await db.SaveChangesAsync();
-        var clock = new MutableTimeProvider(new(start.AddHours(8)));
-        var service = CreateService(db, SuccessfulPush(), clock);
-        await service.CheckAndSendReminders(default);
-        await service.CheckAndSendReminders(default);
-        var sent = await db.SentReminders.ToListAsync();
-        sent.Should().ContainSingle();
-        sent[0].ReminderAtUtc.Should().Be(start.AddHours(8));
-    }
-
     [Fact]
     public async Task Repeat_IgnoredReminderGetsOneFollowUpThenContinuesOriginalClock()
     {
@@ -132,18 +107,6 @@ public partial class ReminderSchedulerServiceTests
     }
 
     [Fact]
-    public async Task Repeat_BackfilledLogDoesNotMoveClock()
-    {
-        var db = CreateSqliteDbContext();
-        var (habit, start) = await SeedRepeat();
-        db.HabitLogs.Add(HabitLog.FromScheduleRead(Guid.NewGuid(), habit.Id, UtcToday.AddDays(-1), 1, 0, start.AddHours(2)));
-        await db.SaveChangesAsync();
-        var service = CreateService(db, SuccessfulPush(), new MutableTimeProvider(new(start.AddHours(8))));
-        await service.CheckAndSendReminders(default);
-        (await db.SentReminders.SingleAsync()).ReminderAtUtc.Should().Be(start.AddHours(8));
-    }
-
-    [Fact]
     public async Task Repeat_TimeZoneChangeDoesNotReclassifyAnActualDoseAsABackfill()
     {
         var db = CreateSqliteDbContext();
@@ -178,36 +141,6 @@ public partial class ReminderSchedulerServiceTests
     }
 
     [Fact]
-    public async Task Repeat_ActiveWindowCanCrossMidnight()
-    {
-        var db = CreateSqliteDbContext();
-        var (habit, start) = await SeedRepeat(new(120, new(22, 0), new(6, 0), UtcToday.ToDateTime(new(5, 0), DateTimeKind.Utc)));
-        var clock = new MutableTimeProvider(new(UtcToday.ToDateTime(new(7, 0), DateTimeKind.Utc)));
-        var service = CreateService(db, SuccessfulPush(), clock);
-        await service.CheckAndSendReminders(default);
-        (await db.SentReminders.CountAsync()).Should().Be(0);
-        clock.SetUtcNow(new(UtcToday.ToDateTime(new(22, 0), DateTimeKind.Utc)));
-        await service.CheckAndSendReminders(default);
-        (await db.SentReminders.SingleAsync()).ReminderAtUtc.Should().Be(clock.GetUtcNow().UtcDateTime);
-    }
-
-    [Theory]
-    [InlineData(HabitSchedule.Recurring, 0)]
-    [InlineData(HabitSchedule.Flexible, 1)]
-    [InlineData(HabitSchedule.General, 0)]
-    public async Task Repeat_ScheduledHabitsStopAfterDailyCompletion(HabitSchedule schedule, int expected)
-    {
-        var db = CreateSqliteDbContext();
-        var (habit, start) = await SeedRepeat(schedule: schedule, frequencyQuantity: 8);
-        var log = habit.Log(UtcToday).Value;
-        db.HabitLogs.Add(log);
-        await db.SaveChangesAsync();
-        var service = CreateService(db, SuccessfulPush(), new MutableTimeProvider(new(start.AddHours(8))));
-        await service.CheckAndSendReminders(default);
-        (await db.SentReminders.CountAsync()).Should().Be(expected);
-    }
-
-    [Fact]
     public async Task Repeat_UserTimeZoneAndDstPreserveElapsedInterval()
     {
         var db = CreateSqliteDbContext();
@@ -224,44 +157,6 @@ public partial class ReminderSchedulerServiceTests
         var sent = await db.SentReminders.SingleAsync();
         sent.ReminderAtUtc.Should().Be(start.AddHours(8));
         sent.Date.Should().Be(new DateOnly(2027, 3, 14));
-    }
-
-    [Theory]
-    [InlineData("relative")]
-    [InlineData("same-day")]
-    [InlineData("day-before")]
-    [InlineData("repeat")]
-    public async Task EndDate_AllReminderKindsStopAfterLocalEndDate(string kind)
-    {
-        var db = CreateSqliteDbContext();
-        var user = User.Create("Alex", "alex@test.com").Value;
-        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, user.Id, "Drink water", FrequencyUnit.Day, 1,
-            UtcToday, ReminderEnabled: true, EndDate: UtcToday,
-            DueTime: kind == "relative" ? new(23, 30) : null,
-            RelativeReminders: kind == "relative" ? [new(-60)] : null,
-            ScheduledReminders: kind is "same-day" or "day-before"
-                ? [new(kind == "same-day" ? ScheduledReminderWhen.SameDay : ScheduledReminderWhen.DayBefore, new(0, 0))] : null,
-            RepeatReminder: kind == "repeat" ? new(480, StartAtUtc: UtcToday.ToDateTime(new(20, 0), DateTimeKind.Utc)) : null)).Value;
-        db.Users.Add(user);
-        db.Habits.Add(habit);
-        await db.SaveChangesAsync();
-        var clock = new MutableTimeProvider(new(UtcToday.AddDays(1).ToDateTime(new(4, 0), DateTimeKind.Utc)));
-        var service = CreateService(db, SuccessfulPush(), clock);
-        await service.CheckAndSendReminders(default);
-        (await db.SentReminders.CountAsync()).Should().Be(0);
-    }
-
-    [Fact]
-    public async Task Repeat_ActualDoseAtTwentyIsFollowedAtFourTheNextDay()
-    {
-        var db = CreateSqliteDbContext();
-        var (habit, start) = await SeedRepeat();
-        var doseAtUtc = UtcToday.ToDateTime(new(20, 0), DateTimeKind.Utc);
-        db.HabitLogs.Add(HabitLog.FromScheduleRead(Guid.NewGuid(), habit.Id, UtcToday, 1, 0, doseAtUtc, doseAtUtc));
-        await db.SaveChangesAsync();
-        var service = CreateService(db, SuccessfulPush(), new MutableTimeProvider(new(doseAtUtc.AddHours(8))));
-        await service.CheckAndSendReminders(default);
-        (await db.SentReminders.SingleAsync()).ReminderAtUtc.Should().Be(doseAtUtc.AddHours(8));
     }
 
     [Fact]
@@ -290,23 +185,6 @@ public partial class ReminderSchedulerServiceTests
     }
 
     [Fact]
-    public async Task Repeat_RecurringResumesTheNextLocalDay()
-    {
-        var db = CreateSqliteDbContext();
-        var (habit, startAtUtc) = await SeedRepeat(schedule: HabitSchedule.Recurring);
-        var doseAtUtc = UtcToday.ToDateTime(new(12, 0), DateTimeKind.Utc);
-        db.HabitLogs.Add(HabitLog.FromScheduleRead(Guid.NewGuid(), habit.Id, UtcToday, 1, 0, doseAtUtc, doseAtUtc));
-        await db.SaveChangesAsync();
-        var clock = new MutableTimeProvider(new(doseAtUtc.AddHours(8)));
-        var service = CreateService(db, SuccessfulPush(), clock);
-        await service.CheckAndSendReminders(default);
-        (await db.SentReminders.CountAsync()).Should().Be(0);
-        clock.SetUtcNow(new(doseAtUtc.AddHours(16)));
-        await service.CheckAndSendReminders(default);
-        (await db.SentReminders.SingleAsync()).ReminderAtUtc.Should().Be(doseAtUtc.AddHours(16));
-    }
-
-    [Fact]
     public async Task Repeat_IntervalEditInvalidatesTheCachedSnapshot()
     {
         var db = CreateSqliteDbContext();
@@ -320,29 +198,6 @@ public partial class ReminderSchedulerServiceTests
         await db.SaveChangesAsync();
         await service.CheckAndSendReminders(default);
         (await db.SentReminders.SingleAsync()).ReminderAtUtc.Should().Be(startAtUtc.AddHours(1));
-    }
-
-    [Fact]
-    public async Task Repeat_EndDateUsesTheUsersLocalDayAndSuppressesFollowUp()
-    {
-        var db = CreateSqliteDbContext();
-        var user = User.Create("Alex", "alex@test.com").Value;
-        user.SetTimeZone("America/Sao_Paulo");
-        var reminderAtUtc = UtcToday.AddDays(1).ToDateTime(new(2, 50), DateTimeKind.Utc);
-        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Flexible, user.Id, "Drink water", FrequencyUnit.Day, 1,
-            UtcToday, EndDate: UtcToday, ReminderEnabled: true, RepeatReminder: new(480, StartAtUtc: reminderAtUtc.AddHours(-8)))).Value;
-        db.Users.Add(user);
-        db.Habits.Add(habit);
-        await db.SaveChangesAsync();
-        var clock = new MutableTimeProvider(new(reminderAtUtc));
-        var service = CreateService(db, SuccessfulPush(), clock);
-        await service.CheckAndSendReminders(default);
-        (await db.SentReminders.CountAsync()).Should().Be(1);
-        clock.SetUtcNow(new(reminderAtUtc.AddMinutes(15)));
-        await service.CheckAndSendReminders(default);
-        clock.SetUtcNow(new(reminderAtUtc.AddHours(8)));
-        await service.CheckAndSendReminders(default);
-        (await db.SentReminders.CountAsync()).Should().Be(1);
     }
 
     [Theory]

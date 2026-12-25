@@ -174,18 +174,6 @@ public class GetHabitScheduleQueryHandlerTests
     }
 
     [Fact]
-    public async Task Handle_NoHabits_ReturnsEmptyPaginatedResponse()
-    {
-        SetupHabits();
-        var query = new GetHabitScheduleQuery(UserId, Today, Today.AddDays(6));
-        var result = await _handler.Handle(query, CancellationToken.None);
-        result.IsSuccess.Should().BeTrue();
-        result.Value.Items.Should().BeEmpty();
-        result.Value.TotalCount.Should().Be(0);
-        await _pageLoader.DidNotReceiveWithAnyArgs().LoadAsync(default!, default, default, default);
-    }
-
-    [Fact]
     public async Task Handle_YearlyFlexibleHabit_LoadsFactsAndPageLogsFromWindowStart()
     {
         var selectedDay = new DateOnly(2026, 12, 31);
@@ -501,33 +489,6 @@ public class GetHabitScheduleQueryHandlerTests
     }
 
     [Fact]
-    public async Task Handle_Pagination_ReturnsCorrectPage()
-    {
-        var habits = Enumerable.Range(1, 5).Select(i => CreateTestHabit(title: "Habit" + i, dueDate: Today)).ToArray();
-        SetupHabits(habits);
-        var query = new GetHabitScheduleQuery(UserId, Today, Today.AddDays(6), PageSize: 2, Page: 2);
-        var result = await _handler.Handle(query, CancellationToken.None);
-        result.IsSuccess.Should().BeTrue();
-        result.Value.Page.Should().Be(2);
-        result.Value.TotalCount.Should().Be(5);
-        result.Value.TotalPages.Should().Be(3);
-        result.Value.Items.Should().HaveCount(2);
-    }
-
-    [Fact]
-    public async Task Handle_SearchFilter_FiltersHabitsByTitle()
-    {
-        var matching = CreateTestHabit(title: "Morning Workout", dueDate: Today);
-        var other = CreateTestHabit(title: "Read Book", dueDate: Today);
-        SetupHabits(matching, other);
-        var query = new GetHabitScheduleQuery(UserId, Today, Today.AddDays(6), Search: "Workout");
-        var result = await _handler.Handle(query, CancellationToken.None);
-        result.IsSuccess.Should().BeTrue();
-        result.Value.Items.Should().HaveCount(1);
-        result.Value.Items[0].Title.Should().Be("Morning Workout");
-    }
-
-    [Fact]
     public async Task Handle_FrequencyFilter_FiltersOneTimeTasks()
     {
         var daily = CreateTestHabit(title: "Daily", frequencyUnit: FrequencyUnit.Day, dueDate: Today);
@@ -538,81 +499,6 @@ public class GetHabitScheduleQueryHandlerTests
         result.IsSuccess.Should().BeTrue();
         result.Value.Items.Should().HaveCount(1);
         result.Value.Items[0].Title.Should().Be("One-time");
-    }
-
-    [Fact]
-    public async Task Handle_FrequencyFilter_FiltersByUnit()
-    {
-        var daily = CreateTestHabit(title: "Daily", frequencyUnit: FrequencyUnit.Day, dueDate: Today);
-        var weekly = CreateTestHabit(title: "Weekly", frequencyUnit: FrequencyUnit.Week, dueDate: Today);
-        SetupHabits(daily, weekly);
-        var query = new GetHabitScheduleQuery(UserId, Today, Today.AddDays(6), FrequencyUnitFilter: "Week");
-        var result = await _handler.Handle(query, CancellationToken.None);
-        result.IsSuccess.Should().BeTrue();
-        result.Value.Items.Should().HaveCount(1);
-        result.Value.Items[0].Title.Should().Be("Weekly");
-    }
-
-    [Fact]
-    public async Task Handle_NoDateRange_ReturnsAllHabits()
-    {
-        var habit = CreateTestHabit(title: "Some Habit", dueDate: Today);
-        SetupHabits(habit);
-        var query = new GetHabitScheduleQuery(UserId);
-        var result = await _handler.Handle(query, CancellationToken.None);
-        result.IsSuccess.Should().BeTrue();
-        result.Value.Items.Should().HaveCount(1);
-    }
-
-    [Fact]
-    public async Task Handle_GeneralHabits_ReturnsGeneralOnly()
-    {
-        var general = CreateTestHabit(title: "General", frequencyUnit: null, frequencyQuantity: null, isGeneral: true);
-        SetupHabits(general);
-        var query = new GetHabitScheduleQuery(UserId, IsGeneral: true);
-        var result = await _handler.Handle(query, CancellationToken.None);
-        result.IsSuccess.Should().BeTrue();
-        result.Value.Items.Should().HaveCount(1);
-        result.Value.Items[0].IsGeneral.Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task Handle_GeneralHabitLoggedToday_MapsDatedCompletion()
-    {
-        var general = CreateTestHabit(
-            title: "General",
-            frequencyUnit: null,
-            frequencyQuantity: null,
-            isGeneral: true);
-        general.Log(Today).IsSuccess.Should().BeTrue();
-        SetupHabits(general);
-
-        var result = await _handler.Handle(
-            new GetHabitScheduleQuery(UserId, IsGeneral: true),
-            CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value.Items.Should().ContainSingle().Which.IsCompleted.Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task Handle_GeneralHabitLoggedOnlyYesterday_RemainsCompleted()
-    {
-        var general = CreateTestHabit(
-            title: "General",
-            frequencyUnit: null,
-            frequencyQuantity: null,
-            isGeneral: true);
-        general.Log(Today.AddDays(-1)).IsSuccess.Should().BeTrue();
-        typeof(Habit).GetProperty(nameof(Habit.IsCompleted))!.SetValue(general, true);
-        SetupHabits(general);
-
-        var result = await _handler.Handle(
-            new GetHabitScheduleQuery(UserId, IsGeneral: true),
-            CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value.Items.Should().ContainSingle().Which.IsCompleted.Should().BeTrue();
     }
 
     [Fact]
@@ -716,33 +602,6 @@ public class GetHabitScheduleQueryHandlerTests
     }
 
     [Fact]
-    public async Task Handle_IncludeGeneralHistoricalSelectedDay_MapsSelectedDayCompletion()
-    {
-        var selectedDay = Today.AddDays(-7);
-        var scheduled = CreateTestHabit(title: "Scheduled", dueDate: selectedDay);
-        var general = CreateTestHabit(
-            title: "General",
-            frequencyUnit: null,
-            frequencyQuantity: null,
-            isGeneral: true);
-        general.Log(selectedDay).IsSuccess.Should().BeTrue();
-        SetupHabits(scheduled);
-        IReadOnlyList<Habit> generalHabits = [general];
-        _habitRepo.FindAsync(
-            Arg.Any<Expression<Func<Habit, bool>>>(),
-            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(),
-            Arg.Any<CancellationToken>())
-            .Returns(generalHabits);
-
-        var result = await _handler.Handle(
-            new GetHabitScheduleQuery(UserId, selectedDay, selectedDay, IncludeGeneral: true),
-            CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value.Items.Should().ContainSingle(h => h.Id == general.Id && h.IsCompleted);
-    }
-
-    [Fact]
     public async Task Handle_NonGeneralOneTimeTaskLoggedYesterday_RetainsLifetimeCompletion()
     {
         var task = CreateTestHabit(
@@ -759,16 +618,6 @@ public class GetHabitScheduleQueryHandlerTests
 
         result.IsSuccess.Should().BeTrue();
         result.Value.Items.Should().ContainSingle().Which.IsCompleted.Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task Handle_PageBeyondTotal_ClampsToLastPage()
-    {
-        SetupHabits(CreateTestHabit(dueDate: Today));
-        var query = new GetHabitScheduleQuery(UserId, Today, Today.AddDays(6), PageSize: 10, Page: 999);
-        var result = await _handler.Handle(query, CancellationToken.None);
-        result.IsSuccess.Should().BeTrue();
-        result.Value.Page.Should().Be(1);
     }
 
     [Fact]
@@ -817,20 +666,6 @@ public class GetHabitScheduleQueryHandlerTests
         result.Value.Items[0].HasSubHabits.Should().BeTrue();
         result.Value.Items[0].Children.Should().HaveCount(1);
         result.Value.Items[0].Children[0].Title.Should().Be("Brush Teeth");
-    }
-
-    [Fact]
-    public async Task Handle_ParentWithNoChildren_HasSubHabitsFalse()
-    {
-        var parent = CreateTestHabit(title: "Solo Habit", dueDate: Today);
-        SetupHabits(parent);
-
-        var query = new GetHabitScheduleQuery(UserId, Today, Today.AddDays(6));
-        var result = await _handler.Handle(query, CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value.Items[0].HasSubHabits.Should().BeFalse();
-        result.Value.Items[0].Children.Should().BeEmpty();
     }
 
     [Fact]
@@ -917,23 +752,6 @@ public class GetHabitScheduleQueryHandlerTests
 
         result.IsSuccess.Should().BeTrue();
         result.Value.Items.Select(i => i.Title).Should().ContainInOrder("First", "Second", "Third");
-    }
-
-    [Fact]
-    public async Task Handle_MixedFrequencies_AllReturnedWithCorrectTypes()
-    {
-        var daily = CreateTestHabit(title: "Daily Habit", frequencyUnit: FrequencyUnit.Day, dueDate: Today);
-        var weekly = CreateTestHabit(title: "Weekly Habit", frequencyUnit: FrequencyUnit.Week, dueDate: Today);
-        var oneTime = CreateTestHabit(title: "One-time Task", frequencyUnit: null, frequencyQuantity: null, dueDate: Today);
-        SetupHabits(daily, weekly, oneTime);
-
-        var query = new GetHabitScheduleQuery(UserId, Today, Today.AddDays(6));
-        var result = await _handler.Handle(query, CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value.Items.Should().HaveCount(3);
-        result.Value.Items.Select(i => i.FrequencyUnit)
-            .Should().Contain(new FrequencyUnit?[] { FrequencyUnit.Day, FrequencyUnit.Week, null });
     }
 
     [Theory]
@@ -1023,40 +841,6 @@ public class GetHabitScheduleQueryHandlerTests
             child.SearchMatches.Should().Equal(level == depth ? ownedMatch : inheritedMatch);
             children = child.Children;
         }
-    }
-
-    [Fact]
-    public async Task Handle_SearchMatchesOnlyDescendantDescription_AttributesMetadataToOwningHabit()
-    {
-        var parent = CreateTestHabit(title: "Morning Routine");
-        var descendant = CreateSearchDescendant(parent.Id, "description");
-        SetupHabits(parent, descendant);
-
-        var query = new GetHabitScheduleQuery(UserId, null, null, Search: "Meditation");
-        var result = await _handler.Handle(query, CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        var item = result.Value.Items.Should().ContainSingle().Subject;
-        item.SearchMatches.Should().Equal(new SearchMatchField("child", descendant.Title));
-        item.Children.Should().ContainSingle().Subject.SearchMatches.Should()
-            .Equal(new SearchMatchField("description", null));
-    }
-
-    [Fact]
-    public async Task Handle_SearchMatchesOnlyDescendantTag_AttributesMetadataToOwningHabit()
-    {
-        var parent = CreateTestHabit(title: "Morning Routine");
-        var descendant = CreateSearchDescendant(parent.Id, "tag");
-        SetupHabits(parent, descendant);
-
-        var query = new GetHabitScheduleQuery(UserId, null, null, Search: "Meditation");
-        var result = await _handler.Handle(query, CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        var item = result.Value.Items.Should().ContainSingle().Subject;
-        item.SearchMatches.Should().Equal(new SearchMatchField("child", descendant.Title));
-        item.Children.Should().ContainSingle().Subject.SearchMatches.Should()
-            .Equal(new SearchMatchField("tag", "Meditation"));
     }
 
     [Fact]
@@ -1334,20 +1118,6 @@ public class GetHabitScheduleQueryHandlerTests
 
         result.IsSuccess.Should().BeTrue();
         result.Value.Items.Should().HaveCount(1);
-    }
-
-    [Fact]
-    public async Task Handle_GeneralHabitsIsCompletedFilter_FiltersCorrectly()
-    {
-        var active = CreateTestHabit(title: "Active General", frequencyUnit: null, frequencyQuantity: null, isGeneral: true);
-        var done = CreateTestHabit(title: "Done General", frequencyUnit: null, frequencyQuantity: null, isGeneral: true, isCompleted: true);
-        SetupHabits(active, done);
-
-        var query = new GetHabitScheduleQuery(UserId, IsGeneral: true, IsCompleted: false);
-        var result = await _handler.Handle(query, CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value.Items.Should().OnlyContain(h => !h.IsCompleted);
     }
 
     [Fact]

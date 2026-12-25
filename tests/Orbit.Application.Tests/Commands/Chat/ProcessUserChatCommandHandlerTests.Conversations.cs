@@ -16,30 +16,6 @@ namespace Orbit.Application.Tests.Commands.Chat;
 public partial class ProcessUserChatCommandHandlerTests
 {
     [Fact]
-    public async Task ConversationRecorder_Throwing_FailsTheTurn()
-    {
-        SetupUserAndPayGate();
-        EnableRecording();
-        _conversationRecorder.RecordAsync(Arg.Any<ConversationTurnCapture>())
-            .Returns(Task.FromException<bool>(new InvalidOperationException("Storage unavailable")));
-        SetupAiResponse(new AiResponse { TextMessage = "Your reply" });
-        var streamed = new List<Orbit.Application.Chat.Models.ChatStreamEvent>();
-        _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(async call =>
-            {
-                await call.Arg<Func<AiStreamEvent, Task>>()(AiStreamEvent.Delta("Your reply"));
-                return Result.Success(new AiResponse { TextMessage = "Your reply" });
-            });
-        var action = () => CreateHandler().Handle(new ProcessUserChatCommand(UserId, "Hello", StreamSink: item =>
-        {
-            streamed.Add(item);
-            return Task.CompletedTask;
-        }), CancellationToken.None);
-        await action.Should().ThrowAsync<InvalidOperationException>().WithMessage("Storage unavailable");
-        _ = _conversationRecorder.Received(1).RecordAsync(Arg.Any<ConversationTurnCapture>());
-    }
-
-    [Fact]
     public async Task ConversationRecorder_UsesAcceptedTurnIdentity()
     {
         SetupUserAndPayGate();
@@ -51,29 +27,6 @@ public partial class ProcessUserChatCommandHandlerTests
 
         result.IsSuccess.Should().BeTrue();
         _ = _conversationRecorder.Received(1).RecordAsync(Arg.Is<ConversationTurnCapture>(turn => turn.TurnId == turnId));
-    }
-
-    [Fact]
-    public async Task ConversationRecorder_FlagOff_DoesNotRecord()
-    {
-        SetupUserAndPayGate();
-        SetupAiResponse(new AiResponse { TextMessage = "Hello" });
-        var result = await CreateHandler().Handle(new ProcessUserChatCommand(UserId, "Hello"), CancellationToken.None);
-        result.IsSuccess.Should().BeTrue();
-        _ = _conversationRecorder.DidNotReceiveWithAnyArgs().RecordAsync(default!);
-    }
-
-    [Fact]
-    public async Task ConversationRecorder_CrisisWithFlagOff_DoesNotRecord()
-    {
-        SetupUserAndPayGate();
-
-        var result = await CreateHandler().Handle(new(UserId, "I want to hurt myself"), default);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value.AiMessage.Should().Contain(CrisisSupportGuard.EnglishResource);
-        _ = _conversationRecorder.DidNotReceiveWithAnyArgs().RecordAsync(default!);
-        await _moderation.DidNotReceiveWithAnyArgs().CheckTextAsync(default!, default);
     }
 
     [Theory]

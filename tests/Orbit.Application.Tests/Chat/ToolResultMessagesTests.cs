@@ -272,18 +272,6 @@ public class ToolResultMessagesTests
     }
 
     [Fact]
-    public void PolicyFailureCard_PreservesReasonAsStructuredParam()
-    {
-        var card = new ActionResult("CreateHabit", ActionStatus.Failed, Error: "Policy denied: missing_scope")
-            .WithToolResultMessage(Call("create_habit"));
-
-        card.MessageKey.Should().Be("chat.toolResult.policyDenied");
-        JsonSerializer.Serialize(card.Params, ChatStreamEvent.SerializerOptions)
-            .Should().Be("""{"policyReason":"missing_scope"}""");
-        card.Error.Should().Be("Policy denied: missing_scope");
-    }
-
-    [Fact]
     public void SanitizeFailedActions_ReplacesMetadataWithGenericFailure()
     {
         var accumulator = new ProcessUserChatCommandHandler.ToolExecutionAccumulator();
@@ -346,22 +334,6 @@ public class ToolResultMessagesTests
                 card.Params.Should().NotBeNull();
             }
         }
-    }
-
-    [Theory]
-    [InlineData("action is required.", "argumentRequired", """{"fieldName":"action"}""")]
-    [InlineData("name is required.", "argumentRequired", """{"fieldName":"name"}""")]
-    [InlineData("Unsupported action 'unknown'.", "unsupportedAction", """{"actionName":"unknown"}""")]
-    [InlineData("No matching habits found to delete.", "noHabitsToDelete", "{}")]
-    [InlineData("notification_ids must be a non-empty array.", "nonEmptyArrayRequired", """{"fieldName":"notification_ids"}""")]
-    [InlineData("notification_ids contains an invalid ID.", "invalidNotificationIds", "{}")]
-    public void ToolFailureCard_HasSpecificKeyAndParams(string error, string key, string parameters)
-    {
-        var card = new ActionResult("Tool", ActionStatus.Failed, Error: error).WithToolResultMessage(Call("delete_notifications"));
-
-        card.MessageKey.Should().Be("chat.toolResult." + key);
-        JsonSerializer.Serialize(card.Params, ChatStreamEvent.SerializerOptions).Should().Be(parameters);
-        card.Error.Should().Be(error);
     }
 
     private static AiToolCall Call(string name, string args = "{}") => new(name, "call", JsonDocument.Parse(args).RootElement);

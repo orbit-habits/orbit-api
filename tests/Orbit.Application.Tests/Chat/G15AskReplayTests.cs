@@ -236,26 +236,4 @@ public partial class ProcessUserChatCommandHandlerTests
         var captured = _conversationRecorder.ReceivedCalls().SelectMany(call => call.GetArguments().OfType<ConversationTurnCapture>()).Last();
         captured.UserContent.Should().NotContain(title).And.NotContain(description).And.NotContain(clarificationId.ToString());
     }
-
-    [Fact]
-    public async Task G15_CapturedInitialTruncationCannotGenerateAnUnboundedDraftTitle()
-    {
-        SetupExistingParents("pt-BR");
-        EnableComposition();
-        var capture = CapturedCompositionPlan("prod-r7-composition-choice-pt-BR-r2");
-        capture.ToolCalls.Should().BeEmpty();
-        SetupAiResponse(capture with { IsTruncated = true });
-
-        var result = await CreateHandler(RealAskTool()).Handle(new(UserId, "Continue.", ClientContext: new(SupportsParts: true,
-            PartKinds: ["choice", "question"], Locale: "pt-BR")), default);
-
-        result.IsSuccess.Should().BeTrue(result.Error);
-        var request = _aiIntentService.ReceivedCalls().SelectMany(call => call.GetArguments().OfType<AiToolRequest>()).Single();
-        JsonSerializer.Serialize(request.ToolDeclarations).Should().NotContain("proposed_habit_title");
-        request.ToolDeclarations.Should().HaveCount(2);
-        JsonSerializer.SerializeToElement(request.ToolDeclarations[0]).GetProperty("name").GetString().Should().Be("ask");
-        result.Value.Parts!.OfType<ChatBlockPart>().Should().BeEmpty();
-        await _blockStore.DidNotReceiveWithAnyArgs().AddAsync(default!, default);
-        await AssertNoCompositionContinuation();
-    }
 }

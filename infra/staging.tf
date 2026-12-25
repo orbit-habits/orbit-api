@@ -31,6 +31,7 @@ resource "render_static_site" "staging_landing" {
   env_vars = {
     PUBLIC_APP_URL             = { value = "https://app-staging.useorbit.org" }
     PUBLIC_ANDROID_INSTALL_URL = { value = "https://play.google.com/store/apps/details?id=org.useorbit.app.staging" }
+    PUBLIC_IOS_APP_STORE_URL   = { value = "https://apps.apple.com/app/id6831372835" }
     PUBLIC_API_URL             = { value = "https://api-staging.useorbit.org" }
     PUBLIC_TURNSTILE_SITE_KEY  = { value = cloudflare_turnstile_widget.orbit.sitekey }
   }
@@ -47,7 +48,6 @@ resource "render_static_site" "staging_landing" {
     { path = "/*", name = "Referrer-Policy", value = "strict-origin-when-cross-origin" },
     { path = "/*", name = "Permissions-Policy", value = "camera=(), microphone=(), geolocation=()" },
     { path = "/*", name = "Strict-Transport-Security", value = "max-age=63072000; includeSubDomains; preload" },
-    { path = "/*", name = "Cache-Control", value = "public, max-age=0, must-revalidate" },
     { path = "/_astro/*", name = "Cache-Control", value = "public, max-age=31536000, immutable" },
   ]
 

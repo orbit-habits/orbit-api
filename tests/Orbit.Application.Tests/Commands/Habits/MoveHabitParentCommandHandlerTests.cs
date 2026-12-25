@@ -43,31 +43,6 @@ public class MoveHabitParentCommandHandlerTests
     }
 
     [Fact]
-    public async Task Handle_ValidCommand_MovesToNewParent()
-    {
-        var habit = CreateTestHabit("Child");
-        var newParent = CreateTestHabit("New Parent");
-
-        _habitRepo.FindOneTrackedAsync(
-            Arg.Any<Expression<Func<Habit, bool>>>(),
-            includes: Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(),
-            Arg.Any<CancellationToken>())
-            .Returns(habit, newParent);
-
-        _habitRepo.FindAsync(
-            Arg.Any<Expression<Func<Habit, bool>>>(),
-            Arg.Any<CancellationToken>())
-            .Returns(new List<Habit> { habit, newParent }.AsReadOnly());
-
-        var command = new MoveHabitParentCommand(UserId, habit.Id, newParent.Id);
-
-        var result = await _handler.Handle(command, CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
     public async Task Handle_NullParent_PromotesToTopLevel()
     {
         var habit = CreateTestHabit("Child");

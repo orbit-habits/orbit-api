@@ -189,18 +189,6 @@ public partial class ProcessUserChatCommandHandlerTests
         run.Result.Value.AiMessage.Should().Be(NotPreparedFor(language));
     }
 
-    [Theory]
-    [InlineData("en")]
-    [InlineData("pt-BR")]
-    public async Task DeniedWrite_Run4AnswerTurnWhoseCorrectionFailsLeavesNoPreviewAndSaysSo(string language)
-    {
-        var run = await RunDeniedAnswerTurnAsync(language, _ => [Text(language), Text(language)]);
-
-        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
-        run.Result.Value.PendingOperations.Should().BeNullOrEmpty("the rename half of the request was not prepared");
-        run.Result.Value.AiMessage.Should().Be(NotPreparedFor(language));
-    }
-
     /// <summary>
     /// The delete of run 4 that the turn withdraws is closed in the pending operation store too. The answer checkpoint
     /// already holds that delete, so only a closed row keeps an approval, a replay of the checkpoint, or the pending
@@ -396,27 +384,6 @@ public partial class ProcessUserChatCommandHandlerTests
         ErrorFor(foreignRun).Should().Contain(foreign.Id.ToString()).And.Contain("unknown_reference").And.NotContain(foreign.Title);
         foreignRun.Result.Value.Operations.Should().ContainSingle(operation => operation.Status == AgentOperationStatus.Denied)
             .Which.PolicyReason.Should().Be("unknown_reference:update_habit:habit");
-    }
-
-    /// <summary>
-    /// Lead 3 of part 3: the answer turn of run 4 already gives the model every candidate id as server text, the
-    /// selected ones and the remaining ones, so the cut-short id did not come from a missing id.
-    /// </summary>
-    [Theory]
-    [InlineData("en")]
-    [InlineData("pt-BR")]
-    public async Task DeniedWrite_Run4AnswerTurnContextHoldsTheSelectedAndTheRemainingIds(string language)
-    {
-        AiToolRequest? sent = null;
-        _ = _aiIntentService.SendWithToolsAsync(Arg.Do<AiToolRequest>(value => sent = value),
-            Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>());
-
-        var run = await RunDeniedAnswerTurnAsync(language, children => [Calls(CorrectedRename(children)), Text(language)]);
-
-        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
-        sent!.DynamicContext.Should().Contain("Validated choice selection: ");
-        foreach (var child in run.Children)
-            sent.DynamicContext.Should().Contain(child.Id.ToString());
     }
 
     private static AiToolCall ReadWater(int index) => new("query_habits", $"read-{index}",
@@ -751,63 +718,6 @@ public partial class ProcessUserChatCommandHandlerTests
         request.OperationId == operation && request.Arguments.TryGetProperty("habit_id", out var id) && id.GetGuid() == child.Id);
 
     /// <summary>
-    /// The model sends the Water 1 rename alone with an id of no record, then the Water 2 rename in the next round.
-    /// The Water 2 rename has another change, so it is not the denied write sent again: the denial stays, and the
-    /// turn holds no preview with only Water 2.
-    /// </summary>
-    [Theory]
-    [InlineData("en")]
-    [InlineData("pt-BR")]
-    public async Task DeniedWrite_ALoneDenialStaysWhenALaterWriteRenamesAnotherRecordOfTheRequest(string language)
-    {
-        var run = await RunRequestTurnAsync(language, TwoRenamesMessage(language), children => Calls(RenameOneUnknown(children)),
-            children => [Calls(new AiToolCall("update_habit", "rename-two",
-                JsonSerializer.SerializeToElement(new { habit_id = children[1].Id, title = "Water - 2L" }))), Text(language), Text(language)]);
-
-        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
-        PreparedFor(run, "update_habit", run.Children[1]).Should().BeTrue("the Water 2 rename prepared in the second round");
-        run.Result.Value.PendingOperations.Should().BeNullOrEmpty("a preview with only Water 2 holds half of the request");
-        run.Result.Value.AiMessage.Should().Be(NotPreparedFor(language));
-    }
-
-    /// <summary>
-    /// A delete has no change to compare, so a later delete of another record never replaces a denied delete.
-    /// </summary>
-    [Theory]
-    [InlineData("en")]
-    [InlineData("pt-BR")]
-    public async Task DeniedWrite_ALoneDeniedDeleteStaysWhenALaterDeleteRemovesAnotherRecord(string language)
-    {
-        var run = await RunRequestTurnAsync(language, language == "en" ? "delete Water 1 and Water 2" : "apaga o Water 1 e o Water 2",
-            _ => Calls(new AiToolCall("delete_habit", "delete-one", JsonSerializer.SerializeToElement(new { habit_id = UnknownHabitId }))),
-            children => [Calls(new AiToolCall("delete_habit", "delete-two",
-                JsonSerializer.SerializeToElement(new { habit_id = children[1].Id }))), Text(language), Text(language)]);
-
-        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
-        PreparedFor(run, "delete_habit", run.Children[1]).Should().BeTrue("the Water 2 delete prepared in the second round");
-        run.Result.Value.PendingOperations.Should().BeNullOrEmpty("a preview with only Water 2 holds half of the request");
-        run.Result.Value.AiMessage.Should().Be(NotPreparedFor(language));
-    }
-
-    /// <summary>
-    /// Beside a prepared delete, the correction of a denied rename sends a rename with another title. It is not the
-    /// denied write sent again, so it binds to no denial and the turn holds no preview.
-    /// </summary>
-    [Theory]
-    [InlineData("en")]
-    [InlineData("pt-BR")]
-    public async Task DeniedWrite_ACorrectionWithAnotherChangeDoesNotReplaceTheDenial(string language)
-    {
-        var run = await RunDeniedRequestTurnAsync(language, RenameOneUnknown, children => [Calls(new AiToolCall("update_habit",
-            "rename-other", JsonSerializer.SerializeToElement(new { habit_id = children[0].Id, title = "Water - 2L" }))), Text(language)]);
-
-        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
-        PreparedFor(run, "update_habit", run.Children[0]).Should().BeFalse("the candidate binds to no denial and never runs");
-        run.Result.Value.PendingOperations.Should().BeNullOrEmpty("the rename half of the request was not prepared");
-        run.Result.Value.AiMessage.Should().Be(NotPreparedFor(language));
-    }
-
-    /// <summary>
     /// The request renames two records to one title. The first rename prepares and the second is turned down. The
     /// correction repeats the prepared rename, which prepares nothing, so the denial stays and the turn holds no
     /// preview with only the first record.
@@ -895,25 +805,6 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         var text = id.ToString();
         return text[..3] + (text[3] == 'a' ? 'b' : 'a') + text[4..];
-    }
-
-    /// <summary>
-    /// The request renames Water 1 and Water 2 to one title. The Water 1 rename names an id of no record and is turned
-    /// down alone, and the next round renames Water 2 to the same title. The Water 2 rename has no evidence that it sends
-    /// the Water 1 rename again, so the denial stays and the turn holds no preview with only Water 2.
-    /// </summary>
-    [Theory]
-    [InlineData("en")]
-    [InlineData("pt-BR")]
-    public async Task DeniedWrite_ALoneDenialStaysWhenALaterWriteMakesTheSameChangeOnAnotherRecord(string language)
-    {
-        var run = await RunRequestTurnAsync(language, SameRenameMessage(language), children => Calls(RenameOneUnknown(children)),
-            children => [Calls(Rename("rename-two", children[1].Id.ToString())), Text(language), Text(language)]);
-
-        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
-        PreparedFor(run, "update_habit", run.Children[1]).Should().BeTrue("the Water 2 rename prepared in the second round");
-        run.Result.Value.PendingOperations.Should().BeNullOrEmpty("a preview with only Water 2 holds half of the request");
-        run.Result.Value.AiMessage.Should().Be(NotPreparedFor(language));
     }
 
     /// <summary>

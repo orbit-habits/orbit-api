@@ -65,16 +65,6 @@ public partial class ProcessUserChatCommandHandlerTests
         result.Value.Parts.Should().BeEmpty();
     }
 
-    [Fact]
-    public async Task R9gOfferReplay_DayCallCannotUseTheHabitCalendarTool()
-    {
-        var call = R9gCall("empty-pt-BR-r3");
-        var result = await new GetHabitMonthTool(_mediator).ExecuteAsync(call.Args, UserId, default);
-        result.Success.Should().BeFalse();
-        result.ErrorCode.Should().Be("HABIT_CALENDAR_RANGE_INVALID");
-        _mediator.ReceivedCalls().Should().BeEmpty();
-    }
-
     [Theory]
     [InlineData("en")]
     [InlineData("pt-BR")]

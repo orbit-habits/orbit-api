@@ -14,8 +14,8 @@ public sealed class OwedSubscriptionCancellationService(
     TimeProvider clock) : ScheduledServiceBase, IScheduledJob
 {
     public string Name => "owed-subscription-cancellation";
-    public string CronExpression => "* * * * *";
-    protected override TimeSpan Interval => TimeSpan.FromMinutes(1);
+    public string CronExpression => "*/5 * * * *";
+    protected override TimeSpan Interval => TimeSpan.FromMinutes(5);
 
     public async Task RunAsync(CancellationToken cancellationToken)
     {

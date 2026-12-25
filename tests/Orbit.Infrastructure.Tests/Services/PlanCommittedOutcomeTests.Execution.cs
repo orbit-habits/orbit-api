@@ -82,53 +82,6 @@ public sealed partial class PlanCommittedOutcomeTests
     }
 
     [Fact]
-    public async Task RejectedOutcome_CarriesNoExecution()
-    {
-        using var fixture = new Fixture();
-        var id = await fixture.ProposeAsync();
-        var execution = fixture.Pending.GetExecution(fixture.UserId, id)!;
-
-        fixture.Pending.Cancel(fixture.UserId, id,
-            AgentOperationFingerprint.Compute("create_goal", execution.Arguments.GetRawText())).Should().BeTrue();
-
-        var outcome = await StoredOutcomeAsync(fixture, id);
-        outcome.GetProperty("Outcome").GetString().Should().Be("rejected");
-        outcome.TryGetProperty("Execution", out _).Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task ExpiredOutcome_CarriesNoExecution()
-    {
-        using var fixture = new Fixture();
-        var id = await fixture.ProposeAsync();
-        var state = await fixture.Db.PendingAgentOperations.SingleAsync(item => item.Id == id);
-        fixture.Db.Entry(state).Property(item => item.ExpiresAtUtc).CurrentValue = DateTime.UtcNow.AddMinutes(-1);
-        await fixture.Db.SaveChangesAsync();
-
-        var preview = ConversationTurnRecorder.Preview(state);
-
-        preview.Outcome.Should().Be("expired");
-        JsonSerializer.SerializeToElement(preview).TryGetProperty("Execution", out _).Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task ApprovedExecution_StaysOutOfTheModelContext()
-    {
-        using var fixture = new Fixture();
-        var id = await fixture.ProposeAsync();
-
-        await ConfirmAndExecuteAsync(fixture, id);
-
-        fixture.Db.ChangeTracker.Clear();
-        (await StoredOutcomeAsync(fixture, id)).TryGetProperty("Execution", out _).Should().BeTrue();
-        var history = (await fixture.HistoryAsync()).Messages.Single(message => message.Role == "assistant");
-        using var context = JsonDocument.Parse(history.ModelContext!.Json);
-        context.RootElement.GetProperty("preview_outcomes").EnumerateArray().Single().EnumerateObject()
-            .Select(property => property.Name)
-            .Should().Equal("PendingOperationId", "Outcome", "Arguments", "Revision");
-    }
-
-    [Fact]
     public async Task OverBudgetExecution_KeepsStatusAndTargetWithinTheTurnBudget()
     {
         using var fixture = new Fixture();

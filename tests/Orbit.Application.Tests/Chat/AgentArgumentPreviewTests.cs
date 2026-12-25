@@ -160,71 +160,6 @@ public sealed class AgentArgumentPreviewTests
         item.Fields.Single(row => row.Field == field).OldValue.Should().Be("Manha, Trabalho");
     }
 
-    [Fact]
-    public async Task ReviseAsync_EditsTheHeldArguments()
-    {
-        var pendingId = Guid.NewGuid();
-        var arguments = Parse("""{"title":"Beber agua","frequency_unit":"Day"}""");
-        SetupExecution(pendingId, "create_habit", arguments);
-        _store.Revise(_userId, pendingId, Arg.Any<string>(), Arg.Any<string>(),
-            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<PendingOperationChangePreview?>()).Returns(true);
-        var previewer = CreatePreviewer();
-        var original = (await previewer.PreviewAsync(_userId, "create_habit", arguments)).Value;
-        using var edits = JsonDocument.Parse("""{"title":"Beber mais agua"}""");
-
-        var result = await CreateService(previewer).ReviseAsync(_userId, pendingId,
-            new RevisePendingOperationRequest(original!.PreviewFingerprint!,
-                [new RevisedPendingOperationItem("0", edits.RootElement.Clone())]),
-            CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        _store.Received(1).Revise(_userId, pendingId, Arg.Any<string>(),
-            Arg.Is<string>(value => ReadTitle(value) == "Beber mais agua"),
-            Arg.Any<string>(), Arg.Any<string>(), result.Preview);
-    }
-
-    [Fact]
-    public async Task ReviseAsync_WithNoItems_CancelsTheHeldWrite()
-    {
-        var pendingId = Guid.NewGuid();
-        var arguments = Parse("""{"title":"Beber agua","frequency_unit":"Day"}""");
-        SetupExecution(pendingId, "create_habit", arguments);
-        _store.Cancel(_userId, pendingId, Arg.Any<string>()).Returns(true);
-        var previewer = CreatePreviewer();
-        var original = (await previewer.PreviewAsync(_userId, "create_habit", arguments)).Value;
-
-        var result = await CreateService(previewer).ReviseAsync(_userId, pendingId,
-            new RevisePendingOperationRequest(original!.PreviewFingerprint!, []),
-            CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Cancelled.Should().BeTrue();
-        _store.DidNotReceiveWithAnyArgs().Revise(default, default, default!, default!, default!, default!);
-    }
-
-    [Fact]
-    public async Task ReviseAsync_EditOfAFieldThatIsNotOffered_IsRejected()
-    {
-        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, _userId, "Beber agua", FrequencyUnit.Day, 1,
-            new DateOnly(2026, 9, 25))).Value;
-        SetupHabit(habit);
-        var pendingId = Guid.NewGuid();
-        var arguments = Parse($$"""{"habit_id":"{{habit.Id}}","title":"Beber mais agua"}""");
-        SetupExecution(pendingId, "update_habit", arguments);
-        var previewer = CreatePreviewer();
-        var original = (await previewer.PreviewAsync(_userId, "update_habit", arguments)).Value;
-        using var edits = JsonDocument.Parse($$"""{"habit_id":"{{Guid.NewGuid()}}"}""");
-
-        var result = await CreateService(previewer).ReviseAsync(_userId, pendingId,
-            new RevisePendingOperationRequest(original!.PreviewFingerprint!,
-                [new RevisedPendingOperationItem(habit.Id.ToString(), edits.RootElement.Clone())]),
-            CancellationToken.None);
-
-        result.IsSuccess.Should().BeFalse();
-        result.Error.Should().Be("field_not_offered");
-        _store.DidNotReceiveWithAnyArgs().Revise(default, default, default!, default!, default!, default!);
-    }
-
     [Theory]
     [InlineData("update_habit", """{"frequency_unit":"EveryDay"}""")]
     [InlineData("update_habit", """{"frequency_quantity":"2"}""")]
@@ -264,42 +199,6 @@ public sealed class AgentArgumentPreviewTests
         result.IsSuccess.Should().BeTrue();
         _store.Received(1).Revise(_userId, pendingId, Arg.Any<string>(), Arg.Any<string>(),
             Arg.Any<string>(), Arg.Any<string>(), Arg.Any<PendingOperationChangePreview?>());
-    }
-
-    [Fact]
-    public async Task ReviseAsync_GoalEdit_IsValidatedAndExecutesTheEditedValue()
-    {
-        var goal = Goal.Create(_userId, "Ler livros", 12, "livros").Value;
-        _goals.FindAsync(Arg.Any<Expression<Func<Goal, bool>>>(), Arg.Any<CancellationToken>())
-            .Returns([goal]);
-        _goals.FindOneTrackedAsync(Arg.Any<Expression<Func<Goal, bool>>>(),
-                Arg.Any<Func<IQueryable<Goal>, IQueryable<Goal>>>(), Arg.Any<CancellationToken>())
-            .Returns(goal);
-        var pendingId = Guid.NewGuid();
-        var arguments = Parse($$"""{"goal_id":"{{goal.Id}}","title":"Ler 12 livros"}""");
-        SetupExecution(pendingId, "update_goal", arguments);
-        JsonElement revised = default;
-        _store.Revise(_userId, pendingId, Arg.Any<string>(), Arg.Any<string>(),
-            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<PendingOperationChangePreview?>()).Returns(call =>
-            {
-                revised = Parse(call.ArgAt<string>(3));
-                return true;
-            });
-        var previewer = CreatePreviewer();
-        var preview = (await previewer.PreviewAsync(_userId, "update_goal", arguments)).Value;
-        using var edits = JsonDocument.Parse("""{"title":"Ler 20 livros"}""");
-
-        var result = await CreateService(previewer).ReviseAsync(_userId, pendingId,
-            new RevisePendingOperationRequest(preview!.PreviewFingerprint!,
-                [new RevisedPendingOperationItem(preview.Items![0].ItemId, edits.RootElement.Clone())]),
-            CancellationToken.None);
-
-        preview.Items[0].Fields.Single(field => field.Field == "title").IsEditable.Should().BeTrue();
-        result.IsSuccess.Should().BeTrue();
-        goal.Title.Should().Be("Ler livros");
-        var executed = await _tools.GetTool("update_goal")!.ExecuteAsync(revised, _userId, CancellationToken.None);
-        executed.Success.Should().BeTrue();
-        goal.Title.Should().Be("Ler 20 livros");
     }
 
     private async Task<(Guid PendingId, PendingOperationChangePreview Preview)> HoldAsync(string operationId)

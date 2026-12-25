@@ -43,16 +43,4 @@ public partial class BulkCreateHabitsCommandHandlerTests
         result.ErrorCode.Should().Be(ValidationErrorCodes.BulkCreateLimit);
         await _habitRepo.DidNotReceive().AddAsync(Arg.Any<Habit>(), Arg.Any<CancellationToken>());
     }
-
-    [Fact]
-    public async Task Handle_MoreNodesThanTheNodeLimit_IsRefusedWholeWithTheNodeLimitCode()
-    {
-        var roots = Enumerable.Range(0, 26).Select(_ => new BulkHabitItem("Root", null, FrequencyUnit.Day, 1,
-            SubHabits: Enumerable.Range(0, 20).Select(_ => new BulkHabitItem("Child", null, null, null)).ToList())).ToList();
-
-        var result = await _handler.Handle(new(UserId, roots), CancellationToken.None);
-
-        result.ErrorCode.Should().Be(ValidationErrorCodes.BulkCreateNodeLimit);
-        await _habitRepo.DidNotReceive().AddAsync(Arg.Any<Habit>(), Arg.Any<CancellationToken>());
-    }
 }

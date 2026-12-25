@@ -1,7 +1,6 @@
 using System.Reflection;
 using System.Numerics;
 using System.Globalization;
-using Xunit.Abstractions;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using FluentAssertions;
@@ -14,7 +13,7 @@ using Orbit.Domain.Models;
 
 namespace Orbit.Infrastructure.Tests.Controllers;
 
-public partial class HabitEnumContractTests(ITestOutputHelper output)
+public partial class HabitEnumContractTests
 {
     private static readonly JsonSerializerOptions Mvc = ReminderInputContractTests.MvcOptions();
     private static readonly Type[] RequestTypes =

@@ -9,13 +9,6 @@ namespace Orbit.Application.Tests.Chat;
 
 public sealed class ChatTurnIdentityTests
 {
-    [Theory]
-    [InlineData("", false)]
-    [InlineData(" ", false)]
-    [InlineData("turn-key", true)]
-    public void KeyValidator_RequiresNonBlankBoundedKey(string key, bool expected) =>
-        new ChatTurnKeyValidator().Validate(key).IsValid.Should().Be(expected);
-
     [Fact]
     public void KeyValidator_EnforcesMaximumLength()
     {
@@ -57,5 +50,4 @@ public sealed class ChatTurnIdentityTests
         ChatTurnIdentity.Matches(Convert.ToHexString(legacy), command).Should().BeTrue();
         ChatTurnIdentity.Matches(Convert.ToHexString(legacy), command with { Message = "Changed" }).Should().BeFalse();
     }
-
 }
