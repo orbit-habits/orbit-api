@@ -243,12 +243,16 @@ public class Goal : Entity, ITimestamped, ISoftDeletable
         if (coreFieldsValidation is not null)
             return Result.Failure<GoalEditTransition>(coreFieldsValidation);
 
+        var targetChanged = TargetValue != targetValue;
         Title = title.Trim();
         Description = description?.Trim();
         TargetValue = targetValue;
         Unit = unit.Trim();
         Deadline = deadline;
         UpdatedAtUtc = DateTime.UtcNow;
+
+        if (!targetChanged)
+            return Result.Success(GoalEditTransition.None);
 
         if (Status == GoalStatus.Active && CurrentValue >= TargetValue)
         {

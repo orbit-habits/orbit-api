@@ -157,7 +157,7 @@ public class BulkUpdateGoalsCommandHandler(
             return $"Keep the progress note to {AppConstants.MaxGoalProgressNoteLength} characters.";
         if (item.Status is { } defined && !Enum.IsDefined(defined))
             return ErrorMessages.InvalidGoalStatus.Message;
-        if (item.Deadline is { } deadline && deadline < today)
+        if (item.Deadline is { } deadline && deadline < today && deadline != goal.Deadline)
             return ErrorMessages.DeadlineInPast.Message;
 
         var statusAfterFields = StatusAfterFields(goal, item);
@@ -177,9 +177,8 @@ public class BulkUpdateGoalsCommandHandler(
 
     private static GoalStatus StatusAfterFields(Goal goal, BulkGoalUpdateItem item)
     {
-        if (!item.HasFields)
+        if (item.TargetValue is not { } target || target == goal.TargetValue)
             return goal.Status;
-        var target = item.TargetValue ?? goal.TargetValue;
         return goal.Status switch
         {
             GoalStatus.Active when goal.CurrentValue >= target => GoalStatus.Completed,

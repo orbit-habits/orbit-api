@@ -18,7 +18,23 @@ namespace Orbit.Api.Controllers;
 public partial class GoalsController(IMediator mediator, ILogger<GoalsController> logger) : ControllerBase
 {
     public record CreateGoalRequest(string Title, string? Description, [property: JsonRequired] decimal TargetValue, string Unit, DateOnly? Deadline = null, GoalType Type = GoalType.Standard, IReadOnlyList<Guid>? HabitIds = null);
-    public record UpdateGoalRequest(string Title, string? Description, [property: JsonRequired] decimal TargetValue, string Unit, DateOnly? Deadline = null);
+    /// <summary>A request with no description keeps the stored text. A null description removes it.</summary>
+    public record UpdateGoalRequest(string Title, [property: JsonRequired] decimal TargetValue, string Unit, DateOnly? Deadline = null)
+    {
+        private string? _description;
+
+        public string? Description
+        {
+            get => _description;
+            set
+            {
+                _description = value;
+                HasDescription = true;
+            }
+        }
+
+        internal bool HasDescription { get; private set; }
+    }
     public record UpdateProgressRequest([property: JsonRequired] decimal CurrentValue, string? Note = null);
     public record UpdateStatusRequest([property: JsonRequired] GoalStatus Status);
     public record ReorderGoalsRequest(IReadOnlyList<GoalPositionRequest> Positions);
@@ -80,7 +96,8 @@ public partial class GoalsController(IMediator mediator, ILogger<GoalsController
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> UpdateGoal(Guid id, [FromBody] UpdateGoalRequest request, CancellationToken cancellationToken)
     {
-        var command = new UpdateGoalCommand(HttpContext.GetUserId(), id, request.Title, request.Description, request.TargetValue, request.Unit, request.Deadline);
+        var command = new UpdateGoalCommand(HttpContext.GetUserId(), id, request.Title, request.Description, request.TargetValue, request.Unit, request.Deadline,
+            KeepDescription: !request.HasDescription);
         var result = await mediator.Send(command, cancellationToken);
         return result.ToPayGateAwareResult(() => NoContent());
     }
