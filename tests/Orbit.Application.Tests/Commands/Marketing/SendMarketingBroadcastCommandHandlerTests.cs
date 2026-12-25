@@ -119,7 +119,8 @@ public class SendMarketingBroadcastCommandHandlerTests
         {
             try
             {
-                await new SendMarketingEmailJob(email, _deliveries, _unitOfWork, _tokenService, Options.Create(_settings))
+                await new SendMarketingEmailJob(email, _deliveries, _unitOfWork, _tokenService, Options.Create(_settings),
+                        Substitute.For<IGenericRepository<User>>(), Substitute.For<IGenericRepository<MarketingContact>>())
                     .ExecuteRecipientAsync((Guid)queued.Args[0], (Guid)queued.Args[1], (string)queued.Args[2], (string)queued.Args[3]);
             }
             catch (Exception exception) { failures.Add(exception); }

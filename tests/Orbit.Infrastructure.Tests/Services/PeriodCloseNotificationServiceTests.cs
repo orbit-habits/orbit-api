@@ -233,7 +233,7 @@ public class PeriodCloseNotificationServiceTests
                 Arg.Any<Guid>(),
                 Arg.Any<CancellationToken>())
             .Returns(call => Task.FromResult(localDates[call.ArgAt<Guid>(1)]));
-        var service = CreateService(dbContext, pushService, userDateService);
+        var service = CreateService(dbContext, pushService, userDateService, hourUtc: 22);
 
         await service.CheckAndSendNotificationsAsync(CancellationToken.None);
 
