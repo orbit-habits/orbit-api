@@ -1186,6 +1186,42 @@ public sealed class ProactiveEngineServiceTests
     }
 
     [Fact]
+    public async Task Current_WithoutAnOpenItemReadsTheDatabaseOnce()
+    {
+        var interceptor = new CountingDbCommandInterceptor();
+        using var h = new Harness(19, interceptor);
+        h.SeedTrigger(ProactiveTrigger.EveningCheckin);
+        h.SeedTrigger(ProactiveTrigger.GoalBehind);
+        await h.Db.SaveChangesAsync();
+        h.Db.ChangeTracker.Clear();
+        interceptor.Reset();
+
+        (await h.Engine.GetCurrentAsync(h.User.Id, default)).Should().BeNull();
+
+        interceptor.CommandCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Current_EndsTheOpenItemOfYesterdayAndTheNextPollReadsTheDatabaseOnce()
+    {
+        var interceptor = new CountingDbCommandInterceptor();
+        using var h = new Harness(19, interceptor);
+        h.SeedTrigger(ProactiveTrigger.EveningCheckin);
+        await h.Run();
+        h.Clock.Now = h.Clock.Now.AddDays(1);
+
+        (await h.Engine.GetCurrentAsync(h.User.Id, default)).Should().BeNull();
+
+        var ended = await h.Db.ProactiveItems.AsNoTracking().SingleAsync();
+        ended.EndReason.Should().Be(ProactiveEndReason.DayEnded);
+        interceptor.Reset();
+
+        (await h.Engine.GetCurrentAsync(h.User.Id, default)).Should().BeNull();
+
+        interceptor.CommandCount.Should().Be(1);
+    }
+
+    [Fact]
     public async Task GoalCooldown_IsPerGoalAndLocalDate()
     {
         using var h = new Harness(19);

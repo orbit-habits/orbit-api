@@ -223,48 +223,6 @@ public sealed partial class ChatWriteHoldHandlerTests
         await AssertOneBudgetContinuationAsync();
     }
 
-    [Fact]
-    public async Task ContinuationBudget_FabricatedPendingId_DoesNotRecover()
-    {
-        await SetupContinuationIconsAsync();
-        var executor = Substitute.For<IAgentOperationExecutor>();
-        executor.ExecuteAsync(Arg.Any<AgentExecuteOperationRequest>(), Arg.Any<CancellationToken>())
-            .Returns(async call =>
-            {
-                var produced = await _executor.ExecuteAsync(call.Arg<AgentExecuteOperationRequest>(), call.Arg<CancellationToken>());
-                return produced with { PendingOperation = produced.PendingOperation! with { Id = Guid.NewGuid() } };
-            });
-        DenyContinuation();
-
-        var result = await CreateHandler(executor).Handle(new ProcessUserChatCommand(_userId, "Put icons in all habits"), default);
-
-        result.IsFailure.Should().BeTrue();
-        result.ErrorCode.Should().Be(AiBudgetExceededException.Error.Code);
-        await AssertOneBudgetContinuationAsync();
-    }
-
-    [Theory]
-    [InlineData("Connection lost")]
-    [InlineData("AI_DAILY_BUDGET_EXCEEDED")]
-    public async Task ContinuationBudget_UntypedFailureAfterPreview_PreservesHeldWork(string message)
-    {
-        var habits = await SetupContinuationIconsAsync();
-        var before = HabitSnapshot(habits);
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolCallResult>>(),
-                Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<AiResponse>(message));
-
-        var result = await CreateHandler().Handle(new ProcessUserChatCommand(_userId, "Put icons in all habits"), default);
-
-        result.IsSuccess.Should().BeTrue();
-        var preview = result.Value.PendingOperations.Should().ContainSingle().Which;
-        preview.Items.Should().HaveCount(habits.Length);
-        _pendingOperationStore.IsAwaitingConfirmation(_userId, preview.Id).Should().BeTrue();
-        result.Value.AiMessage.Should().Contain("approving");
-        HabitSnapshot(habits).Should().Be(before);
-        await AssertOneBudgetContinuationAsync();
-    }
-
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

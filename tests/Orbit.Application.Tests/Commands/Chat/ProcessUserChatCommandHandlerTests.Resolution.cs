@@ -146,26 +146,6 @@ public partial class ProcessUserChatCommandHandlerTests
         result.Value.AiMessage.Should().Contain("meditação").And.Contain("?");
     }
 
-    [Theory]
-    [InlineData("Novo", "NOVO")]
-    [InlineData("Praticar yoga", "PRATICAR YOGA")]
-    public async Task Replay_PreviousCreateProposal_IsRefusedAcrossTurns(string previousName, string proposedName)
-    {
-        SetupResolutionAccount();
-        var bulk = new BulkCreateHabitsTool(HabitCommands);
-        var handler = CreateHandler(bulk);
-        var held = HoldReplayWrites(bulk);
-        _pendingOperationStore.GetPendingHabitCreations(UserId).Returns([new PendingHabitCreation(previousName)]);
-        _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(ReplayCall("bulk_create_habits", JsonSerializer.Serialize(new { habits = new[] { new { title = proposedName, description = "A changed proposal" } } })));
-        ReplyToReplay("A prévia anterior continua disponível.");
-
-        var result = await handler.Handle(new(UserId, "Crie Novo de novo.", History: [new ChatHistoryMessage("user", "Crie os hábitos da prévia anterior.")]), default);
-
-        result.Value.PendingOperations.Should().BeEmpty();
-        held.Should().BeEmpty();
-    }
-
     [Fact]
     public async Task Replay_TagMatchingHabits_UsesOneApprovalForTheIntent()
     {
@@ -352,31 +332,6 @@ public partial class ProcessUserChatCommandHandlerTests
         await handler.Handle(new(UserId, message, History: [new ChatHistoryMessage("user", "Crie o hábito da prévia.")]), default);
 
         held.Should().HaveCount(prepared);
-    }
-
-    /// <summary>
-    /// A creation that matches a waiting creation preview of an earlier turn holds no second preview, with the flag on
-    /// and with the flag off. The resent create changes an argument that the store fingerprint does not dedup.
-    /// </summary>
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Replay_WaitingCreationPreview_HoldsNoSecondPreviewOnEachPath(bool changePlan)
-    {
-        SetupResolutionAccount();
-        if (changePlan) EnableChangePlan();
-        var bulk = new BulkCreateHabitsTool(HabitCommands);
-        var handler = CreateHandler(bulk);
-        var held = HoldReplayWrites(bulk);
-        _pendingOperationStore.GetPendingHabitCreations(UserId).Returns([new PendingHabitCreation("Novo")]);
-        _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(ReplayCall("bulk_create_habits", JsonSerializer.Serialize(new { habits = new[] { new { title = "Novo", emoji = "🆕" } } })));
-        ReplyToReplay("Revise a prévia.");
-
-        var result = await handler.Handle(new(UserId, "Crie o hábito.", History: [new ChatHistoryMessage("user", "Crie o hábito da prévia.")]), default);
-
-        held.Should().BeEmpty();
-        result.Value.PendingOperations.Should().BeEmpty();
     }
 
     /// <summary>

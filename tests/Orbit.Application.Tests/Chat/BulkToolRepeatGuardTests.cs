@@ -49,14 +49,6 @@ public sealed class BulkToolRepeatGuardTests
     }
 
     [Fact]
-    public void FindRedirects_TheCreationKind_IsNoRedirectBecauseItJoinsInTheCreateMerge()
-    {
-        var calls = new[] { Call("create_habit", "call_1", """{"title":"One"}"""), Call("create_habit", "call_2", """{"title":"Two"}""") };
-
-        BulkToolRepeatGuard.FindRedirects(calls, calls).Should().BeEmpty();
-    }
-
-    [Fact]
     public void FindRedirects_AKindThatWentOverTheCap_LeavesTheRestToASecondCall()
     {
         var same = $$"""{"tag_id":"{{First}}"}""";

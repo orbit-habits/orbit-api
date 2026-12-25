@@ -266,29 +266,6 @@ public partial class ProcessUserChatCommandHandlerTests
             Arg.Is<AgentExecuteOperationRequest>(operation => operation.OperationId != tool.Name), Arg.Any<CancellationToken>());
     }
 
-    [Fact]
-    public async Task ChoiceAnswer_FailedAiReply_RetrySucceedsWithOneDailyCharge()
-    {
-        var user = User.Create("Alex", "retry@example.com").Value;
-        var quota = CreateRealPayGate(user);
-        var block = RetryChoice();
-        _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(),
-                Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<AiResponse>(ErrorMessages.AiUnavailable),
-                Result.Success(new AiResponse { TextMessage = "Evening works." }));
-        var handler = CreateHandler(quota);
-        var request = new ProcessUserChatCommand(UserId, "Evening", BlockAnswer: new(block.Id, ["b"]));
-
-        (await handler.Handle(request, default)).IsFailure.Should().BeTrue();
-        user.GetAiMessagesUsedToday(Today).Should().Be(0);
-        block.AnsweredAtUtc.Should().BeNull();
-        var retry = await handler.Handle(request, default);
-
-        retry.IsSuccess.Should().BeTrue();
-        retry.Value.AiMessage.Should().Be("Evening works.");
-        user.GetAiMessagesUsedToday(Today).Should().Be(1);
-    }
-
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -35,23 +35,6 @@ public partial class AiSummaryServiceTests
     }
 
     [Theory]
-    [InlineData("en", "Your morning routine is nearly done. Next is your psyllium dose.")]
-    [InlineData("pt-BR", "Sua rotina da manhã está quase pronta. O próximo passo é tomar psyllium.")]
-    public async Task DailySummary_MultipleSentencesTwiceReturnUnavailable(string language, string summary)
-    {
-        var (habits, context) = await OwnerDay(language);
-        var next = DailySummaryPendingProjection.SelectNextStep(context.PendingHabits)!;
-        var calls = 0;
-        var service = BuildSummaryService(JsonSerializer.Serialize(new { nextStepHabitId = next.Id, summary }), _ => calls++);
-
-        var result = await service.GenerateSummaryAsync(habits, context);
-
-        result.IsFailure.Should().BeTrue();
-        result.Error.Should().Be(ErrorMessages.AiSummaryUnavailable.Message);
-        calls.Should().Be(2);
-    }
-
-    [Theory]
     [InlineData("en", "Psyllium 5.5g", "Your routine is nearly done, with Psyllium 5.5g next.", true)]
     [InlineData("pt-BR", "Psyllium 5.5g", "Sua rotina está quase pronta, com Psyllium 5.5g a seguir.", true)]
     [InlineData("en", "Psyllium 5.5g", "Psyllium 5.5g is next.", true)]

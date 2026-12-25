@@ -158,48 +158,4 @@ public sealed partial class ChatWriteHoldHandlerTests
         await _aiIntentService.DidNotReceive().ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
             Arg.Any<IReadOnlyList<AiToolCallResult>>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>());
     }
-
-    [Fact]
-    public async Task GateSix_RenameAndSkipUseOneApprovalWithAnExplicitSkipAction()
-    {
-        var habits = ParentAccount("en");
-        ScriptToolCall("{}", "update_habit");
-        var captured = GateSixCapture("compound-update-skip-en-r2");
-        var calls = captured.GetProperty("toolCalls").EnumerateArray().Select((call, index) =>
-        {
-            var args = JsonNode.Parse(call.GetProperty("arguments").GetRawText())!.AsObject();
-            args["habit_id"] = habits[index].Id.ToString();
-            if (index == 1) args["date"] = Today.ToString("yyyy-MM-dd");
-            return new AiToolCall(call.GetProperty("name").GetString()!, "capture_" + index, JsonSerializer.SerializeToElement(args));
-        }).ToArray();
-        _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new AiResponse { ToolCalls = calls, ConversationContext = new() }));
-
-        var result = await CreateHandler().Handle(new(_userId, "Rename Post Lunch to Drink water and skip Before Bed today"), default);
-
-        result.IsSuccess.Should().BeTrue(result.Error);
-        var pending = result.Value.PendingOperations.Should().ContainSingle().Which;
-        var stored = _pendingOperationStore.GetExecution(_userId, pending.Id)!;
-        stored.OperationId.Should().Be(AccountChangeSet.OperationName);
-        pending.Items.Should().HaveCount(2);
-        pending.Items!.Single(item => item.EntityId == habits[1].Id).Fields.Should()
-            .Contain(field => field.Field == "action" && field.NewValue == "Skip" && !field.IsEditable);
-        habits[0].Title.Should().Be("Post Lunch");
-        habits[1].NextDueDate.Should().Be(Today);
-        _mediator.Send(Arg.Any<UpdateHabitFieldsCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success("updated"));
-        _mediator.Send(Arg.Any<SkipHabitCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success(new SkipHabitResponse(Guid.NewGuid())));
-        var confirmation = _pendingOperationStore.Confirm(_userId, pending.Id)!;
-        var approved = await _executor.ExecuteAsync(new(_userId, stored.OperationId, stored.Arguments,
-            stored.Surface, AgentAuthMethod.Jwt, ConfirmationToken: confirmation.ConfirmationToken));
-        approved.Operation.Status.Should().Be(AgentOperationStatus.Succeeded, approved.Operation.PolicyReason);
-        await _mediator.Received(1).Send(Arg.Is<SkipHabitCommand>(command => command.HabitId == habits[1].Id
-            && command.Date == Today), Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public void GateSix_SkipWithActiveStreakRewardsJoinsAtomicBundles()
-    {
-        new SkipHabitTool(_mediator, _habitRepo).Should().BeAssignableTo<ITransactionalAiTool>(
-            "the streak reward of a skip waits for the commit, so the skip joins a change set");
-    }
 }

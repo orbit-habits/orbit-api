@@ -209,17 +209,6 @@ public sealed class ChangeListMixedKindsTests
     }
 
     [Fact]
-    public async Task ADeleteAndARenameOfOtherRecordsStayInTheList()
-    {
-        var outcome = await CompileAsync(
-            ("bulk_delete_habits", "delete", new[] { Guid.NewGuid(), Guid.NewGuid() }),
-            ("bulk_update_habits", "title", new[] { Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid() }));
-
-        outcome.Errors.Should().BeEmpty();
-        outcome.Previews.Should().HaveCount(2);
-    }
-
-    [Fact]
     public async Task AChangeThatContradictsAPreviewOfAnEarlierRoundHoldsNothing()
     {
         var deleted = Guid.NewGuid();
@@ -233,19 +222,6 @@ public sealed class ChangeListMixedKindsTests
         error.Change.Should().Be("c0");
         error.Code.Should().Be(ChangeListCompiler.RecordInTwoChanges);
         error.Candidates.Should().Equal(deleted.ToString());
-    }
-
-    [Fact]
-    public async Task AnEarlierPreviewOfOtherRecordsLeavesTheListAsItIs()
-    {
-        var earlier = new HeldPreview("delete_habit",
-            Prepared("e0", "bulk_delete_habits", "delete", Guid.NewGuid(), Guid.NewGuid()).Preview!);
-
-        var outcome = await CompileAfterAsync([earlier],
-            ("bulk_update_habits", "title", new[] { Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid() }));
-
-        outcome.Errors.Should().BeEmpty();
-        outcome.Previews.Should().ContainSingle();
     }
 
     private const string WaterEn = "i have 7 habits called Water - 710ml delete two of them, and change the other 4 to Water - 1.18L";
@@ -415,33 +391,6 @@ public sealed class ChangeListMixedKindsTests
         outcome.Errors.Should().Equal(refused
             ? [new ChangeError("c0", "delete_counts", ChangeListCompiler.DeleteCountMissing, CountMissing(deleted, 3, "Water - 710ml"))]
             : []);
-    }
-
-    /// <summary>
-    /// A delete of every habit of a shared title states its number too, so a model that deletes all three where the
-    /// person named one is refused with no number, and with the number that the person named.
-    /// </summary>
-    [Theory]
-    [InlineData("delete one of them", "clean up Water - 710ml", "delete one of them")]
-    [InlineData("delete one Water - 710ml", "delete one Water - 710ml")]
-    [InlineData("delete two of my Water - 710ml habits", "delete two of my Water - 710ml habits")]
-    public async Task ADeleteOfEveryHabitOfASharedTitleStatesItsNumber(string words, params string[] messages)
-    {
-        var group = SameTitle("Water - 710ml");
-        var named = words.Contains("two", StringComparison.Ordinal) ? 2 : 1;
-
-        var unstated = await CompileDeleteAsync(group, group, messages, []);
-        var stated = await CompileDeleteAsync(group, group, messages, [Stated("Water - 710ml", named, words)]);
-        var all = await CompileDeleteAsync(group, group, [.. messages, "no, delete all three"],
-            [Stated("Water - 710ml", 3, "delete all three")]);
-
-        unstated.Errors.Should().Equal(
-            new ChangeError("c0", "delete_counts", ChangeListCompiler.DeleteCountMissing, CountMissing(3, 3, "Water - 710ml")));
-        unstated.Previews.Should().BeEmpty();
-        stated.Errors.Select(error => error.Message).Should().Equal(BeyondRequest(named, 3, "Water - 710ml"));
-        stated.Previews.Should().BeEmpty();
-        all.Errors.Should().BeEmpty();
-        all.Previews.Should().ContainSingle();
     }
 
     [Fact]

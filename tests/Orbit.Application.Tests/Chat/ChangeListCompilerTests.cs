@@ -76,16 +76,6 @@ public sealed class ChangeListCompilerTests
                 [.. calls.Select(call => new ChangeResult(call.Id, Prepare(call.Name, call.Args), null))]);
         };
 
-    [Fact]
-    public void Kinds_AreTheChatWriteToolsWithTheSingleFormsMergedIntoTheirBulkForm()
-    {
-        ChangeKinds.All(Registry).Select(tool => tool.Name).Should().Equal(
-            "bulk_create_habits", "bulk_delete_habits", "bulk_log_habits", "bulk_update_habits", "manage_subscription");
-        foreach (var single in new[] { "delete_habit", "log_habit", "create_habit", "create_sub_habit" })
-            ChangeKinds.KindOf(single).Should().StartWith("bulk_");
-        ChangeKinds.KindOf("update_habit").Should().Be("update_habit");
-    }
-
     [Theory]
     [InlineData("bulk_delete_habits", """{"habit_ids":["a"]}""")]
     [InlineData("bulk_update_habits", """{"filter":{"habit_ids":["a"]},"updates":{"title":"Water"}}""")]

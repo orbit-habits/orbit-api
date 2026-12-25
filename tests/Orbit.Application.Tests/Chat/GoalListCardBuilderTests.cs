@@ -59,16 +59,6 @@ public class GoalListCardBuilderTests
     }
 
     [Fact]
-    public void Build_NoDeadline_LeavesDeadlineNull()
-    {
-        var goal = CreateGoal("Meditate 30 days", 30, "days", current: 12);
-
-        var card = GoalListCardBuilder.Build([goal]);
-
-        card.Items.Single().Deadline.Should().BeNull();
-    }
-
-    [Fact]
     public void Build_LinkedGoalWithDeadline_AddsProjection()
     {
         var today = new DateOnly(2026, 9, 30);

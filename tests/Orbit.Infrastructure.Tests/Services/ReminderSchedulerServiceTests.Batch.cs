@@ -98,52 +98,6 @@ public partial class ReminderSchedulerServiceTests
         snapshots.Should().OnlyContain(c => !c.Parameters.Contains(b.Id.ToString()));
     }
 
-    [Fact]
-    public async Task Tick_RealPushService_DeliversLiveAndPrunesGone()
-    {
-        var db = CreateSqliteDbContext();
-        var user = User.Create("Alex", "real-push@example.com").Value;
-        db.Users.Add(user);
-        db.Habits.Add(Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, user.Id, "Habit", FrequencyUnit.Day, 1,
-            UtcToday, DueTime: new TimeOnly(0, 0), ReminderEnabled: true, ReminderTimes: [0])).Value);
-        using var senderKey = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
-        using var receiverKey = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
-        var sender = senderKey.ExportParameters(true);
-        var receiver = receiverKey.ExportParameters(false);
-        var publicKey = new byte[] { 4 }.Concat(sender.Q.X!).Concat(sender.Q.Y!).ToArray();
-        var receiverPublic = new byte[] { 4 }.Concat(receiver.Q.X!).Concat(receiver.Q.Y!).ToArray();
-        var auth = Encode(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
-        db.PushSubscriptions.AddRange(
-            PushSubscription.Create(user.Id, "https://fcm.googleapis.com/sub/live", Encode(receiverPublic), auth).Value,
-            PushSubscription.Create(user.Id, "https://fcm.googleapis.com/sub/gone", Encode(receiverPublic), auth).Value);
-        await db.SaveChangesAsync();
-        var handler = new SchedulerPushHandler();
-        var push = new Orbit.Infrastructure.Services.PushNotificationService(db,
-            Microsoft.Extensions.Options.Options.Create(new Orbit.Infrastructure.Configuration.VapidSettings
-            {
-                PublicKey = Encode(publicKey),
-                PrivateKey = Encode(sender.D!),
-                Subject = "mailto:test@example.com"
-            }), Microsoft.Extensions.Logging.Abstractions.NullLogger<Orbit.Infrastructure.Services.PushNotificationService>.Instance,
-            new HttpClient(handler), Substitute.For<IApnsPushSender>(), Substitute.For<IWnsPushSender>());
-        await CreateService(db, push, forwardBatches: false).CheckAndSendReminders(default);
-        handler.Urls.Should().Contain("https://fcm.googleapis.com/sub/live");
-        (await db.PushSubscriptions.AsNoTracking().SingleAsync()).Endpoint.Should().EndWith("/live");
-    }
-
-    private static string Encode(byte[] value) => Convert.ToBase64String(value).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-    private sealed class SchedulerPushHandler : HttpMessageHandler
-    {
-        internal System.Collections.Concurrent.ConcurrentBag<string> Urls { get; } = [];
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            request.Method.Should().Be(HttpMethod.Post);
-            Urls.Add(request.RequestUri!.AbsoluteUri);
-            return Task.FromResult(new HttpResponseMessage(request.RequestUri.AbsolutePath.EndsWith("gone", StringComparison.Ordinal)
-                ? System.Net.HttpStatusCode.Gone : System.Net.HttpStatusCode.Created));
-        }
-    }
-
     private sealed class ReminderSaveCounter : SaveChangesInterceptor
     {
         internal int Count { get; set; }

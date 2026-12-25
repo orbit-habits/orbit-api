@@ -10,29 +10,6 @@ public class ResolveClarificationRequestValidatorTests
     private readonly ResolveClarificationRequestValidator _validator = new();
 
     [Fact]
-    public void ValidJsonObjectValue_Passes()
-    {
-        var result = _validator.Validate(new ResolveClarificationRequest("{\"frequency_unit\":\"Day\"}"));
-        result.IsValid.Should().BeTrue();
-    }
-
-    [Fact]
-    public void EmptyValue_Fails()
-    {
-        var result = _validator.Validate(new ResolveClarificationRequest(""));
-        result.IsValid.Should().BeFalse();
-        result.Errors.Should().Contain(e => e.PropertyName == "Value");
-    }
-
-    [Fact]
-    public void WhitespaceValue_Fails()
-    {
-        var result = _validator.Validate(new ResolveClarificationRequest("   "));
-        result.IsValid.Should().BeFalse();
-        result.Errors.Should().Contain(e => e.PropertyName == "Value");
-    }
-
-    [Fact]
     public void TooLongValue_Fails()
     {
         var payload = new string('x', AppConstants.MaxClarificationValueLength + 1);

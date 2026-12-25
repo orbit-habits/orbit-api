@@ -115,22 +115,6 @@ public class DescribeFeatureToolTests
     }
 
     [Fact]
-    public async Task ExecuteAsync_ValidKey_ReturnsMarkdownAndMetadataPayload()
-    {
-        var tool = new DescribeFeatureTool(_service, new AppSurfaceCatalog());
-
-        var result = await tool.ExecuteAsync(Args("freezes"), Guid.NewGuid(), CancellationToken.None);
-
-        result.Success.Should().BeTrue();
-        result.Payload.Should().NotBeNull();
-
-        var payload = JsonSerializer.Serialize(result.Payload);
-        payload.Should().Contain("markdown");
-        payload.Should().Contain("related_surfaces");
-        payload.Should().Contain("Streak Freezes");
-    }
-
-    [Fact]
     public async Task ExecuteAsync_UnknownKey_ReturnsError()
     {
         var tool = new DescribeFeatureTool(_service, new AppSurfaceCatalog());

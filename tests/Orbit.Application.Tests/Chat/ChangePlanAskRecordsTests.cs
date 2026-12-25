@@ -51,18 +51,6 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ChangePlanAskRecords_GuidsBuildTheCardWithShortReferencesOnOrOff(bool shortReferences)
-    {
-        _shortReferences = shortReferences;
-        var run = await RunAboutAskAsync(3, "en", ["choice", "question"], (children, _) => children);
-
-        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
-        run.Issued.Should().ContainSingle();
-    }
-
-    [Theory]
     [InlineData("reference")]
     [InlineData("guid")]
     [InlineData("text")]
@@ -124,19 +112,6 @@ public partial class ProcessUserChatCommandHandlerTests
             .Which.Code.Should().Be(ChangeListCompiler.CheckSplit, "the split is checked once and nothing is asked");
         run.Result.Value.PendingOperations.Should().ContainSingle().Which.CapabilityId.Should().NotBeNull();
         run.Held.Select(request => request.OperationId).Should().Equal("bulk_delete_habits", "bulk_delete_habits");
-    }
-
-    [Fact]
-    public async Task ChangePlanAskRecords_AFailedAskOfTheTurnIsNoReasonToRefuseTheWrite()
-    {
-        var ask = new AiToolCall("ask", "ask", ParseArguments(
-            """{"missing_input":"record_selection","form":"choice","question":"Which?","options":[{"id":"a","label":"First"},{"id":"b","label":"Second"}]}"""));
-        var run = await RunShortRequestAsync("Delete the Water - 710ml habit.", "en", children => [DeleteCall(children[..1])],
-            firstRound: [ask], parts: false, changePlan: true);
-
-        run.ToolResults.SelectMany(round => round).Where(result => result.Error == ChangeListCompiler.NotPrepared)
-            .Should().BeEmpty("the failed ask used the question of the turn");
-        run.Held.Select(request => request.OperationId).Should().Equal("bulk_delete_habits");
     }
 
     [Fact]

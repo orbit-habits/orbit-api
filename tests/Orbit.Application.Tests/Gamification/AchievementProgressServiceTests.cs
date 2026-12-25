@@ -106,7 +106,9 @@ public class AchievementProgressServiceTests
     private void StubCounts()
     {
         _habitLogRepo.CountAsync(Arg.Any<Expression<Func<HabitLog, bool>>>(), Arg.Any<CancellationToken>()).Returns(42);
-        _goalRepo.CountAsync(Arg.Any<Expression<Func<Goal, bool>>>(), Arg.Any<CancellationToken>()).Returns(7, 3);
+        _goalRepo.ProjectAsync(Arg.Any<Expression<Func<Goal, bool>>>(),
+            Arg.Any<Func<IQueryable<Goal>, IQueryable<GoalTotals>>>(),
+            Arg.Any<CancellationToken>()).Returns([new GoalTotals(7, 3)]);
     }
 
     [Fact]
@@ -138,7 +140,7 @@ public class AchievementProgressServiceTests
         var repositoryQueryCount = _habitRepo.ReceivedCalls().Count()
             + _habitLogRepo.ReceivedCalls().Count()
             + _goalRepo.ReceivedCalls().Count();
-        repositoryQueryCount.Should().Be(6);
+        repositoryQueryCount.Should().Be(5);
     }
 
     [Fact]

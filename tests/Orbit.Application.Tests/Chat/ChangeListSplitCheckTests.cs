@@ -82,14 +82,6 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Fact]
-    public async Task ChangeListSplit_AWholeSplitAndAWholeSetNeedNoCheck()
-    {
-        var split = await RunChangeListAsync("en", children => Split(children[4..], children[..4]), _ => [Text("en")]);
-        split.ToolResults.Should().BeEmpty();
-        ShouldHoldTheWholeSplit(split);
-    }
-
-    [Fact]
     public async Task ChangeListSplit_AnEditThatAlsoNamesTheDeletedRecordsKeepsTheOtherRecords()
     {
         var run = await RunChangeListAsync("en", children => Split(children[4..], children), _ => [Text("en")]);

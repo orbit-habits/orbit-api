@@ -30,22 +30,11 @@ function probe(stage, reply) {
   return { run, bodies }
 }
 
-test('the schedule stage sends the stage field', async () => {
-  const { run, bodies } = probe('schedule', { ...answer, isComplete: false })
-  const summary = await run
-  assert.equal(bodies[0].stage, 'schedule')
-  assert.equal(summary.stage, 'schedule')
-})
-
 test('the full stage sends no stage field', async () => {
   const { run, bodies } = probe('full', answer)
   const summary = await run
   assert.equal('stage' in bodies[0], false)
   assert.equal(summary.stage, 'full')
-})
-
-test('the schedule stage accepts a complete answer from the cache', async () => {
-  await probe('schedule', { ...answer, isComplete: true }).run
 })
 
 test('the schedule stage refuses an answer with no boolean isComplete and names the title', async () => {

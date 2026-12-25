@@ -63,7 +63,7 @@ public static partial class ServiceCollectionExtensions
                 SchemaName = "hangfire",
                 JobExpirationCheckInterval = TimeSpan.FromHours(1)
             })
-            .WithJobExpirationTimeout(TimeSpan.FromDays(7)));
+            .WithJobExpirationTimeout(TimeSpan.FromDays(1)));
         builder.Services.AddHangfireServer(options =>
         {
             options.WorkerCount = 6;

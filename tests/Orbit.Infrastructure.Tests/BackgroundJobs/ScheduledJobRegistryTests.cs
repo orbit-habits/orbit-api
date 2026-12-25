@@ -84,6 +84,14 @@ public class ScheduledJobRegistryTests
         BackgroundServiceHealthCheck.ExpectedIntervals.Should().ContainKey(name);
     }
 
+    [Theory]
+    [InlineData("durable-delivery-recovery")]
+    [InlineData("owed-subscription-cancellation")]
+    public void RecoveryJobs_RunEachFiveMinutes(string name)
+    {
+        BuildAll().Single(job => job.Name == name).CronExpression.Should().Be("*/5 * * * *");
+    }
+
     [Fact]
     public void DurableRegistration_IncludesAllRecurringSchedulers()
     {
@@ -149,7 +157,7 @@ public class ScheduledJobRegistryTests
 
     private static List<IScheduledJob> BuildAll() =>
     [
-        new HangfireHistoryRetentionJob(Substitute.For<Hangfire.JobStorage>(), Substitute.For<Hangfire.IBackgroundJobClient>(), TimeProvider.System, EmptyConfiguration),
+        new HangfireHistoryRetentionJob(Substitute.For<Hangfire.JobStorage>(), Substitute.For<Hangfire.IBackgroundJobClient>(), TimeProvider.System),
         new ChatTurnRetentionJob(ScopeFactory()),
         new Orbit.Infrastructure.Services.Notion.NotionAutoSyncService(ScopeFactory(), TimeProvider.System,
             NullLogger<Orbit.Infrastructure.Services.Notion.NotionAutoSyncService>.Instance),

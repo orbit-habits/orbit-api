@@ -1,0 +1,75 @@
+name: Test Parts
+
+# The slow tests of the API in parts that run at the same time. ci.yml runs them for a pull request, and test.yml runs them on main with coverage.
+on:
+  workflow_call:
+    inputs:
+      coverage:
+        description: Measure the line coverage of each part and upload it as an artifact with the name coverage-<part>
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  application:
+    name: application
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { RunAnalyzers: "false" }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with: { dotnet-version: "10.0.x" }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props', 'Directory.Build.props', 'global.json', '.config/dotnet-tools.json') }}
+          restore-keys: nuget-${{ runner.os }}-
+      - run: dotnet test tests/Orbit.Application.Tests --nologo -v q ${{ inputs.coverage && '--collect "XPlat Code Coverage" --settings coverlet.runsettings --results-directory TestResults' || '' }}
+      - name: Upload the coverage
+        if: inputs.coverage
+        uses: actions/upload-artifact@v7
+        with: { name: "coverage-application", path: TestResults, if-no-files-found: error, overwrite: true, retention-days: 7 }
+
+  infrastructure:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The tests of Hosting and one test of Configuration wait for more than a minute on purpose, so they are in different parts.
+          - { part: services A to G, filter: "FullyQualifiedName~Tests.Hosting.|FullyQualifiedName~Tests.Services.A|FullyQualifiedName~Tests.Services.B|FullyQualifiedName~Tests.Services.C|FullyQualifiedName~Tests.Services.D|FullyQualifiedName~Tests.Services.E|FullyQualifiedName~Tests.Services.F|FullyQualifiedName~Tests.Services.G" }
+          - { part: services H to Z, filter: "FullyQualifiedName~Tests.Services.&FullyQualifiedName!~Tests.Services.A&FullyQualifiedName!~Tests.Services.B&FullyQualifiedName!~Tests.Services.C&FullyQualifiedName!~Tests.Services.D&FullyQualifiedName!~Tests.Services.E&FullyQualifiedName!~Tests.Services.F&FullyQualifiedName!~Tests.Services.G" }
+          - { part: persistence, filter: "FullyQualifiedName~Tests.Persistence." }
+          - { part: controllers, filter: "FullyQualifiedName~Tests.Controllers." }
+          - { part: the rest, filter: "FullyQualifiedName!~Tests.Services.&FullyQualifiedName!~Tests.Hosting.&FullyQualifiedName!~Tests.Persistence.&FullyQualifiedName!~Tests.Controllers." }
+    services:
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_USER: orbit_test, POSTGRES_HOST_AUTH_METHOD: trust, POSTGRES_DB: postgres }
+        ports: ["5432:5432"]
+        options: --tmpfs /var/lib/postgresql/data --health-cmd "pg_isready -U orbit_test -d postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      RunAnalyzers: "false"
+      ORBIT_POSTGRES_TEST_CONNECTION: Host=localhost;Port=5432;Database=postgres;Username=orbit_test
+      ORBIT_MIGRATION_GUARD_BASE: ${{ github.base_ref && format('origin/{0}', github.base_ref) || '' }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-dotnet@v6
+        with: { dotnet-version: "10.0.x" }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props', 'Directory.Build.props', 'global.json', '.config/dotnet-tools.json') }}
+          restore-keys: nuget-${{ runner.os }}-
+      - run: dotnet restore --nologo -v q
+      - run: dotnet test tests/Orbit.Infrastructure.Tests --nologo -v q --filter "${{ matrix.filter }}" ${{ inputs.coverage && '--collect "XPlat Code Coverage" --settings coverlet.runsettings --results-directory TestResults' || '' }}
+      - name: Upload the coverage
+        if: inputs.coverage
+        uses: actions/upload-artifact@v7
+        with: { name: "coverage-${{ matrix.part }}", path: TestResults, if-no-files-found: error, overwrite: true, retention-days: 7 }

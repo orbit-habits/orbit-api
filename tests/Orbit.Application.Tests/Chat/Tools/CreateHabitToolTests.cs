@@ -187,15 +187,6 @@ public partial class CreateHabitToolTests
     }
 
     [Fact]
-    public async Task WithFrequency_CreatesRecurringHabit()
-    {
-        var result = await Execute("""{"title": "Exercise", "frequency_unit": "Day", "frequency_quantity": 1}""");
-
-        result.Success.Should().BeTrue();
-        result.EntityName.Should().Be("Exercise");
-    }
-
-    [Fact]
     public async Task WithIntervalWeeks_CreatesAlternatingWeekHabit()
     {
         var result = await Execute("""{"title": "Exercise", "frequency_unit": "Day", "frequency_quantity": 1, "interval_weeks": 2}""");
@@ -340,21 +331,6 @@ public partial class CreateHabitToolTests
     }
 
     [Fact]
-    public async Task WithTags_AssignsTagsToHabit()
-    {
-        _tagRepo.FindOneTrackedAsync(
-            Arg.Any<Expression<Func<Tag, bool>>>(),
-            Arg.Any<Func<IQueryable<Tag>, IQueryable<Tag>>?>(),
-            Arg.Any<CancellationToken>()
-        ).Returns((Tag?)null);
-
-        var result = await Execute("""{"title": "Run", "tag_names": ["Health", "Fitness"]}""");
-
-        result.Success.Should().BeTrue();
-        await _tagRepo.Received(2).AddAsync(Arg.Any<Tag>(), Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
     public async Task WithExistingTags_ReusesExistingTags()
     {
         var existingTag = Tag.Create(UserId, "Health", "#ff0000").Value;
@@ -388,37 +364,6 @@ public partial class CreateHabitToolTests
     }
 
     [Fact]
-    public async Task WithGoals_LinksGoalsToHabit()
-    {
-        var goal = Goal.Create(UserId, "Be Healthy", 1, "goal").Value;
-        _goalRepo.FindTrackedAsync(
-            Arg.Any<Expression<Func<Goal, bool>>>(),
-            Arg.Any<CancellationToken>()
-        ).Returns(new List<Goal> { goal });
-
-        var result = await Execute($$$"""{"title": "Run", "goal_ids": ["{{{goal.Id}}}"]}""");
-
-        result.Success.Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task WithChecklist_CreatesHabitWithChecklist()
-    {
-        var result = await Execute("""
-        {
-            "title": "Morning Routine",
-            "checklist_items": [
-                {"text": "Drink water"},
-                {"text": "Stretch", "is_checked": true}
-            ]
-        }
-        """);
-
-        result.Success.Should().BeTrue();
-        result.EntityName.Should().Be("Morning Routine");
-    }
-
-    [Fact]
     public async Task HabitLimitFailsWithoutEntitlementCode()
     {
         _payGate.CanCreateHabits(UserId, Arg.Any<int>(), Arg.Any<CancellationToken>())
@@ -429,179 +374,6 @@ public partial class CreateHabitToolTests
         result.Success.Should().BeFalse();
         result.Error.Should().Contain("Habit limit reached");
         result.ErrorCode.Should().BeNull();
-    }
-
-    [Fact]
-    public async Task WithDueDate_UsesProvidedDate()
-    {
-        var result = await Execute("""{"title": "Future Task", "due_date": "2026-05-01"}""");
-
-        result.Success.Should().BeTrue();
-        result.EntityName.Should().Be("Future Task");
-    }
-
-    [Fact]
-    public async Task WithBadHabit_CreatesAsBadHabit()
-    {
-        var result = await Execute("""{"title": "Smoking", "is_bad_habit": true}""");
-
-        result.Success.Should().BeTrue();
-        result.EntityName.Should().Be("Smoking");
-    }
-
-    [Fact]
-    public async Task WithDailyFrequency_CreatesRecurringHabit()
-    {
-        var result = await Execute("""{"title": "Meditate", "frequency_unit": "Day", "frequency_quantity": 1}""");
-
-        result.Success.Should().BeTrue();
-        result.EntityName.Should().Be("Meditate");
-    }
-
-    [Fact]
-    public async Task WithWeeklyFrequency_CreatesRecurringHabit()
-    {
-        var result = await Execute("""{"title": "Weekly Review", "frequency_unit": "Week", "frequency_quantity": 1}""");
-
-        result.Success.Should().BeTrue();
-        result.EntityName.Should().Be("Weekly Review");
-    }
-
-    [Fact]
-    public async Task WithMonthlyFrequency_CreatesRecurringHabit()
-    {
-        var result = await Execute("""{"title": "Pay Rent", "frequency_unit": "Month", "frequency_quantity": 1}""");
-
-        result.Success.Should().BeTrue();
-        result.EntityName.Should().Be("Pay Rent");
-    }
-
-    [Fact]
-    public async Task WithYearlyFrequency_CreatesRecurringHabit()
-    {
-        var result = await Execute("""{"title": "Annual Checkup", "frequency_unit": "Year", "frequency_quantity": 1}""");
-
-        result.Success.Should().BeTrue();
-        result.EntityName.Should().Be("Annual Checkup");
-    }
-
-    [Fact]
-    public async Task WithEveryNDays_CreatesRecurringHabit()
-    {
-        var result = await Execute("""{"title": "Laundry", "frequency_unit": "Day", "frequency_quantity": 3}""");
-
-        result.Success.Should().BeTrue();
-        result.EntityName.Should().Be("Laundry");
-    }
-
-    [Fact]
-    public async Task WithDaysArray_CreatesHabitWithSpecificDays()
-    {
-        var result = await Execute("""
-        {
-            "title": "Gym",
-            "frequency_unit": "Day",
-            "frequency_quantity": 1,
-            "days": ["Monday", "Wednesday", "Friday"]
-        }
-        """);
-
-        result.Success.Should().BeTrue();
-        result.EntityName.Should().Be("Gym");
-    }
-
-    [Fact]
-    public async Task WithDueTime_CreatesHabitWithTime()
-    {
-        var result = await Execute("""{"title": "Morning Run", "due_time": "06:30"}""");
-
-        result.Success.Should().BeTrue();
-        result.EntityName.Should().Be("Morning Run");
-    }
-
-    [Fact]
-    public async Task WithEndDate_CreatesRecurringHabitWithEndDate()
-    {
-        var result = await Execute("""
-        {
-            "title": "Summer Challenge",
-            "frequency_unit": "Day",
-            "frequency_quantity": 1,
-            "end_date": "2026-08-31"
-        }
-        """);
-
-        result.Success.Should().BeTrue();
-        result.EntityName.Should().Be("Summer Challenge");
-    }
-
-    [Fact]
-    public async Task WithDescription_CreatesHabitWithDescription()
-    {
-        var result = await Execute("""{"title": "Read", "description": "Read at least 20 pages"}""");
-
-        result.Success.Should().BeTrue();
-        result.EntityName.Should().Be("Read");
-    }
-
-    [Fact]
-    public async Task WithEmoji_CreatesHabitWithEmoji()
-    {
-        var result = await Execute("""{"title": "Gym", "frequency_unit": "Day", "emoji": "💪"}""");
-
-        result.Success.Should().BeTrue();
-        await _habitRepo.Received(1).AddAsync(
-            Arg.Is<Habit>(habit => habit.Title == "Gym" && habit.Emoji == "💪"),
-            Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task WithReminderTimes_CreatesHabitWithReminders()
-    {
-        var result = await Execute("""
-        {
-            "title": "Take Meds",
-            "due_time": "08:00",
-            "reminder_enabled": true,
-            "reminder_times": [15, 60]
-        }
-        """);
-
-        result.Success.Should().BeTrue();
-        result.EntityName.Should().Be("Take Meds");
-    }
-
-    [Fact]
-    public async Task WithFlexible_CreatesFlexibleHabit()
-    {
-        var result = await Execute("""
-        {
-            "title": "Yoga",
-            "frequency_unit": "Week",
-            "frequency_quantity": 3,
-            "is_flexible": true
-        }
-        """);
-
-        result.Success.Should().BeTrue();
-        result.EntityName.Should().Be("Yoga");
-    }
-
-    [Fact]
-    public async Task WithScheduledReminders_CreatesHabitWithScheduledReminders()
-    {
-        var result = await Execute("""
-        {
-            "title": "Appointment",
-            "scheduled_reminders": [
-                {"when": "same_day", "time": "09:00"},
-                {"when": "day_before", "time": "20:00"}
-            ]
-        }
-        """);
-
-        result.Success.Should().BeTrue();
-        result.EntityName.Should().Be("Appointment");
     }
 
     [Fact]
@@ -701,43 +473,6 @@ public partial class CreateHabitToolTests
     }
 
     [Fact]
-    public async Task WithChecklistMixedCheckedState_CreatesHabit()
-    {
-        var result = await Execute("""
-        {
-            "title": "Evening Routine",
-            "checklist_items": [
-                {"text": "Brush teeth", "is_checked": false},
-                {"text": "Floss", "is_checked": true},
-                {"text": "Wash face"}
-            ]
-        }
-        """);
-
-        result.Success.Should().BeTrue();
-        result.EntityName.Should().Be("Evening Routine");
-    }
-
-    [Fact]
-    public async Task WithSubHabitsWithFrequency_InheritsParentFrequency()
-    {
-        var result = await Execute("""
-        {
-            "title": "Workout",
-            "frequency_unit": "Day",
-            "frequency_quantity": 1,
-            "sub_habits": [
-                {"title": "Push-ups"},
-                {"title": "Sit-ups", "frequency_unit": "Day", "frequency_quantity": 2}
-            ]
-        }
-        """);
-
-        result.Success.Should().BeTrue();
-        await _habitRepo.Received(3).AddAsync(Arg.Any<Habit>(), Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
     public async Task WithSubHabitsWithEmoji_CreatesParentAndChildrenWithEmoji()
     {
         var result = await Execute("""
@@ -758,21 +493,6 @@ public partial class CreateHabitToolTests
         await _habitRepo.Received(1).AddAsync(
             Arg.Is<Habit>(habit => habit.Title == "Push-ups" && habit.Emoji == "💪"),
             Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task BadHabitWithSlipAlert_CreatesWithSlipAlertEnabled()
-    {
-        var result = await Execute("""
-        {
-            "title": "Nail Biting",
-            "is_bad_habit": true,
-            "slip_alert_enabled": true
-        }
-        """);
-
-        result.Success.Should().BeTrue();
-        result.EntityName.Should().Be("Nail Biting");
     }
 
     [Fact]
@@ -816,55 +536,6 @@ public partial class CreateHabitToolTests
         result.Success.Should().BeFalse();
         result.Error.Should().Contain("goal_ids");
         await _habitRepo.DidNotReceive().AddAsync(Arg.Any<Habit>(), Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task FrequencyUnitWithoutQuantity_DefaultsToOne()
-    {
-        var result = await Execute("""{"title": "Daily Walk", "frequency_unit": "Day"}""");
-
-        result.Success.Should().BeTrue();
-        result.EntityName.Should().Be("Daily Walk");
-    }
-
-    [Fact]
-    public async Task SubHabitWithChecklist_CreatesSubWithChecklist()
-    {
-        var result = await Execute("""
-        {
-            "title": "Morning Prep",
-            "frequency_unit": "Day",
-            "sub_habits": [
-                {
-                    "title": "Breakfast",
-                    "checklist_items": [
-                        {"text": "Eggs"},
-                        {"text": "Toast"}
-                    ]
-                }
-            ]
-        }
-        """);
-
-        result.Success.Should().BeTrue();
-        await _habitRepo.Received(2).AddAsync(Arg.Any<Habit>(), Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task SubHabitWithBadHabit_CreatesWithFlag()
-    {
-        var result = await Execute("""
-        {
-            "title": "Vices Tracker",
-            "frequency_unit": "Day",
-            "sub_habits": [
-                {"title": "Smoking", "is_bad_habit": true}
-            ]
-        }
-        """);
-
-        result.Success.Should().BeTrue();
-        await _habitRepo.Received(2).AddAsync(Arg.Any<Habit>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]

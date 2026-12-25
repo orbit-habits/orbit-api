@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
 using Orbit.Application.Gamification.Services;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
@@ -54,6 +55,43 @@ public class TimeOfDayAchievementCountsTests
         var counts = await TimeOfDayAchievementCounts.ReadAsync(new GenericRepository<HabitLog>(db), [habit.Id],
             new HashSet<string>(), TimeZoneInfo.Utc, default, new Clock());
         counts.Should().Be(new TimeOfDayCounts(1, 1));
+    }
+
+    [Fact]
+    public async Task OlderHistory_IsBoundedByTheIndexedUpdateTime_AndALaterEditChangesNoCount()
+    {
+        var counter = new CountingDbCommandInterceptor();
+        using var factory = new SqliteOrbitDbContextFactory(counter);
+        var db = factory.Context;
+        var user = User.Create("Edits", "edited-bands@example.test").Value;
+        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, user.Id, "Read",
+            FrequencyUnit.Day, 1, new DateOnly(2026, 7, 1))).Value;
+        db.Users.Add(user);
+        db.Habits.Add(habit);
+        await db.SaveChangesAsync();
+        var windowStart = new Clock().GetUtcNow().UtcDateTime.AddDays(-90);
+        (DateTime Created, DateTime Updated)[] rows =
+        [
+            (windowStart.AddHours(5), windowStart.AddHours(5)),
+            (windowStart.AddHours(5).AddDays(1), windowStart.AddDays(80)),
+            (windowStart.AddHours(5).AddDays(-1), windowStart.AddDays(80)),
+            (windowStart.AddHours(5).AddDays(-30), windowStart.AddHours(5).AddDays(-30))
+        ];
+        foreach (var (row, index) in rows.Select((row, index) => (row, index)))
+        {
+            var log = HabitLog.FromScheduleRead(Guid.NewGuid(), habit.Id, DateOnly.FromDateTime(row.Created), 1, index, row.Created);
+            db.HabitLogs.Add(log);
+            await db.SaveChangesAsync();
+            await db.HabitLogs.Where(item => item.Id == log.Id)
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.UpdatedAtUtc, row.Updated));
+        }
+        counter.Reset();
+
+        var counts = await TimeOfDayAchievementCounts.ReadAsync(new GenericRepository<HabitLog>(db), [habit.Id],
+            new HashSet<string>(), TimeZoneInfo.Utc, default, new Clock());
+
+        counts.Should().Be(new TimeOfDayCounts(2, 0));
+        counter.Commands.Should().ContainSingle().Which.Sql.Should().Contain("\"UpdatedAtUtc\" >=");
     }
 
     private sealed class Clock : TimeProvider

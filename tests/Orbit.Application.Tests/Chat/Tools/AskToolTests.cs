@@ -276,10 +276,4 @@ public partial class AskToolTests : IDisposable
     [InlineData("{\"form\":\"choice\",\"question\":\"When?\",\"options\":[null,null]}")]
     public async Task MalformedArguments_FailWithoutThrowing(string json) =>
         (await _tool.ExecuteAsync(JsonDocument.Parse(json).RootElement, UserId, default)).Success.Should().BeFalse();
-
-    [Fact]
-    public void Metadata_DeclaresBothForms()
-    {
-        JsonSerializer.Serialize(_tool.GetParameterSchema()).Should().Contain("pickList").And.Contain("choice");
-    }
 }

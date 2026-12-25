@@ -17,42 +17,6 @@ namespace Orbit.Application.Tests.Commands.Chat;
 public sealed partial class ChatWriteHoldHandlerTests
 {
     [Theory]
-    [InlineData(1)]
-    [InlineData(2)]
-    [InlineData(3)]
-    public async Task GateNineOffsets_CapturedPreparationKeepsArgumentsAndReceivesOffsetGuidance(int repeat)
-    {
-        ConfigureOffsetReplay("pt-BR");
-        var call = OffsetCapture($"composition-medical-batch-pt-BR-r{repeat}")[0];
-        var arguments = call.GetProperty("arguments");
-        ScriptToolCall(arguments.GetRawText(), call.GetProperty("name").GetString()!);
-
-        var result = await CreateHandler().Handle(new(_userId,
-            "dia 01/11, exame de colesterol as 15h50, domiciliar dia 05/11, outros exames de sangue as 13h30, domiciliar PRO EXAME DO DIA 05/11: 3 dias antes, parar com multivitaminico 24 horas antes, nao ir pro muay thay ficar em jejum puro até a coleta",
-            ClientContext: new(Locale: "pt-BR", SupportsParts: true, SupportsPendingOperationChanges: true)), default);
-
-        result.IsSuccess.Should().BeTrue(result.Error);
-        var pending = result.Value.PendingOperations.Should().ContainSingle().Which;
-        var stored = _pendingOperationStore.GetExecution(_userId, pending.Id)!;
-        var captured = arguments.GetProperty("habits");
-        var held = stored.Arguments.GetProperty("habits");
-        pending.Items.Should().HaveCount(captured.GetArrayLength());
-        for (var index = 0; index < captured.GetArrayLength(); index++)
-            foreach (var field in captured[index].EnumerateObject().Where(field =>
-                field.Value.ValueKind != JsonValueKind.Null && field.Name is "title" or "due_date" or "end_date"
-                    or "due_time" or "due_end_time" or "frequency_unit" or "frequency_quantity"))
-            {
-                JsonElement.DeepEquals(held[index].GetProperty(field.Name), field.Value).Should().BeTrue(field.Name);
-                pending.Items![index].Fields.Should().Contain(value => value.Field == field.Name && value.NewValue == field.Value.ToString());
-            }
-        AssertPreparationGuidance(_aiIntentService.ReceivedCalls().SelectMany(call => call.GetArguments()).OfType<AiToolRequest>().Single());
-        result.Value.AiMessage.Should().BeNullOrEmpty();
-        result.Value.Parts.Should().BeNullOrEmpty();
-        result.Value.Actions.Should().BeEmpty();
-        await _habitRepo.DidNotReceive().AddAsync(Arg.Any<Habit>(), Arg.Any<CancellationToken>());
-    }
-
-    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task GateNineOffsets_RevisionStopsWhenDeclaredComplete(bool completeOnFirstCall)

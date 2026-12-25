@@ -30,8 +30,7 @@ public class GetProfileQueryHandlerTests
 
     public GetProfileQueryHandlerTests()
     {
-        _featureFlagService.GetEnabledKeysForUserAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>())
-            .Returns(Array.Empty<string>());
+        SetupFlags();
         _handler = new GetProfileQueryHandler(
             _userRepo,
             _apiKeyRepo,
@@ -57,8 +56,13 @@ public class GetProfileQueryHandlerTests
 
     private void EnableFreeTierFlag()
     {
-        _featureFlagService.GetEnabledKeysForUserAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>())
-            .Returns(new[] { FeatureFlagKeys.GamificationFreeTier });
+        SetupFlags(FeatureFlagKeys.GamificationFreeTier);
+    }
+
+    private void SetupFlags(params string[] keys)
+    {
+        _featureFlagService.GetEnabledKeysForUsersAsync(Arg.Any<IReadOnlyCollection<User>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<IReadOnlyCollection<User>>().ToDictionary(user => user.Id, _ => (IReadOnlyList<string>)keys));
     }
 
     private void StubFreezeRepoEmpty()

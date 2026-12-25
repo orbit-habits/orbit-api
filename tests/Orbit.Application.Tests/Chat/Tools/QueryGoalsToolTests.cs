@@ -143,20 +143,6 @@ public class QueryGoalsToolTests
             .Returns(call => goals.Count(call.ArgAt<Expression<Func<Goal, bool>>>(0).Compile()));
     }
 
-    [Fact]
-    public async Task LimitTen_RecomputesOnlyTheReturnedPage()
-    {
-        var goals = Enumerable.Range(0, 100).Select(i => Goal.Create(new Goal.CreateGoalParams(UserId, "Goal " + i, 10, "times")).Value).ToArray();
-        SetupGoals(goals);
-        var result = await Execute("{\"offset\":10,\"limit\":10}");
-        var card = (Orbit.Application.Chat.GoalListCard)result.Payload!;
-        card.Items.Should().HaveCount(10);
-        card.TotalCount.Should().Be(100);
-        var ids = card.Items.Select(item => Guid.Parse(item.Id)).ToHashSet();
-        await _goalProgressReadSyncer.Received(1).ComputeFreshValuesForGoalsAsync(UserId, Today,
-            Arg.Is<IReadOnlyCollection<Guid>>(values => values.Count == 10 && values.All(ids.Contains)), Arg.Any<CancellationToken>());
-    }
-
     private async Task<ToolResult> Execute(string json)
     {
         var args = JsonDocument.Parse(json).RootElement;

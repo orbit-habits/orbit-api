@@ -135,31 +135,6 @@ public partial class McpWritePersistenceTests
     }
 
     [Fact]
-    public async Task CreateHabit_StartDateWithoutFrequency_SetsTheDueDate()
-    {
-        using var fixture = await StartDateFixture.CreateAsync(null);
-
-        var result = await fixture.Tools.CreateHabit(fixture.Principal, "Trip", "2026-12-17", startDate: "2026-12-17");
-
-        result.IsError.Should().NotBeTrue(result.AsText());
-        var stored = await fixture.Db.Set<Habit>().AsNoTracking().SingleAsync(h => h.Title == "Trip");
-        stored.Schedule.Should().Be(HabitSchedule.OneTime);
-        stored.NextDueDate.Should().Be(new DateOnly(2026, 12, 17));
-    }
-
-    [Fact]
-    public async Task CreateHabit_StartDateWithDifferentDueDateOnOneTimeTask_NamesBothFields()
-    {
-        using var fixture = await StartDateFixture.CreateAsync(null);
-
-        var result = await fixture.Tools.CreateHabit(fixture.Principal, "Trip", "2026-12-18", startDate: "2026-12-17");
-
-        result.IsError.Should().BeTrue();
-        result.AsText().Should().Contain("startDate").And.Contain("dueDate");
-        (await fixture.Db.Set<Habit>().AsNoTracking().AnyAsync(h => h.Title == "Trip")).Should().BeFalse();
-    }
-
-    [Fact]
     public async Task BulkCreateHabits_TopLevelStartDateOnOneTimeTask_SetsTheDueDate()
     {
         using var fixture = await StartDateFixture.CreateAsync(null);

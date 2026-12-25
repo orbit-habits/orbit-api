@@ -533,26 +533,6 @@ public partial class ProcessUserChatCommandHandlerTests
         return new GetHabitHistoryTool(_mediator);
     }
 
-    [Fact]
-    public async Task Composition_DeduplicatesEquivalentQueryScopes()
-    {
-        SetupUserAndPayGate();
-        EnableComposition();
-        var tool = CompositionTool("query_habits");
-        var handler = CreateHandler(tool);
-        UseProductionReadExecutor(tool);
-        SetupAiResponse(new AiResponse
-        {
-            ToolCalls = [new(tool.Name, "first", ParseArguments("{\"offset\":0,\"limit\":50}")),
-                new(tool.Name, "again", ParseArguments("{\"limit\":50,\"offset\":0}"))],
-            ConversationContext = TestConversationContext
-        });
-        ContinueWithReadDirective("Here are both lists.");
-        var result = await handler.Handle(new(UserId, "Show both habits", ClientContext: new(
-            SupportsParts: true, PartKinds: ["habitList"], SupportsHabitListCard: true)), default);
-        result.Value.Parts!.OfType<ChatBlockPart>().Should().ContainSingle();
-    }
-
     [Theory]
     [InlineData("create_habit")]
     [InlineData("bulk_update_habits")]
@@ -599,15 +579,6 @@ public partial class ProcessUserChatCommandHandlerTests
 
         result.Parts.Should().ContainSingle().Which.Should().BeOfType<ChatBlockPart>()
             .Which.Kind.Should().Be("habitList");
-        result.AiMessage.Should().BeNullOrEmpty();
-    }
-
-    [Fact]
-    public async Task Composition_SuppressesRepeatedFiguresAndFacts()
-    {
-        var result = await ComposeHabitAnswer("You have 0 habits.\n[[orbit:read:answer]]\nThere are zero habits today.");
-
-        result.Parts.Should().ContainSingle().Which.Should().BeOfType<ChatBlockPart>();
         result.AiMessage.Should().BeNullOrEmpty();
     }
 

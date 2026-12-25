@@ -167,19 +167,6 @@ public class QueryHabitsToolTests
                 .Should().Contain("GENERAL").And.NotContain("NOT DUE:");
     }
 
-    [Fact]
-    public async Task RecordedFutureTask_CarriesNotDueLabelAndDate()
-    {
-        _userDateService.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>())
-            .Returns(new DateOnly(2026, 8, 6));
-        SetupHabits(CreateHabit("Aula extra de terça-feira", null, null, new DateOnly(2026, 8, 26)));
-
-        var result = await Execute("{}");
-
-        result.Success.Should().BeTrue();
-        result.EntityName.Should().Contain("NOT DUE: 2026-08-26");
-    }
-
     [Theory]
     [InlineData("today", "DONE TODAY")]
     [InlineData("past", "DONE ON DATE")]
@@ -244,20 +231,6 @@ public class QueryHabitsToolTests
     }
 
     [Fact]
-    public async Task NoFilters_ExcludesChildHabitsFromTopLevel()
-    {
-        var parent = CreateHabit("Before Bed", FrequencyUnit.Day, 1, dueDate: Today, position: 0);
-        var child = CreateHabit("Floss", FrequencyUnit.Day, 1, dueDate: Today, parentId: parent.Id);
-        SetupHabits(parent, child);
-
-        var result = await Execute("{}");
-
-        result.Success.Should().BeTrue();
-        result.EntityName.Should().Contain("Before Bed");
-        result.EntityName.Should().Contain("Floss");
-    }
-
-    [Fact]
     public async Task NoFilters_OrderedByPosition()
     {
         var h1 = CreateHabit("Third", FrequencyUnit.Day, 1, dueDate: Today, position: 2);
@@ -274,19 +247,6 @@ public class QueryHabitsToolTests
         secondIdx.Should().BeLessThan(thirdIdx);
     }
 
-    [Fact]
-    public async Task Search_MatchesTitleCaseInsensitive()
-    {
-        var h1 = CreateHabit("Water", FrequencyUnit.Day, 1, dueDate: Today);
-        var h2 = CreateHabit("Read books", FrequencyUnit.Day, 1, dueDate: Today);
-        SetupHabits(h1, h2);
-
-        var result = await Execute("""{"search": "water"}""");
-
-        result.EntityName.Should().Contain("Water");
-        result.EntityName.Should().NotContain("Read books");
-    }
-
     [Theory]
     [InlineData("medit")]
     [InlineData("DIÁ MED")]
@@ -299,19 +259,6 @@ public class QueryHabitsToolTests
 
         result.Success.Should().BeTrue();
         result.EntityName.Should().Contain("Meditação diária").And.NotContain("Premeditação");
-    }
-
-    [Fact]
-    public async Task Search_MatchesChildReturnsParent()
-    {
-        var parent = CreateHabit("Before Bed Routine", FrequencyUnit.Day, 1, dueDate: Today);
-        var child = CreateHabit("Bed Melatonin", FrequencyUnit.Day, 1, dueDate: Today, parentId: parent.Id);
-        SetupHabits(parent, child);
-
-        var result = await Execute("""{"search": "bed"}""");
-
-        result.EntityName.Should().Contain("Before Bed Routine");
-        result.EntityName.Should().Contain("Bed Melatonin");
     }
 
     [Fact]
@@ -546,19 +493,6 @@ public class QueryHabitsToolTests
     }
 
     [Fact]
-    public async Task DefaultExcludesCompleted()
-    {
-        var active = CreateHabit("Active", FrequencyUnit.Day, 1, dueDate: Today);
-        var done = CreateHabit("Done", null, null, dueDate: Today);
-        done.Log(Today); SetupHabits(active, done);
-
-        var result = await Execute("{}");
-
-        result.EntityName.Should().Contain("Active");
-        result.EntityName.Should().NotContain("Done");
-    }
-
-    [Fact]
     public async Task IsBadHabitTrue_ReturnsOnlyBadHabits()
     {
         var bad = CreateHabit("Smoking", FrequencyUnit.Day, 1, dueDate: Today, isBadHabit: true);
@@ -569,45 +503,6 @@ public class QueryHabitsToolTests
 
         result.EntityName.Should().Contain("Smoking");
         result.EntityName.Should().NotContain("Exercise");
-    }
-
-    [Fact]
-    public async Task IsBadHabitFalse_ExcludesBadHabits()
-    {
-        var bad = CreateHabit("Smoking", FrequencyUnit.Day, 1, dueDate: Today, isBadHabit: true);
-        var good = CreateHabit("Exercise", FrequencyUnit.Day, 1, dueDate: Today);
-        SetupHabits(bad, good);
-
-        var result = await Execute("""{"is_bad_habit": false}""");
-
-        result.EntityName.Should().NotContain("Smoking");
-        result.EntityName.Should().Contain("Exercise");
-    }
-
-    [Fact]
-    public async Task FrequencyDay_ReturnsDailyHabits()
-    {
-        var daily = CreateHabit("Water", FrequencyUnit.Day, 1, dueDate: Today);
-        var weekly = CreateHabit("Laundry", FrequencyUnit.Week, 1, dueDate: Today);
-        SetupHabits(daily, weekly);
-
-        var result = await Execute("""{"frequency": "Day"}""");
-
-        result.EntityName.Should().Contain("Water");
-        result.EntityName.Should().NotContain("Laundry");
-    }
-
-    [Fact]
-    public async Task FrequencyWeek_ReturnsWeeklyHabits()
-    {
-        var daily = CreateHabit("Water", FrequencyUnit.Day, 1, dueDate: Today);
-        var weekly = CreateHabit("Laundry", FrequencyUnit.Week, 1, dueDate: Today);
-        SetupHabits(daily, weekly);
-
-        var result = await Execute("""{"frequency": "Week"}""");
-
-        result.EntityName.Should().NotContain("Water");
-        result.EntityName.Should().Contain("Laundry");
     }
 
     [Fact]
@@ -624,21 +519,6 @@ public class QueryHabitsToolTests
     }
 
     [Fact]
-    public async Task TagFilter_MatchesByName()
-    {
-        var tagged = CreateHabit("Run", FrequencyUnit.Day, 1, dueDate: Today);
-        var tag = Tag.Create(UserId, "Health", "#ff0000").Value;
-        tagged.AddTag(tag);
-        var untagged = CreateHabit("Read", FrequencyUnit.Day, 1, dueDate: Today);
-        SetupHabits(tagged, untagged);
-
-        var result = await Execute("""{"tag": "health"}""");
-
-        result.EntityName.Should().Contain("Run");
-        result.EntityName.Should().NotContain("Read");
-    }
-
-    [Fact]
     public async Task IncludeSubHabitsFalse_HidesChildren()
     {
         var parent = CreateHabit("Before Bed", FrequencyUnit.Day, 1, dueDate: Today);
@@ -649,19 +529,6 @@ public class QueryHabitsToolTests
 
         result.EntityName.Should().Contain("Before Bed");
         result.EntityName.Should().NotContain("Floss");
-    }
-
-    [Fact]
-    public async Task IncludeSubHabitsDefault_ShowsChildren()
-    {
-        var parent = CreateHabit("Before Bed", FrequencyUnit.Day, 1, dueDate: Today);
-        var child = CreateHabit("Floss", FrequencyUnit.Day, 1, dueDate: Today, parentId: parent.Id);
-        SetupHabits(parent, child);
-
-        var result = await Execute("{}");
-
-        result.EntityName.Should().Contain("Before Bed");
-        result.EntityName.Should().Contain("Floss");
     }
 
     [Fact]

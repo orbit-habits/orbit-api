@@ -167,6 +167,13 @@ public class GetHabitWidgetQueryHandlerTests
 
     private void SetupHabits(params Habit[] habits)
     {
+        _habitLogRepository.ProjectAsync(
+                Arg.Any<Expression<Func<HabitLog, bool>>>(),
+                Arg.Any<Func<IQueryable<HabitLog>, IQueryable<GetHabitWidgetQueryHandler.WidgetLogRow>>>(),
+                Arg.Any<CancellationToken>())
+            .Returns(call => call.ArgAt<Func<IQueryable<HabitLog>, IQueryable<GetHabitWidgetQueryHandler.WidgetLogRow>>>(1)(
+                habits.SelectMany(habit => habit.Logs).AsQueryable()
+                    .Where(call.ArgAt<Expression<Func<HabitLog, bool>>>(0))).ToList());
         _habitRepository.ProjectAsync(
                 Arg.Any<Expression<Func<Habit, bool>>>(),
                 Arg.Any<Func<IQueryable<Habit>, IQueryable<GetHabitWidgetQueryHandler.WidgetHabitRow>>>(),

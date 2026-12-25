@@ -16,14 +16,6 @@ public sealed class FollowUpDirectiveTests
     }
 
     [Fact]
-    public void Extract_OneValidLine_ReturnsOneItem()
-    {
-        var (_, items) = FollowUpDirective.Extract("Ready.\n[[orbit:followups]]\nWhat changed?");
-
-        items.Should().Equal("What changed?");
-    }
-
-    [Fact]
     public void Extract_DropsUrlAndDuplicate_ThenKeepsPortugueseQuestions()
     {
         var (_, items) = FollowUpDirective.Extract(

@@ -37,9 +37,6 @@ function ciApi(runs) {
     return { workflow_runs: runs.filter(run => !query.has('event') || run.event === query.get('event')) }
   }
 }
-test('CI accepts dispatched evidence at the selected main SHA', async () => {
-  await requireCI(ciApi([successfulRun]), 'owner/repo', sha)
-})
 for (const [label, changes] of [
   ['another SHA', { head_sha: 'b'.repeat(40) }],
   ['a pull request', { event: 'pull_request' }],

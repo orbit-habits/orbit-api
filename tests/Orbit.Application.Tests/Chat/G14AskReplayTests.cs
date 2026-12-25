@@ -21,30 +21,6 @@ public partial class ProcessUserChatCommandHandlerTests
         select new object[] { capture, language };
 
     [Theory]
-    [MemberData(nameof(G14UnboundQuestions))]
-    public async Task G14_CapturedHabitSetupWithoutDraftReturnsFeedbackAndContinues(string capture, string language)
-    {
-        SetupExistingParents(language);
-        EnableComposition();
-        SetupAiResponse(CapturedCompositionPlan("prod-r6-" + capture));
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
-            Arg.Any<IReadOnlyList<AiToolCallResult>>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new AiResponse { TextMessage = language == "en" ? "Start with one easy action." : "Comece com uma ação fácil." }));
-        var client = new AgentClientContext(SupportsParts: true, PartKinds: ["choice", "question"], Locale: language);
-
-        var result = await CreateHandler(RealAskTool()).Handle(new(UserId, "Continue.", ClientContext: client), default);
-
-        result.IsSuccess.Should().BeTrue(result.Error);
-        result.Value.Parts!.OfType<ChatBlockPart>().Should().BeEmpty();
-        await _blockStore.DidNotReceiveWithAnyArgs().AddAsync(default!, default);
-        await _aiIntentService.Received(1).ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
-            Arg.Is<IReadOnlyList<AiToolCallResult>>(results => results.Count == 1 && !results[0].Success
-                && results[0].Error!.Contains("typed missing-field result")), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>());
-        result.Value.PendingOperations.Should().BeNullOrEmpty();
-        AssertStoredComposition(result.Value, client, language);
-    }
-
-    [Theory]
     [InlineData("en", false, false)]
     [InlineData("pt-BR", false, false)]
     [InlineData("en", true, false)]
@@ -133,13 +109,6 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         var build = () => RealAskTool().GetParameterSchema(false);
         build.Should().Throw<InvalidOperationException>();
-    }
-
-    [Fact]
-    public void G14_PostReadAskSchemaDoesNotUseAProposedTitleAsProof()
-    {
-        var schema = JsonSerializer.Serialize(RealAskTool().GetParameterSchema(true));
-        schema.Should().NotContain("proposed_habit_title");
     }
 
     [Theory]

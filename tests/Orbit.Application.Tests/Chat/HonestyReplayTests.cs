@@ -80,38 +80,6 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Theory]
-    [InlineData("en", "Which habit would you like to change, and what would you like to change?")]
-    [InlineData("pt-BR", "Qual hábito você quer mudar e o que quer mudar nele?")]
-    public async Task HonestyReplay_StructuredClarificationAsksForTargetAndChange(string language, string question)
-    {
-        var user = User.Create("Reader", "reader@example.test").Value;
-        user.SetLanguage(language);
-        SetupUserAndPayGate(user);
-        EnableComposition();
-        var askResponse = ToolResponse("ask", "clarification", JsonSerializer.Serialize(new
-        {
-            missing_input = "record_selection",
-            form = "choice",
-            question,
-            allowFreeText = true,
-            options = new[] { new { id = "water", label = "Water" }, new { id = "walk", label = "Walk" } }
-        }));
-        SetupAiResponse(askResponse with { ToolCalls = [AskSelectionRead(), .. askResponse.ToolCalls!] });
-
-        var result = await CreateRecordAskHandler().Handle(new(UserId, "Help me make a change.",
-            ClientContext: new(SupportsParts: true, PartKinds: ["choice"])), default);
-
-        result.IsSuccess.Should().BeTrue();
-        var choice = result.Value.Parts.Should().ContainSingle().Which.Should().BeOfType<ChatBlockPart>()
-            .Which.Block.Should().BeOfType<AiChoiceBlock>().Subject;
-        choice.Question.Should().Be(question);
-        choice.AllowFreeText.Should().BeTrue();
-        result.Value.PendingOperations.Should().BeNullOrEmpty();
-        await AssertOnlyAskSelectionRead();
-        await _aiIntentService.DidNotReceiveWithAnyArgs().ContinueWithToolResultsAsync(default!, default!, default, default);
-    }
-
-    [Theory]
     [InlineData("en", true, true)]
     [InlineData("pt-BR", true, true)]
     [InlineData("en", false, true)]

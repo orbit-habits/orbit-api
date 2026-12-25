@@ -1,6 +1,7 @@
 using FluentAssertions;
 using NSubstitute;
 using Orbit.Application.Referrals.Commands;
+using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
 using System.Linq.Expressions;
@@ -18,6 +19,9 @@ public class GetOrCreateReferralCodeCommandHandlerTests
 
     public GetOrCreateReferralCodeCommandHandlerTests()
     {
+        _unitOfWork.ExecuteInTransactionAsync(
+                Arg.Any<Func<CancellationToken, Task<Result<string>>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<Func<CancellationToken, Task<Result<string>>>>()(call.Arg<CancellationToken>()));
         _handler = new GetOrCreateReferralCodeCommandHandler(_userRepo, _unitOfWork);
     }
 

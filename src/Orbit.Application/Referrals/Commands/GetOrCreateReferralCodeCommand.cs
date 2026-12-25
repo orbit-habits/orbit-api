@@ -29,6 +29,24 @@ public class GetOrCreateReferralCodeCommandHandler(
         if (user.ReferralCode is not null)
             return Result.Success(user.ReferralCode);
 
+        return await unitOfWork.ExecuteInTransactionAsync(ct => CreateAsync(request.UserId, ct), cancellationToken);
+    }
+
+    /// <summary>
+    /// The jobs of a signup write the same user row many times, so the new code waits for the row and reads it again.
+    /// </summary>
+    private async Task<Result<string>> CreateAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        await unitOfWork.AcquireUserRowLockAsync(userId, cancellationToken);
+        var user = await userRepository.FindOneTrackedAsync(u => u.Id == userId, cancellationToken: cancellationToken);
+
+        if (user is null)
+            return Result.Failure<string>(ErrorMessages.UserNotFound);
+
+        await userRepository.ReloadAsync(user, cancellationToken);
+        if (user.ReferralCode is not null)
+            return Result.Success(user.ReferralCode);
+
         string code;
         do
         {

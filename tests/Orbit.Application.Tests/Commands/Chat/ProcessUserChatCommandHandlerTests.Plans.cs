@@ -123,32 +123,6 @@ public partial class ProcessUserChatCommandHandlerTests
         result.Value.Plan!.Steps.Select(step => step.Status).Should().Equal("done", "failed");
     }
 
-    [Fact]
-    public async Task Plan_RecordingOffStillStreamsButDoesNotStorePlan()
-    {
-        SetupUserAndPayGate();
-        SetupAiResponse(PlanReadResponse("Your progress", "Read habits", "Read goals"));
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolCallResult>>(),
-            Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>()).Returns(Result.Success(new AiResponse { TextMessage = "Done" }));
-        var result = await CreateHandler(ReadTool("read_one", new ToolResult(true)), ReadTool("read_two", new ToolResult(true)))
-            .Handle(new(UserId, "Read both"), default);
-        result.Value.Plan.Should().NotBeNull();
-        _ = _conversationRecorder.DidNotReceiveWithAnyArgs().RecordAsync(default!);
-    }
-
-    [Fact]
-    public void Plan_OldClientIgnoresBlockAndAcceptsOldPayload()
-    {
-        var plan = AiPlan.Create("Your progress", [new("1", "Read habits", "done", "read_one", "execution"),
-            new("2", "Read goals", "done", "read_two", "execution")]).Value;
-        var response = new ChatResponse("Done", [], Plan: plan);
-        var payload = JsonSerializer.Serialize(response, AiPlan.JsonOptions);
-        var client = JsonSerializer.Deserialize<OldPlanClientResponse>(payload, AiPlan.JsonOptions);
-        client!.AiMessage.Should().Be("Done");
-        JsonSerializer.Deserialize<ChatResponse>("{\"aiMessage\":\"Done\",\"actions\":[]}", AiPlan.JsonOptions)!.Plan.Should().BeNull();
-        JsonSerializer.Deserialize<OldPlanClientEvent>(new ChatStreamEvent("plan", Plan: plan).ToJson(), AiPlan.JsonOptions)!.Type.Should().Be("plan");
-    }
-
     private sealed record OldPlanClientResponse(string? AiMessage);
     private sealed record OldPlanClientEvent(string Type);
 

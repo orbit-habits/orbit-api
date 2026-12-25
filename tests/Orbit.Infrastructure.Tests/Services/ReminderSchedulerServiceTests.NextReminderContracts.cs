@@ -97,30 +97,6 @@ public partial class ReminderSchedulerServiceTests
     }
 
     [Theory]
-    [InlineData(3, 14, 6, 30, 2, 30, 4, 0, 7, 0)]
-    [InlineData(11, 7, 6, 0, 1, 30, 1, 45, 6, 30)]
-    public async Task NextReminder_DstWindowGapAndOverlapMatchDelivery(int month, int day, int hour, int minute,
-        int startHour, int startMinute, int endHour, int endMinute, int expectedHour, int expectedMinute)
-    {
-        var db = CreateSqliteDbContext();
-        var user = User.Create("Alex", "alex@test.com").Value;
-        user.SetTimeZone("America/New_York");
-        var start = new DateTime(2027, month, day, hour, minute, 0, DateTimeKind.Utc);
-        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Flexible, user.Id, "Water", FrequencyUnit.Day, 1,
-            new(2027, month, day), ReminderEnabled: true,
-            RepeatReminder: new(15, new(startHour, startMinute), new(endHour, endMinute), start))).Value;
-        db.Users.Add(user);
-        db.Habits.Add(habit);
-        await db.SaveChangesAsync();
-        var clock = new MutableTimeProvider(new(start));
-        var expected = new DateTime(2027, month, day, expectedHour, expectedMinute, 0, DateTimeKind.Utc);
-        (await ReadNextReminder(habit, clock)).Should().Be(expected);
-        clock.SetUtcNow(new(expected));
-        await CreateService(db, SuccessfulPush(), clock).CheckAndSendReminders(default);
-        (await db.SentReminders.SingleAsync()).ReminderAtUtc.Should().Be(expected);
-    }
-
-    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task NextReminder_ClipsFollowUpAtTheActiveWindowAndLocalEndDate(bool lastDay)

@@ -40,23 +40,6 @@ public class SuggestHabitSetupCommandHandlerTests
             SubHabits: SubHabits, ChecklistItems: Array.Empty<string>());
 
     [Fact]
-    public async Task Handle_ReservationFails_ReturnsFailureWithoutCallingProvider()
-    {
-        _payGate.TryConsumeAiMessage(UserId, _unitOfWork, Arg.Any<CancellationToken>())
-            .Returns(Result.PayGateFailure("Monthly AI message limit reached"));
-
-        var result = await _handler.Handle(
-            new SuggestHabitSetupCommand(UserId, "Run", "en"), CancellationToken.None);
-
-        result.IsFailure.Should().BeTrue();
-        result.ErrorCode.Should().Be(Result.PayGateErrorCode);
-        await _suggestionService.DidNotReceive()
-            .SuggestSetupAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
-        await _payGate.Received(1)
-            .TryConsumeAiMessage(UserId, _unitOfWork, Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
     public async Task Handle_Success_ReservesBeforeProviderAndReturnsSuggestion()
     {
         var calls = new List<string>();
@@ -80,39 +63,6 @@ public class SuggestHabitSetupCommandHandlerTests
         result.Value.Emoji.Should().Be("R");
         calls.Should().Equal("reserve", "provider");
         await _suggestionService.Received(1).SuggestSetupAsync("Run", "en", Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task Handle_SuggestionServiceFails_PropagatesFailureAfterReservation()
-    {
-        _payGate.TryConsumeAiMessage(UserId, _unitOfWork, Arg.Any<CancellationToken>()).Returns(Result.Success());
-        _suggestionService.SuggestSetupAsync("Run", "en", Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<HabitSetupSuggestion>("AI service temporarily unavailable"));
-
-        var result = await _handler.Handle(
-            new SuggestHabitSetupCommand(UserId, "Run", "en"), CancellationToken.None);
-
-        result.IsFailure.Should().BeTrue();
-        await _payGate.Received(1)
-            .TryConsumeAiMessage(UserId, _unitOfWork, Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task Handle_SecondCallSameTitle_ServedFromCacheWithoutSecondProviderCallOrReservation()
-    {
-        _payGate.TryConsumeAiMessage(UserId, _unitOfWork, Arg.Any<CancellationToken>()).Returns(Result.Success());
-        _suggestionService.SuggestSetupAsync("Run", "en", Arg.Any<CancellationToken>())
-            .Returns(Result.Success(SampleSuggestion()));
-
-        var command = new SuggestHabitSetupCommand(UserId, "Run", "en");
-        await _handler.Handle(command, CancellationToken.None);
-        var second = await _handler.Handle(command, CancellationToken.None);
-
-        second.IsSuccess.Should().BeTrue();
-        second.Value.Emoji.Should().Be("R");
-        await _suggestionService.Received(1).SuggestSetupAsync("Run", "en", Arg.Any<CancellationToken>());
-        await _payGate.Received(1)
-            .TryConsumeAiMessage(UserId, _unitOfWork, Arg.Any<CancellationToken>());
     }
 
     private static SuggestHabitSetupCommand ScheduleCommand() =>

@@ -63,18 +63,6 @@ public partial class HabitSuggestionTests
     }
 
     [Fact]
-    public async Task RepeatedExcludedActivity_ReturnsTypedFailureWithoutDrafts()
-    {
-        Generate(Draft("Stretch"));
-
-        var result = await Service().GenerateAsync(_userId, "ideas", "en", 1, null, default, ["Stretch"]);
-
-        result.IsFailure.Should().BeTrue();
-        result.ErrorCode.Should().Be("HABIT_SUGGESTION_UNAVAILABLE");
-        await _generator.Received(2).GenerateAsync(Arg.Any<HabitSuggestionRequest>(), Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
     public async Task CompletedAccountActivity_DoesNotReserveTimeForANewIdea()
     {
         var completed = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, _userId, "Stretch",

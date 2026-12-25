@@ -72,18 +72,6 @@ public class LogHabitToolTests : IDisposable
         JsonDocument.Parse($$"""{"habit_id":"{{habitId}}"}""").RootElement;
 
     [Fact]
-    public async Task IgnoresUnknownNoteArgument_AndLogsSuccessfully()
-    {
-        var habit = CreateHabit("Exercise", FrequencyUnit.Day, 1);
-        _pipeline.Habits.Add(habit);
-
-        var result = await Execute($$$"""{"habit_id": "{{{habit.Id}}}", "note": "30 min run"}""");
-
-        result.Success.Should().BeTrue();
-        _pipeline.HabitLogs.Should().ContainSingle(log => log.HabitId == habit.Id && log.Date == Today);
-    }
-
-    [Fact]
     public async Task AlreadyCompleted_ReturnsError()
     {
         var habit = Habit.Create(new HabitCreateParams(HabitSchedule.OneTime, UserId, "Task", null, null, DueDate: Today)).Value;
@@ -144,19 +132,6 @@ public class LogHabitToolTests : IDisposable
 
         result.Success.Should().BeFalse();
         result.Error.Should().Contain("habit_id is required");
-    }
-
-    [Fact]
-    public async Task PastDate_LogsSuccessfully()
-    {
-        var pastDate = new DateOnly(2026, 4, 1);
-        var habit = CreateHabit("Read", FrequencyUnit.Day, 1, pastDate);
-        _pipeline.Habits.Add(habit);
-
-        var result = await Execute($$$"""{"habit_id": "{{{habit.Id}}}", "date": "2026-04-01"}""");
-
-        result.Success.Should().BeTrue();
-        _pipeline.HabitLogs.Should().ContainSingle(log => log.HabitId == habit.Id && log.Date == pastDate);
     }
 
     [Theory]

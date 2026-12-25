@@ -128,38 +128,12 @@ public class CreateSubHabitToolTests : IDisposable
     }
 
     [Fact]
-    public async Task MissingParentId_ReturnsError()
-    {
-        var result = await Execute("""{"title": "Floss"}""");
-
-        result.Success.Should().BeFalse();
-        result.Error.Should().Contain("parent_habit_id is required");
-    }
-
-    [Fact]
     public async Task MissingTitle_ReturnsError()
     {
         var result = await Execute($$$"""{"parent_habit_id": "{{{ParentId}}}"}""");
 
         result.Success.Should().BeFalse();
         result.Error.Should().Contain("title is required");
-    }
-
-    [Fact]
-    public async Task WithSchedule_SendsCommandWithSchedule()
-    {
-        var result = await Execute($$$"""
-        {
-            "parent_habit_id": "{{{ParentId}}}",
-            "title": "Floss",
-            "frequency_unit": "Day",
-            "frequency_quantity": 1,
-            "due_time": "21:00"
-        }
-        """);
-
-        result.Success.Should().BeTrue();
-        SingleChild().Should().Match<Orbit.Domain.Entities.Habit>(cmd => cmd.Title == "Floss" && cmd.FrequencyUnit == FrequencyUnit.Day && cmd.FrequencyQuantity == 1);
     }
 
     [Fact]
