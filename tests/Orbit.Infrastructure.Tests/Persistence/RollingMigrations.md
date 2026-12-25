@@ -1,6 +1,6 @@
 # Rolling schema migrations
 
-On a pull request, the **Unit Tests** CI job enforces `RollingMigrationGate.cs`.
+On a pull request, the CI job **Tests / persistence** enforces `RollingMigrationGate.cs`.
 The gate evaluates compiled PostgreSQL `UpOperations` for migrations the PR adds
 or changes relative to its base, plus every recorded deployment contract.
 Designer changes select the same migration;
@@ -14,9 +14,8 @@ ORBIT_MIGRATION_GUARD_BASE=origin/main dotnet test tests/Orbit.Infrastructure.Te
 ```
 
 Without that variable, the unit cases still run, but the repository ancestry case is
-inactive. The step `Require deployment barriers for schema contractions` of Unit Tests
-sets it and checks every recorded contract against real Git ancestry with the
-full-history checkout. A missing base or
+inactive. `.github/workflows/test-parts.yml` sets it on a pull request and checks every
+recorded contract against real Git ancestry with the full-history checkout. A missing base or
 unrecognized migration fails the repository case instead of silently skipping inspection.
 
 ## Expand, deploy, contract
