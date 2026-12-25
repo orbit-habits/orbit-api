@@ -84,6 +84,14 @@ public class ScheduledJobRegistryTests
         BackgroundServiceHealthCheck.ExpectedIntervals.Should().ContainKey(name);
     }
 
+    [Theory]
+    [InlineData("durable-delivery-recovery")]
+    [InlineData("owed-subscription-cancellation")]
+    public void RecoveryJobs_RunEachFiveMinutes(string name)
+    {
+        BuildAll().Single(job => job.Name == name).CronExpression.Should().Be("*/5 * * * *");
+    }
+
     [Fact]
     public void DurableRegistration_IncludesAllRecurringSchedulers()
     {

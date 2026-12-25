@@ -120,7 +120,7 @@ A record keeps no name, no email, no Orbit user ID, no payment card and no provi
 
 After the seven-day billing deferral, the erasure commits the cancellation obligation of each retained provider identifier in the same transaction that deletes the account. An error alert reports an erasure with unconfirmed renewals.
 
-The cancellation worker scans every minute in both scheduler modes. It does not depend on the erased account or on the original queued job. It waits one minute, five minutes, then one hour between attempts. After 27 attempts, it tries once each day. These results remove the record at once:
+The cancellation worker scans every five minutes in both scheduler modes. It does not depend on the erased account or on the original queued job. It waits at least one minute, five minutes, then one hour between attempts. The first scan after the wait makes the next attempt. After 27 attempts, it tries once each day. These results remove the record at once:
 
 - a successful cancellation
 - a renewal that is already stopped
