@@ -128,19 +128,26 @@ internal static class PostgresTestDatabase
             while (await reader.ReadAsync()) abandoned.Add(reader.GetString(0));
         }
 
-        foreach (var template in abandoned)
-        {
-            await using var drop = new NpgsqlCommand($"DROP DATABASE IF EXISTS \"{template}\"", owner);
-            try
-            {
-                await drop.ExecuteNonQueryAsync();
-            }
-            catch (PostgresException)
-            {
-            }
-        }
+        foreach (var template in abandoned) await TryDropAsync(template, owner);
 
         return owner;
+    }
+
+    /// <summary>
+    /// Returns false when another client or another role holds the template. It costs only disk space, so the tests go on.
+    /// </summary>
+    private static async Task<bool> TryDropAsync(string template, NpgsqlConnection owner)
+    {
+        await using var drop = new NpgsqlCommand($"DROP DATABASE IF EXISTS \"{template}\"", owner);
+        try
+        {
+            await drop.ExecuteNonQueryAsync();
+            return true;
+        }
+        catch (PostgresException)
+        {
+            return false;
+        }
     }
 }
 
