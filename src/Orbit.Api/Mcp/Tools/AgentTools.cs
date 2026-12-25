@@ -55,7 +55,7 @@ public class AgentTools(
     }
 
     [McpServerTool(Name = "confirm_agent_operation_v2"), Description("Confirm a pending destructive or high-risk Orbit AI operation and receive a short-lived confirmation token. Available through the Claude connector; manual API keys must connect through the Claude connector or make this change in the Orbit app.")]
-    public CallToolResult ConfirmAgentOperation(
+    public async Task<CallToolResult> ConfirmAgentOperation(
         ClaimsPrincipal user,
         [Description("Pending operation ID")] string pendingOperationId)
     {
@@ -65,7 +65,7 @@ public class AgentTools(
         if (!Guid.TryParse(pendingOperationId, out var parsedId))
             return Error("invalid_pending_operation_id", "pendingOperationId must be a valid GUID.");
 
-        var confirmation = pendingOperationStore.Confirm(user.GetUserId(), parsedId);
+        var confirmation = await pendingOperationStore.ConfirmAsync(user.GetUserId(), parsedId);
         return confirmation is null
             ? Error("pending_operation_not_found", "The pending operation is unavailable or cannot be confirmed.")
             : Success(confirmation);

@@ -46,7 +46,7 @@ public partial class ProcessUserChatCommandHandler
             decision = results.AskRefusals.HasAnsweredRefusal ? null : held;
         if (decision is null)
             return false;
-        results.Previews.Withdraw(request.UserId, execution.PendingOperationStore);
+        await results.Previews.WithdrawAsync(request.UserId, execution.PendingOperationStore);
         results.ActionResults.RemoveAll(action => action.Status == ActionStatus.Failed);
         var outcome = await IssueChangePlanAskAsync(decision, request, results, ct);
         results.EvalTrace?.Record(decision.Call, outcome.ToolResult, AgentOperationStatus.Succeeded, omitData: false);

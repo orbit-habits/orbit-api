@@ -171,12 +171,12 @@ public class WriteKindAtomicityTests
             return new(id, "habits.write", operationId, operationId, AgentRiskClass.Low,
                 AgentConfirmationRequirement.FreshConfirmation, DateTime.UtcNow.AddHours(1));
         }
-        store.GetExecution(userId, Arg.Any<Guid>()).Returns(call => executions.GetValueOrDefault(call.ArgAt<Guid>(1)));
-        store.Create(userId, Arg.Any<AgentCapability>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+        store.GetExecutionAsync(userId, Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(call => executions.GetValueOrDefault(call.ArgAt<Guid>(1)));
+        store.CreateAsync(userId, Arg.Any<AgentCapability>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
                 Arg.Any<string>(), Arg.Any<AgentExecutionSurface>(), Arg.Any<PendingOperationConversation?>())
             .Returns(call => new PendingAgentOperation(Guid.NewGuid(), "account.changes", "Review", "Review",
                 AgentRiskClass.Low, AgentConfirmationRequirement.FreshConfirmation, DateTime.UtcNow.AddHours(1)));
-        store.Revise(userId, Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+        store.ReviseAsync(userId, Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
             Arg.Any<PendingOperationChangePreview?>()).Returns(true);
         var previewer = Substitute.For<IPendingOperationChangePreviewer>();
         previewer.PreviewAsync(userId, AccountChangeSet.OperationName, Arg.Any<JsonElement>(), Arg.Any<CancellationToken>(),

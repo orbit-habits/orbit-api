@@ -29,8 +29,7 @@ public partial class ProcessUserChatCommandHandlerTests
             habit.Log(Today.AddDays(offset)).IsSuccess.Should().BeTrue();
         habit.Update(new(HabitSchedule.Recurring, habit.Title, null, FrequencyUnit.Day, 1, [], false, Today))
             .IsSuccess.Should().BeTrue();
-        _habitRepo.FindOneTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
-            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>()).Returns(habit);
+        Orbit.Tests.Shared.RepositoryProjections.HabitReads(_habitRepo);
         SetupSelectionHabits(habit);
         var metricsHandler = new GetHabitMetricsQueryHandler(_habitRepo, _userRepo, _userDateService);
         _mediator.Send(Arg.Any<GetHabitMetricsQuery>(), Arg.Any<CancellationToken>())

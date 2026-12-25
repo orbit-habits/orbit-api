@@ -67,12 +67,7 @@ public partial class CreateHabitCommandHandler(
 
         var today = await userDateService.GetUserTodayAsync(request.UserId, cancellationToken);
 
-        var siblings = await repos.HabitRepository.FindAsync(
-            h => h.UserId == request.UserId && h.ParentHabitId == null && !h.IsDeleted,
-            cancellationToken);
-        var nextPosition = siblings.Count == 0
-            ? 0
-            : siblings.Max(h => h.Position ?? -1) + 1;
+        var nextPosition = await HabitBranch.NextPositionAsync(repos.HabitRepository, request.UserId, null, cancellationToken);
 
         var schedule = LegacyHabitSchedule.Resolve(request.IsGeneral, opts.IsFlexible, request.FrequencyUnit, request.FrequencyQuantity, request.IsBadHabit, opts.Days, request.IntervalWeeks);
         if (schedule.IsFailure)
@@ -172,7 +167,9 @@ public partial class CreateHabitCommandHandler(
                 subTitle,
                 request.FrequencyUnit,
                 request.FrequencyQuantity,
-                stored.StartDate ?? stored.DueDate ?? parent.NextDueDate,
+                stored.StartDate ?? (opts.Days is { Count: > 0 } ? null : stored.DueDate) ?? parent.NextDueDate,
+                Days: opts.Days,
+                IsBadHabit: HabitSemantics.TakesBadHabitMark(parent, subTitle),
                 ParentHabitId: parent.Id,
                 EndDate: opts.EndDate,
                 Position: subPosition++,

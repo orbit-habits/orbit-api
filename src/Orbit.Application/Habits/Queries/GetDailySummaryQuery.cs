@@ -52,12 +52,6 @@ public class GetDailySummaryQueryHandler(
         if (user is null)
             return Result.Failure<DailySummaryResponse>(ErrorMessages.UserNotFound);
 
-        if (request.ReconcileAchievements)
-            await mediator.Send(new GrantCleanDayAchievementCommand(request.UserId), cancellationToken);
-
-        if (request.GenerateNarrative && !user.AiSummaryEnabled)
-            return Result.Failure<DailySummaryResponse>(ErrorMessages.AiSummaryDisabled);
-
         var effectiveLanguage = LocaleHelper.EffectiveLanguage(user.Language, request.Language);
 
         var nowAtUtc = DateTime.UtcNow;
@@ -67,6 +61,16 @@ public class GetDailySummaryQueryHandler(
         var currentLocalTime = request.DateFrom == userToday && request.DateTo == request.DateFrom
             ? TimeOnly.FromDateTime(userNow)
             : (TimeOnly?)null;
+        var cacheScopeKey = CacheKey(request.UserId, request.DateFrom, effectiveLanguage, SummaryTimeBucket(currentLocalTime));
+        var stamp = await ReadStampAsync(request, user, userToday, cancellationToken);
+        if (ReadSnapshot(request, cacheScopeKey, stamp) is { } unchanged)
+            return Result.Success(unchanged);
+
+        if (request.ReconcileAchievements)
+            await mediator.Send(new GrantCleanDayAchievementCommand(request.UserId), cancellationToken);
+
+        if (request.GenerateNarrative && !user.AiSummaryEnabled)
+            return Result.Failure<DailySummaryResponse>(ErrorMessages.AiSummaryDisabled);
 
         var habits = await habitRepository.FindAsync(
             h => h.UserId == request.UserId && h.Schedule != HabitSchedule.General,
@@ -94,7 +98,6 @@ public class GetDailySummaryQueryHandler(
         foreach (var habit in habits)
             habit.LoadScheduleLogsForRead(logsByHabit.GetValueOrDefault(habit.Id) ?? []);
 
-        var cacheScopeKey = CacheKey(request.UserId, request.DateFrom, effectiveLanguage, SummaryTimeBucket(currentLocalTime));
         var cacheKey = $"{cacheScopeKey}:{NarrativeFacts(request, pendingHabits, habits)}";
         var cached = ReadCachedSummary(request, cacheKey);
         var fromCache = cached is not null;
@@ -110,6 +113,8 @@ public class GetDailySummaryQueryHandler(
 
         var (readCard, revision) = DailySummaryReadProjection.Project(summaryHabits,
             request.DateFrom, request.DateTo, userTimeZone, user.WeekStartDay, user.CurrentStreak, scheduleItems, userToday);
+        if (fromCache)
+            StoreSnapshot(request, cacheScopeKey, new SummarySnapshot(stamp, cacheKey, readCard, revision), SummaryExpiry(request.DateFrom, userTimeZone));
         if (!request.GenerateNarrative || fromCache)
             return Result.Success(new DailySummaryResponse(fromCache ? cached!.Content.Summary : string.Empty,
                 string.Empty, fromCache, readCard, revision));
@@ -137,16 +142,10 @@ public class GetDailySummaryQueryHandler(
         if (string.IsNullOrWhiteSpace(summaryResult.Value.Summary))
             return Result.Failure<DailySummaryResponse>(ErrorMessages.AiSummaryUnavailable);
 
-        var localEndOfDay = DateTime.SpecifyKind(request.DateFrom.ToDateTime(TimeOnly.MaxValue), DateTimeKind.Unspecified);
-        var endOfDay = new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(localEndOfDay, userTimeZone), TimeSpan.Zero);
-        var expiry = endOfDay > DateTimeOffset.UtcNow ? endOfDay : DateTimeOffset.UtcNow.AddMinutes(5);
-
-        var cacheOptions = new MemoryCacheEntryOptions
-        {
-            AbsoluteExpiration = expiry
-        };
-
-        StoreSummary(cacheScopeKey, cacheKey, new ScopedSummary(request.DateFrom, request.DateTo, summaryResult.Value), cacheOptions);
+        var expiry = SummaryExpiry(request.DateFrom, userTimeZone);
+        StoreSummary(cacheScopeKey, cacheKey, new ScopedSummary(request.DateFrom, request.DateTo, summaryResult.Value),
+            new MemoryCacheEntryOptions { AbsoluteExpiration = expiry });
+        StoreSnapshot(request, cacheScopeKey, new SummarySnapshot(stamp, cacheKey, readCard, revision), expiry);
 
         return Result.Success(new DailySummaryResponse(
             summaryResult.Value.Summary, string.Empty, FromCache: false, readCard, revision));
@@ -185,6 +184,55 @@ public class GetDailySummaryQueryHandler(
         cache.Set(scopeKey, key, options);
         cache.Set(key, summary, options);
     }
+
+    private static DateTimeOffset SummaryExpiry(DateOnly date, TimeZoneInfo userTimeZone)
+    {
+        var localEndOfDay = DateTime.SpecifyKind(date.ToDateTime(TimeOnly.MaxValue), DateTimeKind.Unspecified);
+        var endOfDay = new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(localEndOfDay, userTimeZone), TimeSpan.Zero);
+        return endOfDay > DateTimeOffset.UtcNow ? endOfDay : DateTimeOffset.UtcNow.AddMinutes(5);
+    }
+
+    /// <summary>
+    /// Everything that the whole answer depends on besides the text. The version of the user moves with each change of a habit,
+    /// log, goal or tag. It is null when the cache has no version, and then no answer is kept.
+    /// </summary>
+    private async Task<string?> ReadStampAsync(
+        GetDailySummaryQuery request, User user, DateOnly userToday, CancellationToken cancellationToken)
+    {
+        if (!request.GenerateNarrative || !user.AiSummaryEnabled)
+            return null;
+        var version = await CacheInvalidationHelper.VersionSuffixAsync(cache, request.UserId, cancellationToken);
+        return version.Length == 0 ? null : string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"{version}:{request.DateTo:yyyy-MM-dd}:{userToday:yyyy-MM-dd}:{user.TimeZone}:{user.WeekStartDay}:{user.CurrentStreak}");
+    }
+
+    private DailySummaryResponse? ReadSnapshot(GetDailySummaryQuery request, string scopeKey, string? stamp)
+    {
+        if (stamp is null || !cache.TryGetValue(SnapshotKey(request, scopeKey), out SummarySnapshot? snapshot)
+            || snapshot is null || snapshot.Stamp != stamp)
+            return null;
+        return ReadCachedSummary(request, snapshot.NarrativeKey) is { } cached
+            ? new DailySummaryResponse(cached.Content.Summary, string.Empty, true, snapshot.Card, snapshot.Revision)
+            : null;
+    }
+
+    private void StoreSnapshot(GetDailySummaryQuery request, string scopeKey, SummarySnapshot snapshot, DateTimeOffset expiry)
+    {
+        if (snapshot.Stamp is null) return;
+        cache.Set(SnapshotKey(request, scopeKey), snapshot, new MemoryCacheEntryOptions
+        {
+            AbsoluteExpiration = expiry,
+            SlidingExpiration = SnapshotIdleTime
+        });
+    }
+
+    /// <summary>A read without the achievement step must not answer for one that still has to take it.</summary>
+    private static string SnapshotKey(GetDailySummaryQuery request, string scopeKey) =>
+        request.ReconcileAchievements ? $"{scopeKey}:answer" : $"{scopeKey}:answer-only";
+
+    private static readonly TimeSpan SnapshotIdleTime = TimeSpan.FromHours(1);
+
+    private sealed record SummarySnapshot(string? Stamp, string NarrativeKey, Orbit.Application.Chat.DaySummaryCard Card, string Revision);
 
     private sealed record ScopedSummary(DateOnly From, DateOnly To, DailySummaryContent Content);
 

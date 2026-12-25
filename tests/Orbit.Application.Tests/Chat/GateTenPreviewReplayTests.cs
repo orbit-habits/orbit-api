@@ -150,7 +150,7 @@ public partial class ProcessUserChatCommandHandlerTests
         result.Value.PendingOperations.Should().BeNullOrEmpty();
         result.Value.Actions.Should().BeEmpty();
         outcomes.Should().ContainSingle().Which.Operation.Status.Should().Be(AgentOperationStatus.Failed);
-        _pendingOperationStore.DidNotReceiveWithAnyArgs().Create(default, default!, default!, default!, default!, default!, default);
+        await _pendingOperationStore.DidNotReceiveWithAnyArgs().CreateAsync(default, default!, default!, default!, default!, default!, default);
         await _habitRepo.DidNotReceive().AddAsync(Arg.Any<Habit>(), Arg.Any<CancellationToken>());
     }
 

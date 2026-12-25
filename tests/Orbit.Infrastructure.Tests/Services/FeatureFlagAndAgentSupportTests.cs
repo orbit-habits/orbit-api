@@ -174,7 +174,7 @@ public class FeatureFlagAndAgentSupportTests : IDisposable
 
         (await service.GetEnabledKeysForUserAsync(accountA.Id)).Should().Equal("targeted");
         (await service.GetEnabledKeysForUserAsync(accountB.Id)).Should().BeEmpty();
-        service.ResolveForUser(accountA.Id).Should().Equal(await service.ResolveForUserAsync(accountA.Id));
+        (await service.ResolveForUserAsync(accountA.Id)).Should().Equal(await service.ResolveForUserAsync(accountA.Id));
         accountA.SetStripeSubscription("sub_paid", DateTime.UtcNow.AddDays(30), SubscriptionInterval.Monthly);
         await _dbContext.SaveChangesAsync();
         (await service.GetEnabledKeysForUserAsync(accountA.Id)).Should().Equal("paid", "targeted");
@@ -388,7 +388,7 @@ public class FeatureFlagAndAgentSupportTests : IDisposable
         await _dbContext.SaveChangesAsync();
         using var cache = new MemoryCache(new MemoryCacheOptions());
         var service = new FeatureFlagService(_dbContext, cache, Substitute.For<IHostEnvironment>(), new ConfigurationBuilder().Build());
-        service.ResolveForUser(user.Id).Single(f => f.Key == "plan-test").Enabled.Should().Be(enabled);
+        (await service.ResolveForUserAsync(user.Id)).Single(f => f.Key == "plan-test").Enabled.Should().Be(enabled);
         (await service.ResolveForUserAsync(user.Id)).Single(f => f.Key == "plan-test").Enabled.Should().Be(enabled);
     }
 
@@ -397,7 +397,7 @@ public class FeatureFlagAndAgentSupportTests : IDisposable
     {
         using var cache = new MemoryCache(new MemoryCacheOptions());
         var service = new FeatureFlagService(_dbContext, cache, Substitute.For<IHostEnvironment>(), new ConfigurationBuilder().Build());
-        service.ResolveForUser(Guid.NewGuid()).Should().BeEmpty();
+        (await service.ResolveForUserAsync(Guid.NewGuid())).Should().BeEmpty();
         (await service.ResolveForUserAsync(Guid.NewGuid())).Should().BeEmpty();
     }
 
@@ -416,14 +416,14 @@ public class FeatureFlagAndAgentSupportTests : IDisposable
         var configuration = new ConfigurationBuilder().Build();
         var first = new FeatureFlagService(_dbContext, cacheA, environment, configuration);
         var second = new FeatureFlagService(_dbContext, cacheB, environment, configuration);
-        first.ResolveForUser(user.Id).Single().Enabled.Should().BeTrue();
+        (await first.ResolveForUserAsync(user.Id)).Single().Enabled.Should().BeTrue();
         (await second.ResolveForUserAsync(user.Id)).Single().Enabled.Should().BeTrue();
         typeof(AppFeatureFlag).GetProperty(nameof(AppFeatureFlag.Enabled))!.SetValue(flag, false);
         await _dbContext.SaveChangesAsync();
-        first.ResolveForUser(user.Id).Single().Enabled.Should().BeTrue();
+        (await first.ResolveForUserAsync(user.Id)).Single().Enabled.Should().BeTrue();
         (await second.ResolveForUserAsync(user.Id)).Single().Enabled.Should().BeTrue();
         first.Invalidate();
-        first.ResolveForUser(user.Id).Single().Enabled.Should().BeFalse();
+        (await first.ResolveForUserAsync(user.Id)).Single().Enabled.Should().BeFalse();
         (await second.ResolveForUserAsync(user.Id)).Single().Enabled.Should().BeTrue();
         clock.UtcNow += TimeSpan.FromSeconds(29);
         (await second.ResolveForUserAsync(user.Id)).Single().Enabled.Should().BeTrue();

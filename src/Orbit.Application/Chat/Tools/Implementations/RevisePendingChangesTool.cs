@@ -58,8 +58,8 @@ public sealed class RevisePendingChangesTool(IServiceProvider services) : IAiToo
         if (!Guid.TryParse(JsonArgumentParser.GetOptionalString(args, "pending_operation_id"), out var id))
             return new(false, Error: "pending_operation_not_found");
         var store = services.GetRequiredService<IPendingAgentOperationStore>();
-        var stored = store.GetExecution(userId, id);
-        if (stored is null || !store.IsAwaitingConfirmation(userId, id)) return new(false, Error: "pending_operation_not_found");
+        var stored = await store.GetExecutionAsync(userId, id, ct);
+        if (stored is null || !await store.IsAwaitingConfirmationAsync(userId, id, ct)) return new(false, Error: "pending_operation_not_found");
         if (stored.RequiresReproposal) return new(false, Error: "pending_operation_schema_changed");
         var previewer = services.GetRequiredService<IPendingOperationChangePreviewer>();
         var original = await previewer.PreviewAsync(userId, stored.OperationId, stored.Arguments, ct, clientContext);

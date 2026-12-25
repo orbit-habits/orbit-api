@@ -106,7 +106,7 @@ public partial class ProcessUserChatCommandHandlerTests
             result.Value.AiMessage.Should().Be(expected + " " + nextStep);
             result.Value.Parts.Should().ContainSingle().Which.Should().BeOfType<ChatTextPart>().Which.Text.Should().Be(result.Value.AiMessage);
             await policy.DidNotReceive().EvaluateAsync(Arg.Any<AgentPolicyEvaluationContext>());
-            _pendingOperationStore.DidNotReceiveWithAnyArgs().Create(default, default!, default!, default!, default!, default!, default);
+            await _pendingOperationStore.DidNotReceiveWithAnyArgs().CreateAsync(default, default!, default!, default!, default!, default!, default);
             await _aiIntentService.Received(1).ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
                 Arg.Is<IReadOnlyList<AiToolCallResult>>(results => results.Count == 1 && !results[0].Success
                     && results[0].Error == expected && results[0].Payload is HabitCapacityFailure), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>());
@@ -148,7 +148,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var catalog = new AgentCatalogService([tool]);
         var policy = Substitute.For<IAgentPolicyEvaluator>();
         _unitOfWork.PassThroughTransactions<AgentExecuteOperationResponse>();
-        _pendingOperationStore.Revise(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<PendingOperationChangePreview?>()).Returns(true);
+        _pendingOperationStore.ReviseAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<PendingOperationChangePreview?>()).Returns(true);
         policy.EvaluateAsync(Arg.Any<AgentPolicyEvaluationContext>()).Returns(call =>
         {
             var context = call.Arg<AgentPolicyEvaluationContext>();

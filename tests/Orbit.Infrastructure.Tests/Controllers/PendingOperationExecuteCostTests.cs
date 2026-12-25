@@ -64,11 +64,11 @@ public class PendingOperationExecuteCostTests
         var onePreview = counter.CommandCount;
         var id = Guid.NewGuid();
         var store = Substitute.For<IPendingAgentOperationStore>();
-        store.GetExecution(userId, id).Returns(new PendingAgentOperationExecution(id, AccountChangeSet.CapabilityId,
+        store.GetExecutionAsync(userId, id, Arg.Any<CancellationToken>()).Returns(new PendingAgentOperationExecution(id, AccountChangeSet.CapabilityId,
             AccountChangeSet.OperationName, arguments, AgentExecutionSurface.Chat,
             AgentConfirmationRequirement.FreshConfirmation,
             PreviewFingerprint: isCurrent ? preview.PreviewFingerprint : "changed"));
-        store.Confirm(userId, id).Returns(new PendingAgentOperationConfirmation(id, "agc_token", DateTime.UtcNow.AddMinutes(5)));
+        store.ConfirmAsync(userId, id).Returns(new PendingAgentOperationConfirmation(id, "agc_token", DateTime.UtcNow.AddMinutes(5)));
         var executor = Substitute.For<IAgentOperationExecutor>();
         executor.ExecuteAsync(Arg.Any<AgentExecuteOperationRequest>(), Arg.Any<CancellationToken>())
             .Returns(new AgentExecuteOperationResponse(new AgentOperationResult(AccountChangeSet.OperationName,

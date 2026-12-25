@@ -383,9 +383,9 @@ public sealed class AiBlockAnswerService(
         var current = new List<PendingAgentOperation>();
         foreach (var operation in pending)
         {
-            if (!pendingOperations.IsAwaitingConfirmation(userId, operation.Id))
+            if (!await pendingOperations.IsAwaitingConfirmationAsync(userId, operation.Id, ct))
                 continue;
-            var execution = pendingOperations.GetExecution(userId, operation.Id);
+            var execution = await pendingOperations.GetExecutionAsync(userId, operation.Id, ct);
             if (execution is null)
                 continue;
             var preview = previewer is null ? null : await previewer.PreviewSafelyAsync(

@@ -126,7 +126,7 @@ public class ConversationTurnRecorderTests
         await fixture.Storage.DidNotReceiveWithAnyArgs().PutPrivateAsync(default!, default!, default!);
         (await flags.GetEnabledKeysForUserAsync(fixture.User.Id)).Should().Contain(FeatureFlagKeys.AiConversationRecording,
             "the privacy recheck must leave the other turn reads on their original snapshot");
-        flags.ResolveForUser(fixture.User.Id).Should().Contain(item => item.Key == FeatureFlagKeys.AiConversationRecording && item.Enabled);
+        (await flags.ResolveForUserAsync(fixture.User.Id)).Should().Contain(item => item.Key == FeatureFlagKeys.AiConversationRecording && item.Enabled);
     }
 
     [Fact]
@@ -146,7 +146,7 @@ public class ConversationTurnRecorderTests
         (await flags.GetEnabledKeysForUserAsync(fixture.User.Id, forceRefresh: true)).Should().NotContain(FeatureFlagKeys.AiConversationRecording);
 
         (await flags.GetEnabledKeysForUserAsync(fixture.User.Id)).Should().Contain(FeatureFlagKeys.AiConversationRecording);
-        flags.ResolveForUser(fixture.User.Id).Should().Contain(item => item.Key == FeatureFlagKeys.AiConversationRecording && item.Enabled);
+        (await flags.ResolveForUserAsync(fixture.User.Id)).Should().Contain(item => item.Key == FeatureFlagKeys.AiConversationRecording && item.Enabled);
     }
 
     [Theory]
@@ -215,7 +215,7 @@ public class ConversationTurnRecorderTests
         using var fixture = new Fixture(interceptor: commands);
         var capture = fixture.Capture();
         await fixture.Store.RecordAsync(capture);
-        fixture.Flags.ResolveForUser(fixture.User.Id).Returns([new(FeatureFlagKeys.AiConversationRecording, false, null)]);
+        fixture.Flags.ResolveForUserAsync(fixture.User.Id, Arg.Any<CancellationToken>()).Returns([new(FeatureFlagKeys.AiConversationRecording, false, null)]);
         fixture.Flags.GetEnabledKeysForUserAsync(fixture.User.Id, Arg.Any<CancellationToken>(), Arg.Any<bool>()).Returns(Array.Empty<string>());
         commands.Reset();
         var pending = new PendingAgentOperationStore(fixture.Db, Options.Create(new AgentPlatformSettings()), fixture.Flags);
@@ -394,9 +394,10 @@ public class ConversationTurnRecorderTests
     private sealed class ConfirmationConflict : SaveChangesInterceptor
     {
         internal bool FailNext { get; set; }
-        public override InterceptionResult<int> SavingChanges(DbContextEventData eventData, InterceptionResult<int> result)
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
         {
-            if (!FailNext) return result;
+            if (!FailNext) return ValueTask.FromResult(result);
             FailNext = false;
             throw new DbUpdateConcurrencyException("Confirmation conflict");
         }
@@ -422,7 +423,7 @@ public class ConversationTurnRecorderTests
             Db.Users.Add(User);
             Db.SaveChanges();
             Flags.GetEnabledKeysForUserAsync(User.Id, Arg.Any<CancellationToken>(), Arg.Any<bool>()).Returns(enabled ? new[] { FeatureFlagKeys.AiConversationRecording } : []);
-            Flags.ResolveForUser(User.Id).Returns([new(FeatureFlagKeys.AiConversationRecording, enabled, null)]);
+            Flags.ResolveForUserAsync(User.Id, Arg.Any<CancellationToken>()).Returns([new(FeatureFlagKeys.AiConversationRecording, enabled, null)]);
             Storage.ReadPrivateAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(_ => new MemoryStream(Image));
             Store = new(Db, new UnitOfWork(Db, new DatabaseConnectionSettings()), Flags, encryption, Storage, Options.Create(new AiSettings { Model = "recording-model" }),
                 logger ?? NullLogger<ConversationTurnRecorder>.Instance);

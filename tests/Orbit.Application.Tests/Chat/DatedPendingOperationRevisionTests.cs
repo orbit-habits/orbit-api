@@ -43,8 +43,8 @@ public sealed class DatedPendingOperationRevisionTests
             tool.Name, arguments, AgentExecutionSurface.Chat, AgentConfirmationRequirement.FreshConfirmation,
             PreviewFingerprint: original.PreviewFingerprint);
         var store = Substitute.For<IPendingAgentOperationStore>();
-        store.GetExecution(context.UserId, pendingId).Returns(_ => current);
-        store.Revise(context.UserId, pendingId, Arg.Any<string>(), Arg.Any<string>(),
+        store.GetExecutionAsync(context.UserId, pendingId, Arg.Any<CancellationToken>()).Returns(_ => current);
+        store.ReviseAsync(context.UserId, pendingId, Arg.Any<string>(), Arg.Any<string>(),
             Arg.Any<string>(), Arg.Any<string>(), Arg.Any<PendingOperationChangePreview?>()).Returns(call =>
         {
             current = current with

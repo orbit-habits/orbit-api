@@ -35,6 +35,7 @@ public sealed class SubHabitPlanAccessTests : IDisposable
 
     public SubHabitPlanAccessTests()
     {
+        Orbit.Tests.Shared.RepositoryProjections.HabitBranchReads(_habits);
         _user.StartTrial(DateTime.UtcNow.AddDays(-1));
         var users = Substitute.For<IGenericRepository<User>>();
         users.GetByIdAsync(_user.Id, Arg.Any<CancellationToken>()).Returns(_user);
@@ -127,7 +128,7 @@ public sealed class SubHabitPlanAccessTests : IDisposable
                 var originalChild = AddExisting("Child", original.Id, slipAlertEnabled: true);
                 AddExisting("Grandchild", originalChild.Id);
                 var duplicate = await new DuplicateHabitCommandHandler(_habits,
-                    Substitute.For<IGenericRepository<HabitLog>>(), _payGate, _unitOfWork, _dates, _cache)
+                    Substitute.For<IGenericRepository<HabitLog>>(), _payGate, _unitOfWork, _dates, Substitute.For<IGoalCompletionService>(), _cache)
                     .Handle(new DuplicateHabitCommand(_user.Id, original.Id), CancellationToken.None);
                 duplicate.IsSuccess.Should().BeTrue("{0}", duplicate.Error);
                 parentId = duplicate.Value;
@@ -178,7 +179,8 @@ public sealed class SubHabitPlanAccessTests : IDisposable
         _added.Where(habit => habit.Title == "Second child").Should()
             .OnlyContain(habit => habit.ParentHabitId == parentId);
         _added.Should().OnlyContain(habit => habit.UserId == _user.Id);
-        _added.Should().OnlyContain(habit => !habit.SlipAlertEnabled);
+        _added.Where(habit => habit.SlipAlertEnabled).Select(habit => habit.Title)
+            .Should().Equal(path == "duplicate" && pro ? ["Child"] : Array.Empty<string>());
         await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
@@ -248,9 +250,9 @@ public sealed class SubHabitPlanAccessTests : IDisposable
         }
 
         _added.Should().HaveCount(path == "dedicated" ? 1 : 2);
-        _added.Where(habit => habit.IsBadHabit).Should().ContainSingle()
-            .Which.SlipAlertEnabled.Should().BeTrue();
-        _added.Where(habit => !habit.IsBadHabit).Should().OnlyContain(habit => !habit.SlipAlertEnabled);
+        _added.Should().OnlyContain(habit => habit.IsBadHabit);
+        _added.Where(habit => habit.SlipAlertEnabled).Should().ContainSingle()
+            .Which.Title.Should().StartWith("Bad");
         await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 

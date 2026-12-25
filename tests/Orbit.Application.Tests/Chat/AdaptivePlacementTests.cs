@@ -165,9 +165,9 @@ public sealed class AdaptivePlacementTests
         current = preview.ExecutionArguments ?? current;
         var pendingId = Guid.NewGuid();
         var store = Substitute.For<IPendingAgentOperationStore>();
-        store.GetExecution(context.UserId, pendingId).Returns(_ => new PendingAgentOperationExecution(pendingId,
+        store.GetExecutionAsync(context.UserId, pendingId, Arg.Any<CancellationToken>()).Returns(_ => new PendingAgentOperationExecution(pendingId,
             "habit", operation, current, AgentExecutionSurface.Chat, AgentConfirmationRequirement.FreshConfirmation));
-        store.Revise(context.UserId, pendingId, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<PendingOperationChangePreview?>())
+        store.ReviseAsync(context.UserId, pendingId, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<PendingOperationChangePreview?>())
             .Returns(call => { current = JsonSerializer.Deserialize<JsonElement>(call.ArgAt<string>(3)); return true; });
         var service = new PendingOperationRevisionService(store, previewer, new RevisePendingOperationRequestValidator(), registry);
 

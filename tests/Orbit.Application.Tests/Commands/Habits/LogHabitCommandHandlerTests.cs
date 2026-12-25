@@ -585,6 +585,7 @@ public class LogHabitCommandHandlerTests
             "en",
             Arg.Any<CancellationToken>())
             .Returns(Result.Success(freshNarrative));
+        Orbit.Tests.Shared.RepositoryProjections.HabitReads(_habitRepo);
         var queryHandler = new GetRetrospectiveQueryHandler(
             _habitRepo,
             payGate,

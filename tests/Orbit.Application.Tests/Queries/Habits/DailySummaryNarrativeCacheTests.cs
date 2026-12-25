@@ -81,6 +81,7 @@ public sealed class DailySummaryNarrativeCacheTests : IDisposable
         (await Read()).Value.FromCache.Should().BeFalse();
         (await Read()).Value.FromCache.Should().BeTrue();
         first.Log(today).IsSuccess.Should().BeTrue();
+        await new UserCacheVersions(versions).BumpAsync(userId);
         var result = await Read();
         result.Value.FromCache.Should().BeFalse();
         await summaries.Received(2).GenerateSummaryAsync(Arg.Any<IEnumerable<Habit>>(), Arg.Any<DailySummaryContext>(), Arg.Any<CancellationToken>());

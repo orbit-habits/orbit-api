@@ -31,6 +31,7 @@ public class UpdateHabitCommandHandlerTests
 
     public UpdateHabitCommandHandlerTests()
     {
+        Orbit.Tests.Shared.RepositoryProjections.HabitBranchReads(_habitRepo);
         _payGate.CanUseSlipAlerts(Arg.Any<Guid>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromResult(Result.Success()));
         _handler = new UpdateHabitCommandHandler(

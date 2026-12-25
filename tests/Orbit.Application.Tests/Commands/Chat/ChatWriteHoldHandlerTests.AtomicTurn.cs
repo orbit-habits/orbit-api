@@ -375,7 +375,7 @@ public sealed partial class ChatWriteHoldHandlerTests
     private AiToolRegistry RefusedDiscardTools()
     {
         var store = Substitute.For<IPendingAgentOperationStore>();
-        store.GetExecution(_userId, Arg.Any<Guid>()).Returns(call => _pendingOperationStore.GetExecution(_userId, call.ArgAt<Guid>(1)));
+        store.GetExecutionAsync(_userId, Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(call => _pendingOperationStore.GetExecution(_userId, call.ArgAt<Guid>(1)));
         var services = Substitute.For<IServiceProvider>();
         services.GetService(typeof(PendingOperationRevisionService)).Returns(new PendingOperationRevisionService(store, _previewer,
             new RevisePendingOperationRequestValidator(), _toolRegistry));

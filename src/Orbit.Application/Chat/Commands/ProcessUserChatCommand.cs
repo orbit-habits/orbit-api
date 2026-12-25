@@ -573,7 +573,7 @@ public partial class ProcessUserChatCommandHandler(
         {
             SeedAnsweredChoice(recording.ChoiceSelection, context.UserHabits, request.UserId, executionResults);
             SeedSelectedOffer(request, context.UserHabits, executionResults);
-            context.Policy.SeedProposedNames(this, request, executionResults);
+            await context.Policy.SeedProposedNamesAsync(this, request, executionResults, cancellationToken);
             var actionsStopwatch = System.Diagnostics.Stopwatch.StartNew();
             var toolLoopResult = await RunToolCallLoopAsync(
                 response.Value,
@@ -587,13 +587,13 @@ public partial class ProcessUserChatCommandHandler(
             await FinishPlanAsync(request, executionResults);
             cancellationToken.ThrowIfCancellationRequested();
             var recoveredPreviewOnly = toolLoopResult.ProviderError is not null && !HasSucceededWrite(executionResults);
-            toolLoopResult = RecoverOutcomeContinuation(request, executionResults, toolLoopResult, userLanguage, cancellationToken);
+            toolLoopResult = await RecoverOutcomeContinuationAsync(request, executionResults, toolLoopResult, userLanguage, cancellationToken);
             var aiResponse = toolLoopResult.FinalResponse;
             var iterations = toolLoopResult.Iterations;
             if (MustFailToolTurn(request, toolLoopResult))
                 return await CompleteFailedToolTurnAsync(request, context, executionResults, toolLoopResult, cancellationToken);
             if (toolLoopResult.HadToolFailure)
-                EndFailedTurn(request.UserId, executionResults, userLanguage);
+                await EndFailedTurnAsync(request.UserId, executionResults, userLanguage);
             if (aiStreamFilter is not null)
                 await aiStreamFilter.FlushAsync();
             if (executionResults.PendingOperations.Count == 0 && request.StreamSink is { } streamSink

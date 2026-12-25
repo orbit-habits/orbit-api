@@ -28,6 +28,7 @@ public class CreateSubHabitCommandHandlerTests
 
     public CreateSubHabitCommandHandlerTests()
     {
+        Orbit.Tests.Shared.RepositoryProjections.HabitBranchReads(_habitRepo);
         _unitOfWork.PassThroughTransactions<Result<Guid>>();
         _handler = new CreateSubHabitCommandHandler(
             _habitRepo, _tagRepo, _userDateService, _unitOfWork, _appConfigService,

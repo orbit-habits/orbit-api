@@ -14,9 +14,13 @@ namespace Orbit.Application.Tests.Commands.Habits;
 
 public partial class BulkCreateHabitsCommandHandlerTests
 {
-    private void ExistingHabits(params Habit[] habits) =>
+    private void ExistingHabits(params Habit[] habits)
+    {
         _habitRepo.FindTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<CancellationToken>())
-            .Returns(habits.ToList().AsReadOnly());
+            .Returns(call => habits.Where(call.Arg<Expression<Func<Habit, bool>>>().Compile()).ToList());
+        _habitRepo.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => habits.Where(call.Arg<Expression<Func<Habit, bool>>>().Compile()).ToList());
+    }
 
     private static Habit Existing(string title, Guid? parentId = null, int? position = null) =>
         Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, title, FrequencyUnit.Day, 1, Today,

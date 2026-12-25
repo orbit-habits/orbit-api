@@ -92,14 +92,14 @@ public class MoveHabitParentCommandHandler(
         if ((parent!.Schedule == HabitSchedule.General) != isGeneral)
             return Result.Failure(ErrorMessages.GeneralMismatchWithParent);
 
-        var allHabits = await repository.FindAsync(h => h.UserId == request.UserId, ct);
-        var parentsById = allHabits.ToDictionary(h => h.Id, h => h.ParentHabitId);
+        var parentsById = await HabitBranch.UpwardAsync(repository, request.UserId, [new(parent.Id, parent.ParentHabitId)], ct);
+        await HabitBranch.AddDownwardAsync(repository, request.UserId, request.HabitId, parentsById, ct);
         var maxDepth = await config.GetAsync(AppConfigKeys.MaxHabitDepth, AppConstants.MaxHabitDepth, ct);
         var move = ValidateMoveCore(request, habit, parent, isGeneral, parent.Schedule == HabitSchedule.General,
             parentsById, maxDepth);
         if (move.IsFailure || habit.ParentHabitId == parent.Id)
             return move;
-        return allHabits.Count(h => h.ParentHabitId == parent.Id) >= AppConstants.MaxSubHabits
+        return (await HabitBranch.SubHabitsAsync(repository, request.UserId, parent.Id, ct)).Count >= AppConstants.MaxSubHabits
             ? Result.Failure(ErrorCopy.English(ValidationErrorCodes.SubHabitLimit), ValidationErrorCodes.SubHabitLimit)
             : Result.Success();
     }

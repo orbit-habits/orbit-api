@@ -70,7 +70,7 @@ public partial class ProcessUserChatCommandHandlerTests
     {
         var earlier = Guid.NewGuid();
         _pendingOperationStore.GetOpenIdsAsync(UserId, Arg.Any<CancellationToken>()).Returns([earlier]);
-        _pendingOperationStore.IsAwaitingConfirmation(UserId, earlier).Returns(true);
+        _pendingOperationStore.IsAwaitingConfirmationAsync(UserId, earlier, Arg.Any<CancellationToken>()).Returns(true);
 
         var result = await RunSavedAndRefusedWritesAsync(language, DomainErrors.DaysRequireQuantityOne.Code, Refusal.Final);
 

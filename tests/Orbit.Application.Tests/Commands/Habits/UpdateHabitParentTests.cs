@@ -28,6 +28,7 @@ public sealed class UpdateHabitParentTests : IDisposable
 
     public UpdateHabitParentTests()
     {
+        Orbit.Tests.Shared.RepositoryProjections.HabitBranchReads(_habits);
         _habits.FindOneTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
             Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>())
             .Returns(call => _available.FirstOrDefault(h => !h.IsDeleted && call.Arg<Expression<Func<Habit, bool>>>().Compile()(h)));

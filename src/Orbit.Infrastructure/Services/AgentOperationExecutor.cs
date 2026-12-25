@@ -35,19 +35,19 @@ public partial class AgentOperationExecutor(
         var operation = catalogService.GetOperation(request.OperationId);
         var arguments = request.Arguments.ValueKind == JsonValueKind.Undefined ? EmptyArguments : request.Arguments;
         var pending = request.ConfirmationToken is { } token && operation is { IsMutation: true }
-            ? pendingOperationStore.GetConfirmedExecution(request.UserId, operation.CapabilityId,
-                AgentOperationFingerprint.Compute(operation.Id, arguments.GetRawText()), token) : null;
+            ? await pendingOperationStore.GetConfirmedExecutionAsync(request.UserId, operation.CapabilityId,
+                AgentOperationFingerprint.Compute(operation.Id, arguments.GetRawText()), token, cancellationToken) : null;
         var recordedInTransaction = false;
-        var response = await ExecuteCoreAsync(request, pending, operationResult =>
+        var response = await ExecuteCoreAsync(request, pending, async operationResult =>
         {
             if (pending is null) return;
-            RecordExecution(request.UserId, pending.PendingOperationId, operationResult);
+            await RecordExecutionAsync(request.UserId, pending.PendingOperationId, operationResult);
             recordedInTransaction = true;
         }, () => recordedInTransaction = false, cancellationToken);
         if (pending is null || AgentPolicyReasons.IsStalePreview(response.Operation))
             return response;
         if (!recordedInTransaction)
-            RecordExecution(request.UserId, pending.PendingOperationId, response.Operation);
+            await RecordExecutionAsync(request.UserId, pending.PendingOperationId, response.Operation);
         if (plans is not null)
         {
             var succeeded = response.Operation.Status == AgentOperationStatus.Succeeded && !IsPartialMutation(response.Operation.Payload);
@@ -64,11 +64,11 @@ public partial class AgentOperationExecutor(
         return response;
     }
 
-    private void RecordExecution(Guid userId, Guid pendingOperationId, AgentOperationResult operation)
+    private async Task RecordExecutionAsync(Guid userId, Guid pendingOperationId, AgentOperationResult operation)
     {
         try
         {
-            if (!pendingOperationStore.RecordExecution(userId, pendingOperationId, operation))
+            if (!await pendingOperationStore.RecordExecutionAsync(userId, pendingOperationId, operation))
                 logger.LogWarning("Pending operation {PendingOperationId} execution result was not stored", pendingOperationId);
         }
         catch (Exception exception)
@@ -80,7 +80,7 @@ public partial class AgentOperationExecutor(
     private async Task<AgentExecuteOperationResponse> ExecuteCoreAsync(
         AgentExecuteOperationRequest request,
         PendingAgentOperationExecution? confirmedExecution,
-        Action<AgentOperationResult> recordInTransaction,
+        Func<AgentOperationResult, Task> recordInTransaction,
         Action clearRecordedInTransaction,
         CancellationToken cancellationToken)
     {
@@ -108,7 +108,7 @@ public partial class AgentOperationExecutor(
         var declaredCapability = catalogService.GetCapability(operation.CapabilityId)
             ?? throw new InvalidOperationException($"Operation '{operation.Id}' is mapped to an unknown capability '{operation.CapabilityId}'.");
 
-        var storedMembers = LoadChangeSetMembers(request, arguments);
+        var storedMembers = await LoadChangeSetMembersAsync(request, arguments, cancellationToken);
         var escalatedRequirement = await stepUpAuthorizationBridge.GetRequiredConfirmationAsync(
             declaredCapability.Id,
             cancellationToken);
@@ -356,7 +356,7 @@ public partial class AgentOperationExecutor(
             var attemptedPreview = await PrepareConfirmationPreviewAsync(execution, pending, cancellationToken);
             if (attemptedPreview.IsFailure)
             {
-                pendingOperationStore.Cancel(execution.Request.UserId, pending.Id,
+                await pendingOperationStore.CancelAsync(execution.Request.UserId, pending.Id,
                     AgentOperationFingerprint.Compute(execution.Operation.Id, execution.Arguments.GetRawText()));
                 return await BuildToolOutcomeResponseAsync(execution, policyDecision,
                     new ToolResult(false, Error: attemptedPreview.ErrorCode ?? attemptedPreview.Error,
@@ -366,7 +366,7 @@ public partial class AgentOperationExecutor(
             if (execution.Request.ConfirmationToken is null && BulkNoChangesOutcome.Supports(execution.Operation.Id)
                 && preview is { ChangeTargetCount: 0, Items.Count: 0 })
             {
-                pendingOperationStore.Cancel(execution.Request.UserId, pending.Id,
+                await pendingOperationStore.CancelAsync(execution.Request.UserId, pending.Id,
                     AgentOperationFingerprint.Compute(execution.Operation.Id, execution.Arguments.GetRawText()));
                 return await BuildToolOutcomeResponseAsync(execution, policyDecision,
                     new ToolResult(true, Payload: BulkNoChangesOutcome.For(execution.Operation.Id, execution.Arguments)),
@@ -376,7 +376,7 @@ public partial class AgentOperationExecutor(
             if (preview is null || preview.ChangeTargetCount is not > 0 || preview.Items is not { Count: > 0 }
                 || string.IsNullOrWhiteSpace(preview.PreviewFingerprint))
             {
-                pendingOperationStore.Cancel(execution.Request.UserId, pending.Id,
+                await pendingOperationStore.CancelAsync(execution.Request.UserId, pending.Id,
                     AgentOperationFingerprint.Compute(execution.Operation.Id, execution.Arguments.GetRawText()));
                 var refusal = toolRegistry.GetTool(execution.Operation.Id) is IArgumentCheckTool check
                     ? await check.CheckArgumentsAsync(execution.Arguments, execution.Request.UserId, cancellationToken) : Result.Success();
@@ -388,7 +388,7 @@ public partial class AgentOperationExecutor(
                 execution.Arguments.GetRawText());
             var argumentsJson = (preview.ExecutionArguments ?? execution.Arguments).GetRawText();
             var operationFingerprint = AgentOperationFingerprint.Compute(execution.Operation.Id, argumentsJson);
-            if (!pendingOperationStore.Revise(execution.Request.UserId, pending.Id, expectedFingerprint,
+            if (!await pendingOperationStore.ReviseAsync(execution.Request.UserId, pending.Id, expectedFingerprint,
                 argumentsJson, operationFingerprint, preview.PreviewFingerprint))
                 throw new InvalidOperationException("The pending operation preview binding could not be persisted.");
 
@@ -421,7 +421,7 @@ public partial class AgentOperationExecutor(
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            pendingOperationStore.Cancel(execution.Request.UserId, pending.Id,
+            await pendingOperationStore.CancelAsync(execution.Request.UserId, pending.Id,
                 AgentOperationFingerprint.Compute(execution.Operation.Id, execution.Arguments.GetRawText()));
             throw;
         }
@@ -429,7 +429,7 @@ public partial class AgentOperationExecutor(
 
     private async Task<AgentExecuteOperationResponse> ExecuteWithPolicyAsync(
         OperationExecutionContext execution,
-        Action<AgentOperationResult> recordInTransaction,
+        Func<AgentOperationResult, Task> recordInTransaction,
         Action clearRecordedInTransaction,
         CancellationToken cancellationToken)
     {
@@ -449,7 +449,7 @@ public partial class AgentOperationExecutor(
                     clearRecordedInTransaction();
                     var txResponse = await ExecutePolicyAndToolAsync(execution, tool, policyState, ct);
                     if (!AgentPolicyReasons.IsStalePreview(txResponse.Operation))
-                        recordInTransaction(txResponse.Operation);
+                        await recordInTransaction(txResponse.Operation);
                     return txResponse;
                 }, cancellationToken);
         }
@@ -733,7 +733,7 @@ public partial class AgentOperationExecutor(
         root["habits"] = new JsonArray(result.Results.Where(item => item.Status == BulkItemStatus.Failed)
             .Select(item => JsonNode.Parse(habits[item.Index].GetRawText())).ToArray());
         var arguments = JsonSerializer.SerializeToElement(root);
-        var pending = pendingOperationStore.Create(execution.Request.UserId, execution.Capability,
+        var pending = await pendingOperationStore.CreateAsync(execution.Request.UserId, execution.Capability,
             execution.Operation.Id, arguments.GetRawText(), execution.Summary,
             AgentOperationFingerprint.Compute(execution.Operation.Id, arguments.GetRawText()), execution.Request.Surface,
             PendingConversation(execution.Request));

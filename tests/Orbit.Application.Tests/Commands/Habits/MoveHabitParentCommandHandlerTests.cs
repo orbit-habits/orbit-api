@@ -23,6 +23,7 @@ public class MoveHabitParentCommandHandlerTests
 
     public MoveHabitParentCommandHandlerTests()
     {
+        Orbit.Tests.Shared.RepositoryProjections.HabitBranchReads(_habitRepo);
         _handler = new MoveHabitParentCommandHandler(
             _habitRepo, _unitOfWork, _appConfigService, _payGate);
         _unitOfWork.ExecuteInTransactionAsync(

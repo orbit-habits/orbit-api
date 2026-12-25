@@ -24,6 +24,7 @@ public static class ErrorCodes
     public const string ProactiveItemNotFound = "PROACTIVE_ITEM_NOT_FOUND";
     public const string UserNotFound = "USER_NOT_FOUND";
     public const string HabitNotFound = "HABIT_NOT_FOUND";
+    public const string HabitEnded = "HABIT_ENDED";
     public const string HabitLimitReached = "HABIT_LIMIT_REACHED";
     public const string ParentHabitNotFound = "PARENT_HABIT_NOT_FOUND";
     public const string TargetParentNotFound = "TARGET_PARENT_NOT_FOUND";

@@ -53,14 +53,10 @@ public class CreateSubHabitCommandHandler(
             return Result.Failure<Guid>(ErrorMessages.MaxDepthReached.Format(maxDepth));
 
         var userToday = await userDateService.GetUserTodayAsync(request.UserId, cancellationToken);
-        var siblings = await habitRepository.FindAsync(
-            h => h.UserId == request.UserId && h.ParentHabitId == request.ParentHabitId && !h.IsDeleted,
-            cancellationToken);
-        if (siblings.Count >= AppConstants.MaxSubHabits)
+        var (siblingCount, nextPosition) = await HabitBranch.SubHabitsAsync(
+            habitRepository, request.UserId, request.ParentHabitId, cancellationToken);
+        if (siblingCount >= AppConstants.MaxSubHabits)
             return Result.Failure<Guid>(ErrorCopy.English(ValidationErrorCodes.SubHabitLimit), ValidationErrorCodes.SubHabitLimit);
-        var nextPosition = siblings.Count == 0
-            ? 0
-            : siblings.Max(h => h.Position ?? -1) + 1;
 
         var childResult = BuildHabit(request, parent, userToday, nextPosition);
 
@@ -105,9 +101,7 @@ public class CreateSubHabitCommandHandler(
         var maxDepth = await config.GetAsync(AppConfigKeys.MaxHabitDepth, AppConstants.MaxHabitDepth, ct);
         if (await GetDepthAsync(parent, repository, ct) >= maxDepth - 1)
             return Result.Failure(ErrorMessages.MaxDepthReached.Format(maxDepth));
-        var siblings = await repository.FindAsync(
-            h => h.UserId == request.UserId && h.ParentHabitId == request.ParentHabitId && !h.IsDeleted, ct);
-        if (siblings.Count >= AppConstants.MaxSubHabits)
+        if ((await HabitBranch.SubHabitsAsync(repository, request.UserId, request.ParentHabitId, ct)).Count >= AppConstants.MaxSubHabits)
             return Result.Failure(ErrorCopy.English(ValidationErrorCodes.SubHabitLimit), ValidationErrorCodes.SubHabitLimit);
         var today = await dates.GetUserTodayAsync(request.UserId, ct);
         return BuildHabit(request, parent, today, 0);
@@ -179,17 +173,8 @@ public class CreateSubHabitCommandHandler(
     {
         if (habit.ParentHabitId is null) return 0;
 
-        var allHabits = await repo.FindAsync(h => h.UserId == habit.UserId, ct);
-        var habitDict = allHabits.ToDictionary(h => h.Id);
-
-        var depth = 0;
-        var currentId = habit.ParentHabitId;
-        while (currentId is not null && habitDict.TryGetValue(currentId.Value, out var parent))
-        {
-            depth++;
-            currentId = parent.ParentHabitId;
-        }
-        return depth;
+        var parentsById = await HabitBranch.UpwardAsync(repo, habit.UserId, [new(habit.Id, habit.ParentHabitId)], ct);
+        return HabitHierarchy.GetDepth(habit.Id, parentsById);
     }
 
 }

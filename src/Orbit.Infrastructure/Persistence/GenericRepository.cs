@@ -48,6 +48,14 @@ public class GenericRepository<T>(OrbitDbContext context) : IGenericRepository<T
         return await projection(_dbSet.AsNoTracking().Where(predicate)).ToListAsync(cancellationToken);
     }
 
+    public async Task<IReadOnlyList<TResult>> ProjectIgnoringFiltersAsync<TResult>(
+        Expression<Func<T, bool>> predicate,
+        Func<IQueryable<T>, IQueryable<TResult>> projection,
+        CancellationToken cancellationToken = default)
+    {
+        return await projection(_dbSet.IgnoreQueryFilters().AsNoTracking().Where(predicate)).ToListAsync(cancellationToken);
+    }
+
     public async IAsyncEnumerable<TResult> StreamAsync<TResult>(
         Expression<Func<T, bool>> predicate,
         Func<IQueryable<T>, IQueryable<TResult>> projection,

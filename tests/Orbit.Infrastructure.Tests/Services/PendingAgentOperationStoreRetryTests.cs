@@ -39,7 +39,7 @@ public class PendingAgentOperationStoreRetryTests
         db.Users.Add(user);
         db.SaveChanges();
         var flags = Substitute.For<IFeatureFlagService>();
-        flags.ResolveForUser(user.Id).Returns([new(FeatureFlagKeys.AiConversationRecording, true, null)]);
+        flags.ResolveForUserAsync(user.Id, Arg.Any<CancellationToken>()).Returns([new(FeatureFlagKeys.AiConversationRecording, true, null)]);
         var store = new PendingAgentOperationStore(db, Options.Create(new AgentPlatformSettings()), flags);
         var conversation = new PendingOperationConversation(Guid.NewGuid(), DateTime.UtcNow, usesServerHistory: true);
         const string arguments = "{\"title\":\"Reservation\",\"due_date\":\"2026-12-31\",\"due_time\":\"20:30\"}";
@@ -125,20 +125,22 @@ public class PendingAgentOperationStoreRetryTests
         internal int CommitAttempts { get; private set; }
         internal int Failures { get; private set; }
 
-        public override InterceptionResult TransactionCommitting(DbTransaction transaction,
-            TransactionEventData eventData, InterceptionResult result)
+        public override ValueTask<InterceptionResult> TransactionCommittingAsync(DbTransaction transaction,
+            TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
         {
             if (Enabled)
             {
                 CommitAttempts++;
                 if (!commitApplied) FailOnce();
             }
-            return result;
+            return ValueTask.FromResult(result);
         }
 
-        public override void TransactionCommitted(DbTransaction transaction, TransactionEndEventData eventData)
+        public override Task TransactionCommittedAsync(
+            DbTransaction transaction, TransactionEndEventData eventData, CancellationToken cancellationToken = default)
         {
             if (Enabled && commitApplied) FailOnce();
+            return Task.CompletedTask;
         }
 
         private void FailOnce()

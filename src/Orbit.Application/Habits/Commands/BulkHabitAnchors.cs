@@ -1,4 +1,5 @@
 using Orbit.Application.Common;
+using Orbit.Application.Habits.Services;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
@@ -36,15 +37,15 @@ internal sealed class BulkHabitAnchors
     {
         if (!items.Any(UsesParent))
             return new([], [], []);
-        var account = tracked
-            ? await habits.FindTrackedAsync(h => h.UserId == userId && !h.IsDeleted, ct)
-            : await habits.FindAsync(h => h.UserId == userId && !h.IsDeleted, ct);
-        var byId = account.ToDictionary(h => h.Id);
         var parentIds = items.Where(UsesParent).Select(item => item.ParentHabitId!.Value).ToHashSet();
-        var parents = parentIds.Where(byId.ContainsKey).ToDictionary(id => id, id => byId[id]);
-        var depths = parents.Keys.ToDictionary(id => id, id => DepthOf(byId[id], byId));
-        var nextPositions = parents.Keys.ToDictionary(id => id,
-            id => account.Where(h => h.ParentHabitId == id).Select(h => h.Position ?? -1).DefaultIfEmpty(-1).Max() + 1);
+        var parents = (tracked
+            ? await habits.FindTrackedAsync(h => h.UserId == userId && !h.IsDeleted && parentIds.Contains(h.Id), ct)
+            : await habits.FindAsync(h => h.UserId == userId && !h.IsDeleted && parentIds.Contains(h.Id), ct))
+            .ToDictionary(h => h.Id);
+        var parentsById = await HabitBranch.UpwardAsync(
+            habits, userId, parents.Values.Select(h => new HabitLink(h.Id, h.ParentHabitId)), ct);
+        var depths = parents.Keys.ToDictionary(id => id, id => HabitHierarchy.GetDepth(id, parentsById));
+        var nextPositions = await HabitBranch.NextPositionsAsync(habits, userId, parents.Keys, ct);
         return new(parents, depths, nextPositions);
     }
 
@@ -97,17 +98,5 @@ internal sealed class BulkHabitAnchors
             _checklistAppends[parent.Id] = texts = [];
         texts.Add(item.Title);
         return Result.Success<IReadOnlyList<BulkHabitSubtree.Node>>([]);
-    }
-
-    private static int DepthOf(Habit habit, Dictionary<Guid, Habit> byId)
-    {
-        var depth = 0;
-        var parentId = habit.ParentHabitId;
-        while (parentId is not null && byId.TryGetValue(parentId.Value, out var parent))
-        {
-            depth++;
-            parentId = parent.ParentHabitId;
-        }
-        return depth;
     }
 }

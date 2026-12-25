@@ -124,6 +124,7 @@ public class ClosedMonthRecapResetRaceTests
                     Arg.Any<Func<IQueryable<User>, IQueryable<User>>?>(),
                     Arg.Any<CancellationToken>())
                 .Returns(user);
+            Orbit.Tests.Shared.RepositoryProjections.FromRows<Habit, Orbit.Application.Habits.Services.HabitReadLogRow>(_habitRepository, () => _habits.ToList());
             _habitRepository.FindIgnoringFiltersAsync(
                     Arg.Any<Expression<Func<Habit, bool>>>(),
                     Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(),

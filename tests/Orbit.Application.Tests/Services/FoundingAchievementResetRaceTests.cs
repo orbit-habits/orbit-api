@@ -124,9 +124,6 @@ public class FoundingAchievementResetRaceTests
     {
         private int _readCount;
 
-        public IReadOnlyList<ResolvedFeatureFlag> ResolveForUser(Guid userId) =>
-            [new(FeatureFlagKeys.GamificationFreeTier, true, null)];
-
         public async Task<IReadOnlyList<ResolvedFeatureFlag>> ResolveForUserAsync(Guid userId, CancellationToken cancellationToken = default) =>
             (await GetEnabledKeysForUserAsync(userId, cancellationToken)).Select(key => new ResolvedFeatureFlag(key, true, null)).ToList();
 

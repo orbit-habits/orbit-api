@@ -24,7 +24,7 @@ public partial class ProcessUserChatCommandHandler
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             execution.UnitOfWork.ResetTracking();
-            results.Previews.Withdraw(request.UserId, execution.PendingOperationStore);
+            await results.Previews.WithdrawAsync(request.UserId, execution.PendingOperationStore);
             throw;
         }
         if (combined is null) return;

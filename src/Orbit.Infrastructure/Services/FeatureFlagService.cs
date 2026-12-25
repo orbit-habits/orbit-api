@@ -18,34 +18,15 @@ public class FeatureFlagService(OrbitDbContext dbContext, IMemoryCache cache, IH
 
     public void Invalidate() => cache.Remove(FlagsCacheKey);
 
-    public IReadOnlyList<ResolvedFeatureFlag> ResolveForUser(Guid userId)
-    {
-        var turn = ChatTurnReadScope.For(userId);
-        if (turn?.ResolvedFlags is { } resolved) return resolved;
-        var user = turn?.User ?? dbContext.Users.AsNoTracking().FirstOrDefault(item => item.Id == userId);
-        if (user is null)
-            return [];
-
-        if (!cache.TryGetValue(FlagsCacheKey, out List<FlagSnapshot>? flags) || flags is null)
-        {
-            flags = SnapshotQuery().ToList();
-            cache.Set(FlagsCacheKey, flags, CacheTtl);
-        }
-
-        var result = Resolve(user, flags);
-        if (turn is not null) turn.ResolvedFlags = result;
-        return result;
-    }
-
     public async Task<IReadOnlyList<ResolvedFeatureFlag>> ResolveForUserAsync(
         Guid userId, CancellationToken cancellationToken = default)
     {
         var turn = ChatTurnReadScope.For(userId);
+        if (turn?.ResolvedFlags is { } resolved) return resolved;
         var user = turn?.User ?? await dbContext.Users.AsNoTracking().FirstOrDefaultAsync(item => item.Id == userId, cancellationToken);
         if (user is null)
             return [];
 
-        if (turn?.ResolvedFlags is { } resolved) return resolved;
         var result = Resolve(user, await GetSnapshotAsync(cancellationToken));
         if (turn is not null) turn.ResolvedFlags = result;
         return result;

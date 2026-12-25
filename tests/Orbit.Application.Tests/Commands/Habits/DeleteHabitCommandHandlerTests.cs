@@ -45,13 +45,11 @@ public class DeleteHabitCommandHandlerTests
     public async Task Handle_ValidCommand_RemovesHabit()
     {
         var habit = CreateTestHabit();
-        _habitRepo.FindOneTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>())
-            .Returns(habit);
         _habitRepo.FindTrackedAsync(
                 Arg.Any<Expression<Func<Habit, bool>>>(),
                 Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>>(),
                 Arg.Any<CancellationToken>())
-            .Returns(new List<Habit> { habit });
+            .Returns(call => new[] { habit }.Where(call.Arg<Expression<Func<Habit, bool>>>().Compile()).ToList());
 
         var command = new DeleteHabitCommand(UserId, habit.Id);
 
@@ -65,8 +63,6 @@ public class DeleteHabitCommandHandlerTests
     [Fact]
     public async Task Handle_HabitNotFound_ReturnsFailure()
     {
-        _habitRepo.FindOneTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>())
-            .Returns((Habit?)null);
 
         var command = new DeleteHabitCommand(UserId, Guid.NewGuid());
 
@@ -82,8 +78,8 @@ public class DeleteHabitCommandHandlerTests
     {
         var otherUserId = Guid.NewGuid();
         var habit = CreateTestHabit(otherUserId);
-        _habitRepo.FindOneTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>())
-            .Returns(call => call.Arg<Expression<Func<Habit, bool>>>().Compile()(habit) ? habit : null);
+        _habitRepo.FindTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => new[] { habit }.Where(call.Arg<Expression<Func<Habit, bool>>>().Compile()).ToList());
 
         var command = new DeleteHabitCommand(UserId, habit.Id);
 
@@ -105,12 +101,11 @@ public class DeleteHabitCommandHandlerTests
         var grandchild = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring,
             UserId, "Grandchild", FrequencyUnit.Day, 1, DueDate: Today, ParentHabitId: child.Id)).Value;
 
-        _habitRepo.FindOneTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>()).Returns(parent);
         _habitRepo.FindTrackedAsync(
                 Arg.Any<Expression<Func<Habit, bool>>>(),
                 Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>>(),
                 Arg.Any<CancellationToken>())
-            .Returns(new List<Habit> { parent, child, grandchild });
+            .Returns(call => new[] { parent, child, grandchild }.Where(call.Arg<Expression<Func<Habit, bool>>>().Compile()).ToList());
 
         var result = await _handler.Handle(new DeleteHabitCommand(UserId, parent.Id), CancellationToken.None);
 
@@ -130,12 +125,11 @@ public class DeleteHabitCommandHandlerTests
         goal.AddHabit(habit);
         goal.SyncStandardProgress(3).IsSuccess.Should().BeTrue();
         var updatedBeforeDelete = goal.UpdatedAtUtc;
-        _habitRepo.FindOneTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>()).Returns(habit);
         _habitRepo.FindTrackedAsync(
                 Arg.Any<Expression<Func<Habit, bool>>>(),
                 Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>>(),
                 Arg.Any<CancellationToken>())
-            .Returns(new List<Habit> { habit });
+            .Returns(call => new[] { habit }.Where(call.Arg<Expression<Func<Habit, bool>>>().Compile()).ToList());
 
         var result = await _handler.Handle(new DeleteHabitCommand(UserId, habit.Id), CancellationToken.None);
 
@@ -156,12 +150,11 @@ public class DeleteHabitCommandHandlerTests
         goal.AddHabit(habit);
         goal.SyncStandardProgress(2).IsSuccess.Should().BeTrue();
         var completedAtUtc = goal.CompletedAtUtc;
-        _habitRepo.FindOneTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>()).Returns(habit);
         _habitRepo.FindTrackedAsync(
                 Arg.Any<Expression<Func<Habit, bool>>>(),
                 Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>>(),
                 Arg.Any<CancellationToken>())
-            .Returns(new List<Habit> { habit });
+            .Returns(call => new[] { habit }.Where(call.Arg<Expression<Func<Habit, bool>>>().Compile()).ToList());
 
         var result = await _handler.Handle(new DeleteHabitCommand(UserId, habit.Id), CancellationToken.None);
 

@@ -35,12 +35,10 @@ public class BulkDeleteHabitsCommandHandler(
 
         await HabitCeilingLock.ExecuteAsync(unitOfWork, request.UserId, async ct =>
         {
-            var userHabits = await habitRepository.FindTrackedAsync(
-                h => h.UserId == request.UserId,
-                query => query.Include(h => h.Goals),
-                ct);
-            var habitDict = userHabits.ToDictionary(h => h.Id);
-            var childrenByParentId = userHabits.ToLookup(h => h.ParentHabitId);
+            var branches = await HabitBranch.LoadTrackedAsync(
+                habitRepository, request.UserId, request.HabitIds, query => query.Include(h => h.Goals), ct);
+            var habitDict = branches.ToDictionary(h => h.Id);
+            var childrenByParentId = branches.ToLookup(h => h.ParentHabitId);
             var deletedIds = new HashSet<Guid>();
             var deletedAtUtc = DateTime.UtcNow;
 

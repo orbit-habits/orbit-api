@@ -14,6 +14,15 @@ public interface IGenericRepository<T> where T : Entity
         Func<IQueryable<T>, IQueryable<TResult>> projection,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Projects with global query filters disabled, so a projection from a soft-deleted parent still has its rows.
+    /// The projection must drop the deleted rows that it does not want.
+    /// </summary>
+    Task<IReadOnlyList<TResult>> ProjectIgnoringFiltersAsync<TResult>(
+        Expression<Func<T, bool>> predicate,
+        Func<IQueryable<T>, IQueryable<TResult>> projection,
+        CancellationToken cancellationToken = default);
+
     IAsyncEnumerable<TResult> StreamAsync<TResult>(
         Expression<Func<T, bool>> predicate,
         Func<IQueryable<T>, IQueryable<TResult>> projection,

@@ -22,7 +22,7 @@ public sealed class AccountChangeSetService(IPendingAgentOperationStore store,
         if (operations.Count < 2) return null;
         var eligible = new List<PendingAgentOperationExecution>();
         foreach (var operation in operations)
-            if (store.GetExecution(userId, operation.Id) is { } member
+            if (await store.GetExecutionAsync(userId, operation.Id, ct) is { } member
                 && AiToolAtomicity.Supports(registry.GetTool(member.OperationId), member.Arguments))
                 eligible.Add(member);
         var members = eligible.ToArray();
@@ -39,18 +39,18 @@ public sealed class AccountChangeSetService(IPendingAgentOperationStore store,
             ConfirmationRequirement = operations.Max(pending => pending.ConfirmationRequirement)
         };
         var fingerprint = AgentOperationFingerprint.Compute(AccountChangeSet.OperationName, arguments.GetRawText());
-        var pending = store.Create(userId, capability, AccountChangeSet.OperationName,
+        var pending = await store.CreateAsync(userId, capability, AccountChangeSet.OperationName,
             arguments.GetRawText(), "Review account changes", fingerprint, AgentExecutionSurface.Chat,
             clientContext?.ConversationId is { } id && id != Guid.Empty
                 ? conversation ?? new(id, TimeProvider.System.GetUtcNow().UtcDateTime) : null);
         try
         {
-            if (!store.Revise(userId, pending.Id, fingerprint, arguments.GetRawText(), fingerprint, preview.PreviewFingerprint!))
+            if (!await store.ReviseAsync(userId, pending.Id, fingerprint, arguments.GetRawText(), fingerprint, preview.PreviewFingerprint!))
                 throw new InvalidOperationException("The account change preview could not be bound.");
         }
         catch
         {
-            store.Withdraw(userId, pending.Id, fingerprint, [.. members.Select(member => member.PendingOperationId)]);
+            await store.WithdrawAsync(userId, pending.Id, fingerprint, [.. members.Select(member => member.PendingOperationId)]);
             throw;
         }
         return new(pending with

@@ -51,11 +51,11 @@ public sealed class PendingOperationRevisionServiceTests : IDisposable
         var pendingId = Guid.NewGuid();
         var arguments = JsonDocument.Parse("""{"filter":{"all":true},"updates":{"emoji":"A"}}""")
             .RootElement.Clone();
-        _store.GetExecution(_userId, pendingId).Returns(new PendingAgentOperationExecution(
+        _store.GetExecutionAsync(_userId, pendingId, Arg.Any<CancellationToken>()).Returns(new PendingAgentOperationExecution(
             pendingId, AgentCapabilityIds.HabitsBulkWrite, "bulk_update_habits", arguments,
             AgentExecutionSurface.Chat, AgentConfirmationRequirement.FreshConfirmation,
             PreviewFingerprint: "stale-fingerprint"));
-        _store.Revise(_userId, pendingId, Arg.Any<string>(), Arg.Any<string>(),
+        _store.ReviseAsync(_userId, pendingId, Arg.Any<string>(), Arg.Any<string>(),
             Arg.Any<string>(), Arg.Any<string>(), Arg.Any<PendingOperationChangePreview?>()).Returns(true);
         var service = new PendingOperationRevisionService(_store,
             new PendingOperationChangePreviewer(_habits, _goals, _tags, _dateService, _tools),
@@ -72,9 +72,9 @@ public sealed class PendingOperationRevisionServiceTests : IDisposable
         AssertPreviewEmoji(result.Preview, "🦷");
         result.Preview.PreviewFingerprint.Should().NotBe("stale-fingerprint");
         var fingerprint = AgentOperationFingerprint.Compute("bulk_update_habits", arguments.GetRawText());
-        _store.Received(1).Revise(_userId, pendingId, fingerprint,
+        await _store.Received(1).ReviseAsync(_userId, pendingId, fingerprint,
             arguments.GetRawText(), fingerprint, result.Preview.PreviewFingerprint!, result.Preview);
-        _store.DidNotReceiveWithAnyArgs().Cancel(default, default, default!);
+        await _store.DidNotReceiveWithAnyArgs().CancelAsync(default, default, default!);
 
         var revision = await service.ReviseAsync(_userId, pendingId,
             new RevisePendingOperationRequest(result.Preview.PreviewFingerprint!,
@@ -82,7 +82,7 @@ public sealed class PendingOperationRevisionServiceTests : IDisposable
             CancellationToken.None);
         revision.IsSuccess.Should().BeTrue();
         AssertPreviewEmoji(revision.Preview!, "🦷");
-        _store.Received(1).Revise(_userId, pendingId, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+        await _store.Received(1).ReviseAsync(_userId, pendingId, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
             revision.Preview!.PreviewFingerprint!, revision.Preview);
     }
 
@@ -98,14 +98,14 @@ public sealed class PendingOperationRevisionServiceTests : IDisposable
         previewer.PreviewAsync(_userId, "bulk_create_habits", arguments, Arg.Any<CancellationToken>())
             .Returns(Result.Success<PendingOperationChangePreview?>(null));
         if (caseName != "missing")
-            _store.GetExecution(_userId, pendingId).Returns(new PendingAgentOperationExecution(
+            _store.GetExecutionAsync(_userId, pendingId, Arg.Any<CancellationToken>()).Returns(new PendingAgentOperationExecution(
                 pendingId, AgentCapabilityIds.HabitsBulkWrite, "bulk_create_habits", arguments,
                 AgentExecutionSurface.Chat, AgentConfirmationRequirement.FreshConfirmation));
         if (caseName == "conflict")
         {
             previewer.PreviewAsync(_userId, "bulk_create_habits", arguments, Arg.Any<CancellationToken>())
                 .Returns(Result.Success<PendingOperationChangePreview?>(new PendingOperationChangePreview([], 0, [], "fresh")));
-            _store.Revise(_userId, pendingId, Arg.Any<string>(), Arg.Any<string>(),
+            _store.ReviseAsync(_userId, pendingId, Arg.Any<string>(), Arg.Any<string>(),
                 Arg.Any<string>(), Arg.Any<string>(), Arg.Any<PendingOperationChangePreview?>()).Returns(false);
         }
         var service = new PendingOperationRevisionService(_store, previewer,
@@ -122,7 +122,7 @@ public sealed class PendingOperationRevisionServiceTests : IDisposable
         });
         result.Preview.Should().BeNull();
         if (caseName != "conflict")
-            _store.DidNotReceiveWithAnyArgs().Revise(default, default, default!, default!, default!, default!);
+            await _store.DidNotReceiveWithAnyArgs().ReviseAsync(default, default, default!, default!, default!, default!);
     }
 
     [Fact]
@@ -134,10 +134,10 @@ public sealed class PendingOperationRevisionServiceTests : IDisposable
         const string json = "{\"filter\":{\"all\":true},\"updates\":{\"emoji\":\"A\"}}";
         var pendingId = Guid.NewGuid();
         var arguments = JsonDocument.Parse(json).RootElement.Clone();
-        _store.GetExecution(_userId, pendingId).Returns(new PendingAgentOperationExecution(
+        _store.GetExecutionAsync(_userId, pendingId, Arg.Any<CancellationToken>()).Returns(new PendingAgentOperationExecution(
             pendingId, AgentCapabilityIds.HabitsBulkWrite, "bulk_update_habits", arguments,
             AgentExecutionSurface.Chat, AgentConfirmationRequirement.FreshConfirmation));
-        _store.Revise(_userId, pendingId, Arg.Any<string>(), Arg.Any<string>(),
+        _store.ReviseAsync(_userId, pendingId, Arg.Any<string>(), Arg.Any<string>(),
             Arg.Any<string>(), Arg.Any<string>(), Arg.Any<PendingOperationChangePreview?>()).Returns(true);
         var previewer = new PendingOperationChangePreviewer(_habits, _goals, _tags, _dateService, _tools);
         var original = (await previewer.PreviewAsync(_userId, "bulk_update_habits", arguments)).Value;
@@ -153,7 +153,7 @@ public sealed class PendingOperationRevisionServiceTests : IDisposable
         result.IsSuccess.Should().BeTrue();
         result.Preview!.Items.Should().ContainSingle()
             .Which.EntityId.Should().Be(second.Id);
-        _store.Received(1).Revise(_userId, pendingId, Arg.Any<string>(),
+        await _store.Received(1).ReviseAsync(_userId, pendingId, Arg.Any<string>(),
             Arg.Is<string>(value => RevisedArgsMatch(value, second.Id, "B")),
             Arg.Any<string>(), Arg.Any<string>(), result.Preview);
     }
@@ -168,10 +168,10 @@ public sealed class PendingOperationRevisionServiceTests : IDisposable
         var arguments = JsonDocument.Parse($$$"""
             {"revised_items":[{"habit_id":"{{{first.Id}}}","updates":{"emoji":"A"}},{"habit_id":"{{{second.Id}}}","updates":{"emoji":"A"}}]}
             """).RootElement.Clone();
-        _store.GetExecution(_userId, pendingId).Returns(new PendingAgentOperationExecution(
+        _store.GetExecutionAsync(_userId, pendingId, Arg.Any<CancellationToken>()).Returns(new PendingAgentOperationExecution(
             pendingId, AgentCapabilityIds.HabitsBulkWrite, "bulk_update_habits", arguments,
             AgentExecutionSurface.Chat, AgentConfirmationRequirement.FreshConfirmation));
-        _store.Revise(_userId, pendingId, Arg.Any<string>(), Arg.Any<string>(),
+        _store.ReviseAsync(_userId, pendingId, Arg.Any<string>(), Arg.Any<string>(),
             Arg.Any<string>(), Arg.Any<string>(), Arg.Any<PendingOperationChangePreview?>()).Returns(true);
         var previewer = new PendingOperationChangePreviewer(_habits, _goals, _tags, _dateService, _tools);
         var original = (await previewer.PreviewAsync(_userId, "bulk_update_habits", arguments)).Value;
@@ -185,7 +185,7 @@ public sealed class PendingOperationRevisionServiceTests : IDisposable
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        _store.Received(1).Revise(_userId, pendingId, Arg.Any<string>(),
+        await _store.Received(1).ReviseAsync(_userId, pendingId, Arg.Any<string>(),
             Arg.Is<string>(value => RevisedArgsMatch(value, second.Id, "B") && !value.Contains("revised_items")),
             Arg.Any<string>(), Arg.Any<string>(), result.Preview);
     }
@@ -201,7 +201,7 @@ public sealed class PendingOperationRevisionServiceTests : IDisposable
         var pendingId = Guid.NewGuid();
         var arguments = JsonDocument.Parse("""{"filter":{"all":true},"updates":{"emoji":"A"}}""")
             .RootElement.Clone();
-        _store.GetExecution(_userId, pendingId).Returns(new PendingAgentOperationExecution(
+        _store.GetExecutionAsync(_userId, pendingId, Arg.Any<CancellationToken>()).Returns(new PendingAgentOperationExecution(
             pendingId, AgentCapabilityIds.HabitsBulkWrite, "bulk_update_habits", arguments,
             AgentExecutionSurface.Chat, AgentConfirmationRequirement.FreshConfirmation));
         var previewer = new PendingOperationChangePreviewer(_habits, _goals, _tags, _dateService, _tools);
@@ -219,7 +219,7 @@ public sealed class PendingOperationRevisionServiceTests : IDisposable
             CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
-        _store.DidNotReceiveWithAnyArgs().Revise(default, default, default!, default!, default!, default!);
+        await _store.DidNotReceiveWithAnyArgs().ReviseAsync(default, default, default!, default!, default!, default!);
     }
 
     [Theory]
@@ -242,11 +242,11 @@ public sealed class PendingOperationRevisionServiceTests : IDisposable
             : """{"scheduled_reminders":[{"when":"same_day","time":"08:45"}]}""";
         using var arguments = JsonDocument.Parse(argumentJson);
         using var edits = JsonDocument.Parse(editJson);
-        _store.GetExecution(_userId, pendingId).Returns(new PendingAgentOperationExecution(
+        _store.GetExecutionAsync(_userId, pendingId, Arg.Any<CancellationToken>()).Returns(new PendingAgentOperationExecution(
             pendingId, AgentCapabilityIds.HabitsBulkWrite, "bulk_update_habits",
             arguments.RootElement.Clone(), AgentExecutionSurface.Chat,
             AgentConfirmationRequirement.FreshConfirmation));
-        _store.Revise(_userId, pendingId, Arg.Any<string>(), Arg.Any<string>(),
+        _store.ReviseAsync(_userId, pendingId, Arg.Any<string>(), Arg.Any<string>(),
             Arg.Any<string>(), Arg.Any<string>(), Arg.Any<PendingOperationChangePreview?>()).Returns(true);
         var previewer = new PendingOperationChangePreviewer(_habits, _goals, _tags, _dateService, _tools);
         var preview = (await previewer.PreviewAsync(_userId, "bulk_update_habits", arguments.RootElement)).Value;
@@ -261,7 +261,7 @@ public sealed class PendingOperationRevisionServiceTests : IDisposable
         result.Error.Should().Be("field_not_offered");
         preview.Items![0].Fields.Single(change => change.Field == field)
             .IsEditable.Should().BeFalse();
-        _store.DidNotReceiveWithAnyArgs().Revise(default, default, default!, default!, default!, default!);
+        await _store.DidNotReceiveWithAnyArgs().ReviseAsync(default, default, default!, default!, default!, default!);
     }
 
     [Fact]
@@ -280,10 +280,10 @@ public sealed class PendingOperationRevisionServiceTests : IDisposable
         var preview = (await previewer.PreviewAsync(_userId, tool.Name,
             JsonSerializer.Deserialize<JsonElement>("""{"infer_from_title":true}"""))).Value;
         var arguments = preview!.ExecutionArguments!.Value;
-        _store.GetExecution(_userId, pendingId).Returns(new PendingAgentOperationExecution(
+        _store.GetExecutionAsync(_userId, pendingId, Arg.Any<CancellationToken>()).Returns(new PendingAgentOperationExecution(
             pendingId, AgentCapabilityIds.HabitsBulkWrite, "bulk_update_habit_emojis", arguments,
             AgentExecutionSurface.Chat, AgentConfirmationRequirement.FreshConfirmation));
-        _store.Revise(_userId, pendingId, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<PendingOperationChangePreview?>())
+        _store.ReviseAsync(_userId, pendingId, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<PendingOperationChangePreview?>())
             .Returns(true);
         var service = new PendingOperationRevisionService(_store, previewer,
             new RevisePendingOperationRequestValidator(), tools);
@@ -296,7 +296,7 @@ public sealed class PendingOperationRevisionServiceTests : IDisposable
 
         result.IsSuccess.Should().BeTrue(result.Error);
         result.Preview!.Items!.Single().Fields.Single().NewValue.Should().Be("🏃");
-        _store.Received(1).Revise(_userId, pendingId, Arg.Any<string>(),
+        await _store.Received(1).ReviseAsync(_userId, pendingId, Arg.Any<string>(),
             Arg.Is<string>(json => JsonSerializer.Deserialize<JsonElement>(json).GetProperty("revised_items")[0]
                 .GetProperty("emoji").GetString() == "🏃"), Arg.Any<string>(), Arg.Any<string>(), result.Preview);
         await inference.Received(1).InferAsync(_userId, Arg.Any<IReadOnlyList<HabitEmojiInferenceInput>>(),
@@ -313,10 +313,10 @@ public sealed class PendingOperationRevisionServiceTests : IDisposable
         var pendingId = Guid.NewGuid();
         var arguments = JsonDocument.Parse("""{"filter":{"all":true},"date":"2026-09-25"}""")
             .RootElement.Clone();
-        _store.GetExecution(_userId, pendingId).Returns(new PendingAgentOperationExecution(
+        _store.GetExecutionAsync(_userId, pendingId, Arg.Any<CancellationToken>()).Returns(new PendingAgentOperationExecution(
             pendingId, AgentCapabilityIds.HabitsBulkWrite, "bulk_log_habits", arguments,
             AgentExecutionSurface.Chat, AgentConfirmationRequirement.FreshConfirmation));
-        _store.Revise(_userId, pendingId, Arg.Any<string>(), Arg.Any<string>(),
+        _store.ReviseAsync(_userId, pendingId, Arg.Any<string>(), Arg.Any<string>(),
             Arg.Any<string>(), Arg.Any<string>(), Arg.Any<PendingOperationChangePreview?>()).Returns(true);
         var previewer = new PendingOperationChangePreviewer(_habits, _goals, _tags, _dateService, _tools);
         var preview = (await previewer.PreviewAsync(_userId, "bulk_log_habits", arguments)).Value;
@@ -330,7 +330,7 @@ public sealed class PendingOperationRevisionServiceTests : IDisposable
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        _store.Received(1).Revise(_userId, pendingId, Arg.Any<string>(),
+        await _store.Received(1).ReviseAsync(_userId, pendingId, Arg.Any<string>(),
             Arg.Is<string>(json => DatesMatch(json, first.Id, second.Id)),
             Arg.Any<string>(), Arg.Any<string>(), result.Preview);
     }
@@ -344,8 +344,8 @@ public sealed class PendingOperationRevisionServiceTests : IDisposable
         var current = new PendingAgentOperationExecution(pendingId,
             AgentCapabilityIds.HabitsBulkWrite, "bulk_create_habits", arguments,
             AgentExecutionSurface.Chat, AgentConfirmationRequirement.FreshConfirmation);
-        _store.GetExecution(_userId, pendingId).Returns(_ => current);
-        _store.Revise(_userId, pendingId, Arg.Any<string>(), Arg.Any<string>(),
+        _store.GetExecutionAsync(_userId, pendingId, Arg.Any<CancellationToken>()).Returns(_ => current);
+        _store.ReviseAsync(_userId, pendingId, Arg.Any<string>(), Arg.Any<string>(),
             Arg.Any<string>(), Arg.Any<string>(), Arg.Any<PendingOperationChangePreview?>()).Returns(call =>
             {
                 current = current with
@@ -393,8 +393,8 @@ public sealed class PendingOperationRevisionServiceTests : IDisposable
         var current = new PendingAgentOperationExecution(pendingId, AgentCapabilityIds.HabitsBulkWrite,
             "bulk_create_habits", arguments, AgentExecutionSurface.Chat,
             AgentConfirmationRequirement.FreshConfirmation, original!.PreviewFingerprint);
-        _store.GetExecution(_userId, pendingId).Returns(_ => current);
-        _store.Revise(_userId, pendingId, Arg.Any<string>(), Arg.Any<string>(),
+        _store.GetExecutionAsync(_userId, pendingId, Arg.Any<CancellationToken>()).Returns(_ => current);
+        _store.ReviseAsync(_userId, pendingId, Arg.Any<string>(), Arg.Any<string>(),
             Arg.Any<string>(), Arg.Any<string>(), Arg.Any<PendingOperationChangePreview?>()).Returns(call =>
             {
                 current = current with
@@ -444,10 +444,10 @@ public sealed class PendingOperationRevisionServiceTests : IDisposable
         SetupHabits([habit]);
         var pendingId = Guid.NewGuid();
         var arguments = JsonDocument.Parse("""{"filter":{"all":true}}""").RootElement.Clone();
-        _store.GetExecution(_userId, pendingId).Returns(new PendingAgentOperationExecution(
+        _store.GetExecutionAsync(_userId, pendingId, Arg.Any<CancellationToken>()).Returns(new PendingAgentOperationExecution(
             pendingId, AgentCapabilityIds.HabitsBulkDelete, "bulk_delete_habits", arguments,
             AgentExecutionSurface.Chat, AgentConfirmationRequirement.FreshConfirmation));
-        _store.Cancel(_userId, pendingId, Arg.Any<string>()).Returns(true);
+        _store.CancelAsync(_userId, pendingId, Arg.Any<string>()).Returns(true);
         var previewer = new PendingOperationChangePreviewer(_habits, _goals, _tags, _dateService, _tools);
         var preview = (await previewer.PreviewAsync(_userId, "bulk_delete_habits", arguments)).Value;
         var service = new PendingOperationRevisionService(_store, previewer,
@@ -459,8 +459,8 @@ public sealed class PendingOperationRevisionServiceTests : IDisposable
 
         result.IsSuccess.Should().BeTrue();
         result.Cancelled.Should().BeTrue();
-        _store.Received(1).Cancel(_userId, pendingId, Arg.Any<string>());
-        _store.DidNotReceiveWithAnyArgs().Revise(default, default, default!, default!, default!, default!);
+        await _store.Received(1).CancelAsync(_userId, pendingId, Arg.Any<string>());
+        await _store.DidNotReceiveWithAnyArgs().ReviseAsync(default, default, default!, default!, default!, default!);
     }
 
     private void SetupHabits(IReadOnlyList<Habit> habits)

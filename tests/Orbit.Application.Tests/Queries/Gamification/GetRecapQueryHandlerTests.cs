@@ -81,6 +81,8 @@ public class GetRecapQueryHandlerTests
     private void StubHabits(params Habit[] habits)
     {
         var result = habits.ToList().AsReadOnly();
+        Orbit.Tests.Shared.RepositoryProjections.HabitReads(_habitRepo);
+        Orbit.Tests.Shared.RepositoryProjections.FromRows<Habit, Orbit.Application.Habits.Services.HabitReadLogRow>(_habitRepo, () => result);
         _habitRepo.FindAsync(
                 Arg.Any<Expression<Func<Habit, bool>>>(),
                 Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(),

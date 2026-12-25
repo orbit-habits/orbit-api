@@ -39,6 +39,7 @@ public partial class BulkCreateHabitsCommandHandlerTests
 
     public BulkCreateHabitsCommandHandlerTests()
     {
+        Orbit.Tests.Shared.RepositoryProjections.HabitBranchReads(_habitRepo);
         var services = HabitCreationServices.OverEmptyPorts(_unitOfWork, _userDateService, _goalRepo);
         _handler = new BulkCreateHabitsCommandHandler(
             Repositories, _payGate, _userDateService, _unitOfWork, _cache,

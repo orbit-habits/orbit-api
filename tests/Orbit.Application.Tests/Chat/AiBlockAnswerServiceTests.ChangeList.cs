@@ -117,7 +117,7 @@ public partial class AiBlockAnswerServiceTests
 
         result.ErrorCode.Should().Be(ErrorCodes.AiBlockPreviewUnavailable);
         transactionFailed.Should().BeTrue("the refusal leaves the transaction with an exception, so the unit of work rolls it back");
-        pendingOperations.DidNotReceiveWithAnyArgs().Withdraw(default, default, default!, default);
+        await pendingOperations.DidNotReceiveWithAnyArgs().WithdrawAsync(default, default, default!, default);
         await _store.DidNotReceiveWithAnyArgs().RecordAnswerAsync(default, default, default, default!, default, default, default);
     }
 }

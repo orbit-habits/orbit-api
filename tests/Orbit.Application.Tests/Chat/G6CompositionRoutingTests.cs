@@ -56,6 +56,7 @@ public partial class ProcessUserChatCommandHandlerTests
 
     private GetHabitMonthTool G6HabitMonthTool()
     {
+        Orbit.Tests.Shared.RepositoryProjections.HabitReads(_habitRepo);
         var calendar = new GetCalendarMonthQueryHandler(_habitRepo, _userDateService, _unitOfWork, repeatReminderReader: Substitute.For<IRepeatReminderReader>());
         _mediator.Send(Arg.Any<GetCalendarMonthQuery>(), Arg.Any<CancellationToken>())
             .Returns(call => calendar.Handle(call.Arg<GetCalendarMonthQuery>(), call.Arg<CancellationToken>()));

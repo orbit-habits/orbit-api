@@ -79,7 +79,7 @@ public class AiTurnReadCountTests
         var flags = new FeatureFlagService(db, cache, Substitute.For<IHostEnvironment>(), new ConfigurationBuilder().Build());
         turn.EnabledFlags = await flags.GetEnabledKeysForUserAsync(user.Id);
         await flags.GetEnabledKeysForUserAsync(user.Id);
-        flags.ResolveForUser(user.Id);
+        await flags.ResolveForUserAsync(user.Id);
         var dates = Substitute.For<IUserDateService>();
         dates.GetUserTodayAsync(user.Id, Arg.Any<CancellationToken>()).Returns(today);
         var config = Substitute.For<IAppConfigService>();

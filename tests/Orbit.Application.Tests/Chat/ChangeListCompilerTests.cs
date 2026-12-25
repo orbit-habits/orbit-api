@@ -21,7 +21,7 @@ public sealed class ChangeListCompilerTests
     private readonly Dictionary<Guid, PendingAgentOperationExecution> _stored = [];
 
     public ChangeListCompilerTests() =>
-        _store.GetExecution(UserId, Arg.Any<Guid>()).Returns(call => _stored.GetValueOrDefault(call.ArgAt<Guid>(1)));
+        _store.GetExecutionAsync(UserId, Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(call => _stored.GetValueOrDefault(call.ArgAt<Guid>(1)));
 
     private sealed class FakeTool(string name, bool readOnly = false, bool? atomic = null) : IAiTool, ITransactionalAiTool
     {
@@ -183,13 +183,17 @@ public sealed class ChangeListCompilerTests
         var withdrawn = new List<IReadOnlyList<PendingAgentOperation>>();
         var outcome = await new ChangeListCompiler(Registry).CompileAsync(UserId,
             [Change("a", "bulk_delete_habits"), Change("b", "bulk_update_habits"), Change("c", "bulk_log_habits")],
-            new HashSet<Guid>(), FailsTheLogChange(prepared), _store, default, withdraw: withdrawn.Add);
+            new HashSet<Guid>(), FailsTheLogChange(prepared), _store, default, withdraw: previews =>
+            {
+                withdrawn.Add(previews);
+                return Task.CompletedTask;
+            });
 
         outcome.IsSuccess.Should().BeFalse();
         outcome.Previews.Should().BeEmpty();
         outcome.Results.Select(result => result.ChangeId).Should().Equal("a", "b", "c");
         withdrawn.Should().ContainSingle().Which.Should().Equal(prepared);
-        _store.DidNotReceiveWithAnyArgs().Withdraw(default, default, default!, default);
+        await _store.DidNotReceiveWithAnyArgs().WithdrawAsync(default, default, default!, default);
     }
 
     [Fact]
@@ -205,7 +209,7 @@ public sealed class ChangeListCompilerTests
         outcome.Errors.Should().Equal(new ChangeError("c", string.Empty, "NOT_FOUND", "No matching habits found."));
         prepared.Should().HaveCount(3);
         foreach (var preview in prepared)
-            _store.Received(1).Withdraw(UserId, preview.Id,
+            await _store.Received(1).WithdrawAsync(UserId, preview.Id,
                 AgentOperationFingerprint.Compute(preview.CapabilityId, _stored[preview.Id].Arguments.GetRawText()), null);
     }
 

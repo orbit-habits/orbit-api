@@ -195,7 +195,7 @@ public class McpConfirmationGateTests : IDisposable
         verified.Id.ToString().Should().Be(pendingOperationId);
         _dbContext.PendingAgentOperations.Single().StepUpSatisfiedAtUtc.Should().NotBeNull();
 
-        var confirmation = OAuthConnectorConfirmationTests.Payload<PendingAgentOperationConfirmation>(_agentTools.ConfirmAgentOperation(_user, pendingOperationId));
+        var confirmation = OAuthConnectorConfirmationTests.Payload<PendingAgentOperationConfirmation>(await _agentTools.ConfirmAgentOperation(_user, pendingOperationId));
         confirmation.Should().NotBeNull();
 
         var outcome = await InvokeManageApiKeysAsync(confirmation!.ConfirmationToken);
@@ -218,7 +218,7 @@ public class McpConfirmationGateTests : IDisposable
             await _agentTools.VerifyStepUpAgentOperation(_apiKeyUser, pendingOperationId, Guid.NewGuid().ToString(), "123456"),
             "interactive_confirmation_required");
         OAuthConnectorConfirmationTests.AssertError(
-            _agentTools.ConfirmAgentOperation(_apiKeyUser, pendingOperationId), "interactive_confirmation_required");
+            await _agentTools.ConfirmAgentOperation(_apiKeyUser, pendingOperationId), "interactive_confirmation_required");
 
         _dbContext.PendingAgentOperations.Single().ConfirmedAtUtc.Should().BeNull();
     }
@@ -246,7 +246,7 @@ public class McpConfirmationGateTests : IDisposable
         var verified = OAuthConnectorConfirmationTests.Payload<PendingAgentOperation>(await _agentTools.VerifyStepUpAgentOperation(
             _user, pendingOperationId, challenge.ChallengeId.ToString(), _emailedCode!));
         verified.Id.ToString().Should().Be(pendingOperationId);
-        var confirmation = OAuthConnectorConfirmationTests.Payload<PendingAgentOperationConfirmation>(_agentTools.ConfirmAgentOperation(_user, pendingOperationId));
+        var confirmation = OAuthConnectorConfirmationTests.Payload<PendingAgentOperationConfirmation>(await _agentTools.ConfirmAgentOperation(_user, pendingOperationId));
 
         var outcome = await InvokeGetApiKeysAsync(_user, confirmation!.ConfirmationToken);
 
@@ -294,7 +294,7 @@ public class McpConfirmationGateTests : IDisposable
         var challenge = OAuthConnectorConfirmationTests.Payload<AgentStepUpChallenge>(await _agentTools.StepUpAgentOperation(_user, pendingOperationId));
         await _agentTools.VerifyStepUpAgentOperation(
             _user, pendingOperationId, challenge.ChallengeId.ToString(), _emailedCode!);
-        var confirmation = OAuthConnectorConfirmationTests.Payload<PendingAgentOperationConfirmation>(_agentTools.ConfirmAgentOperation(_user, pendingOperationId));
+        var confirmation = OAuthConnectorConfirmationTests.Payload<PendingAgentOperationConfirmation>(await _agentTools.ConfirmAgentOperation(_user, pendingOperationId));
 
         var outcome = await _executor.ExecuteAsync(request with
         {

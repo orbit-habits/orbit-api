@@ -356,7 +356,7 @@ public sealed partial class PlanCommittedOutcomeTests
         {
             _conversation.Flags.GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>(), Arg.Any<bool>())
                 .Returns(enabled ? [Orbit.Application.Common.FeatureFlagKeys.AiConversationRecording] : []);
-            _conversation.Flags.ResolveForUser(UserId).Returns([new(Orbit.Application.Common.FeatureFlagKeys.AiConversationRecording, enabled, null)]);
+            _conversation.Flags.ResolveForUserAsync(UserId, Arg.Any<CancellationToken>()).Returns([new(Orbit.Application.Common.FeatureFlagKeys.AiConversationRecording, enabled, null)]);
         }
         internal void AssertError(Guid id) => _logs.Should().Contain(entry => entry.Level == LogLevel.Error && entry.Text.Contains(id.ToString()));
         internal async Task<StoredConversationHistory> HistoryAsync() =>

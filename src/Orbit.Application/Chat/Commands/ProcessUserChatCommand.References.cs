@@ -90,7 +90,7 @@ public partial class ProcessUserChatCommandHandler
     private async Task<IReadOnlyList<PreviewItemReference>> LoadPreviewItemsAsync(ProcessUserChatCommand request, Guid pendingOperationId,
         CancellationToken ct)
     {
-        if (execution.PendingOperationStore.GetExecution(request.UserId, pendingOperationId) is not { } stored)
+        if (await execution.PendingOperationStore.GetExecutionAsync(request.UserId, pendingOperationId, ct) is not { } stored)
             return [];
         var previewer = execution.PendingOperationPreviewer ?? new PendingOperationChangePreviewer(
             data.HabitRepository, data.GoalRepository, data.TagRepository, execution.UserDateService, ai.ToolRegistry);

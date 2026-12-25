@@ -34,26 +34,26 @@ public partial class ProcessUserChatCommandHandlerTests
         database.Users.Add(person);
         database.SaveChanges();
         var store = new PendingAgentOperationStore(database, Options.Create(new AgentPlatformSettings()));
-        _pendingOperationStore.Create(UserId, Arg.Any<AgentCapability>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+        _pendingOperationStore.CreateAsync(UserId, Arg.Any<AgentCapability>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
                 Arg.Any<string>(), Arg.Any<AgentExecutionSurface>(), Arg.Any<PendingOperationConversation?>())
             .Returns(call => store.Create(UserId, call.ArgAt<AgentCapability>(1), call.ArgAt<string>(2), call.ArgAt<string>(3),
                 call.ArgAt<string>(4), call.ArgAt<string>(5), call.ArgAt<AgentExecutionSurface>(6),
                 call.ArgAt<PendingOperationConversation?>(7)));
-        _pendingOperationStore.GetExecution(UserId, Arg.Any<Guid>()).Returns(call => store.GetExecution(UserId, call.ArgAt<Guid>(1)));
-        _pendingOperationStore.IsAwaitingConfirmation(UserId, Arg.Any<Guid>())
+        _pendingOperationStore.GetExecutionAsync(UserId, Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(call => store.GetExecution(UserId, call.ArgAt<Guid>(1)));
+        _pendingOperationStore.IsAwaitingConfirmationAsync(UserId, Arg.Any<Guid>(), Arg.Any<CancellationToken>())
             .Returns(call => store.IsAwaitingConfirmation(UserId, call.ArgAt<Guid>(1)));
         _pendingOperationStore.GetAwaitingAsync(UserId, Arg.Any<CancellationToken>()).Returns(_ => store.GetAwaitingAsync(UserId));
         _pendingOperationStore.GetOpenIdsAsync(UserId, Arg.Any<CancellationToken>()).Returns(_ => store.GetOpenIdsAsync(UserId));
-        _pendingOperationStore.GetRevision(UserId, Arg.Any<Guid>()).Returns(call => store.GetRevision(UserId, call.ArgAt<Guid>(1)));
-        _pendingOperationStore.Revise(UserId, Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+        _pendingOperationStore.GetRevisionAsync(UserId, Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(call => store.GetRevision(UserId, call.ArgAt<Guid>(1)));
+        _pendingOperationStore.ReviseAsync(UserId, Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
                 Arg.Any<string>(), Arg.Any<PendingOperationChangePreview?>())
             .Returns(call => store.Revise(UserId, call.ArgAt<Guid>(1), call.ArgAt<string>(2), call.ArgAt<string>(3),
                 call.ArgAt<string>(4), call.ArgAt<string>(5), call.ArgAt<PendingOperationChangePreview?>(6)));
-        _pendingOperationStore.Restore(UserId, Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<PendingAgentOperationRevision>())
+        _pendingOperationStore.RestoreAsync(UserId, Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<PendingAgentOperationRevision>())
             .Returns(call => store.Restore(UserId, call.ArgAt<Guid>(1), call.ArgAt<string>(2), call.ArgAt<PendingAgentOperationRevision>(3)));
-        _pendingOperationStore.Cancel(UserId, Arg.Any<Guid>(), Arg.Any<string>())
+        _pendingOperationStore.CancelAsync(UserId, Arg.Any<Guid>(), Arg.Any<string>())
             .Returns(call => store.Cancel(UserId, call.ArgAt<Guid>(1), call.ArgAt<string>(2)));
-        _pendingOperationStore.Withdraw(UserId, Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<IReadOnlyCollection<Guid>?>())
+        _pendingOperationStore.WithdrawAsync(UserId, Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<IReadOnlyCollection<Guid>?>())
             .Returns(call => store.Withdraw(UserId, call.ArgAt<Guid>(1), call.ArgAt<string>(2), call.ArgAt<IReadOnlyCollection<Guid>?>(3)));
         return store;
     }

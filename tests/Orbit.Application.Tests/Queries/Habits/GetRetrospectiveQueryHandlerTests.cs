@@ -34,6 +34,7 @@ public class GetRetrospectiveQueryHandlerTests
 
     public GetRetrospectiveQueryHandlerTests()
     {
+        Orbit.Tests.Shared.RepositoryProjections.HabitReads(_habitRepo);
         _handler = new GetRetrospectiveQueryHandler(
             _habitRepo,
             _payGate,

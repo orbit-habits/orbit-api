@@ -1,5 +1,4 @@
 using MediatR;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Orbit.Application.Common;
 using Orbit.Application.Habits.Services;
@@ -88,9 +87,9 @@ public class GetRetrospectiveQueryHandler(
             return Result.Success(cached with { FromCache = true });
 
         var habits = await habitRepository.FindAsync(
-            h => h.UserId == request.UserId,
-            q => q.Include(h => h.Logs.Where(l => l.Date >= request.DateFrom && l.Date <= request.DateTo)),
-            cancellationToken);
+            h => h.UserId == request.UserId, cancellationToken);
+        await HabitReadLogs.AttachAsync(habitRepository, habits, h => h.UserId == request.UserId,
+            request.DateFrom, request.DateTo, cancellationToken);
 
         var habitList = habits.ToList();
 

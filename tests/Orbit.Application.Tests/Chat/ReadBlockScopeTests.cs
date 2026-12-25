@@ -106,6 +106,7 @@ public sealed class ReadBlockScopeTests
         var habits = Substitute.For<IGenericRepository<Habit>>();
         habits.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
             Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>()).Returns(new[] { habit });
+        RepositoryProjections.HabitReads(habits);
         var narratives = Substitute.For<IRetrospectiveService>();
         narratives.GenerateRetrospectiveAsync(Arg.Any<List<Habit>>(), Arg.Any<DateOnly>(), Arg.Any<DateOnly>(),
             "week", Arg.Any<string>(), Arg.Any<CancellationToken>(), 1).Returns(call => Result.Success(
@@ -353,8 +354,9 @@ public sealed class ReadBlockScopeTests
         var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, _userId, "Read", Orbit.Domain.Enums.FrequencyUnit.Day, 1, _day)).Value;
         habit.Log(_day);
         var habits = Substitute.For<IGenericRepository<Habit>>();
-        habits.FindOneTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
-            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>()).Returns(habit);
+        habits.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
+            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>()).Returns(new[] { habit });
+        RepositoryProjections.HabitReads(habits);
         var user = User.Create("Test", "test@example.com").Value;
         var users = Substitute.For<IGenericRepository<User>>();
         users.GetByIdAsync(_userId, Arg.Any<CancellationToken>()).Returns(user);

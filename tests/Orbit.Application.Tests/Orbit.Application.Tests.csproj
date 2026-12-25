@@ -70,6 +70,7 @@
     <Compile Include="../Shared/GoalToolCommandMediator.cs" Link="Common/GoalToolCommandMediator.cs" />
     <Compile Include="../Shared/HabitCreationServices.cs" Link="Common/HabitCreationServices.cs" />
     <Compile Include="../Shared/HabitToolCommandMediator.cs" Link="Common/HabitToolCommandMediator.cs" />
+    <Compile Include="../Shared/PendingOperationStoreCalls.cs" Link="Common/PendingOperationStoreCalls.cs" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../Shared/ChallengeTestDatabase.cs" Link="Common/ChallengeTestDatabase.cs" />

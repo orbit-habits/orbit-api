@@ -35,7 +35,7 @@ public sealed partial class PendingOperationRevisionService(
     public async Task<PendingOperationRevisionResult> RefreshAsync(
         Guid userId, Guid pendingOperationId, CancellationToken cancellationToken, AgentClientContext? clientContext = null)
     {
-        var execution = store.GetExecution(userId, pendingOperationId);
+        var execution = await store.GetExecutionAsync(userId, pendingOperationId, cancellationToken);
         if (execution is null)
             return Failure("pending_operation_not_found");
 
@@ -55,7 +55,7 @@ public sealed partial class PendingOperationRevisionService(
         var argumentsJson = (preview.ExecutionArguments ?? execution.Arguments).GetRawText();
         var operationFingerprint = AgentOperationFingerprint.Compute(
             execution.OperationId, argumentsJson);
-        if (!store.Revise(userId, pendingOperationId, expectedFingerprint,
+        if (!await store.ReviseAsync(userId, pendingOperationId, expectedFingerprint,
             argumentsJson, operationFingerprint, preview.PreviewFingerprint, preview))
             return Failure("revision_conflict");
 
@@ -70,7 +70,7 @@ public sealed partial class PendingOperationRevisionService(
         if (!validation.IsValid)
             return Failure("invalid_revision");
 
-        var execution = store.GetExecution(userId, pendingOperationId);
+        var execution = await store.GetExecutionAsync(userId, pendingOperationId, cancellationToken);
         if (execution is null)
             return Failure("pending_operation_not_found");
 
@@ -99,7 +99,7 @@ public sealed partial class PendingOperationRevisionService(
             execution.OperationId, execution.Arguments.GetRawText());
         if (request.Items.Count == 0)
         {
-            return store.Cancel(userId, pendingOperationId, expectedFingerprint)
+            return await store.CancelAsync(userId, pendingOperationId, expectedFingerprint)
                 ? new PendingOperationRevisionResult(true, null, null, null, Cancelled: true,
                     Plan: await ConversationPlanUpdates.AfterCommitAsync(plans, userId, pendingOperationId, "skipped",
                         logger ?? NullLogger<PendingOperationRevisionService>.Instance, cancellationToken))
@@ -124,7 +124,7 @@ public sealed partial class PendingOperationRevisionService(
 
         var revisedJson = (revisedPreview!.ExecutionArguments ?? revised.Value).GetRawText();
         var revisedFingerprint = AgentOperationFingerprint.Compute(execution.OperationId, revisedJson);
-        if (!store.Revise(userId, pendingOperationId, expectedFingerprint, revisedJson,
+        if (!await store.ReviseAsync(userId, pendingOperationId, expectedFingerprint, revisedJson,
             revisedFingerprint, revisedPreview.PreviewFingerprint!, revisedPreview))
             return Failure("revision_conflict");
 

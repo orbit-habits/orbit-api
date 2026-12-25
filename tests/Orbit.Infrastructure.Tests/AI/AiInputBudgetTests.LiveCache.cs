@@ -207,8 +207,8 @@ public partial class AiInputBudgetTests
             var execution = new PendingAgentOperationExecution(CacheId("pending"), AgentCapabilityIds.HabitsWrite, "create_habit", CreationArguments,
                 AgentExecutionSurface.Chat, AgentConfirmationRequirement.FreshConfirmation);
             pending.GetAwaitingAsync(_user.Id, Arg.Any<CancellationToken>()).Returns(_ => Turn >= 2 ? new[] { execution } : []);
-            pending.GetExecution(_user.Id, execution.PendingOperationId).Returns(execution);
-            pending.IsAwaitingConfirmation(_user.Id, execution.PendingOperationId).Returns(true);
+            pending.GetExecutionAsync(_user.Id, execution.PendingOperationId, Arg.Any<CancellationToken>()).Returns(execution);
+            pending.IsAwaitingConfirmationAsync(_user.Id, execution.PendingOperationId, Arg.Any<CancellationToken>()).Returns(true);
             var blocks = new ReadBlockFactory(dates, Substitute.For<IReadQueryTokenService>(), users);
             executor.ExecuteAsync(Arg.Any<AgentExecuteOperationRequest>(), Arg.Any<CancellationToken>()).Returns(async call =>
             {
