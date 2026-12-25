@@ -27,12 +27,12 @@ public class ListTagsTool(IMediator mediator) : IAiTool
     }
 }
 
-public class CreateTagTool(IMediator mediator) : IAiTool, IArgumentCheckTool, ITransactionalAiTool
+public class CreateTagTool(IMediator mediator) : CheckedAiTool, ITransactionalAiTool
 {
-    public string Name => "create_tag";
-    public string Description => "Create a tag with a name and hex color.";
+    public override string Name => "create_tag";
+    public override string Description => "Create a tag with a name and hex color.";
 
-    public object GetParameterSchema() => new
+    public override object GetParameterSchema() => new
     {
         type = JsonSchemaTypes.Object,
         properties = new
@@ -48,13 +48,7 @@ public class CreateTagTool(IMediator mediator) : IAiTool, IArgumentCheckTool, IT
         required = Array.Empty<string>()
     };
 
-    public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ExecuteCoreAsync(args, userId, ct, checkOnly: false);
-
-    public Task<Orbit.Domain.Common.Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ChatToolArgumentCheck.CheckAsync(this, args, () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
-
-    private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
+    protected override async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
         if (BulkTagArguments.HasItems(args))
         {

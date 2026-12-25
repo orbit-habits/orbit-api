@@ -79,15 +79,7 @@ public class UpdateHabitCommandValidator : AbstractValidator<UpdateHabitCommand>
                 SharedHabitRules.AddRepeatReminderRules(RuleFor(x => x.Options!.RepeatReminder));
             });
 
-            RuleFor(x => x.FrequencyQuantity)
-                .GreaterThan(0)
-                .WithFieldCopy(ValidationCopyKeys.FrequencyPositive)
-                .When(x => x.FrequencyQuantity is not null);
-
-            RuleFor(x => x.FrequencyQuantity)
-                .NotNull()
-                .WithCopy(ValidationErrorCodes.FrequencyQuantityRequired)
-                .When(x => x.FrequencyUnit is not null);
+            SharedHabitRules.AddFrequencyQuantityRules(this, x => x.FrequencyQuantity, x => x.FrequencyUnit);
 
             SharedHabitRules.AddStartDateRules(this, x => x.StartDate, x => x.DueDate, x => x.IsGeneral == true, x => x.FrequencyUnit);
             RuleFor(x => x.StartDate)

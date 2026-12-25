@@ -58,7 +58,7 @@ public class GetDailySummaryQueryHandler(
         if (request.GenerateNarrative && !user.AiSummaryEnabled)
             return Result.Failure<DailySummaryResponse>(ErrorMessages.AiSummaryDisabled);
 
-        var effectiveLanguage = EffectiveLanguage(user.Language, request.Language);
+        var effectiveLanguage = LocaleHelper.EffectiveLanguage(user.Language, request.Language);
 
         var nowAtUtc = DateTime.UtcNow;
         var userTimeZone = TimeZoneHelper.FindTimeZone(user.TimeZone);
@@ -151,10 +151,6 @@ public class GetDailySummaryQueryHandler(
         return Result.Success(new DailySummaryResponse(
             summaryResult.Value.Summary, string.Empty, FromCache: false, readCard, revision));
     }
-
-    private static string EffectiveLanguage(string? profileLanguage, string requestLanguage) =>
-        !string.IsNullOrWhiteSpace(profileLanguage) ? profileLanguage
-        : !string.IsNullOrWhiteSpace(requestLanguage) ? requestLanguage : "en";
 
     /// <summary>
     /// The facts that the sentence can name: the next step, or how the day closed when no step is left.

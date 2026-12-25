@@ -133,44 +133,13 @@ public class GetHabitByIdQueryHandler(
             ? (await habitRepository.FindAsync(h => h.Id == parentId && h.UserId == request.UserId, cancellationToken)).FirstOrDefault()?.Title
             : null;
 
-        var detail = new HabitDetailResponse(
-            habit.Id,
-            habit.Title,
-            habit.Description,
-            habit.FrequencyUnit,
-            habit.FrequencyQuantity,
-            habit.IsBadHabit,
-            habit.IsCompleted,
-            habit.Schedule == HabitSchedule.General,
-            habit.Schedule == HabitSchedule.Flexible,
-            HabitScheduleService.DisplayDueDate(habit, _ => movedResolved),
-            habit.DueTime,
-            habit.DueEndTime,
-            habit.EndDate,
-            habit.Days.ToList(),
-            habit.Position,
-            habit.ReminderEnabled,
-            habit.ReminderTimes,
-            habit.GetScheduledRemindersForLegacyClients(),
-            habit.ChecklistItems,
-            habit.CreatedAtUtc,
-            children,
-            Emoji: habit.Emoji,
-            IntervalWeeks: habit.IntervalWeeks,
-            MonthDays: habit.MonthDays,
-            LinkedGoals: habit.Goals.Select(g => new LinkedGoalDto(g.Id, g.Title)).ToList(),
-            SlipAlertEnabled: habit.SlipAlertEnabled,
-            RelativeReminders: habit.RelativeReminders,
-            RepeatReminder: habit.RepeatReminder,
-            Schedule: habit.Schedule,
-            StartDate: habit.StartDate,
-            Tags: habit.Tags.Select(t => new HabitTagItem(t.Id, t.Name, t.Color)).ToList(),
-            ScheduledStartDate: habit.ScheduledStartDate,
-            MovedOccurrenceDate: habit.MovedOccurrenceDate,
-            OriginalDayOfMonth: habit.OriginalDayOfMonth,
-            ParentId: habit.ParentHabitId,
-            ParentHabitId: habit.ParentHabitId,
-            ParentTitle: parentTitle);
+        var detail = HabitDetailMapper.Map(
+            habit, HabitScheduleService.DisplayDueDate(habit, _ => movedResolved), children, parentTitle) with
+        {
+            LinkedGoals = habit.Goals.Select(g => new LinkedGoalDto(g.Id, g.Title)).ToList(),
+            SlipAlertEnabled = habit.SlipAlertEnabled,
+            Tags = habit.Tags.Select(t => new HabitTagItem(t.Id, t.Name, t.Color)).ToList()
+        };
         return Result.Success(await RepeatReminderResponseEnricher.EnrichAsync(
             detail, request.UserId, repeatReminderReader, cancellationToken));
     }
@@ -210,6 +179,50 @@ internal static class HabitDetailDescendantLogLoader
         foreach (var child in parent.Children.Where(child => descendantIds.Add(child.Id)))
             CollectDescendantIds(child, descendantIds);
     }
+}
+
+internal static class HabitDetailMapper
+{
+    /// <summary>
+    /// Maps the fields that both detail reads fill in the same way. The reader sets the linked goals, the slip alert and
+    /// the tags that it loaded: a client reads null as not loaded.
+    /// </summary>
+    public static HabitDetailResponse Map(
+        Habit habit, DateOnly dueDate, IReadOnlyList<HabitChildResponse> children, string? parentTitle) => new(
+        habit.Id,
+        habit.Title,
+        habit.Description,
+        habit.FrequencyUnit,
+        habit.FrequencyQuantity,
+        habit.IsBadHabit,
+        habit.IsCompleted,
+        habit.Schedule == HabitSchedule.General,
+        habit.Schedule == HabitSchedule.Flexible,
+        dueDate,
+        habit.DueTime,
+        habit.DueEndTime,
+        habit.EndDate,
+        habit.Days.ToList(),
+        habit.Position,
+        habit.ReminderEnabled,
+        habit.ReminderTimes,
+        habit.GetScheduledRemindersForLegacyClients(),
+        habit.ChecklistItems,
+        habit.CreatedAtUtc,
+        children,
+        Emoji: habit.Emoji,
+        IntervalWeeks: habit.IntervalWeeks,
+        MonthDays: habit.MonthDays,
+        RelativeReminders: habit.RelativeReminders,
+        RepeatReminder: habit.RepeatReminder,
+        Schedule: habit.Schedule,
+        StartDate: habit.StartDate,
+        ScheduledStartDate: habit.ScheduledStartDate,
+        MovedOccurrenceDate: habit.MovedOccurrenceDate,
+        OriginalDayOfMonth: habit.OriginalDayOfMonth,
+        ParentId: habit.ParentHabitId,
+        ParentHabitId: habit.ParentHabitId,
+        ParentTitle: parentTitle);
 }
 
 internal static class HabitDetailChildMapper

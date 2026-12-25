@@ -29,12 +29,12 @@ public class GetProfileTool(IMediator mediator) : IAiTool
     }
 }
 
-public class UpdateProfilePreferencesTool(IMediator mediator) : IPreparedIntentTool, ITransactionalAiTool
+public class UpdateProfilePreferencesTool(IMediator mediator) : PreparedIntentAiTool, ITransactionalAiTool
 {
-    public string Name => "update_profile_preferences";
-    public string Description => "Update profile preferences such as name, timezone, language, week start day, clock format, light or dark mode, onboarding completion, or tour state. Orbit uses one accent.";
+    public override string Name => "update_profile_preferences";
+    public override string Description => "Update profile preferences such as name, timezone, language, week start day, clock format, light or dark mode, onboarding completion, or tour state. Orbit uses one accent.";
 
-    public object GetParameterSchema() => new
+    public override object GetParameterSchema() => new
     {
         type = JsonSchemaTypes.Object,
         properties = new
@@ -65,20 +65,7 @@ public class UpdateProfilePreferencesTool(IMediator mediator) : IPreparedIntentT
         required = new[] { "action" }
     };
 
-    public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ExecuteCoreAsync(args, userId, ct, checkOnly: false);
-
-    public Task<Orbit.Domain.Common.Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ChatToolArgumentCheck.CheckAsync(this, args, () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
-
-    public Task<PreparedToolIntent?> PrepareIntentAsync(JsonElement args, Guid userId, CancellationToken ct)
-    {
-        args = OptionalToolArguments.OmitOptionalNulls(args, GetParameterSchema());
-        return ChatToolArgumentCheck.PrepareAsync(this, args,
-            () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
-    }
-
-    private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
+    protected override async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
         var action = JsonArgumentParser.GetOptionalString(args, "action");
         if (string.IsNullOrWhiteSpace(action))
@@ -154,29 +141,19 @@ public class UpdateProfilePreferencesTool(IMediator mediator) : IPreparedIntentT
         return await ExecuteAsync(new SetThemePreferenceCommand(userId, themePreference == "system" ? null : themePreference), userId, "Theme preference updated", ct, checkOnly);
     }
 
-    private async Task<ToolResult> ExecuteAsync(IRequest<Orbit.Domain.Common.Result> command, Guid userId, string entityName, CancellationToken ct, bool checkOnly)
-    {
-        if (checkOnly)
-            return await ChatToolArgumentCheck.CheckCommandAsync(mediator, command, ct);
-
-        var result = await mediator.Send(command, ct);
-        return result.IsSuccess
-            ? new ToolResult(true, EntityId: userId.ToString(), EntityName: entityName, Payload: new { success = true })
-            : ToolResult.FromFailure(result, userId.ToString());
-    }
+    private Task<ToolResult> ExecuteAsync(IRequest<Orbit.Domain.Common.Result> command, Guid userId, string entityName, CancellationToken ct, bool checkOnly) =>
+        ChatToolMediator.RunAsync(mediator, command, userId, entityName, new { success = true }, ct, checkOnly);
 }
 
-public abstract class ToggleProfileSettingTool(IMediator mediator) : IAiTool, IArgumentCheckTool, ITransactionalAiTool
+public abstract class ToggleProfileSettingTool(IMediator mediator) : CheckedAiTool, ITransactionalAiTool
 {
     private const string EnabledState = "enabled";
     private const string DisabledState = "disabled";
 
-    public abstract string Name { get; }
-    public abstract string Description { get; }
     protected abstract IRequest<Orbit.Domain.Common.Result> CreateCommand(Guid userId, bool enabled);
     protected abstract string SettingLabel { get; }
 
-    public object GetParameterSchema() => new
+    public override object GetParameterSchema() => new
     {
         type = JsonSchemaTypes.Object,
         properties = new
@@ -186,32 +163,15 @@ public abstract class ToggleProfileSettingTool(IMediator mediator) : IAiTool, IA
         required = new[] { "enabled" }
     };
 
-    public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ExecuteCoreAsync(args, userId, ct, checkOnly: false);
-
-    public Task<Orbit.Domain.Common.Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ChatToolArgumentCheck.CheckAsync(this, args, () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
-
-    private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
+    protected override async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
         var enabled = JsonArgumentParser.GetOptionalBool(args, "enabled");
         if (!enabled.HasValue)
             return new ToolResult(false, Error: "enabled is required.");
 
-        var command = CreateCommand(userId, enabled.Value);
-        if (checkOnly)
-            return await ChatToolArgumentCheck.CheckCommandAsync(mediator, command, ct);
-
-        var result = await mediator.Send(command, ct);
-
         var entityName = $"{SettingLabel} {(enabled.Value ? EnabledState : DisabledState)}";
-        return result.IsSuccess
-            ? new ToolResult(
-                true,
-                EntityId: userId.ToString(),
-                EntityName: entityName,
-                Payload: new { enabled })
-            : ToolResult.FromFailure(result, userId.ToString());
+        return await ChatToolMediator.RunAsync(
+            mediator, CreateCommand(userId, enabled.Value), userId, entityName, new { enabled }, ct, checkOnly);
     }
 }
 

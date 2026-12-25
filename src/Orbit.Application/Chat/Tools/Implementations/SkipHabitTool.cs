@@ -7,27 +7,21 @@ using Orbit.Domain.Interfaces;
 
 namespace Orbit.Application.Chat.Tools.Implementations;
 
-public class SkipHabitTool(IMediator mediator, IGenericRepository<Habit> habitRepository) : IAiTool, IArgumentCheckTool, ITransactionalAiTool
+public class SkipHabitTool(IMediator mediator, IGenericRepository<Habit> habitRepository) : CheckedAiTool, ITransactionalAiTool
 {
-    public string Name => "skip_habit";
+    public override string Name => "skip_habit";
 
-    public string Description =>
+    public override string Description =>
         "Skip one habit occurrence without logging completion or deleting the habit. Use for skip today or pula só hoje. "
         + "A target lookup must be followed by this write. For several habits use bulk_skip_habits. "
         + "Call this for a requested skip even when a read already shows that occurrence as skipped; this tool validates the requested action against current state. "
         + "Advance recurrence or postpone one-time tasks to tomorrow. Default: today. Returns skip_id for undo.";
 
-    public object GetParameterSchema() => HabitToolHelpers.SingleHabitDateSchema(
+    public override object GetParameterSchema() => HabitToolHelpers.SingleHabitDateSchema(
         "ID of the habit to skip",
         "ISO date (YYYY-MM-DD) to skip a specific instance. Defaults to today.");
 
-    public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ExecuteCoreAsync(args, userId, ct, checkOnly: false);
-
-    public Task<Orbit.Domain.Common.Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ChatToolArgumentCheck.CheckAsync(this, args, () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
-
-    private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
+    protected override async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
         if (!HabitToolHelpers.TryParseHabitId(args, out var habitId))
             return HabitToolHelpers.InvalidHabitIdResult();

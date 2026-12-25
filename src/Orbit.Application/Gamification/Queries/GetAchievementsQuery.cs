@@ -52,33 +52,8 @@ public class GetAchievementsQueryHandler(
         if (request.ReconcileAchievements)
             await gamificationService.ReconcileFoundingAchievementsAsync(request.UserId, cancellationToken);
 
-        var earnedList = (await achievementRepository.FindAsync(a => a.UserId == request.UserId, cancellationToken))
-            .Where(a => AchievementDefinitions.GetById(a.AchievementId) is not null)
-            .ToList();
-        var earnedMap = earnedList.ToDictionary(a => a.AchievementId, a => a.EarnedAtUtc);
-        var earnedIds = earnedMap.Keys.ToHashSet();
-
-        var metrics = await progressService.LoadAsync(user, earnedIds, cancellationToken);
-
-        var achievements = AchievementDefinitions.All
-            .Where(def => !def.IsRetired || earnedMap.ContainsKey(def.Id))
-            .Select(def =>
-        {
-            var isEarned = earnedMap.TryGetValue(def.Id, out var earnedAt);
-            var (progressCurrent, progressTarget) = AchievementProgressCalculator.Compute(def, metrics, isEarned);
-            return new AchievementDto(
-                def.Id,
-                def.Name,
-                def.Description,
-                def.Category.ToString(),
-                def.Rarity.ToString(),
-                def.XpReward,
-                def.IconKey,
-                isEarned,
-                isEarned ? earnedAt : null,
-                progressCurrent,
-                progressTarget);
-        }).ToList();
+        var (earned, achievements) = await AchievementListBuilder.BuildAsync(
+            user, achievementRepository, progressService, cancellationToken);
 
         AnalyticsCapture.SafeCaptureUserEvent(
             productAnalytics,
@@ -88,9 +63,42 @@ public class GetAchievementsQueryHandler(
             new Dictionary<string, object>
             {
                 ["isPro"] = user.HasProAccess,
-                ["earnedCount"] = earnedList.Count
+                ["earnedCount"] = earned.Count
             });
 
         return Result.Success(new AchievementsResponse(achievements));
+    }
+}
+
+/// <summary>The one achievement list that the achievements screen and the gamification profile show.</summary>
+internal static class AchievementListBuilder
+{
+    public static async Task<(List<UserAchievement> Earned, List<AchievementDto> Achievements)> BuildAsync(
+        User user,
+        IGenericRepository<UserAchievement> achievementRepository,
+        IAchievementProgressService progressService,
+        CancellationToken cancellationToken)
+    {
+        var earned = (await achievementRepository.FindAsync(a => a.UserId == user.Id, cancellationToken))
+            .Where(a => AchievementDefinitions.GetById(a.AchievementId) is not null)
+            .ToList();
+        var earnedMap = earned.ToDictionary(a => a.AchievementId, a => a.EarnedAtUtc);
+
+        var metrics = await progressService.LoadAsync(user, earnedMap.Keys.ToHashSet(), cancellationToken);
+
+        var achievements = AchievementDefinitions.All
+            .Where(def => !def.IsRetired || earnedMap.ContainsKey(def.Id))
+            .Select(def =>
+        {
+            var isEarned = earnedMap.TryGetValue(def.Id, out var earnedAt);
+            var (progressCurrent, progressTarget) = AchievementProgressCalculator.Compute(def, metrics, isEarned);
+            return new AchievementDto(
+                def.Id, def.Name, def.Description,
+                def.Category.ToString(), def.Rarity.ToString(),
+                def.XpReward, def.IconKey, isEarned, isEarned ? earnedAt : null,
+                progressCurrent, progressTarget);
+        }).ToList();
+
+        return (earned, achievements);
     }
 }
