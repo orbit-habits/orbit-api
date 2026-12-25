@@ -23,6 +23,7 @@ public class GetGoalMetricsQueryHandlerTests
 
     public GetGoalMetricsQueryHandlerTests()
     {
+        Orbit.Tests.Shared.RepositoryProjections.FromFind<Goal, GoalHabitLogRow>(_goalRepo, includes: true);
         _handler = new GetGoalMetricsQueryHandler(
             _goalRepo,
             _userDateService,

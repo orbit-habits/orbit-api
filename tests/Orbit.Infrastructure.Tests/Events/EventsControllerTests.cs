@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using Orbit.Api.Controllers;
 using Orbit.Domain.Events;
@@ -30,7 +31,7 @@ public class EventsControllerTests
         if (expiry is not null) claims.Add(new Claim("exp", expiry));
         var controller = CreateController(new InMemoryAccountEventBus(), claims, CancellationToken.None);
 
-        var result = await controller.Stream(CancellationToken.None);
+        var result = await controller.Stream(null, CancellationToken.None);
 
         result.Should().BeOfType<UnauthorizedResult>().Which.StatusCode.Should().Be(status);
     }
@@ -42,7 +43,7 @@ public class EventsControllerTests
         var sessionId = Guid.NewGuid();
         var bus = new InMemoryAccountEventBus();
         var expired = CreateController(bus, StreamClaims(userId, sessionId, DateTimeOffset.UtcNow.AddSeconds(-5)), CancellationToken.None);
-        (await expired.Stream(CancellationToken.None)).Should().BeOfType<UnauthorizedResult>();
+        (await expired.Stream(null, CancellationToken.None)).Should().BeOfType<UnauthorizedResult>();
 
         bus.TrySubscribe(userId, Guid.NewGuid(), null, out var first).Should().BeTrue();
         bus.TrySubscribe(userId, Guid.NewGuid(), null, out var second).Should().BeTrue();
@@ -52,7 +53,7 @@ public class EventsControllerTests
         using (third!.Lease)
         {
             var controller = CreateController(bus, StreamClaims(userId, sessionId, DateTimeOffset.UtcNow.AddMinutes(5)), CancellationToken.None);
-            var result = await controller.Stream(CancellationToken.None);
+            var result = await controller.Stream(null, CancellationToken.None);
             result.Should().BeOfType<StatusCodeResult>().Which.StatusCode.Should().Be(429);
         }
     }
@@ -75,7 +76,7 @@ public class EventsControllerTests
             var controller = CreateController(bus, StreamClaims(userId, Guid.NewGuid(), DateTimeOffset.UtcNow.AddMinutes(5)), shutdown.Token);
             controller.Request.Headers["Last-Event-ID"] = unknown ? "unknown.1" : first!.Id;
 
-            var stream = controller.Stream(CancellationToken.None);
+            var stream = controller.Stream(null, CancellationToken.None);
             await WaitForTextAsync(controller.Response.Body, unknown ? "event: resync" : replayId.ToString());
             shutdown.Cancel();
             (await stream.WaitAsync(HangGuardTimeout)).Should().BeOfType<EmptyResult>();
@@ -86,6 +87,43 @@ public class EventsControllerTests
             else
                 body.Should().Contain($"id: {first!.Id.Split('.')[0]}.2").And.Contain(replayId.ToString());
         }
+    }
+
+    [Theory]
+    [InlineData("2000", null, true)]
+    [InlineData("600000", null, true)]
+    [InlineData(null, null, false)]
+    [InlineData("", null, false)]
+    [InlineData("-1", null, false)]
+    [InlineData("600001", null, false)]
+    [InlineData("NaN", null, false)]
+    [InlineData("soon", null, false)]
+    [InlineData("2000", "unknown.1", false)]
+    public async Task Stream_ReplaysSinceTheStartOfTheApp_OnlyForAValidAge(string? since, string? lastEventId, bool replays)
+    {
+        var userId = Guid.NewGuid();
+        var clock = new FakeTimeProvider();
+        using var bus = new InMemoryAccountEventBus(clock: clock);
+        clock.Advance(TimeSpan.FromHours(1));
+        var missedId = Guid.NewGuid();
+        bus.Publish(userId, new AccountEventPayload(1, [new AccountChange("habit", "create", [missedId])]));
+        clock.Advance(TimeSpan.FromSeconds(1));
+        using var shutdown = new CancellationTokenSource();
+        var controller = CreateController(bus, StreamClaims(userId, Guid.NewGuid(), DateTimeOffset.UtcNow.AddMinutes(5)), shutdown.Token);
+        if (lastEventId is not null) controller.Request.Headers["Last-Event-ID"] = lastEventId;
+
+        var stream = controller.Stream(since, CancellationToken.None);
+        var liveId = Guid.NewGuid();
+        await WaitForReadyAsync(controller.Response.Body);
+        bus.Publish(userId, new AccountEventPayload(1, [new AccountChange("goal", "create", [liveId])]));
+        await WaitForTextAsync(controller.Response.Body, liveId.ToString());
+        shutdown.Cancel();
+        await stream.WaitAsync(HangGuardTimeout);
+
+        var body = Encoding.UTF8.GetString(((MemoryStream)controller.Response.Body).ToArray());
+        body.Contains("\"replayed\":true", StringComparison.Ordinal).Should().Be(replays);
+        body.Contains("replayed", StringComparison.Ordinal).Should().Be(replays);
+        body.Contains(missedId.ToString(), StringComparison.Ordinal).Should().Be(replays);
     }
 
     [Fact]
@@ -129,7 +167,7 @@ public class EventsControllerTests
             ControllerContext = new ControllerContext { HttpContext = context }
         };
 
-        var stream = controller.Stream(CancellationToken.None);
+        var stream = controller.Stream(null, CancellationToken.None);
         await WaitForReadyAsync(context.Response.Body);
         var habitId = Guid.NewGuid();
         bus.Publish(userId, new AccountEventPayload(1, [new AccountChange("habit", "update", [habitId])], "own-device"));
@@ -172,7 +210,7 @@ public class EventsControllerTests
             ControllerContext = new ControllerContext { HttpContext = context }
         };
 
-        var stream = controller.Stream(CancellationToken.None);
+        var stream = controller.Stream(null, CancellationToken.None);
         await WaitForReadyAsync(context.Response.Body);
         switch (boundary)
         {

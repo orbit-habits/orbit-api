@@ -1,4 +1,5 @@
 using Asp.Versioning;
+using System.Globalization;
 using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
@@ -23,6 +24,7 @@ public sealed partial class EventsController(
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(25);
+    private static readonly TimeSpan MaxReplayAge = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan MaxLifetime = TimeSpan.FromMinutes(30);
 
     [HttpPost("ticket")]
@@ -42,12 +44,16 @@ public sealed partial class EventsController(
         }
     }
 
+    /// <summary>
+    /// Streams the changes of the account. <paramref name="since"/> is the age in milliseconds of the first read of the app.
+    /// The ready event holds <c>replayed: true</c> when the stream covers every change since then.
+    /// </summary>
     [HttpGet]
     [Produces("text/event-stream")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
-    public async Task<IActionResult> Stream(CancellationToken cancellationToken)
+    public async Task<IActionResult> Stream([FromQuery] string? since, CancellationToken cancellationToken)
     {
         if (!Guid.TryParse(User.FindFirstValue("orbit_session_id"), out var sessionId))
             return Unauthorized();
@@ -69,7 +75,7 @@ public sealed partial class EventsController(
         var lastEventId = Request.Headers["Last-Event-ID"].ToString();
         if (string.IsNullOrWhiteSpace(lastEventId))
             lastEventId = null;
-        if (!eventBus.TrySubscribe(HttpContext.GetUserId(), sessionId, lastEventId, out var subscription)
+        if (!eventBus.TrySubscribe(HttpContext.GetUserId(), sessionId, lastEventId, out var subscription, ParseReplayAge(since))
             || subscription is null)
             return StatusCode(StatusCodes.Status429TooManyRequests);
 
@@ -85,7 +91,10 @@ public sealed partial class EventsController(
 
             try
             {
-                await WriteEventAsync("ready", new { connectionId = subscription.ConnectionId }, null, lifetime.Token);
+                object ready = subscription.Replayed
+                    ? new { connectionId = subscription.ConnectionId, replayed = true }
+                    : new { connectionId = subscription.ConnectionId };
+                await WriteEventAsync("ready", ready, null, lifetime.Token);
                 var previousId = subscription.Resync ? null : lastEventId;
                 if (subscription.Resync)
                     await WriteEventAsync("resync", new AccountEventPayload(1, []), null, lifetime.Token);
@@ -129,6 +138,12 @@ public sealed partial class EventsController(
 
         return new EmptyResult();
     }
+
+    private static TimeSpan? ParseReplayAge(string? since) =>
+        double.TryParse(since, NumberStyles.Float, CultureInfo.InvariantCulture, out var milliseconds)
+            && milliseconds >= 0 && milliseconds <= MaxReplayAge.TotalMilliseconds
+            ? TimeSpan.FromMilliseconds(milliseconds)
+            : null;
 
     private async Task WritePublishedAsync(PublishedAccountEvent item, string? previousId, CancellationToken cancellationToken)
     {

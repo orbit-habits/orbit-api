@@ -756,7 +756,7 @@ public partial class HabitsController(IMediator mediator, ILogger<HabitsControll
             FrequencyUnit: request.FrequencyUnit,
             FrequencyQuantity: request.FrequencyQuantity,
             Days: request.Days,
-            IsBadHabit: request.IsBadHabit,
+            IsBadHabit: request.IsBadHabit ?? false,
             DueDate: request.DueDate,
             DueTime: request.DueTime,
             DueEndTime: request.DueEndTime,
@@ -775,7 +775,10 @@ public partial class HabitsController(IMediator mediator, ILogger<HabitsControll
             RepeatReminder: request.RepeatReminder,
             MonthDays: request.MonthDays,
             StartDate: request.StartDate,
-            SlipAlertEnabled: request.SlipAlertEnabled);
+            SlipAlertEnabled: request.SlipAlertEnabled)
+        {
+            InheritParentBadHabit = request.IsBadHabit is null
+        };
     }
 }
 

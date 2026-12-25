@@ -73,6 +73,15 @@ internal sealed class BulkHabitsPipelineHost : IAsyncDisposable
         builder.Services.AddScoped<IGoalCompletionService, GoalCompletionService>();
         builder.Services.AddScoped<Orbit.Application.Referrals.Commands.ReferralRepositories>();
         builder.Services.AddScoped<BulkLogServices>();
+        builder.Services.AddScoped<IAppConfigService, AppConfigService>();
+        builder.Services.AddScoped<IPayGateService, PayGateService>();
+        builder.Services.AddScoped<BulkCreateHabitsRepositories>();
+        var limiter = Substitute.For<IDistributedRateLimitService>();
+        limiter.TryAcquireAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(new Orbit.Domain.Models.DistributedRateLimitDecision(true, 60, 1, DateTime.UtcNow.AddMinutes(1)));
+        builder.Services.AddSingleton(limiter);
+        builder.Services.AddSingleton(Substitute.For<IAuthSessionService>());
+        builder.Services.AddSingleton<Orbit.Api.RateLimiting.BffClientIpResolver>();
         builder.Services.AddSingleton<MemoryCache>(_ => new(new MemoryCacheOptions()));
         builder.Services.AddScoped<IMemoryCache>(sp => new VersionedMemoryCache(sp.GetRequiredService<MemoryCache>(),
             probe.Wrap<IUserCacheVersions>(new UserCacheVersions(sp.GetRequiredService<OrbitDbContext>()), _ => "cache invalidation")));
@@ -108,7 +117,7 @@ internal sealed class BulkHabitsPipelineHost : IAsyncDisposable
             User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, userId.ToString())], "Test"))
         };
         context.Request.Method = "POST";
-        context.Request.Path = $"/api/habits/bulk/{operation}";
+        context.Request.Path = $"/api/habits/bulk/{operation}".TrimEnd('/');
         context.Request.ContentType = "application/json";
         context.Request.Headers["Idempotency-Key"] = key;
         context.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(body));

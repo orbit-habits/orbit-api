@@ -13,7 +13,8 @@ public sealed record HabitReadLogRow(
     DateTime CreatedAtUtc,
     DateTime UpdatedAtUtc,
     DateTime? TakenAtUtc,
-    DateTime? ReminderAtUtc);
+    DateTime? ReminderAtUtc,
+    bool IsSlip);
 
 internal static class HabitReadLogs
 {
@@ -41,7 +42,7 @@ internal static class HabitReadLogs
             if (to is { } last)
                 logs = logs.Where(log => log.Date <= last);
             return logs.Select(log => new HabitReadLogRow(log.Id, log.HabitId, log.Date, log.Value,
-                log.CreatedAtUtc, log.UpdatedAtUtc, log.TakenAtUtc, log.ReminderAtUtc));
+                log.CreatedAtUtc, log.UpdatedAtUtc, log.TakenAtUtc, log.ReminderAtUtc, log.IsSlip));
         }
 
         var rows = includeDeletedHabits
@@ -49,7 +50,7 @@ internal static class HabitReadLogs
             : await repository.ProjectAsync(owner, Rows, cancellationToken);
         var logsByHabit = rows.ToLookup(row => row.HabitId, row => HabitLog.FromScheduleRead(
             row.Id, row.HabitId, row.Date, row.Value, 0, row.CreatedAtUtc, row.TakenAtUtc, row.ReminderAtUtc,
-            updatedAtUtc: row.UpdatedAtUtc));
+            updatedAtUtc: row.UpdatedAtUtc, isSlip: row.IsSlip));
         foreach (var habit in habits)
             habit.LoadScheduleLogsForRead(logsByHabit[habit.Id]);
     }

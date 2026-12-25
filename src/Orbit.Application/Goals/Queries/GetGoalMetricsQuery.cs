@@ -2,7 +2,6 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Orbit.Application.Common;
 using Orbit.Application.Goals.Services;
-using Orbit.Application.Habits.Services;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
@@ -27,17 +26,18 @@ public class GetGoalMetricsQueryHandler(
             userToday,
             [request.GoalId],
             cancellationToken);
-        var logCutoff = HabitMetricsCalculator.GetStreakLogCutoff(userToday);
 
         var goals = await goalRepository.FindAsync(
             g => g.Id == request.GoalId && g.UserId == request.UserId,
-            q => q.Include(g => g.ProgressLogs)
-                  .Include(g => g.Habits).ThenInclude(h => h.Logs.Where(l => l.Date >= logCutoff)),
+            q => q.Include(g => g.ProgressLogs).Include(g => g.Habits),
             cancellationToken);
         var goal = goals.Count > 0 ? goals[0] : null;
 
         if (goal is null)
             return Result.Failure<GoalMetrics>(ErrorMessages.GoalNotFound);
+
+        await GoalHabitLogs.AttachAsync(goalRepository, goals,
+            g => g.Id == request.GoalId && g.UserId == request.UserId, userToday, cancellationToken);
 
         if (freshValues.TryGetValue(goal.Id, out var freshValue))
             GoalProgressSyncService.ApplyReadValue(goal, freshValue);

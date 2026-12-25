@@ -38,7 +38,8 @@ public class HabitLog : Entity, ITimestamped, ISoftDeletable
         DateTime? takenAtUtc = null,
         DateTime? reminderAtUtc = null,
         DateOnly? loggedOnLocalDate = null,
-        DateTime? updatedAtUtc = null)
+        DateTime? updatedAtUtc = null,
+        bool isSlip = false)
     {
         if (id == Guid.Empty || habitId == Guid.Empty)
             throw new ArgumentException("Schedule log ids must be set.");
@@ -49,6 +50,7 @@ public class HabitLog : Entity, ITimestamped, ISoftDeletable
             HabitId = habitId,
             Date = date,
             Value = value,
+            IsSlip = isSlip,
             CompletionOrdinal = completionOrdinal,
             CreatedAtUtc = createdAtUtc,
             TakenAtUtc = takenAtUtc,

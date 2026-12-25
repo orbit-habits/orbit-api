@@ -21,7 +21,7 @@ public class GetGoalDetailQueryHandlerTests
 
     public GetGoalDetailQueryHandlerTests()
     {
-        Orbit.Tests.Shared.RepositoryProjections.FromFind<Goal, Orbit.Application.Habits.Services.HabitMetricLog>(_goalRepo, includes: true);
+        Orbit.Tests.Shared.RepositoryProjections.FromFind<Goal, Orbit.Application.Goals.Services.GoalHabitLogRow>(_goalRepo, includes: true);
         _handler = new GetGoalDetailQueryHandler(_goalRepo, _userDateService);
         _userDateService.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(Today);
     }

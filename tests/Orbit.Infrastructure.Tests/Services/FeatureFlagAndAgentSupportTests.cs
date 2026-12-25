@@ -174,7 +174,8 @@ public class FeatureFlagAndAgentSupportTests : IDisposable
 
         (await service.GetEnabledKeysForUserAsync(accountA.Id)).Should().Equal("targeted");
         (await service.GetEnabledKeysForUserAsync(accountB.Id)).Should().BeEmpty();
-        (await service.ResolveForUserAsync(accountA.Id)).Should().Equal(await service.ResolveForUserAsync(accountA.Id));
+        (await service.ResolveForUserAsync(accountA.Id)).Should().Equal(
+            new ResolvedFeatureFlag("paid", false, "Pro"), new ResolvedFeatureFlag("targeted", true, null));
         accountA.SetStripeSubscription("sub_paid", DateTime.UtcNow.AddDays(30), SubscriptionInterval.Monthly);
         await _dbContext.SaveChangesAsync();
         (await service.GetEnabledKeysForUserAsync(accountA.Id)).Should().Equal("paid", "targeted");

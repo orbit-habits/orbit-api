@@ -51,10 +51,13 @@ public class GoalProgressReadSyncerQueryTests
         });
         _counter.CommandCount.Should().Be(5);
         LogRows().Should().Be(StreakLogs);
+        _counter.Commands.Should().OnlyContain(command => !command.Sql.Contains("\"HabitLogs\"", StringComparison.Ordinal)
+            || !command.Sql.Contains("\"Note\"", StringComparison.Ordinal));
     }
 
     private int LogRows() => _counter.Commands
-        .Where(command => command.Sql.Contains("\"CompletionOrdinal\"", StringComparison.Ordinal))
+        .Where(command => command.Sql.Contains("\"HabitLogs\"", StringComparison.Ordinal)
+            && !command.Sql.Contains("COUNT(", StringComparison.Ordinal))
         .Sum(command => command.Rows);
 
     private static async Task<IReadOnlyDictionary<Guid, int>> ReadAsync(OrbitDbContext db, User user)

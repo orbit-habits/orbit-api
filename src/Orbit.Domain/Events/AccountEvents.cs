@@ -10,6 +10,7 @@ public sealed record AccountEventSubscription(
     string ConnectionId,
     IReadOnlyList<PublishedAccountEvent> Replay,
     bool Resync,
+    bool Replayed,
     System.Threading.Channels.ChannelReader<PublishedAccountEvent> Reader,
     CancellationToken SessionClosed,
     IDisposable Lease);
@@ -20,7 +21,11 @@ public sealed record AccountEventSubscription(
 /// </summary>
 public interface IAccountEventBus
 {
-    bool TrySubscribe(Guid userId, Guid sessionId, string? lastEventId, out AccountEventSubscription? subscription);
+    /// <summary>
+    /// Opens a stream. <paramref name="lastEventId"/> wins over <paramref name="since"/>, the age of the first change to replay.
+    /// <see cref="AccountEventSubscription.Replayed"/> is true only when the replay from <paramref name="since"/> misses no change.
+    /// </summary>
+    bool TrySubscribe(Guid userId, Guid sessionId, string? lastEventId, out AccountEventSubscription? subscription, TimeSpan? since = null);
     void Publish(Guid userId, AccountEventPayload payload, bool resync = false);
     void CloseSession(Guid sessionId);
     void CloseSessions(IReadOnlyCollection<Guid> sessionIds);

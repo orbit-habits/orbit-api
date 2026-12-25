@@ -1,7 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Orbit.Application.Common;
 using Orbit.Application.Goals.Services;
-using Orbit.Application.Habits.Services;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
@@ -44,7 +43,8 @@ internal static class GoalDetailLoader
             return null;
 
         if (forMetrics || goal.Type == GoalType.Streak)
-            await LoadHabitLogsAsync(goalRepository, goal, userToday, cancellationToken);
+            await GoalHabitLogs.AttachAsync(goalRepository, goals,
+                g => g.Id == goalId && g.UserId == userId, userToday, cancellationToken);
 
         if (goal.Type == GoalType.Standard && goal.HasActiveLinkedHabits && goal.Status == GoalStatus.Active)
         {
@@ -77,21 +77,5 @@ internal static class GoalDetailLoader
             goal.IsProgressDerived);
 
         return new GoalDetailResult(goal, userToday, weekStartDay, timeZone, dto);
-    }
-
-    /// <summary>The streak and the habit rates use the day and the value of a log. A standard goal gets its value from a count.</summary>
-    private static async Task LoadHabitLogsAsync(
-        IGenericRepository<Goal> goalRepository, Goal goal, DateOnly userToday, CancellationToken cancellationToken)
-    {
-        var logCutoff = HabitMetricsCalculator.GetStreakLogCutoff(userToday);
-        var rows = await goalRepository.ProjectAsync(
-            candidate => candidate.Id == goal.Id && candidate.UserId == goal.UserId,
-            query => query.SelectMany(candidate => candidate.Habits)
-                .SelectMany(habit => habit.Logs.Where(log => !log.IsDeleted && log.Date >= logCutoff))
-                .Select(log => new HabitMetricLog(log.HabitId, log.Date, log.Value, log.IsDeleted)),
-            cancellationToken);
-        var logsByHabit = rows.ToLookup(row => row.HabitId, row => HabitLog.FromSummaryRead(row.HabitId, row.Date, row.Value));
-        foreach (var habit in goal.Habits)
-            habit.LoadScheduleLogsForRead(logsByHabit[habit.Id]);
     }
 }
