@@ -1132,6 +1132,10 @@ public class OrbitDbContext : DbContext
                 case ApiKey key: users.Add(key.UserId); break;
                 case HabitLog log: habits.Add(log.HabitId); break;
                 case GoalProgressLog log: goals.Add(log.GoalId); break;
+                case Dictionary<string, object>:
+                    foreach (var key in entry.Metadata.GetForeignKeys().Where(key => key.PrincipalEntityType.ClrType == typeof(Habit)))
+                        habits.Add((Guid)entry.Property(key.Properties[0].Name).CurrentValue!);
+                    break;
                 case User user when entry.Properties.Any(property => property.IsModified && property.Metadata.Name is
                     nameof(User.Language) or nameof(User.TimeZone) or nameof(User.WeekStartDay) or nameof(User.Name)
                     or nameof(User.CurrentStreak) or nameof(User.AiSummaryEnabled)):

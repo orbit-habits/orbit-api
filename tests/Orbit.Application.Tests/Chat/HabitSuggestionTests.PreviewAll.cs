@@ -113,4 +113,39 @@ public partial class HabitSuggestionTests
         rows.Where(row => row.OperationId == "bulk_create_habits").Should().HaveCount(2)
             .And.OnlyContain(row => row.ConsumedAtUtc != null, "the call created both members, so it closes both");
     }
+
+    /// <summary>The person leaves while the second preview runs. The first one is already in the real store, so the call closes it.</summary>
+    [Fact]
+    public async Task PreviewAll_ACancelledCallClosesTheMemberThatItCreated()
+    {
+        using var database = new ConcurrentChangeSetBind().CreateContext();
+        var store = new PendingAgentOperationStore(database, Options.Create(new AgentPlatformSettings()));
+        using var source = new CancellationTokenSource();
+        var executor = Substitute.For<IAgentOperationExecutor>();
+        executor.ExecuteAsync(Arg.Any<AgentExecuteOperationRequest>(), Arg.Any<CancellationToken>()).Returns(call =>
+        {
+            if (database.PendingAgentOperations.Any())
+            {
+                source.Cancel();
+                source.Token.ThrowIfCancellationRequested();
+            }
+            var request = call.Arg<AgentExecuteOperationRequest>();
+            var arguments = request.Arguments.GetRawText();
+            var pending = store.Create(_userId, Capability(request.OperationId), request.OperationId, arguments,
+                request.OperationId, AgentOperationFingerprint.Compute(request.OperationId, arguments), AgentExecutionSurface.Chat);
+            return new AgentExecuteOperationResponse(new AgentOperationResult(request.OperationId, request.OperationId,
+                AgentRiskClass.Low, AgentConfirmationRequirement.FreshConfirmation, AgentOperationStatus.PendingConfirmation),
+                PendingOperation: pending);
+        });
+        var changes = new AccountChangeSetService(store, Substitute.For<IPendingOperationChangePreviewer>(),
+            Substitute.For<IAgentCatalogService>(), new AiToolRegistry([]));
+        var drafts = new[] { Draft(), Draft("Stretch") with { DueTime = new(21, 0), DueEndTime = new(21, 15) } };
+
+        var preview = () => new PreviewAllHabitSuggestionsCommandHandler(Service(), executor, changes, store, SameTitleDetailWriters.NoHabits())
+            .Handle(new(_userId, drafts), source.Token);
+
+        await preview.Should().ThrowAsync<OperationCanceledException>();
+        (await database.PendingAgentOperations.AsNoTracking().ToListAsync()).Should().ContainSingle()
+            .Which.ConsumedAtUtc.Should().NotBeNull("nobody can approve a preview whose card never reached the person");
+    }
 }

@@ -81,7 +81,7 @@ public sealed class PreviewAllHabitSuggestionsCommandHandler(HabitSuggestionServ
         {
             if (!complete)
                 foreach (var operation in pending)
-                    if (await store.GetExecutionAsync(request.UserId, operation.Id, ct) is { } execution)
+                    if (await store.GetExecutionAsync(request.UserId, operation.Id, CancellationToken.None) is { } execution)
                         await store.CancelAsync(request.UserId, operation.Id,
                             AgentOperationFingerprint.Compute(execution.OperationId, execution.Arguments.GetRawText()));
         }

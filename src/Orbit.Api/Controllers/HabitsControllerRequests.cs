@@ -80,7 +80,7 @@ public partial class HabitsController
         FrequencyUnit? FrequencyUnit,
         int? FrequencyQuantity,
         IReadOnlyList<System.DayOfWeek>? Days = null,
-        bool IsBadHabit = false,
+        bool? IsBadHabit = null,
         DateOnly? DueDate = null,
         TimeOnly? DueTime = null,
         TimeOnly? DueEndTime = null,

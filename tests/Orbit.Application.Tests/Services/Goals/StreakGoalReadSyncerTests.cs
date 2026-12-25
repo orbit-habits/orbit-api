@@ -20,6 +20,7 @@ public class GoalProgressReadSyncerTests
     public GoalProgressReadSyncerTests()
     {
         _userDateService.GetUserWeekStartDayAsync(UserId, Arg.Any<CancellationToken>()).Returns(1);
+        Orbit.Tests.Shared.RepositoryProjections.FromFind<Goal, GoalHabitLogRow>(_goalRepo, includes: true);
         _syncer = new GoalProgressReadSyncer(_goalRepo, _userDateService);
     }
 

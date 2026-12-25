@@ -30,6 +30,7 @@ public class GetRescheduleSuggestionQueryHandlerTests
     public GetRescheduleSuggestionQueryHandlerTests()
     {
         _userDateService.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(Today);
+        Orbit.Tests.Shared.RepositoryProjections.HabitReads(_habitRepo);
         _handler = new GetRescheduleSuggestionQueryHandler(
             _habitRepo,
             _habitLogRepo,

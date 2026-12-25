@@ -3,7 +3,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Orbit.Application.Common;
 using Orbit.Application.Goals.Services;
-using Orbit.Application.Habits.Services;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
@@ -41,18 +40,19 @@ public class GetGoalReviewQueryHandler(
             request.UserId,
             userToday,
             cancellationToken);
-        var logCutoff = HabitMetricsCalculator.GetStreakLogCutoff(userToday);
 
         var goals = await goalRepository.FindAsync(
             g => g.UserId == request.UserId && g.Status == GoalStatus.Active,
-            q => q.Include(g => g.ProgressLogs)
-                  .Include(g => g.Habits).ThenInclude(h => h.Logs.Where(l => l.Date >= logCutoff)),
+            q => q.Include(g => g.ProgressLogs).Include(g => g.Habits),
             cancellationToken);
 
         var goalList = goals.ToList();
 
         if (goalList.Count == 0)
             return Result.Failure<GoalReviewResponse>(ErrorMessages.NoActiveGoals);
+
+        await GoalHabitLogs.AttachAsync(goalRepository, goalList,
+            g => g.UserId == request.UserId && g.Status == GoalStatus.Active, userToday, cancellationToken);
 
         foreach (var goal in goalList)
             if (freshValues.TryGetValue(goal.Id, out var freshValue))

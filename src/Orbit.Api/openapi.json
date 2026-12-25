@@ -7527,6 +7527,13 @@
         ],
         "parameters": [
           {
+            "name": "since",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "api-version",
             "in": "header",
             "schema": {
@@ -22145,8 +22152,10 @@
             }
           },
           "isBadHabit": {
-            "type": "boolean",
-            "default": false
+            "type": [
+              "null",
+              "boolean"
+            ]
           },
           "dueDate": {
             "type": [

@@ -7,6 +7,7 @@ using NSubstitute;
 using Orbit.Application.Common;
 using Orbit.Application.Habits.Queries;
 using Orbit.Application.Habits.Services;
+using Orbit.Application.Tags.Commands;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
@@ -115,6 +116,30 @@ public sealed class DailySummaryVersionedCacheTests : IDisposable
         var summary = await ReadAsync();
         summary.FromCache.Should().BeTrue();
         summary.ReadCard!.Done.Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TagOfAHabit_ShowsInTheCardOfTheSavedText(bool added)
+    {
+        var tag = Tag.Create(user.Id, "Health", "#00FF00").Value;
+        var step = Daily("Step", position: 0);
+        if (!added) step.AddTag(tag);
+        else factory.Context.Tags.Add(tag);
+        await SeedAsync(step);
+        TagNames(await ReadAsync()).Should().HaveCount(added ? 0 : 1);
+
+        await WriteAsync(async db =>
+        {
+            var config = Substitute.For<IAppConfigService>();
+            config.GetAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(call => call.ArgAt<int>(1));
+            var result = await new AssignTagsCommandHandler(new GenericRepository<Habit>(db), new GenericRepository<Tag>(db), config,
+                new UnitOfWork(db, new DatabaseConnectionSettings())).Handle(new(user.Id, step.Id, added ? [tag.Id] : []), default);
+            result.IsSuccess.Should().BeTrue(result.Error);
+        });
+
+        TagNames(await ReadAsync()).Should().HaveCount(added ? 1 : 0);
     }
 
     [Theory]
@@ -246,6 +271,9 @@ public sealed class DailySummaryVersionedCacheTests : IDisposable
         await write(db);
         await db.SaveChangesAsync();
     }
+
+    private static IEnumerable<string> TagNames(DailySummaryResponse summary) =>
+        summary.ReadCard!.Rows!.SelectMany(row => row.Tags ?? []).Select(tag => tag.Name);
 
     private async Task InvalidateAsync(bool preserveDailyNarrative)
     {

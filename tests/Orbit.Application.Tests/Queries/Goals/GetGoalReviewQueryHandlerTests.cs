@@ -30,6 +30,7 @@ public class GetGoalReviewQueryHandlerTests
 
     public GetGoalReviewQueryHandlerTests()
     {
+        Orbit.Tests.Shared.RepositoryProjections.FromFind<Goal, GoalHabitLogRow>(_goalRepo, includes: true);
         _handler = new GetGoalReviewQueryHandler(
             _goalRepo,
             _payGate,

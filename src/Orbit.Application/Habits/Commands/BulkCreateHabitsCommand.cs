@@ -66,8 +66,12 @@ public record BulkHabitItem(
     /// <summary>False for a dated child of an AI call: it keeps the cadence of its parent but not the weekdays.</summary>
     internal bool InheritParentDays { get; init; } = true;
 
-    /// <summary>True for a child of an AI call that says nothing about the bad-habit mark, so it takes the mark of a parent made with it.</summary>
-    internal bool InheritParentBadHabit { get; init; }
+    /// <summary>
+    /// True for a child that says nothing about the bad-habit mark, so it takes the mark of a parent made with it. The
+    /// fingerprint holds it only when true, so a call with an explicit mark keeps the fingerprint of the previous release.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool InheritParentBadHabit { get; init; }
 }
 
 public record BulkCreateResult(IReadOnlyList<BulkCreateItemResult> Results)

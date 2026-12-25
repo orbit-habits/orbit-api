@@ -22,7 +22,7 @@ public class GetGoalByIdQueryHandlerTests
 
     public GetGoalByIdQueryHandlerTests()
     {
-        Orbit.Tests.Shared.RepositoryProjections.FromFind<Goal, Orbit.Application.Habits.Services.HabitMetricLog>(_goalRepo, includes: true);
+        Orbit.Tests.Shared.RepositoryProjections.FromFind<Goal, Orbit.Application.Goals.Services.GoalHabitLogRow>(_goalRepo, includes: true);
         _handler = new GetGoalByIdQueryHandler(_goalRepo, _userDateService);
         _userDateService.GetUserTodayAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(Today);
     }

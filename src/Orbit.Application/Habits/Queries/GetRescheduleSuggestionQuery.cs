@@ -1,5 +1,4 @@
 using MediatR;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Orbit.Application.Common;
 using Orbit.Application.Habits.Services;
@@ -46,12 +45,13 @@ public class GetRescheduleSuggestionQueryHandler(
         var logWindowStart = userToday.AddDays(-AppConstants.MaxReadRangeDays);
         var habits = await habitRepository.FindAsync(
             h => h.Id == request.HabitId && h.UserId == request.UserId,
-            q => q.Include(h => h.Logs.Where(l => l.Date >= logWindowStart && l.Date <= userToday)),
             cancellationToken);
 
         var habit = habits.Count > 0 ? habits[0] : null;
         if (habit is null)
             return Result.Failure<RescheduleSuggestionResponse>(ErrorMessages.HabitNotFound);
+        await HabitReadLogs.AttachAsync(habitRepository, habits,
+            h => h.Id == request.HabitId && h.UserId == request.UserId, logWindowStart, userToday, cancellationToken);
 
         var dueDateResolution = await HabitDueDateResolutionLoader.LoadAsync(
             request.UserId,

@@ -14,14 +14,18 @@ public sealed class InMemoryAccountEventBus : IAccountEventBus, IDisposable
     private readonly ConcurrentDictionary<Guid, SessionState> _sessions = new();
     private readonly Timer _sweep;
     private readonly ILogger<InMemoryAccountEventBus> _logger;
+    private readonly TimeProvider _clock;
+    private readonly long _startedAt;
 
-    public InMemoryAccountEventBus(ILogger<InMemoryAccountEventBus>? logger = null)
+    public InMemoryAccountEventBus(ILogger<InMemoryAccountEventBus>? logger = null, TimeProvider? clock = null)
     {
+        _clock = clock ?? TimeProvider.System;
+        _startedAt = _clock.GetTimestamp();
         _logger = logger ?? NullLogger<InMemoryAccountEventBus>.Instance;
         _sweep = new Timer(_ => Prune(), null, TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(5));
     }
 
-    public bool TrySubscribe(Guid userId, Guid sessionId, string? lastEventId, out AccountEventSubscription? subscription)
+    public bool TrySubscribe(Guid userId, Guid sessionId, string? lastEventId, out AccountEventSubscription? subscription, TimeSpan? since = null)
     {
         while (true)
         {
@@ -37,11 +41,18 @@ public sealed class InMemoryAccountEventBus : IAccountEventBus, IDisposable
                 }
                 var replay = Array.Empty<PublishedAccountEvent>();
                 var resync = false;
+                var replayed = false;
                 if (!string.IsNullOrEmpty(lastEventId))
                 {
-                    var position = state.Buffer.FindIndex(item => item.Id == lastEventId);
-                    if (position >= 0) replay = state.Buffer.Skip(position + 1).ToArray();
+                    var position = state.Buffer.FindIndex(item => item.Event.Id == lastEventId);
+                    if (position >= 0) replay = state.Buffer.Skip(position + 1).Select(item => item.Event).ToArray();
                     else resync = true;
+                }
+                else if (since is { } age && HoldsEveryChange(state, age))
+                {
+                    replayed = true;
+                    replay = state.Buffer.Where(item => _clock.GetElapsedTime(item.PublishedAt) <= age)
+                        .Select(item => item.Event).ToArray();
                 }
                 var channel = Channel.CreateBounded<PublishedAccountEvent>(new BoundedChannelOptions(BufferSize)
                 {
@@ -61,7 +72,7 @@ public sealed class InMemoryAccountEventBus : IAccountEventBus, IDisposable
                         break;
                     }
                 }
-                subscription = new AccountEventSubscription(Guid.NewGuid().ToString("N"), replay, resync,
+                subscription = new AccountEventSubscription(Guid.NewGuid().ToString("N"), replay, resync, replayed,
                     channel.Reader, subscriber.Closed.Token, new Lease(this, userId, subscriber));
                 return true;
             }
@@ -78,8 +89,12 @@ public sealed class InMemoryAccountEventBus : IAccountEventBus, IDisposable
                 if (state.Retired) continue;
                 state.LastTouchedAtUtc = DateTimeOffset.UtcNow;
                 var item = new PublishedAccountEvent($"{state.Epoch}.{++state.Sequence}", resync ? "resync" : "changes", payload);
-                state.Buffer.Add(item);
-                if (state.Buffer.Count > BufferSize) state.Buffer.RemoveAt(0);
+                state.Buffer.Add(new BufferedEvent(_clock.GetTimestamp(), item));
+                if (state.Buffer.Count > BufferSize)
+                {
+                    state.NewestEvictedAt = state.Buffer[0].PublishedAt;
+                    state.Buffer.RemoveAt(0);
+                }
                 foreach (var subscriber in state.Subscribers)
                 {
                     if (subscriber.Channel.Writer.TryWrite(item)) continue;
@@ -119,6 +134,10 @@ public sealed class InMemoryAccountEventBus : IAccountEventBus, IDisposable
         if (!_accounts.TryGetValue(userId, out var state)) return 0;
         lock (state.Gate) return state.DroppedEvents;
     }
+
+    private bool HoldsEveryChange(AccountState state, TimeSpan age) =>
+        _clock.GetElapsedTime(_startedAt) > age
+        && (state.NewestEvictedAt is not { } evictedAt || _clock.GetElapsedTime(evictedAt) > age);
 
     private void Unsubscribe(Guid userId, Subscriber subscriber)
     {
@@ -180,9 +199,12 @@ public sealed class InMemoryAccountEventBus : IAccountEventBus, IDisposable
         public long Sequence;
         public long DroppedEvents;
         public DateTimeOffset LastTouchedAtUtc = DateTimeOffset.UtcNow;
-        public List<PublishedAccountEvent> Buffer { get; } = [];
+        public long? NewestEvictedAt;
+        public List<BufferedEvent> Buffer { get; } = [];
         public List<Subscriber> Subscribers { get; } = [];
     }
+
+    private readonly record struct BufferedEvent(long PublishedAt, PublishedAccountEvent Event);
 
     private sealed record Subscriber(Guid SessionId, Channel<PublishedAccountEvent> Channel) : IDisposable
     {

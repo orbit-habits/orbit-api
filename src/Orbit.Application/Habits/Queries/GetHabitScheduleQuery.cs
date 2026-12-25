@@ -209,10 +209,11 @@ public class GetHabitScheduleQueryHandler(
 
         var allHabits = await habitRepository.FindAsync(
             h => h.UserId == request.UserId && h.Schedule == HabitSchedule.General,
-            q => q.Include(h => h.Tags)
-                  .Include(h => h.Logs.Where(l => l.Date == completionDate))
-                  .Include(h => h.Goals),
+            q => q.Include(h => h.Tags).Include(h => h.Goals),
             cancellationToken);
+        await HabitReadLogs.AttachAsync(habitRepository, allHabits,
+            h => h.UserId == request.UserId && h.Schedule == HabitSchedule.General,
+            completionDate, completionDate, cancellationToken);
 
         var lookup = allHabits.ToLookup(h => h.ParentHabitId);
 
