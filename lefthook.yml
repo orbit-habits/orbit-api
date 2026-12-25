@@ -1,7 +1,7 @@
 min_version: "2.1.10"
 pre-commit:
   commands:
-    # The folder mode reads only the staged files. A solution loads every project first, and the build already refuses what its analyzers find.
+    # The folder mode formats the staged files and loads no project. It fixes no analyzer finding: the build refuses the ORBIT errors.
     dotnet-format:
       glob: "*.cs"
       run: dotnet format whitespace . --folder --include {staged_files}
