@@ -2,6 +2,8 @@
 
   <PropertyGroup>
     <WarningsAsErrors>$(WarningsAsErrors);nullable</WarningsAsErrors>
+    <!-- From version 8.12, FluentAssertions copies its own agent skill into .agents/ of this repository on each local build. -->
+    <FluentAssertionsSkill>false</FluentAssertionsSkill>
   </PropertyGroup>
 
   <ItemGroup Condition="'$(MSBuildProjectName)' != 'Orbit.Analyzers' And '$(MSBuildProjectName)' != 'Orbit.Analyzers.CodeFixes'">

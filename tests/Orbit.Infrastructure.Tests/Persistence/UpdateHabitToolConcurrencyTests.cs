@@ -56,7 +56,7 @@ public class UpdateHabitToolConcurrencyTests
         await using var first = factory.CreateContext();
         await using var second = factory.CreateContext();
         using var cache = new MemoryCache(new MemoryCacheOptions());
-        var cacheKey = $"goal-review:{user.Id}:en";
+        var cacheKey = $"goal-review:{user.Id}:2026-04-03:en";
         cache.Set(cacheKey, "stale");
         var dates = Substitute.For<IUserDateService>();
         dates.GetUserTodayAsync(user.Id, Arg.Any<CancellationToken>()).Returns(Today);

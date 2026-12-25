@@ -10,7 +10,7 @@ public static class TimeOfDayAchievementCounts
 {
     /// <summary>
     /// Counts the completions of the last 90 days in the early and the night hours of the user.
-    /// A log is never updated before it is created, so the bound on the update time drops no row and lets the
+    /// The app sets the update time in each save, so the bound on it drops no row of these days and lets the
     /// index on habit and update time skip the older logs. The extra day covers two clock reads in one save.
     /// </summary>
     public static async Task<TimeOfDayCounts> ReadAsync(IGenericRepository<HabitLog> repository,

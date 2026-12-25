@@ -95,6 +95,28 @@ public class GetRescheduleSuggestionQueryHandlerTests
     }
 
     [Fact]
+    public async Task Handle_NewLocalDay_MakesANewSuggestion()
+    {
+        _payGate.CanUseSmartReschedule(UserId, Arg.Any<CancellationToken>()).Returns(Result.Success());
+        _userRepo.GetByIdAsync(UserId, Arg.Any<CancellationToken>()).Returns(CreateTestUser());
+        StubHabit(CreateOverdueHabit());
+        _rescheduleService.GenerateAsync(
+            Arg.Any<Habit>(), Today, "en", Arg.Any<CancellationToken>())
+            .Returns(Result.Success(SampleSuggestion()));
+        _rescheduleService.GenerateAsync(
+            Arg.Any<Habit>(), Today.AddDays(1), "en", Arg.Any<CancellationToken>())
+            .Returns(Result.Success(SampleSuggestion() with { Rationale = "Try it on the weekend." }));
+        var query = new GetRescheduleSuggestionQuery(UserId, HabitId, "en");
+        await _handler.Handle(query, CancellationToken.None);
+
+        _userDateService.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(Today.AddDays(1));
+        var result = await _handler.Handle(query, CancellationToken.None);
+
+        result.Value.FromCache.Should().BeFalse();
+        result.Value.Suggestion.Rationale.Should().Be("Try it on the weekend.");
+    }
+
+    [Fact]
     public async Task Handle_PayGateFails_ReturnsFailure()
     {
         _payGate.CanUseSmartReschedule(UserId, Arg.Any<CancellationToken>())
