@@ -14,6 +14,17 @@
     </PropertyGroup>
   </Target>
 
+  <!--
+    Hangfire.PostgreSql brings the Dapper.AOT source generator into each build. No project here calls Dapper, so it
+    has nothing to generate. SonarScanner for .NET drops the package name of each analyzer before CoreCompile, so
+    this target runs as soon as the SDK lists the analyzers.
+  -->
+  <Target Name="LeaveOutDapperGenerator" AfterTargets="ResolveLockFileAnalyzers">
+    <ItemGroup>
+      <Analyzer Remove="@(Analyzer)" Condition="'%(Analyzer.NuGetPackageId)' == 'Dapper.AOT'" />
+    </ItemGroup>
+  </Target>
+
   <Import Project="$(MSBuildThisFileDirectory)src/Orbit.Api/OpenApi/GenerateDocuments.targets"
           Condition="'$(MSBuildProjectFullPath)' == '$(MSBuildThisFileDirectory)src$([System.IO.Path]::DirectorySeparatorChar)Orbit.Api$([System.IO.Path]::DirectorySeparatorChar)Orbit.Api.csproj'" />
 
