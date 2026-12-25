@@ -66,7 +66,6 @@ public class DailySummaryTodayParityTests
         var dates = Substitute.For<IUserDateService>();
         dates.GetUserTodayAsync(userId, Arg.Any<CancellationToken>()).Returns(day);
         dates.GetUserWeekStartDayAsync(userId, Arg.Any<CancellationToken>()).Returns(1);
-        Orbit.Tests.Shared.RepositoryProjections.FromFind<Habit, Guid>(repo);
         var schedule = new GetHabitScheduleQueryHandler(repo, reader, Substitute.For<IHabitSchedulePageLoader>(),
             dates, Substitute.For<IUnitOfWork>(), repeatReminderReader: Substitute.For<IRepeatReminderReader>());
         var hoje = await schedule.Handle(new(userId, day, day, IncludeOverdue: true, PageSize: AppConstants.MaxQueryPageSize), default);

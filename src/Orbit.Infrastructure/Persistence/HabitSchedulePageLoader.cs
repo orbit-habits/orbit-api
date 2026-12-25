@@ -46,13 +46,17 @@ public sealed class HabitSchedulePageLoader(OrbitDbContext context) : IHabitSche
         foreach (var habit in habits)
             habit.LoadScheduleLogsForRead(logsByHabit[habit.Id]);
 
-        var relations = await context.Habits.AsNoTracking()
+        var tags = await context.Habits.AsNoTracking()
             .Where(habit => ids.Contains(habit.Id))
-            .Select(habit => new { habit.Id, Tags = habit.Tags.ToList(), Goals = habit.Goals.ToList() })
-            .AsSplitQuery()
+            .SelectMany(habit => habit.Tags, (habit, tag) => new { habit.Id, Tag = tag })
             .ToListAsync(cancellationToken);
-        var byId = habits.ToDictionary(habit => habit.Id);
-        foreach (var relation in relations)
-            byId[relation.Id].LoadScheduleRelationsForRead(relation.Tags, relation.Goals);
+        var goals = await context.Habits.AsNoTracking()
+            .Where(habit => ids.Contains(habit.Id))
+            .SelectMany(habit => habit.Goals, (habit, goal) => new { habit.Id, Goal = goal })
+            .ToListAsync(cancellationToken);
+        var tagsByHabit = tags.ToLookup(row => row.Id, row => row.Tag);
+        var goalsByHabit = goals.ToLookup(row => row.Id, row => row.Goal);
+        foreach (var habit in habits)
+            habit.LoadScheduleRelationsForRead(tagsByHabit[habit.Id], goalsByHabit[habit.Id]);
     }
 }

@@ -241,23 +241,23 @@ public class GetHabitScheduleQueryHandler(
     {
         var today = await userDateService.GetUserTodayAsync(request.UserId, cancellationToken);
         var weekStartDay = await userDateService.GetUserWeekStartDayAsync(request.UserId, cancellationToken);
-        var staleProvided = summaryHabits?.Where(habit => HabitScheduleService.IsStaleBadHabit(habit, request.UserId, today)).ToArray();
-        if (summaryHabits is null || staleProvided is { Length: > 0 })
+        var allHabits = summaryHabits ?? await LoadScheduleHabits(
+            request,
+            includeDescription: !string.IsNullOrWhiteSpace(request.Search),
+            includeTags: HabitScheduleFilters.NeedsTagsForFiltering(request),
+            cancellationToken);
+        var staleBadHabits = allHabits.Where(habit => HabitScheduleService.IsStaleBadHabit(habit, request.UserId, today)).ToArray();
+        if (staleBadHabits.Length > 0)
         {
             await HabitScheduleService.AdvanceStaleBadHabitDueDates(habitRepository, unitOfWork,
                 request.UserId, today, cancellationToken, weekStartDay);
-            foreach (var habit in staleProvided ?? []) habit.CatchUpDueDate(today, weekStartDay);
+            foreach (var habit in staleBadHabits) habit.CatchUpDueDate(today, weekStartDay);
         }
 
         var overdueLookbackDays = AppConstants.DefaultOverdueWindowDays;
         var referenceDate = request.DateFrom ?? today;
         var logFrom = referenceDate.AddDays(-overdueLookbackDays);
         var logTo = request.DateTo ?? today;
-        var allHabits = summaryHabits ?? await LoadScheduleHabits(
-            request,
-            includeDescription: !string.IsNullOrWhiteSpace(request.Search),
-            includeTags: HabitScheduleFilters.NeedsTagsForFiltering(request),
-            cancellationToken);
         foreach (var flexible in allHabits.Where(habit => habit.Schedule == HabitSchedule.Flexible))
         {
             var flexibleFrom = HabitScheduleService.GetWindowStart(flexible, referenceDate, weekStartDay);
@@ -369,8 +369,9 @@ public class GetHabitScheduleQueryHandler(
             LogFacts: logFacts);
         var pagedHabitsById = pagedLookup.SelectMany(group => group).ToDictionary(h => h.Id);
         var pagedItems = pageItems
+            .Where(x => pagedHabitsById.ContainsKey(x.habit.Id))
             .Select(x => HabitScheduleFilters.MapToScheduleItem(
-                pagedHabitsById.TryGetValue(x.habit.Id, out var hydratedHabit) ? hydratedHabit : x.habit,
+                pagedHabitsById[x.habit.Id],
                 x.scheduledDates,
                 x.isOverdue,
                 ctx))
@@ -425,7 +426,7 @@ public class GetHabitScheduleQueryHandler(
         var tags = request.TagIds?.ToArray() ?? [];
         var candidates = await habitRepository.ProjectAsync(
             h => h.UserId == userId && h.Schedule != HabitSchedule.General
-                && (h.ParentHabitId != null || ((!request.IsCompleted.HasValue || h.IsCompleted == request.IsCompleted.Value)
+                && (h.ParentHabitId != null || h.IsBadHabit || ((!request.IsCompleted.HasValue || h.IsCompleted == request.IsCompleted.Value)
                     && (!hasFrequency || h.FrequencyUnit == frequency)
                     && (!oneTimeOnly || h.Schedule == HabitSchedule.OneTime)
                     && (tags.Length == 0 || h.Children.Any() || h.Tags.Any(t => tags.Contains(t.Id))))),
@@ -527,8 +528,9 @@ public class GetHabitScheduleQueryHandler(
             DueDateResolution: dueDateResolution,
             LogFacts: logFacts);
         var allPagedItems = pageHabits
+            .Where(h => pagedHabitsById.ContainsKey(h.Id))
             .Select(h => HabitScheduleFilters.MapToScheduleItem(
-                pagedHabitsById.TryGetValue(h.Id, out var hydratedHabit) ? hydratedHabit : h,
+                pagedHabitsById[h.Id],
                 [],
                 false,
                 ctx))
@@ -584,15 +586,7 @@ public class GetHabitScheduleQueryHandler(
     {
         var offset = (page - 1) * request.PageSize;
         if (string.IsNullOrWhiteSpace(request.Search))
-        {
-            if (request.PageSize == int.MaxValue) return habits;
-            var ids = habits.Select(habit => habit.Id).ToArray();
-            var pageIds = await habitRepository.ProjectAsync(h => h.UserId == request.UserId && ids.Contains(h.Id),
-                q => q.OrderBy(h => h.Position ?? int.MaxValue).ThenBy(h => h.CreatedAtUtc).ThenBy(h => h.Id)
-                    .Skip(offset).Take(request.PageSize).Select(h => h.Id), cancellationToken);
-            var pageCandidates = habits.ToDictionary(habit => habit.Id);
-            return pageIds.Select(id => pageCandidates[id]).ToArray();
-        }
+            return habits.Skip(offset).Take(request.PageSize).ToArray();
         if (habits.Count == 0)
             return [];
 

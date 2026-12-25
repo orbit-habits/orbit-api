@@ -193,7 +193,8 @@ public class AuthUserStoreTests
         var dateService = Substitute.For<IUserDateService>();
         dateService.GetUserTodayAsync(returning.Id, Arg.Any<CancellationToken>()).Returns(new DateOnly(2026, 4, 3));
         var flags = Substitute.For<IFeatureFlagService>();
-        flags.GetEnabledKeysForUserAsync(returning.Id, Arg.Any<CancellationToken>()).Returns(Array.Empty<string>());
+        flags.GetEnabledKeysForUsersAsync(Arg.Any<IReadOnlyCollection<User>>(), Arg.Any<CancellationToken>())
+            .Returns(new Dictionary<Guid, IReadOnlyList<string>> { [returning.Id] = [] });
         var handler = new GetProfileQueryHandler(users, new GenericRepository<ApiKey>(context),
             new GenericRepository<StreakFreeze>(context), Substitute.For<IHabitLogReader>(),
             new ProfileStreakServices(dateService, Substitute.For<IUserStreakService>()),
