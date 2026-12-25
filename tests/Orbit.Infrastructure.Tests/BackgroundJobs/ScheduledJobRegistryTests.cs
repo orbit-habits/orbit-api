@@ -149,7 +149,7 @@ public class ScheduledJobRegistryTests
 
     private static List<IScheduledJob> BuildAll() =>
     [
-        new HangfireHistoryRetentionJob(Substitute.For<Hangfire.JobStorage>(), Substitute.For<Hangfire.IBackgroundJobClient>(), TimeProvider.System, EmptyConfiguration),
+        new HangfireHistoryRetentionJob(Substitute.For<Hangfire.JobStorage>(), Substitute.For<Hangfire.IBackgroundJobClient>(), TimeProvider.System),
         new ChatTurnRetentionJob(ScopeFactory()),
         new Orbit.Infrastructure.Services.Notion.NotionAutoSyncService(ScopeFactory(), TimeProvider.System,
             NullLogger<Orbit.Infrastructure.Services.Notion.NotionAutoSyncService>.Instance),

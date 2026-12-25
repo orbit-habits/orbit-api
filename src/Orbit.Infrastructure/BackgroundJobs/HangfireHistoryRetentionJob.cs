@@ -1,11 +1,10 @@
 using Hangfire;
 using Hangfire.States;
-using Microsoft.Extensions.Configuration;
 
 namespace Orbit.Infrastructure.BackgroundJobs;
 
-public sealed class HangfireHistoryRetentionJob(JobStorage storage, IBackgroundJobClient jobs, TimeProvider clock,
-    IConfiguration configuration) : IScheduledJob
+public sealed class HangfireHistoryRetentionJob(JobStorage storage, IBackgroundJobClient jobs, TimeProvider clock)
+    : IScheduledJob
 {
     public string Name => "hangfire-history-retention";
     public string CronExpression => "45 3 * * *";
@@ -31,25 +30,7 @@ public sealed class HangfireHistoryRetentionJob(JobStorage storage, IBackgroundJ
             offset += page.Count - removed;
             if (page.Count < 500) break;
         }
-        TrimFinished(SucceededState.StateName, configuration.GetValue("BackgroundServices:SucceededListSize", 1000),
-            (from, count) => monitor.SucceededJobs(from, count).Select(pair => pair.Key).ToList(), cancellationToken);
-        TrimFinished(DeletedState.StateName, configuration.GetValue("BackgroundServices:DeletedListSize", 1000),
-            (from, count) => monitor.DeletedJobs(from, count).Select(pair => pair.Key).ToList(), cancellationToken);
         return Task.CompletedTask;
-    }
-
-    private void TrimFinished(string state, int limit, Func<int, int, List<string>> readPage, CancellationToken ct)
-    {
-        ArgumentOutOfRangeException.ThrowIfNegative(limit);
-        var offset = limit;
-        while (true)
-        {
-            ct.ThrowIfCancellationRequested();
-            var ids = readPage(offset, 500);
-            foreach (var id in ids) Expire(id, state);
-            offset += ids.Count;
-            if (ids.Count < 500) return;
-        }
     }
 
     private void Expire(string id, string expectedState)
