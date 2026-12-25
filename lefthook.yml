@@ -1,9 +1,10 @@
 min_version: "2.1.10"
 pre-commit:
   commands:
+    # The folder mode reads only the staged files. A solution loads every project first, and the build already refuses what its analyzers find.
     dotnet-format:
       glob: "*.cs"
-      run: dotnet format Orbit.slnx --include {staged_files}
+      run: dotnet format whitespace . --folder --include {staged_files}
       stage_fixed: true
     dashes:
       run: node tools/check-dashes.mjs --files {staged_files}

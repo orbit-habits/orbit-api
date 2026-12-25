@@ -22,7 +22,7 @@ These rules override a project rule that conflicts with them.
 - **Timezone:** Get each user-facing date from `IUserDateService.GetUserTodayAsync(userId)`. The analyzer `ORBIT0004` fails CI on `DateOnly.FromDateTime(DateTime.UtcNow...)`.
 - **Authorization:** A fallback policy requires an authenticated user on each endpoint. Mark a public endpoint with `[AllowAnonymous]` or `.AllowAnonymous()`.
 - **Validation:** Add a validator in `Orbit.Application/<Feature>/Validators/` and a guard in the entity factory or update method. The backend is the source of truth.
-- **Comments:** `ORBIT0001` fails CI on a narration comment. Keep only XML documentation and a WHY note with a URL. `dotnet format` fixes the rest.
+- **Comments:** `ORBIT0001` fails CI on a narration comment. Keep only XML documentation and a WHY note with a URL. `dotnet format Orbit.slnx --include <files>` removes the rest.
 - **Migrations:** A migration is append-only and idempotent. A raw `CREATE INDEX` needs `IF NOT EXISTS`. A raw `DROP INDEX` needs `IF EXISTS`. The rolling migration rules are in `tests/Orbit.Infrastructure.Tests/Persistence/RollingMigrations.md`.
 
 ## Cross-repo parity
@@ -41,7 +41,7 @@ Make a DTO change append-only and deploy the API first. A breaking change uses e
 
 - Name a branch `feature/`, `fix/` or `chore/`. Never reuse a merged branch.
 - End a pull request body with `Tracks orbit-habits/orbit-tickets#<n>`.
-- `lefthook.yml` runs `dotnet format` and the dash check on the staged files. Run `lefthook install` once in each clone.
+- `lefthook.yml` runs `dotnet format whitespace` and the dash check on the staged files. Run `lefthook install` once in each clone.
 
 ## Testing
 
