@@ -26658,6 +26658,13 @@
               ],
               "format": "int32"
             }
+          },
+          "movedOccurrenceDate": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date"
           }
         }
       },
@@ -26972,6 +26979,10 @@
                 "$ref": "#/components/schemas/PeriodMetricSeries"
               }
             ]
+          },
+          "hasRate": {
+            "type": "boolean",
+            "default": true
           }
         }
       },

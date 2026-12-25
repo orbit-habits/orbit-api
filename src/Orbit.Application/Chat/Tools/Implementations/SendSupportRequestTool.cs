@@ -8,12 +8,12 @@ namespace Orbit.Application.Chat.Tools.Implementations;
 
 [ExternalEffectTool]
 public class SendSupportRequestTool(IMediator mediator, IDistributedRateLimitService limiter)
-    : IAiTool, IArgumentCheckTool, IProviderCallTool
+    : CheckedAiTool, IProviderCallTool
 {
-    public string Name => "send_support_request";
-    public string Description => "Send a support request on behalf of the user.";
+    public override string Name => "send_support_request";
+    public override string Description => "Send a support request on behalf of the user.";
 
-    public object GetParameterSchema() => new
+    public override object GetParameterSchema() => new
     {
         type = JsonSchemaTypes.Object,
         properties = new
@@ -30,13 +30,7 @@ public class SendSupportRequestTool(IMediator mediator, IDistributedRateLimitSer
     /// </summary>
     public bool CallsProvider(JsonElement arguments) => true;
 
-    public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ExecuteCoreAsync(args, userId, ct, checkOnly: false);
-
-    public Task<Orbit.Domain.Common.Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ChatToolArgumentCheck.CheckAsync(this, args, () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
-
-    private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
+    protected override async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
         var subject = JsonArgumentParser.GetOptionalString(args, "subject");
         var message = JsonArgumentParser.GetOptionalString(args, "message");

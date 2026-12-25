@@ -21,6 +21,13 @@ public static class LocaleHelper
     }
 
     /// <summary>
+    /// Returns the profile language, else the request language, else English.
+    /// </summary>
+    public static string EffectiveLanguage(string? profileLanguage, string requestLanguage) =>
+        !string.IsNullOrWhiteSpace(profileLanguage) ? profileLanguage
+        : !string.IsNullOrWhiteSpace(requestLanguage) ? requestLanguage : "en";
+
+    /// <summary>
     /// Returns true if the language code represents Portuguese.
     /// </summary>
     public static bool IsPortuguese(string? language)

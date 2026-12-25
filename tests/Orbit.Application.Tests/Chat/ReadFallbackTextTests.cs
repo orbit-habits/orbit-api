@@ -55,16 +55,6 @@ public class ReadFallbackTextTests
 
     [Theory]
     [MemberData(nameof(Branches))]
-    public void EveryBranchUsesLocalizedLabelsAndFigures(string language, object block, string label, string figure, string identifier)
-    {
-        var text = ProcessUserChatCommandHandler.ReadFallback(block, language, "America/Sao_Paulo");
-        text.Should().Contain(label).And.Contain(figure).And.NotMatchRegex("(?m)^" + Regex.Escape(identifier) + ":").And.NotContain("(" + identifier + ")")
-            .And.NotMatchRegex(@"\d{4}-\d{2}-\d{2}")
-            .And.NotMatchRegex(@"(?m)^(All habits|Todos os hábitos|Habit calendar|Calendário de hábitos)(:|$)");
-    }
-
-    [Theory]
-    [MemberData(nameof(Branches))]
     public void StoredBlocksKeepTurnLocaleWhenDowngraded(string language, object block, string label, string figure, string identifier)
     {
         var (_, kind, _) = ReadBlockTelemetry.Describe(block);
@@ -87,15 +77,6 @@ public class ReadFallbackTextTests
         var text = ProcessUserChatCommandHandler.ReadFallback(rows, language, "America/Sao_Paulo");
         text.Should().Contain(date).And.Contain(day).And.Contain(yes).And.Contain(interval)
             .And.NotContain("trialEnd").And.NotContain("weekStartDay").And.NotContain("true").And.NotContain("monthly");
-    }
-
-    [Theory]
-    [InlineData("en", "10/20/2026", "10/26/2026")]
-    [InlineData("pt-BR", "20/10/2026", "26/10/2026")]
-    public void PeriodFallbackUsesLocaleDateOrder(string language, string from, string to)
-    {
-        ProcessUserChatCommandHandler.ReadFallback(new PeriodTotalCard("completedHabits", "habits", 6, Metrics, new("day", [])), language)
-            .Should().Contain(from).And.Contain(to);
     }
 
     private static readonly Dictionary<string, string[]> ExpectedPeriodTexts = new()

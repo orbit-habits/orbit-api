@@ -9,14 +9,14 @@ namespace Orbit.Application.Chat.Tools.Implementations;
 
 public class LinkHabitsToGoalTool(
     IMediator mediator,
-    IGenericRepository<Goal> goalRepository) : IAiTool, IArgumentCheckTool, IConcurrencyRetryableTool, ITransactionalAiTool
+    IGenericRepository<Goal> goalRepository) : CheckedAiTool, IConcurrencyRetryableTool, ITransactionalAiTool
 {
-    public string Name => "link_habits_to_goal";
+    public override string Name => "link_habits_to_goal";
 
-    public string Description =>
+    public override string Description =>
         "Replace a goal's habit links. Pass the full desired habit list.";
 
-    public object GetParameterSchema() => new
+    public override object GetParameterSchema() => new
     {
         type = JsonSchemaTypes.Object,
         properties = new
@@ -32,13 +32,7 @@ public class LinkHabitsToGoalTool(
         required = new[] { "goal_id", "habit_ids" }
     };
 
-    public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ExecuteCoreAsync(args, userId, ct, checkOnly: false);
-
-    public Task<Orbit.Domain.Common.Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ChatToolArgumentCheck.CheckAsync(this, args, () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
-
-    private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
+    protected override async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
         if (!args.TryGetProperty("goal_id", out var goalIdEl) ||
             !Guid.TryParse(goalIdEl.GetString(), out var goalId))
@@ -47,12 +41,7 @@ public class LinkHabitsToGoalTool(
         if (!args.TryGetProperty("habit_ids", out var habitIdsEl) || habitIdsEl.ValueKind != JsonValueKind.Array)
             return new ToolResult(false, Error: "habit_ids is required and must be an array.");
 
-        var habitIds = new List<Guid>();
-        foreach (var item in habitIdsEl.EnumerateArray())
-        {
-            if (Guid.TryParse(item.GetString(), out var id))
-                habitIds.Add(id);
-        }
+        var habitIds = JsonArgumentParser.ParseGuidArray(args, "habit_ids") ?? new List<Guid>();
 
         if (habitIds.Count > AppConstants.MaxHabitsPerGoal)
             return new ToolResult(false, Error: $"A goal can have at most {AppConstants.MaxHabitsPerGoal} linked habits.");

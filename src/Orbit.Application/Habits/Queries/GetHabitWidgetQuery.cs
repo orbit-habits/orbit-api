@@ -1,7 +1,6 @@
 using MediatR;
 using Orbit.Domain.Models;
 using Orbit.Domain.ValueObjects;
-using Microsoft.EntityFrameworkCore;
 using Orbit.Application.Common;
 using Orbit.Application.Habits.Services;
 using Orbit.Domain.Common;
@@ -55,7 +54,7 @@ public class GetHabitWidgetQueryHandler(
             cancellationToken,
             user.WeekStartDay);
 
-        var habits = await LoadWidgetHabits(request.UserId, today, cancellationToken);
+        var habits = await LoadWidgetHabits(request.UserId, today, user.WeekStartDay, cancellationToken);
         var dueDateResolution = await HabitDueDateResolutionLoader.LoadAsync(
             request.UserId,
             habitLogRepository,
@@ -96,11 +95,9 @@ public class GetHabitWidgetQueryHandler(
     private async Task<IReadOnlyList<Habit>> LoadWidgetHabits(
         Guid userId,
         DateOnly today,
+        int weekStartDay,
         CancellationToken cancellationToken)
     {
-        var logFrom = today.AddDays(-AppConstants.MaxReadRangeDays);
-        var logTo = today.AddDays(1);
-
         var rows = await habitRepository.ProjectAsync(
             h => h.UserId == userId && h.Schedule != HabitSchedule.General,
             query => query.Select(h => new WidgetHabitRow(
@@ -108,22 +105,64 @@ public class GetHabitWidgetQueryHandler(
                     h.IntervalWeeks, h.NextDueDate, h.ScheduledStartDate, h.OriginalDayOfMonth,
                     h.EndDate, h.CreatedAtUtc, h.DeletedAtUtc, h.IsDeleted, h.IsBadHabit,
                     h.IsCompleted, h.Days.ToList(), h.Schedule, h.StartDate, h.MonthDays, h.MovedOccurrenceDate),
-                h.Title, h.Position, h.DueTime, h.ChecklistItems,
-                h.Logs.Where(l => l.Date >= logFrom && l.Date <= logTo)
-                    .Select(l => new WidgetLogRow(l.HabitId, l.Date, l.Value)).ToList())).AsSplitQuery(),
+                h.Title, h.Position, h.DueTime, h.ChecklistItems)),
             cancellationToken);
-        return rows.Select(row =>
+        var habits = rows.Select(row =>
         {
             var habit = Habit.FromScheduleSnapshot(row.Schedule, userId);
             habit.LoadWidgetFieldsForRead(row.Title, row.Position, row.DueTime, row.ChecklistItems);
-            habit.LoadScheduleLogsForRead(row.Logs.Select(log => HabitLog.FromSummaryRead(log.HabitId, log.Date, log.Value)));
             return habit;
         }).ToList();
+        if (habits.Count == 0)
+            return habits;
+
+        var logs = await LoadWidgetLogs(habits, today, weekStartDay, cancellationToken);
+        foreach (var habit in habits)
+            habit.LoadScheduleLogsForRead(logs[habit.Id]
+                .Select(log => HabitLog.FromSummaryRead(log.HabitId, log.Date, log.Value)));
+        return habits;
+    }
+
+    /// <summary>
+    /// Reads the logs of the two days that the widget can show. A recurring habit with an open day before today
+    /// also needs older logs, because a log on a missed day means that the habit is not overdue. One bound serves
+    /// all these habits: the oldest open day of them. A flexible habit needs the logs of its current period, because
+    /// they tell if its goal is met.
+    /// </summary>
+    private async Task<ILookup<Guid, WidgetLogRow>> LoadWidgetLogs(
+        List<Habit> habits,
+        DateOnly today,
+        int weekStartDay,
+        CancellationToken cancellationToken)
+    {
+        var tomorrow = today.AddDays(1);
+        var habitIds = habits.Select(habit => habit.Id).ToList();
+        var missable = habits.Where(habit => habit.Schedule == HabitSchedule.Recurring
+            && !habit.IsBadHabit && HabitScheduleService.OpenFrom(habit) < today).ToList();
+        var missableIds = missable.Select(habit => habit.Id).ToList();
+        var openFrom = missable.Select(HabitScheduleService.OpenFrom)
+            .Append(today).Min();
+        var readFrom = today.AddDays(-AppConstants.MaxReadRangeDays);
+        if (openFrom < readFrom)
+            openFrom = readFrom;
+        var flexible = habits.Where(habit => habit.Schedule == HabitSchedule.Flexible).ToList();
+        var flexibleIds = flexible.Select(habit => habit.Id).ToList();
+        var periodFrom = flexible.Select(habit => HabitScheduleService.GetWindowStart(habit, today, weekStartDay))
+            .Append(today).Min();
+
+        var logs = await habitLogRepository.ProjectAsync(
+            log => log.Date <= tomorrow
+                && ((habitIds.Contains(log.HabitId) && log.Date >= today)
+                    || (missableIds.Contains(log.HabitId) && log.Date >= openFrom)
+                    || (flexibleIds.Contains(log.HabitId) && log.Date >= periodFrom)),
+            query => query.Select(log => new WidgetLogRow(log.HabitId, log.Date, log.Value)),
+            cancellationToken);
+        return logs.ToLookup(log => log.HabitId);
     }
 
     public sealed record WidgetLogRow(Guid HabitId, DateOnly Date, decimal Value);
     public sealed record WidgetHabitRow(HabitScheduleSnapshot Schedule, string Title, int? Position, TimeOnly? DueTime,
-        IReadOnlyList<ChecklistItem> ChecklistItems, IReadOnlyList<WidgetLogRow> Logs);
+        IReadOnlyList<ChecklistItem> ChecklistItems);
 
     private static bool ShouldShowTomorrow(List<HabitWidgetItem> todayItems)
     {

@@ -4,7 +4,6 @@ using Orbit.Application.Common;
 using Orbit.Application.Habits.Services;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
-using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
 using Orbit.Domain.ValueObjects;
@@ -61,7 +60,8 @@ public class GetHabitFullDetailQueryHandler(
             habit,
             userToday,
             user.WeekStartDay,
-            descendantLogsByHabitId);
+            descendantLogsByHabitId,
+            tagsLoaded: false);
         var cutoff = HabitTurns.LogsFrom(habit, userToday);
         var allRootLogs = await habitLogRepository.ProjectAsync(
             log => log.HabitId == request.HabitId,
@@ -71,32 +71,15 @@ public class GetHabitFullDetailQueryHandler(
                 log.Date >= cutoff ? log.TakenAtUtc : null,
                 log.Date >= cutoff ? log.ReminderAtUtc : null)), cancellationToken);
         var parentTitle = habits.FirstOrDefault(h => h.Id == habit.ParentHabitId)?.Title;
-        var detail = new HabitDetailResponse(
-            habit.Id, habit.Title, habit.Description,
-            habit.FrequencyUnit, habit.FrequencyQuantity,
-            habit.IsBadHabit, habit.IsCompleted, habit.Schedule == HabitSchedule.General, habit.Schedule == HabitSchedule.Flexible,
-            HabitScheduleService.DisplayDueDate(habit, date => allRootLogs.Any(log => !log.IsDeleted && log.Date == date && log.Value >= 0)),
-            habit.DueTime, habit.DueEndTime, habit.EndDate,
-            habit.Days.ToList(), habit.Position,
-            habit.ReminderEnabled, habit.ReminderTimes, habit.GetScheduledRemindersForLegacyClients(),
-            habit.ChecklistItems, habit.CreatedAtUtc, children,
-            Emoji: habit.Emoji,
-            IntervalWeeks: habit.IntervalWeeks,
-            MonthDays: habit.MonthDays,
-            LinkedGoals: habit.ParentHabitId.HasValue
-                ? habit.Goals.Select(goal => new LinkedGoalDto(goal.Id, goal.Title)).ToList()
-                : null,
-            SlipAlertEnabled: habit.ParentHabitId.HasValue ? habit.SlipAlertEnabled : null,
-            RelativeReminders: habit.RelativeReminders,
-            RepeatReminder: habit.RepeatReminder,
-            Schedule: habit.Schedule,
-            StartDate: habit.StartDate,
-            ScheduledStartDate: habit.ScheduledStartDate,
-            MovedOccurrenceDate: habit.MovedOccurrenceDate,
-            OriginalDayOfMonth: habit.OriginalDayOfMonth,
-            ParentId: habit.ParentHabitId,
-            ParentHabitId: habit.ParentHabitId,
-            ParentTitle: parentTitle);
+        var dueDate = HabitScheduleService.DisplayDueDate(
+            habit, date => allRootLogs.Any(log => !log.IsDeleted && log.Date == date && log.Value >= 0));
+        var detail = HabitDetailMapper.Map(habit, dueDate, children, parentTitle);
+        if (habit.ParentHabitId.HasValue)
+            detail = detail with
+            {
+                LinkedGoals = habit.Goals.Select(goal => new LinkedGoalDto(goal.Id, goal.Title)).ToList(),
+                SlipAlertEnabled = habit.SlipAlertEnabled
+            };
 
         var metrics = HabitMetricsCalculator.CalculateProjected(
             habit,

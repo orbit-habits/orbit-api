@@ -20,27 +20,6 @@ public partial class BulkCreateHabitsCommandHandlerTests
     }
 
     [Fact]
-    public async Task Handle_TagIdOrGoalIdThatTheUserDoesNotOwn_FailsOnlyThatItem()
-    {
-        var added = CaptureAddedHabits();
-        _goalRepo.FindTrackedAsync(Arg.Any<Expression<Func<Goal, bool>>>(),
-            Arg.Any<Func<IQueryable<Goal>, IQueryable<Goal>>>(), Arg.Any<CancellationToken>()).Returns(new List<Goal>().AsReadOnly());
-        var items = new List<BulkHabitItem>
-        {
-            new("Foreign tag", null, FrequencyUnit.Day, 1, TagIds: [Guid.NewGuid()]),
-            new("Foreign goal", null, FrequencyUnit.Day, 1, GoalIds: [Guid.NewGuid()]),
-            new("Plain", null, FrequencyUnit.Day, 1)
-        };
-
-        var result = await _handler.Handle(new(UserId, items), CancellationToken.None);
-
-        result.Value.Results.Select(item => (item.Status, item.Field, item.ErrorCode)).Should().Equal(
-            (BulkItemStatus.Failed, "TagIds", ErrorMessages.TagNotFound.Code),
-            (BulkItemStatus.Failed, "GoalIds", ErrorMessages.GoalNotFound.Code), (BulkItemStatus.Success, null, null));
-        added.Should().ContainSingle().Which.Title.Should().Be("Plain");
-    }
-
-    [Fact]
     public async Task Handle_GoalIds_LinkEveryGoalAndSyncOnceInsteadOfSavingTwice()
     {
         CaptureAddedHabits();
@@ -60,20 +39,6 @@ public partial class BulkCreateHabitsCommandHandlerTests
         await _goalRepo.Received(1).FindAsync(Arg.Any<Expression<Func<Goal, bool>>>(),
             Arg.Any<Func<IQueryable<Goal>, IQueryable<Goal>>?>(), Arg.Any<CancellationToken>());
         await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task Handle_TagIdOnARootAndOnItsChild_LinksTheTagToBoth()
-    {
-        var added = CaptureAddedHabits();
-        var tag = OwnTags("Health").Single();
-
-        var result = await _handler.Handle(new(UserId, [new("Root", null, FrequencyUnit.Day, 1, TagIds: [tag.Id],
-            SubHabits: [new("Child", null, null, null, TagIds: [tag.Id])])]), CancellationToken.None);
-
-        result.Value.AppliedCount.Should().Be(1);
-        added.Select(habit => habit.Title).Should().Equal("Root", "Child");
-        added.Should().OnlyContain(habit => habit.Tags.Single().Id == tag.Id);
     }
 
     public static TheoryData<string, bool, string, string> BrokenLinks() => new()

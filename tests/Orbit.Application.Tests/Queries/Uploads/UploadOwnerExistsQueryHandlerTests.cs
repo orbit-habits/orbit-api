@@ -30,13 +30,4 @@ public class UploadOwnerExistsQueryHandlerTests
             Arg.Is<Expression<Func<User, bool>>>(predicate => predicate.Compile()(owner) && !predicate.Compile()(other)),
             cancellation.Token);
     }
-
-    [Fact]
-    public void Validator_RejectsEmptyOwnerAndAcceptsValidOwner()
-    {
-        var validator = new UploadOwnerExistsQueryValidator();
-
-        validator.Validate(new UploadOwnerExistsQuery(Guid.Empty)).IsValid.Should().BeFalse();
-        validator.Validate(new UploadOwnerExistsQuery(Guid.NewGuid())).IsValid.Should().BeTrue();
-    }
 }

@@ -196,6 +196,29 @@ public class GetGoalReviewQueryHandlerTests
     }
 
     [Fact]
+    public async Task Handle_NewLocalDay_MakesANewReview()
+    {
+        _goalRepo.FindAsync(
+            Arg.Any<Expression<Func<Goal, bool>>>(),
+            Arg.Any<Func<IQueryable<Goal>, IQueryable<Goal>>?>(),
+            Arg.Any<CancellationToken>())
+            .Returns(new List<Goal> { CreateTestGoal() }.AsReadOnly());
+        _goalProgressReadSyncer.ComputeFreshValuesAsync(UserId, Today.AddDays(1), Arg.Any<CancellationToken>())
+            .Returns(new Dictionary<Guid, int>());
+        _reviewService.GenerateReviewAsync(
+            Arg.Any<string>(), "en", Arg.Any<CancellationToken>(), Arg.Any<IReadOnlyList<string>?>())
+            .Returns(Result.Success("First day"), Result.Success("Second day"));
+        var query = new GetGoalReviewQuery(UserId, "en");
+        await _handler.Handle(query, CancellationToken.None);
+
+        _userDateService.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(Today.AddDays(1));
+        var result = await _handler.Handle(query, CancellationToken.None);
+
+        result.Value.FromCache.Should().BeFalse();
+        result.Value.Review.Should().Be("Second day");
+    }
+
+    [Fact]
     public async Task Handle_FreeUser_GeneratesReview()
     {
         _goalRepo.FindAsync(

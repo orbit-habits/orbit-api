@@ -46,6 +46,7 @@ internal sealed class UserRowConcurrencyHarness : IAsyncDisposable
                 finally { _locked = false; }
             });
         ConfigureTransaction<Result>();
+        ConfigureTransaction<Result<string>>();
         ConfigureTransaction<Result<ApplyOnboardingResponse>>();
     }
 

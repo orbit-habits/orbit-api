@@ -182,6 +182,9 @@ public sealed class GoalCompletionService(
                 return null;
 
             var completionCount = standardCompletionCount;
+            if (passiveSync && completionCount == goal.CurrentValue && completionCount < goal.TargetValue)
+                return null;
+
             return new DerivedGoalSnapshot(
                 goal.Id,
                 goal.Type,

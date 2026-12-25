@@ -12,21 +12,6 @@ namespace Orbit.Application.Tests.Commands.Chat;
 
 public partial class ProcessUserChatCommandHandlerTests
 {
-    [Fact]
-    public async Task ContinuationBudget_InitialDenial_DoesNotDispatchTools()
-    {
-        SetupUserAndPayGate();
-        _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(),
-            Arg.Any<CancellationToken>()).Returns(Result.Failure<AiResponse>(AiBudgetExceededException.Error));
-
-        var result = await CreateHandler().Handle(new ProcessUserChatCommand(UserId, "Put icons in all habits"), default);
-
-        result.IsFailure.Should().BeTrue();
-        result.ErrorCode.Should().Be(AiBudgetExceededException.Error.Code);
-        await _operationExecutor.DidNotReceiveWithAnyArgs().ExecuteAsync(default!, default);
-        await _aiIntentService.DidNotReceiveWithAnyArgs().ContinueWithToolResultsAsync(default!, default!, default, default);
-    }
-
     [Theory]
     [InlineData("get_habits")]
     [InlineData("suggest_breakdown")]

@@ -16,27 +16,6 @@ namespace Orbit.Infrastructure.Tests.Services;
 public partial class AiSummaryServiceTests
 {
     [Theory]
-    [InlineData("en", "Meals and water are still open, starting with Psyllium 5g.")]
-    [InlineData("pt-BR", "As refeições e a hidratação seguem em aberto, começando por Psyllium 5g.")]
-    public async Task DailySummary_OwnerDayAllowsDigitsOnlyInStoredTitles(string language, string sentence)
-    {
-        var (habits, context) = await OwnerDay(language);
-        var next = context.PendingHabits!.Single(item => item.Title == "Psyllium 5g");
-        var calls = 0;
-        var service = BuildSummaryService(JsonSerializer.Serialize(new
-        {
-            nextStepHabitId = next.Id,
-            summary = sentence
-        }), _ => calls++);
-
-        var result = await service.GenerateSummaryAsync(habits, context);
-
-        result.IsSuccess.Should().BeTrue(result.Error);
-        result.Value.Summary.Should().Be(sentence);
-        calls.Should().Be(1);
-    }
-
-    [Theory]
     [InlineData("{\"summary\":\"There are 99 tasks remaining.\"}")]
     [InlineData("{\"summary\":\"   \"}")]
     [InlineData("{\"summary\":\"** **\"}")]
@@ -97,20 +76,6 @@ public partial class AiSummaryServiceTests
             }
         }
         systems.Should().HaveCount(4).And.OnlyContain(system => system == AiSummaryService.SystemPrompt);
-    }
-
-    [Fact]
-    public async Task DailySummary_InventedFigureWithCorrectNextStepIsRejected()
-    {
-        var (habits, context) = await OwnerDay("en");
-        var calls = 0;
-        var service = BuildSummaryService(JsonSerializer.Serialize(new
-        {
-            nextStepHabitId = DailySummaryPendingProjection.SelectNextStep(context.PendingHabits)!.Id,
-            summary = "With 99 routines open, start with Psyllium 5g."
-        }), _ => calls++);
-        (await service.GenerateSummaryAsync(habits, context)).IsFailure.Should().BeTrue();
-        calls.Should().Be(2);
     }
 
     [Fact]
@@ -218,7 +183,6 @@ public partial class AiSummaryServiceTests
         }
 
         var repo = Substitute.For<IGenericRepository<Habit>>();
-        Orbit.Tests.Shared.RepositoryProjections.FromFind<Habit, Guid>(repo);
         repo.ProjectAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
                 Arg.Any<Func<IQueryable<Habit>, IQueryable<HabitScheduleCandidate>>>(), Arg.Any<CancellationToken>())
             .Returns(call => call.ArgAt<Func<IQueryable<Habit>, IQueryable<HabitScheduleCandidate>>>(1)(

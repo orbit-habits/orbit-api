@@ -5,12 +5,12 @@ using Orbit.Application.Subscriptions.Commands;
 namespace Orbit.Application.Chat.Tools.Implementations;
 
 [ExternalEffectTool]
-public class ManageSubscriptionTool(IMediator mediator) : IPreparedIntentTool
+public class ManageSubscriptionTool(IMediator mediator) : PreparedIntentAiTool
 {
-    public string Name => "manage_subscription";
-    public string Description => "Create a checkout session or create a billing portal session.";
+    public override string Name => "manage_subscription";
+    public override string Description => "Create a checkout session or create a billing portal session.";
 
-    public object GetParameterSchema() => new
+    public override object GetParameterSchema() => new
     {
         type = JsonSchemaTypes.Object,
         properties = new
@@ -21,20 +21,7 @@ public class ManageSubscriptionTool(IMediator mediator) : IPreparedIntentTool
         required = new[] { "action" }
     };
 
-    public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ExecuteCoreAsync(args, userId, ct, checkOnly: false);
-
-    public Task<Orbit.Domain.Common.Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ChatToolArgumentCheck.CheckAsync(this, args, () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
-
-    public Task<PreparedToolIntent?> PrepareIntentAsync(JsonElement args, Guid userId, CancellationToken ct)
-    {
-        args = OptionalToolArguments.OmitOptionalNulls(args, GetParameterSchema());
-        return ChatToolArgumentCheck.PrepareAsync(this, args,
-            () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
-    }
-
-    private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
+    protected override async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
         var action = JsonArgumentParser.GetOptionalString(args, "action");
         if (string.IsNullOrWhiteSpace(action))

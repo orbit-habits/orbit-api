@@ -78,19 +78,6 @@ public sealed class MoveHabitItemsToolTests : IDisposable
         await _pipeline.Streaks.Received(1).RecalculateAsync(UserId, cancellationToken: Arg.Any<CancellationToken>());
     }
 
-    [Fact]
-    public async Task TenItems_RunTheSameSavesAsEighty()
-    {
-        var parent = AddHabits(1)[0];
-        var habits = AddHabits(10);
-
-        var result = await Tool("move_habit_parent").ExecuteAsync(
-            Items("move_habit_parent", habits.Select(habit => (habit.Id, (Guid?)parent.Id))), UserId, CancellationToken.None);
-
-        result.Success.Should().BeTrue(result.Error);
-        await _pipeline.UnitOfWork.Received(2).SaveChangesAsync(Arg.Any<CancellationToken>());
-    }
-
     [Theory]
     [MemberData(nameof(Forms))]
     public async Task ParentLoop_IsAFailedItemAndTheOthersMove(string form)

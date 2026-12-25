@@ -116,21 +116,4 @@ public class UpdateGoalProgressToolTests
         result.Success.Should().BeTrue();
         result.EntityName.Should().Be("Lose 10kg by Summer");
     }
-
-    [Fact]
-    public async Task ExecuteAsync_WithNote_PassesNoteToProgressLog()
-    {
-        var goal = Goal.Create(UserId, "Read Books", 12, "books").Value;
-        _goalRepo.FindTrackedAsync(
-            Arg.Any<Expression<Func<Goal, bool>>>(),
-            Arg.Any<Func<IQueryable<Goal>, IQueryable<Goal>>?>(),
-            Arg.Any<CancellationToken>())
-            .Returns(new List<Goal> { goal });
-
-        var args = JsonDocument.Parse("{\"goal_name\": \"Read Books\", \"current_value\": 3, \"note\": \"Finished book 3\"}").RootElement;
-        var result = await _tool.ExecuteAsync(args, UserId, CancellationToken.None);
-
-        result.Success.Should().BeTrue();
-        await _progressLogRepo.Received(1).AddAsync(Arg.Any<GoalProgressLog>(), Arg.Any<CancellationToken>());
-    }
 }

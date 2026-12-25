@@ -80,29 +80,8 @@ public class RestoreHabitCommandHandler(
         RestoreState state,
         CancellationToken cancellationToken)
     {
-        var restoredHabits = state.RestoredHabits;
-        var goalIds = await HabitHierarchy.GoalsToSyncOnRestoreAsync(restoredHabits, userId, habitRepository, cancellationToken);
-        foreach (var inSubtree in restoredHabits)
-            inSubtree.Restore();
-
-        var today = await userDateService.GetUserTodayAsync(userId, cancellationToken);
-        if (goalIds.Count > 0)
-        {
-            await goalCompletionService.SyncDerivedGoalsAsync(
-                userId,
-                goalIds,
-                today,
-                cancellationToken: cancellationToken);
-        }
-        else
-        {
-            await unitOfWork.SaveChangesAsync(cancellationToken);
-        }
-
-        await ConcurrencyRetry.SaveWithRetryAsync(
-            unitOfWork,
-            ct => userStreakService.RecalculateAsync(userId, cancellationToken: ct),
-            cancellationToken);
+        var today = await HabitRestoration.ApplyAsync(
+            userId, state.RestoredHabits, habitRepository, goalCompletionService, userStreakService, unitOfWork, userDateService, cancellationToken);
 
         await CacheInvalidationHelper.InvalidateUserAiCachesAsync(cache, userId, today);
 
@@ -110,4 +89,37 @@ public class RestoreHabitCommandHandler(
     }
 
     private sealed record RestoreState(Habit Habit, IReadOnlyList<Habit> RestoredHabits);
+}
+
+/// <summary>The steps that the single and the bulk restore share after each has its list of habits.</summary>
+internal static class HabitRestoration
+{
+    /// <summary>Restores the habits, counts their goals again and recalculates the streak. Returns the day of the user.</summary>
+    public static async Task<DateOnly> ApplyAsync(
+        Guid userId,
+        IReadOnlyCollection<Habit> habits,
+        IGenericRepository<Habit> habitRepository,
+        IGoalCompletionService goalCompletionService,
+        IUserStreakService userStreakService,
+        IUnitOfWork unitOfWork,
+        IUserDateService userDateService,
+        CancellationToken cancellationToken)
+    {
+        var goalIds = await HabitHierarchy.GoalsToSyncOnRestoreAsync(habits, userId, habitRepository, cancellationToken);
+        foreach (var habit in habits)
+            habit.Restore();
+
+        var today = await userDateService.GetUserTodayAsync(userId, cancellationToken);
+        if (goalIds.Count > 0)
+            await goalCompletionService.SyncDerivedGoalsAsync(userId, goalIds, today, cancellationToken: cancellationToken);
+        else
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        await ConcurrencyRetry.SaveWithRetryAsync(
+            unitOfWork,
+            ct => userStreakService.RecalculateAsync(userId, cancellationToken: ct),
+            cancellationToken);
+
+        return today;
+    }
 }

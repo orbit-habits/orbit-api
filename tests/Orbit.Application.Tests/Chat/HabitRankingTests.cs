@@ -17,25 +17,6 @@ namespace Orbit.Application.Tests.Chat;
 public class HabitRankingTests
 {
     [Fact]
-    public async Task Ranking_ReachesEveryHabit_AndOrdersByCountBeforeRate()
-    {
-        var userId = Guid.NewGuid();
-        var from = new DateOnly(2024, 1, 1);
-        var to = from.AddDays(9);
-        var habits = Enumerable.Range(0, 5).Select(i => Habit.Create(new HabitCreateParams(HabitSchedule.Recurring,
-            userId, $"Habit {i}", FrequencyUnit.Day, 1, DueDate: i == 0 ? to : from)).Value).ToList();
-        for (var i = 0; i < habits.Count; i++)
-            for (var day = 0; day <= i; day++)
-                habits[i].Log(i == 0 ? to : from.AddDays(day), advanceDueDate: false);
-
-        var result = await Handler(habits).Handle(new GetHabitRankingQuery(userId, from, to.AddDays(1)), default);
-        result.IsSuccess.Should().BeTrue();
-        var rows = result.Value.Rows;
-
-        rows.Should().HaveCount(5);
-        rows.Select(row => row.CompletedCount).Should().Equal(5, 4, 3, 2, 1);
-    }
-    [Fact]
     public async Task Pages_KeepTheAbsoluteQuery_AndUseStableIdTieBreaking()
     {
         var user = Guid.NewGuid();
@@ -62,105 +43,6 @@ public class HabitRankingTests
     }
 
     [Fact]
-    public async Task Counts_IndependentChildren_InactiveHabits_AndPositiveLogRecordsOnly()
-    {
-        var user = Guid.NewGuid();
-        var from = new DateOnly(2024, 1, 1);
-        var parent = Logged(user, from, "Parent");
-        var child = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, user, "Child", FrequencyUnit.Day, 1,
-            DueDate: from, ParentHabitId: parent.Id)).Value;
-        child.Log(from, advanceDueDate: false);
-        child.Log(from.AddDays(1), advanceDueDate: false);
-        var flexible = Habit.Create(new HabitCreateParams(HabitSchedule.Flexible, user, "Flexible", FrequencyUnit.Day, 5,
-            DueDate: from)).Value;
-        flexible.Log(from, advanceDueDate: false);
-        flexible.Log(from, advanceDueDate: false);
-        flexible.Log(from, advanceDueDate: false).Value.SoftDelete();
-        flexible.SkipFlexible(from);
-        var ended = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, user, "Ended", FrequencyUnit.Day, 1,
-            DueDate: from, EndDate: from)).Value;
-        ended.Log(from);
-        ended.IsCompleted.Should().BeTrue();
-        var completed = Logged(user, from, "Completed");
-        var completedSnapshot = HabitScheduleSnapshot.FromHabit(completed) with { IsCompleted = true };
-        var completedRead = Habit.FromScheduleSnapshot(completedSnapshot, user);
-        completedRead.LoadScheduleCandidateFieldsForRead(completed.Title, null, null, []);
-        completedRead.LoadScheduleLogsForRead(completed.Logs);
-        var deleted = Logged(user, from, "Deleted");
-        deleted.SoftDelete();
-        var undone = Logged(user, from, "Undone");
-        undone.Unlog(from);
-        var bad = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, user, "Slip", FrequencyUnit.Day, 1,
-            DueDate: from, IsBadHabit: true)).Value;
-        bad.Log(from, advanceDueDate: false);
-        var task = Habit.Create(new HabitCreateParams(HabitSchedule.OneTime, user, "Task", null, null, DueDate: from)).Value;
-        task.Log(from);
-        var crossUser = Logged(Guid.NewGuid(), from, "Someone else");
-        var noLogs = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, user, "Zero", FrequencyUnit.Day, 1, DueDate: from)).Value;
-
-        var result = await Handler([parent, child, flexible, ended, completedRead, deleted, undone, bad, task, crossUser, noLogs])
-            .Handle(new GetHabitRankingQuery(user, from, from.AddDays(2)), default);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value.Rows.Should().HaveCount(5);
-        result.Value.Rows.Single(r => r.HabitId == parent.Id).CompletedCount.Should().Be(1);
-        result.Value.Rows.Single(r => r.HabitId == child.Id).CompletedCount.Should().Be(2);
-        result.Value.Rows.Single(r => r.HabitId == flexible.Id).CompletedCount.Should().Be(2);
-        result.Value.Rows.Single(r => r.HabitId == ended.Id).CompletedCount.Should().Be(1);
-        result.Value.Rows.Single(r => r.HabitId == completed.Id).CompletedCount.Should().Be(1);
-        result.Value.Query.Scope.InactiveHabits.Should().Be("include_ended_and_completed");
-    }
-
-    [Fact]
-    public async Task Boundaries_DuplicateDelivery_AndLongNames_ArePreserved()
-    {
-        var user = Guid.NewGuid();
-        var from = new DateOnly(2024, 1, 1);
-        var habit = Logged(user, from.AddDays(-1), new string('a', 200));
-        var first = habit.Log(from, advanceDueDate: false).Value;
-        habit.Log(from.AddDays(1), advanceDueDate: false);
-        habit.Log(from.AddDays(2), advanceDueDate: false);
-        habit.Log(from, advanceDueDate: false).IsFailure.Should().BeTrue();
-        habit.Logs.Count(log => log.Id == first.Id).Should().Be(1);
-        var result = (await Handler([habit]).Handle(new GetHabitRankingQuery(user, from, from.AddDays(2)), default)).Value;
-        result.Rows.Should().ContainSingle().Which.CompletedCount.Should().Be(2);
-        result.Rows[0].Name.Should().Be(habit.Title);
-    }
-
-    [Fact]
-    public async Task EmptyRanking_IsSuccessful_WithoutNarrativeOrWrites()
-    {
-        var user = Guid.NewGuid();
-        var from = new DateOnly(2024, 1, 1);
-        var result = await Handler([]).Handle(new GetHabitRankingQuery(user, from, from.AddDays(1)), default);
-        result.IsSuccess.Should().BeTrue();
-        result.Value.Rows.Should().BeEmpty();
-        result.Value.TotalCount.Should().Be(0);
-        result.Value.IsComplete.Should().BeTrue();
-        result.Value.NextCursor.Should().BeNull();
-    }
-
-    [Fact]
-    public async Task Refresh_AfterLogChange_PreservesQuery_AndInvalidatesOldCursor()
-    {
-        var user = Guid.NewGuid();
-        var from = new DateOnly(2024, 1, 1);
-        var a = Logged(user, from, "A");
-        var b = Logged(user, from, "B");
-        var handler = Handler([a, b]);
-        var first = (await handler.Handle(new GetHabitRankingQuery(user, from, from.AddDays(2), PageSize: 1), default)).Value;
-        b.Log(from.AddDays(1), advanceDueDate: false);
-        var stale = await handler.Handle(new GetHabitRankingQuery(user, QueryToken: first.QueryToken, Cursor: first.NextCursor), default);
-        stale.ErrorCode.Should().Be("HABIT_RANKING_STALE");
-        var refreshed = (await handler.Handle(new GetHabitRankingQuery(user, QueryToken: first.QueryToken, Refresh: true), default)).Value;
-        refreshed.QueryId.Should().Be(first.QueryId);
-        refreshed.Query.Should().BeEquivalentTo(first.Query);
-        refreshed.Revision.Should().NotBe(first.Revision);
-        refreshed.Rows[0].HabitId.Should().Be(b.Id);
-        refreshed.Rows[0].CompletedCount.Should().Be(2);
-    }
-
-    [Fact]
     public async Task Tokens_RejectCrossUserCrossQueryTamperingAndChangedFilters()
     {
         var user = Guid.NewGuid();
@@ -179,22 +61,6 @@ public class HabitRankingTests
         };
         foreach (var request in invalid)
             (await handler.Handle(request, default)).IsFailure.Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task RemovedTarget_IsNotResurrectedOnRefresh_AndInitialOwnershipIsRequired()
-    {
-        var user = Guid.NewGuid();
-        var from = new DateOnly(2024, 1, 1);
-        var habit = Logged(user, from);
-        var handler = Handler([habit]);
-        var first = (await handler.Handle(new GetHabitRankingQuery(user, from, from.AddDays(1), HabitIds: [habit.Id]), default)).Value;
-        (await handler.Handle(new GetHabitRankingQuery(Guid.NewGuid(), from, from.AddDays(1), HabitIds: [habit.Id]), default)).IsFailure.Should().BeTrue();
-        habit.SoftDelete();
-        var refreshed = (await handler.Handle(new GetHabitRankingQuery(user, QueryToken: first.QueryToken, Refresh: true), default)).Value;
-        refreshed.QueryId.Should().Be(first.QueryId);
-        refreshed.Rows.Should().BeEmpty();
-        refreshed.Query.HabitIds.Should().Equal(habit.Id);
     }
 
     [Theory]

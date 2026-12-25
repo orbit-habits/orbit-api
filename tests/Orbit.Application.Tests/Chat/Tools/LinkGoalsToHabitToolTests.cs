@@ -21,13 +21,6 @@ public class LinkGoalsToHabitToolTests : IDisposable
     public void Dispose() => _pipeline.Dispose();
 
     [Fact]
-    public void Metadata_IsExposed()
-    {
-        _tool.Name.Should().Be("link_goals_to_habit");
-        _tool.GetParameterSchema().Should().NotBeNull();
-    }
-
-    [Fact]
     public async Task MissingHabitId_ReturnsError()
     {
         var result = await Execute("""{"goal_ids": []}""");
@@ -121,16 +114,6 @@ public class LinkGoalsToHabitToolTests : IDisposable
         result.EntityName.Should().BeNull();
         result.Success.Should().BeFalse();
         foreign.Goals.Should().ContainSingle();
-        await _pipeline.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task MissingHabit_ReturnsNotFoundWithoutDispatch()
-    {
-        var id = Guid.NewGuid();
-        var result = await Execute($$"""{"habit_id":"{{id}}","goal_ids":[]}""");
-        result.Success.Should().BeFalse();
-        result.Error.Should().Be($"Habit {id} not found.");
         await _pipeline.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 

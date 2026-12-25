@@ -9,15 +9,15 @@ namespace Orbit.Application.Chat.Tools.Implementations;
 
 public class UpdateChecklistTool(
     IMediator mediator,
-    IGenericRepository<Habit> habitRepository) : IAiTool, IArgumentCheckTool, ITransactionalAiTool
+    IGenericRepository<Habit> habitRepository) : CheckedAiTool, ITransactionalAiTool
 {
-    public string Name => "update_checklist";
+    public override string Name => "update_checklist";
 
-    public string Description =>
+    public override string Description =>
         "Update an owned habit's checklist. To add a starting step or another item, send only item_to_add; the server appends it unchecked and preserves every stored item, its text, order and checked state. "
         + "Use checklist_items for a full replacement instead. A full list that adds items must preserve the existing list as an unchanged prefix. Never send both fields.";
 
-    public object GetParameterSchema()
+    public override object GetParameterSchema()
     {
         var habitId = new { type = JsonSchemaTypes.String };
         var checklistItems = new
@@ -56,20 +56,13 @@ public class UpdateChecklistTool(
         };
     }
 
-    public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ExecuteCoreAsync(args, userId, ct, checkOnly: false);
-
-    public Task<Orbit.Domain.Common.Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ChatToolArgumentCheck.CheckAsync(this, args, () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
-
-    private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
+    protected override async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
         if (HabitItemsArgument.Has(args))
             return await ExecuteItemsAsync(args, userId, ct, checkOnly);
 
-        if (!args.TryGetProperty("habit_id", out var habitIdEl) ||
-            !Guid.TryParse(habitIdEl.GetString(), out var habitId))
-            return new ToolResult(false, Error: "habit_id is required and must be a valid GUID.");
+        if (!HabitToolHelpers.TryParseHabitId(args, out var habitId))
+            return HabitToolHelpers.InvalidHabitIdResult();
 
         var hasAppend = args.TryGetProperty("item_to_add", out var append);
         var hasItems = args.TryGetProperty("checklist_items", out var itemsEl);

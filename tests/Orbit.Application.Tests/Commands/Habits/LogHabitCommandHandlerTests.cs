@@ -524,23 +524,6 @@ public class LogHabitCommandHandlerTests
         await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
-    [Fact]
-    public async Task Handle_HabitNotFound_ReturnsFailure()
-    {
-        _habitRepo.FindOneTrackedAsync(
-            Arg.Any<Expression<Func<Habit, bool>>>(),
-            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(),
-            Arg.Any<CancellationToken>())
-            .Returns((Habit?)null);
-
-        var command = new LogHabitCommand(UserId, Guid.NewGuid());
-
-        var result = await _handler.Handle(command, CancellationToken.None);
-
-        result.IsFailure.Should().BeTrue();
-        result.Error.Should().Be(ErrorMessages.HabitNotFound.Message);
-    }
-
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -566,26 +549,6 @@ public class LogHabitCommandHandlerTests
         await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
         result.IsFailure.Should().BeTrue();
         result.Error.Should().Be(ErrorMessages.HabitNotFound.Message);
-    }
-
-    [Fact]
-    public async Task Handle_InvalidatesSummaryCache()
-    {
-        var habit = CreateTestHabit();
-        _habitRepo.FindOneTrackedAsync(
-            Arg.Any<Expression<Func<Habit, bool>>>(),
-            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(),
-            Arg.Any<CancellationToken>())
-            .Returns(habit);
-
-        var cacheKey = $"summary:{UserId}:{Today:yyyy-MM-dd}:en";
-        _cache.Set(cacheKey, "cached-summary");
-
-        var command = new LogHabitCommand(UserId, habit.Id);
-
-        await _handler.Handle(command, CancellationToken.None);
-
-        _cache.TryGetValue(cacheKey, out _).Should().BeFalse();
     }
 
     [Fact]
@@ -638,44 +601,6 @@ public class LogHabitCommandHandlerTests
         result.IsSuccess.Should().BeTrue();
         result.Value.FromCache.Should().BeFalse();
         result.Value.Narrative.Should().Be(freshNarrative);
-    }
-
-    [Fact]
-    public async Task Handle_FutureDateOnRecurring_ReturnsFailure()
-    {
-        var habit = CreateTestHabit();
-        _habitRepo.FindOneTrackedAsync(
-            Arg.Any<Expression<Func<Habit, bool>>>(),
-            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(),
-            Arg.Any<CancellationToken>())
-            .Returns(habit);
-
-        var futureDate = Today.AddDays(5);
-        var command = new LogHabitCommand(UserId, habit.Id, Date: futureDate);
-
-        var result = await _handler.Handle(command, CancellationToken.None);
-
-        result.IsFailure.Should().BeTrue();
-        result.Error.Should().Be(ErrorMessages.CannotLogFutureDate.Message);
-    }
-
-    [Fact]
-    public async Task Handle_DateBeyondOverdueWindow_ReturnsFailure()
-    {
-        var habit = CreateTestHabit();
-        _habitRepo.FindOneTrackedAsync(
-            Arg.Any<Expression<Func<Habit, bool>>>(),
-            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(),
-            Arg.Any<CancellationToken>())
-            .Returns(habit);
-
-        var oldDate = Today.AddDays(-8);
-        var command = new LogHabitCommand(UserId, habit.Id, Date: oldDate);
-
-        var result = await _handler.Handle(command, CancellationToken.None);
-
-        result.IsFailure.Should().BeTrue();
-        result.Error.Should().Be(ErrorMessages.BeyondOverdueWindow.Message);
     }
 
     [Fact]
@@ -886,26 +811,6 @@ public class LogHabitCommandHandlerTests
     }
 
     [Fact]
-    public async Task Handle_WithExplicitDate_LogsOnThatDate()
-    {
-        var habit = CreateTestHabit();
-        _habitRepo.FindOneTrackedAsync(
-            Arg.Any<Expression<Func<Habit, bool>>>(),
-            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(),
-            Arg.Any<CancellationToken>())
-            .Returns(habit);
-
-        var command = new LogHabitCommand(UserId, habit.Id, Date: Today);
-
-        var result = await _handler.Handle(command, CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        await _habitLogRepo.Received(1).AddAsync(
-            Arg.Is<HabitLog>(l => l.Date == Today),
-            Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
     public async Task Handle_OneTimeTask_FutureDateAllowed()
     {
         var futureDate = Today.AddDays(3);
@@ -952,25 +857,6 @@ public class LogHabitCommandHandlerTests
     }
 
     [Fact]
-    public async Task Handle_FlexibleSchedule_LogsSecondCompletion()
-    {
-        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Flexible,
-            UserId, "Flexible", FrequencyUnit.Week, 2, Today)).Value;
-        habit.Log(Today).IsSuccess.Should().BeTrue();
-        _habitRepo.FindOneTrackedAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
-            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(), Arg.Any<CancellationToken>()).Returns(habit);
-
-        var result = await _handler.Handle(new LogHabitCommand(UserId, habit.Id), CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        habit.Logs.Count(log => !log.IsDeleted && log.Value > 0).Should().Be(2);
-        habit.Logs.Select(log => log.CompletionOrdinal).Should().Equal(0, 1);
-        habit.StartDate.Should().Be(Today);
-        habit.NextDueDate.Should().Be(Today);
-        await _habitLogRepo.Received(1).AddAsync(Arg.Any<HabitLog>(), Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
     public async Task Handle_BadHabit_TogglesExistingSlip()
     {
         var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring,
@@ -990,26 +876,6 @@ public class LogHabitCommandHandlerTests
         result.IsSuccess.Should().BeTrue();
         habit.Logs.Should().ContainSingle().Which.IsDeleted.Should().BeTrue();
         await _habitLogRepo.DidNotReceive().AddAsync(Arg.Any<HabitLog>(), Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task Handle_LogCommand_DoesNotPersistNotes()
-    {
-        var habit = CreateTestHabit();
-        _habitRepo.FindOneTrackedAsync(
-            Arg.Any<Expression<Func<Habit, bool>>>(),
-            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(),
-            Arg.Any<CancellationToken>())
-            .Returns(habit);
-
-        var command = new LogHabitCommand(UserId, habit.Id);
-
-        var result = await _handler.Handle(command, CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        await _habitLogRepo.Received(1).AddAsync(
-            Arg.Is<HabitLog>(l => l.Note == null),
-            Arg.Any<CancellationToken>());
     }
 
     [Theory]

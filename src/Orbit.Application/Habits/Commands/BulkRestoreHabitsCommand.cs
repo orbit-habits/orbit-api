@@ -106,26 +106,8 @@ public class BulkRestoreHabitsCommandHandler(
                 return allowance.PropagateError<BulkRestoreResult>();
         }
 
-        var goalIds = await HabitHierarchy.GoalsToSyncOnRestoreAsync(
-            restored.Values, request.UserId, habitRepository, cancellationToken);
-        foreach (var habit in restored.Values)
-            habit.Restore();
-
-        var today = await userDateService.GetUserTodayAsync(request.UserId, cancellationToken);
-        if (goalIds.Count > 0)
-        {
-            await goalCompletionService.SyncDerivedGoalsAsync(
-                request.UserId, goalIds, today, cancellationToken: cancellationToken);
-        }
-        else
-        {
-            await unitOfWork.SaveChangesAsync(cancellationToken);
-        }
-
-        await ConcurrencyRetry.SaveWithRetryAsync(
-            unitOfWork,
-            ct => userStreakService.RecalculateAsync(request.UserId, cancellationToken: ct),
-            cancellationToken);
+        await HabitRestoration.ApplyAsync(
+            request.UserId, restored.Values, habitRepository, goalCompletionService, userStreakService, unitOfWork, userDateService, cancellationToken);
 
         return Result.Success(new BulkRestoreResult(results));
     }

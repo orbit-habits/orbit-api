@@ -51,22 +51,4 @@ public partial class ChatControllerTests
             Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>());
         ChatErrorLocalization.PreferredLocale(_controller.HttpContext).Should().Be(expected);
     }
-
-    [Theory]
-    [InlineData("en", "pt-BR", false)]
-    [InlineData("pt-BR", "en", true)]
-    public async Task Chat_ErrorLocalizationUsesRequestBeforeProfile(string locale, string profile, bool portuguese)
-    {
-        var repository = Substitute.For<IGenericRepository<User>>();
-        var user = User.Create("Reader", "reader@example.com").Value;
-        user.SetLanguage(profile);
-        repository.GetByIdAsync(UserId, Arg.Any<CancellationToken>()).Returns(user);
-        ModelReplies("Reply");
-        await _controller.ProcessChat("Hello", null, null, default, clientContext: "{\"locale\":\"" + locale + "\"}");
-
-        var resolved = await new RequestLanguageResolver(repository, NullLogger<RequestLanguageResolver>.Instance)
-            .IsPortugueseAsync(_controller.HttpContext, default);
-
-        resolved.Should().Be(portuguese);
-    }
 }

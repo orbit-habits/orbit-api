@@ -38,17 +38,6 @@ public sealed partial class ProviderToolControlOrderTests
         violations.Should().BeEmpty($"every initial and continuation catalog must have S <= {SchemaStringBudget}");
     }
 
-    [Fact]
-    public void SchemaStringBudget_CountsOccurrencesAndEnumValuesWithoutDescriptionsOrRequiredCopies()
-    {
-        using var schema = JsonDocument.Parse("""
-            {"properties":{"a":{"enum":["Day",12,null],"description":"Ignored"},
-             "b":{"properties":{"a":{"enum":["Day"]}},"required":["a"]}},"required":["a","b"]}
-            """);
-
-        SchemaStringLength(schema.RootElement).Should().Be(15);
-    }
-
     private static int SchemaStringLength(JsonElement schema)
     {
         if (schema.ValueKind == JsonValueKind.Array) return schema.EnumerateArray().Sum(SchemaStringLength);

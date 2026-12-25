@@ -104,9 +104,8 @@ public class AssignTagsTool(
         if (args.TryGetProperty("habit_ids", out _))
             return await AssignBatchAsync(args, userId, ct);
 
-        if (!args.TryGetProperty("habit_id", out var habitIdEl) ||
-            !Guid.TryParse(habitIdEl.GetString(), out var habitId))
-            return new ToolResult(false, Error: "habit_id is required and must be a valid GUID.");
+        if (!HabitToolHelpers.TryParseHabitId(args, out var habitId))
+            return HabitToolHelpers.InvalidHabitIdResult();
 
         if (JsonArgumentParser.PropertyExists(args, "tag_ids"))
             return await AssignByIdsAsync(habitId, args, userId, ct);

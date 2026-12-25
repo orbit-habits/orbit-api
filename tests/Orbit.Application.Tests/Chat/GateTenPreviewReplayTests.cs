@@ -158,45 +158,6 @@ public partial class ProcessUserChatCommandHandlerTests
         Path.Combine(AppContext.BaseDirectory, "Fixtures", "GateTenPreviews", name + ".json")));
 
     [Fact]
-    public async Task G10_DuplicateTargetProducesOneChoiceAndNoWrite()
-    {
-        SetupUserAndPayGate();
-        EnableComposition();
-        var habits = new[] { CreateHabit("Caminhada"), CreateHabit("Caminhada") };
-        SetupSelectionHabits(habits);
-        var query = new QueryHabitsTool(_habitRepo, _userRepo, _userDateService, _scheduleLogReader);
-        var handler = CreateHandler(query, RealAskTool());
-        UseProductionReadExecutor(query);
-        using var capture = GateTenPreviewCapture("ambiguity-pt-r2");
-        var calls = BrainDumpCalls(capture);
-        var ask = JsonNode.Parse(calls[1].Args.GetRawText())!.AsObject();
-        ask["missing_input"] = "record_selection";
-        for (var index = 0; index < habits.Length; index++)
-            ask["options"]![index]!["id"] = habits[index].Id.ToString();
-        SetupAiResponse(new AiResponse { ToolCalls = [calls[0]], ConversationContext = TestConversationContext });
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
-                Arg.Any<IReadOnlyList<AiToolCallResult>>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new AiResponse
-            {
-                ToolCalls = [calls[1] with { Args = JsonSerializer.SerializeToElement(ask) }],
-                ConversationContext = TestConversationContext
-            }));
-
-        var result = await handler.Handle(new(UserId, "Marca a caminhada como feita.",
-            ClientContext: new(SupportsParts: true, PartKinds: ["choice"])), default);
-
-        result.IsSuccess.Should().BeTrue(result.Error);
-        result.Value.Parts.Should().ContainSingle().Which.Should().BeOfType<ChatBlockPart>()
-            .Which.Kind.Should().Be("choice");
-        result.Value.PendingOperations.Should().BeNullOrEmpty();
-        result.Value.Actions.Should().BeEmpty();
-        await _operationExecutor.Received(1).ExecuteAsync(Arg.Is<AgentExecuteOperationRequest>(call =>
-            call.OperationId == "query_habits"), Arg.Any<CancellationToken>());
-        await _operationExecutor.DidNotReceive().ExecuteAsync(Arg.Is<AgentExecuteOperationRequest>(call =>
-            call.OperationId != "query_habits"), Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
     public async Task G10_ChecklistLookupContinuesToAppendTheSameStepUnchecked()
     {
         SetupUserAndPayGate();

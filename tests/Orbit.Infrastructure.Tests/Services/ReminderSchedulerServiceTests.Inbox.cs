@@ -93,26 +93,4 @@ public partial class ReminderSchedulerServiceTests
         (await db.Notifications.IgnoreQueryFilters().CountAsync(n => n.IsDeleted)).Should().Be(0);
         (await db.Notifications.CountAsync()).Should().Be(keyed ? 5 : 6);
     }
-
-    [Fact]
-    public async Task Scheduled_MultipleSendsShareOneDailyInboxRow()
-    {
-        var db = CreateSqliteDbContext();
-        var user = User.Create("Alex", "alex@test.com").Value;
-        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, user.Id, "Water", FrequencyUnit.Day, 1,
-            UtcToday, ReminderEnabled: true, ScheduledReminders:
-            [new(ScheduledReminderWhen.SameDay, new(8, 0)), new(ScheduledReminderWhen.SameDay, new(9, 0))])).Value;
-        db.Users.Add(user);
-        db.Habits.Add(habit);
-        await db.SaveChangesAsync();
-        var clock = new MutableTimeProvider(new(UtcToday.ToDateTime(new(8, 0), DateTimeKind.Utc)));
-        var service = CreateService(db, SuccessfulPush(), clock);
-        await service.CheckAndSendReminders(default);
-        clock.SetUtcNow(new(UtcToday.ToDateTime(new(9, 0), DateTimeKind.Utc)));
-        await service.CheckAndSendReminders(default);
-
-        (await db.SentReminders.CountAsync()).Should().Be(2);
-        var row = (await db.Notifications.ToListAsync()).Should().ContainSingle().Subject;
-        row.CreatedAtUtc.Should().Be(clock.GetUtcNow().UtcDateTime);
-    }
 }

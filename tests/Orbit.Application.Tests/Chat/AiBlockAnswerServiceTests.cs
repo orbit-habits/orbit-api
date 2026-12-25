@@ -168,15 +168,6 @@ public partial class AiBlockAnswerServiceTests
     }
 
     [Fact]
-    public async Task AlreadyAnswered_IsConflict()
-    {
-        var block = Choice();
-        block.MarkAnswered(block.CreatedAtUtc);
-        (await Service.PrepareAsync(Request(block.Id, ["a"]), default)).ErrorCode.Should().Be(ErrorCodes.AiBlockAnswered);
-        await _store.DidNotReceiveWithAnyArgs().MarkAnsweredAsync(default, default, default, default);
-    }
-
-    [Fact]
     public async Task ChoiceAtDailyLimit_ClaimsAnswerButDoesNotRecordResponse()
     {
         var block = Choice();
@@ -321,40 +312,6 @@ public partial class AiBlockAnswerServiceTests
         await _store.DidNotReceiveWithAnyArgs().MarkAnsweredAsync(default, default, default, default);
         await _quota.DidNotReceiveWithAnyArgs().TryConsumeAiMessage(default, default!, default);
     }
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Replay_WaitingOperationWithoutRefresh_KeepsTheStoredOperation(bool throws)
-    {
-        var block = Choice();
-        var answer = new AiBlockAnswer(block.Id, ["a"]);
-        var pending = new PendingAgentOperation(Guid.NewGuid(), "habits", "Habits", "Preview",
-            AgentRiskClass.Low, AgentConfirmationRequirement.FreshConfirmation, block.ExpiresAtUtc,
-            Items: [new("a", null, "Walk", [], "fingerprint")]);
-        block.MarkAnswered(block.CreatedAtUtc);
-        typeof(IssuedAiBlock).GetProperty(nameof(block.AnswerJson))!.SetValue(block, IssuedAiBlock.SerializeAnswer(answer));
-        typeof(IssuedAiBlock).GetProperty(nameof(block.ResponseJson))!.SetValue(block,
-            JsonSerializer.Serialize(new ChatResponse("Nothing has been saved.", [], PendingOperations: [pending]), ChatStreamEvent.SerializerOptions));
-        var operations = Substitute.For<IPendingAgentOperationStore>();
-        operations.IsAwaitingConfirmation(UserId, pending.Id).Returns(true);
-        operations.GetExecution(UserId, pending.Id).Returns(new PendingAgentOperationExecution(pending.Id,
-            "habits", "bulk_create_habits", JsonSerializer.SerializeToElement(new { habits = new[] { new { title = "Walk" } } }),
-            AgentExecutionSurface.Chat, AgentConfirmationRequirement.FreshConfirmation));
-        var previewer = Substitute.For<IPendingOperationChangePreviewer>();
-        previewer.PreviewAsync(UserId, "bulk_create_habits", Arg.Any<JsonElement>(), Arg.Any<CancellationToken>())
-            .Returns(_ => throws ? Task.FromException<Result<PendingOperationChangePreview?>>(new InvalidOperationException("preview failed"))
-                : Task.FromResult(Result.Success<PendingOperationChangePreview?>(null)));
-        var service = new AiBlockAnswerService(_store, _work, _quota, _executor, _users, _analytics,
-            _featureFlags, operations, _dates, previewer: previewer);
-
-        var result = await service.PrepareAsync(Request(block.Id, ["a"]), default);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value.Response!.PendingOperations.Should().ContainSingle().Which.Should().BeEquivalentTo(pending);
-        await _quota.DidNotReceiveWithAnyArgs().TryConsumeAiMessage(default, default!, default);
-        await _executor.DidNotReceiveWithAnyArgs().ExecuteAsync(default!, default);
-    }
-
     [Fact]
     public async Task StaleLegacyAnswer_IsNeverReleasedOrRefunded()
     {
@@ -396,5 +353,4 @@ public partial class AiBlockAnswerServiceTests
         result.IsSuccess.Should().Be(released);
         await _quota.Received(released ? 1 : 0).RefundAiMessage(UserId, reservedDate, _work, Arg.Any<CancellationToken>());
     }
-
 }

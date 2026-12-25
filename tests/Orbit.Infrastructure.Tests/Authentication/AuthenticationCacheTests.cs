@@ -45,7 +45,8 @@ public class AuthenticationCacheTests(ITestOutputHelper output)
         await factory.Context.SaveChangesAsync();
         var store = new CountingStore(factory);
         using var provider = new ServiceCollection().AddSingleton<IApiKeyAuthenticationStore>(store)
-            .AddSingleton(cache).AddSingleton(Substitute.For<IApiKeyUsageTracker>()).BuildServiceProvider();
+            .AddSingleton(cache).AddSingleton<IApiKeyUsageTracker>(new ApiKeyUsageTracker(factory.Context, memory,
+                TimeProvider.System, NullLogger<ApiKeyUsageTracker>.Instance)).BuildServiceProvider();
         var baseline = Stopwatch.StartNew();
         key.Verify(raw).Should().BeTrue();
         key.Verify(raw).Should().BeTrue();

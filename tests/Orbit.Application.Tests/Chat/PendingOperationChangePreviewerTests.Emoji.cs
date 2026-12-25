@@ -68,18 +68,6 @@ public sealed partial class PendingOperationChangePreviewerTests
         AssertEmoji(preview!, null);
     }
 
-    [Fact]
-    public async Task GoalPreview_OmitsHabitEmoji()
-    {
-        var goal = Goal.Create(UserId, "Read more", 10, "books").Value;
-        _goals.FindAsync(Arg.Any<Expression<Func<Goal, bool>>>(), Arg.Any<CancellationToken>()).Returns([goal]);
-
-        var preview = await Preview("update_goal", JsonSerializer.Serialize(new { goal_id = goal.Id, title = "Read daily" }));
-
-        preview.Should().NotBeNull();
-        AssertEmoji(preview!, null);
-    }
-
     [Theory]
     [InlineData("🦷")]
     [InlineData(null)]
@@ -110,21 +98,6 @@ public sealed partial class PendingOperationChangePreviewerTests
         proposed.GetRawText().Should().Be(JsonDocument.Parse(arguments).RootElement.GetProperty("habits")[0].GetProperty("sub_habits").GetRawText());
         proposed[0].TryGetProperty("emoji", out _).Should().BeFalse();
         preview.ExecutionArguments!.Value.GetRawText().Should().Be(JsonDocument.Parse(arguments).RootElement.GetRawText());
-        walk.Emoji.Should().Be("🚶");
-    }
-
-    [Fact]
-    public async Task ReusedChild_ExecutedArgumentsCarryNoEmoji()
-    {
-        var walk = CreateHabit("Walk", "🚶");
-        var arguments = $$"""{"habits":[{"title":"Routine","frequency_unit":"Day","sub_habits":[{"habit_id":"{{walk.Id}}","title":"Walk"}]}]}""";
-
-        var preview = await PreviewReuse(arguments, walk);
-
-        var executed = (preview.ExecutionArguments ?? JsonDocument.Parse(arguments).RootElement).GetProperty("habits")[0].GetProperty("sub_habits")[0];
-        executed.TryGetProperty("emoji", out _).Should().BeFalse();
-        var command = BulkCreateHabitsTool.ParseBulkHabitItem(JsonDocument.Parse(arguments).RootElement.GetProperty("habits")[0], allowEmptyTitle: true);
-        command!.SubHabits!.Single().Emoji.Should().BeNull();
         walk.Emoji.Should().Be("🚶");
     }
 

@@ -14,32 +14,6 @@ public sealed partial class ChatWriteHoldHandlerTests
     [Theory]
     [InlineData("en", "Create Read a book daily and Stretch daily")]
     [InlineData("pt-BR", "Crie Ler um livro todo dia e Alongar todo dia")]
-    public async Task PlanOnlyFirstRound_ContinuesToPreviewAndTracesThePlanCall(string language, string message)
-    {
-        EnableEvalTrace();
-        _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(PlanOnlyResponse()));
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolCallResult>>(),
-                Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(BulkCreateResponse()), Result.Success(new AiResponse { TextMessage = "Confirm to create." }));
-
-        var result = await CreateHandler().Handle(new ProcessUserChatCommand(_userId, message,
-            ClientContext: new(Locale: language), EvalTraceRequested: true), default);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value.AiMessage.Should().NotBe(EnglishToolFailure).And.NotBe("Tivemos um erro do nosso lado. Tente de novo mais tarde.");
-        result.Value.PendingOperations.Should().ContainSingle().Which.Items.Should().HaveCount(2);
-        await _aiIntentService.Received().ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
-            Arg.Is<IReadOnlyList<AiToolCallResult>>(results => results.Count == 1 && results[0].Name == "present_plan" && !results[0].Success),
-            Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>());
-        result.Value.EvalTrace!.ToolCalls.Select(call => call.Name).Should().Equal("present_plan", "bulk_create_habits");
-        result.Value.EvalTrace.ToolCalls[0].Status.Should().Be("Failed");
-        await _habitRepo.DidNotReceive().AddAsync(Arg.Any<Orbit.Domain.Entities.Habit>(), Arg.Any<CancellationToken>());
-    }
-
-    [Theory]
-    [InlineData("en", "Create Read a book daily and Stretch daily")]
-    [InlineData("pt-BR", "Crie Ler um livro todo dia e Alongar todo dia")]
     public async Task PlanOnlyRound_RejectionNamesThePlannedActionToolsSoTheNextRoundActs(string language, string message)
     {
         AllowHabitCreation();

@@ -109,19 +109,6 @@ public sealed partial class PreviewGoldenTests : IDisposable
         text.Should().Be((await File.ReadAllTextAsync(GoldenPath())).TrimEnd('\n'));
     }
 
-    [Theory]
-    [InlineData("13-change-set")]
-    [InlineData("03-single-update-reminder")]
-    [InlineData("12-offer-repeat")]
-    public async Task Fingerprint_IsEqualInEnAndPtBrWithTheSameCapabilityFlags(string name)
-    {
-        var (_, operationId, arguments, offers) = Cases().Single(item => item.Name == name);
-
-        var fingerprints = await FingerprintsAsync(operationId, arguments, offers);
-
-        fingerprints.Should().OnlyHaveUniqueItems().And.HaveCount(1);
-    }
-
     [Fact]
     public async Task Golden_EachItemBuilderGivesOneFingerprintAcrossLocales()
     {

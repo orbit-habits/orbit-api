@@ -39,7 +39,7 @@ public class GetRescheduleSuggestionQueryHandler(
         if (user is null)
             return Result.Failure<RescheduleSuggestionResponse>(ErrorMessages.UserNotFound);
 
-        var effectiveLanguage = ResolveLanguage(user.Language, request.Language);
+        var effectiveLanguage = LocaleHelper.EffectiveLanguage(user.Language, request.Language);
 
         var userToday = await userDateService.GetUserTodayAsync(request.UserId, cancellationToken);
 
@@ -66,7 +66,7 @@ public class GetRescheduleSuggestionQueryHandler(
                 dueDateResolution.Contains(habit.Id)))
             return Result.Failure<RescheduleSuggestionResponse>(ErrorMessages.HabitNotOverdue);
 
-        var cacheKey = CacheKey(request.HabitId, habit.NextDueDate, effectiveLanguage) + cacheVersion;
+        var cacheKey = CacheKey(request.HabitId, habit.NextDueDate, userToday, effectiveLanguage) + cacheVersion;
         if (cache.TryGetValue(cacheKey, out RescheduleSuggestionResponse? cached) && cached is not null)
             return Result.Success(cached with { FromCache = true });
 
@@ -86,15 +86,6 @@ public class GetRescheduleSuggestionQueryHandler(
         return Result.Success(response);
     }
 
-    private static string ResolveLanguage(string? userLanguage, string requestLanguage)
-    {
-        if (!string.IsNullOrWhiteSpace(userLanguage))
-            return userLanguage;
-        if (!string.IsNullOrWhiteSpace(requestLanguage))
-            return requestLanguage;
-        return "en";
-    }
-
-    private static string CacheKey(Guid habitId, DateOnly dueDate, string language) =>
-        string.Create(System.Globalization.CultureInfo.InvariantCulture, $"reschedule:{habitId}:{dueDate:yyyy-MM-dd}:{language.ToLowerInvariant()}");
+    private static string CacheKey(Guid habitId, DateOnly dueDate, DateOnly userToday, string language) =>
+        string.Create(System.Globalization.CultureInfo.InvariantCulture, $"reschedule:{habitId}:{dueDate:yyyy-MM-dd}:{userToday:yyyy-MM-dd}:{language.ToLowerInvariant()}");
 }

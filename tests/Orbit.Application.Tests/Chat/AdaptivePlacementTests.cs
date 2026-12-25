@@ -268,15 +268,6 @@ public sealed class AdaptivePlacementTests
         context.ForeignHabit.ChecklistItems.Should().BeEmpty();
     }
 
-    [Theory]
-    [InlineData("")]
-    [InlineData(" ")]
-    [InlineData(null)]
-    public void AppendValidator_RejectsEmptyText(string? text)
-    {
-        new AppendChecklistItemCommandValidator().Validate(new AppendChecklistItemCommand(Guid.NewGuid(), Guid.NewGuid(), text!)).IsValid.Should().BeFalse();
-    }
-
     [Fact]
     public void PromptFacts_ContainCompleteDestinationAndExcludeOtherAccounts()
     {

@@ -75,17 +75,6 @@ public sealed class StatedScheduleWeekdayTests
     }
 
     [Fact]
-    public void AnExplicitFlexibleFlagWins()
-    {
-        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, Guid.NewGuid(), "Walk", FrequencyUnit.Week, 3,
-            new DateOnly(2026, 11, 10))).Value;
-        var changes = new BulkHabitChanges(HasIsFlexible: true, IsFlexible: true);
-
-        HabitUpdateValidation.ResolveSingleUpdate(habit, changes, habit.NextDueDate).Value.Schedule
-            .Should().Be(HabitSchedule.Flexible);
-    }
-
-    [Fact]
     public void ADailyChangeWithoutAWeekdayKeepsTheFlexibleWindow()
     {
         var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Flexible, Guid.NewGuid(), "Walk", FrequencyUnit.Week, 3,

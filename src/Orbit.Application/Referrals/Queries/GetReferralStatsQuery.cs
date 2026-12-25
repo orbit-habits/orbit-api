@@ -32,28 +32,39 @@ public class GetReferralStatsQueryHandler(
         if (user is null)
             return Result.Failure<ReferralStatsResponse>(ErrorMessages.UserNotFound);
 
-        var referrals = await referralRepository.FindAsync(
-            r => r.ReferrerId == request.UserId,
-            cancellationToken: cancellationToken);
-
-        var successful = referrals.Count(r => r.Status is ReferralStatus.Completed or ReferralStatus.Rewarded);
-        var pending = referrals.Count(r => r.Status == ReferralStatus.Pending);
-
-        var maxReferrals = await appConfigService.GetAsync(
-            "MaxReferrals", AppConstants.DefaultMaxReferrals, cancellationToken);
-
         var referralLink = user.ReferralCode is not null
             ? $"{frontendSettings.Value.BaseUrl}/r/{user.ReferralCode}"
             : null;
 
-        return Result.Success(new ReferralStatsResponse(
+        return Result.Success(await ReferralStatsBuilder.BuildAsync(
+            user, referralLink, referralRepository, appConfigService, cancellationToken));
+    }
+}
+
+internal static class ReferralStatsBuilder
+{
+    public static async Task<ReferralStatsResponse> BuildAsync(
+        User user,
+        string? link,
+        IGenericRepository<Referral> referralRepository,
+        IAppConfigService appConfigService,
+        CancellationToken cancellationToken)
+    {
+        var referrals = await referralRepository.FindAsync(
+            r => r.ReferrerId == user.Id,
+            cancellationToken: cancellationToken);
+
+        var maxReferrals = await appConfigService.GetAsync(
+            "MaxReferrals", AppConstants.DefaultMaxReferrals, cancellationToken);
+
+        return new ReferralStatsResponse(
             user.ReferralCode,
-            referralLink,
-            successful,
-            pending,
+            link,
+            referrals.Count(r => r.Status is ReferralStatus.Completed or ReferralStatus.Rewarded),
+            referrals.Count(r => r.Status == ReferralStatus.Pending),
             maxReferrals,
             user.HasActivePaidSubscription ? "discount" : "pro_days",
             AppConstants.ReferralDiscountPercent,
-            AppConstants.ReferralBonusProDays));
+            AppConstants.ReferralBonusProDays);
     }
 }

@@ -15,7 +15,9 @@ public class GoalAiCacheInvalidationTests
 {
     private static readonly Guid UserId = Guid.NewGuid();
 
-    private static string GoalReviewKey(string language) => $"goal-review:{UserId}:{language}";
+    private static readonly DateOnly Today = new(2026, 7, 12);
+
+    private static string GoalReviewKey(string language) => $"goal-review:{UserId}:2026-07-12:{language}";
 
     [Fact]
     public void InvalidateGoalReviewCache_RemovesEntryForEverySupportedLanguage()
@@ -24,21 +26,10 @@ public class GoalAiCacheInvalidationTests
         foreach (var language in AppConstants.SupportedLanguages)
             cache.Set(GoalReviewKey(language), "cached review");
 
-        CacheInvalidationHelper.InvalidateGoalReviewCache(cache, UserId);
+        CacheInvalidationHelper.InvalidateGoalReviewCache(cache, UserId, Today);
 
         foreach (var language in AppConstants.SupportedLanguages)
             cache.TryGetValue(GoalReviewKey(language), out _).Should().BeFalse();
-    }
-
-    [Fact]
-    public void InvalidateUserAiCaches_AlsoClearsGoalReview()
-    {
-        var cache = new MemoryCache(new MemoryCacheOptions());
-        cache.Set(GoalReviewKey("en"), "cached review");
-
-        CacheInvalidationHelper.InvalidateUserAiCaches(cache, UserId, new DateOnly(2026, 7, 12));
-
-        cache.TryGetValue(GoalReviewKey("en"), out _).Should().BeFalse();
     }
 
     [Fact]
@@ -54,7 +45,7 @@ public class GoalAiCacheInvalidationTests
         var unitOfWork = Substitute.For<IUnitOfWork>();
 
         userDateService.GetUserTodayAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>())
-            .Returns(new DateOnly(2026, 7, 12));
+            .Returns(Today);
 
         var handler = new CreateGoalCommandHandler(
             goalRepo, habitRepo, userDateService, gamificationService,

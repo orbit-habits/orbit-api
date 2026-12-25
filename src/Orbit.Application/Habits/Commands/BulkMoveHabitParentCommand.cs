@@ -37,7 +37,7 @@ public record BulkMoveHabitParentItemResult(
     BulkItemStatus Status,
     Guid HabitId,
     string? Error = null,
-    string? ErrorCode = null)
+    string? ErrorCode = null) : IBulkItemResult
 {
     [JsonIgnore]
     public IReadOnlyList<object?> ErrorArgs { get; init; } = Array.Empty<object?>();

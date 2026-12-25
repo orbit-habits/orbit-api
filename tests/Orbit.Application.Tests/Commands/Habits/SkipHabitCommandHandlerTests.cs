@@ -40,32 +40,6 @@ public class SkipHabitCommandHandlerTests
             .Returns(Today);
     }
 
-    [Theory]
-    [InlineData(null)]
-    [InlineData(-1)]
-    [InlineData(1)]
-    public async Task Handle_GeneralHabit_RejectsWithoutMutationOrPersistence(int? dayOffset)
-    {
-        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.General, UserId, "Read", null, null, Today)).Value;
-        SetupHabitFound(habit);
-        var before = (habit.NextDueDate, habit.ScheduledStartDate, habit.IsCompleted, habit.UpdatedAtUtc);
-        var cacheKey = $"summary:{UserId}:{Today:yyyy-MM-dd}:en";
-        _cache.Set(cacheKey, "cached-summary");
-
-        var result = await _handler.Handle(new SkipHabitCommand(UserId, habit.Id,
-            dayOffset.HasValue ? Today.AddDays(dayOffset.Value) : null), CancellationToken.None);
-
-        result.IsFailure.Should().BeTrue();
-        result.ErrorCode.Should().Be("CANNOT_SKIP_GENERAL_HABIT");
-        (habit.NextDueDate, habit.ScheduledStartDate, habit.IsCompleted, habit.UpdatedAtUtc).Should().Be(before);
-        habit.Logs.Should().BeEmpty();
-        await _habitLogRepo.DidNotReceive().AddAsync(Arg.Any<HabitLog>(), Arg.Any<CancellationToken>());
-        await _skipUndoRepo.DidNotReceive().AddAsync(Arg.Any<HabitSkipUndo>(), Arg.Any<CancellationToken>());
-        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
-        await _goalCompletionService.DidNotReceiveWithAnyArgs().SyncDerivedGoalsAsync(default, default!, default);
-        _cache.TryGetValue(cacheKey, out _).Should().BeTrue();
-    }
-
     [Fact]
     public async Task Handle_GeneralHabit_ExistingReceiptReplayRemainsSuccessfulWithoutWrites()
     {

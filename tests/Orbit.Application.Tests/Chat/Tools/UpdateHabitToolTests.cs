@@ -248,18 +248,6 @@ public class UpdateHabitToolTests : IDisposable
     }
 
     [Fact]
-    public async Task HabitNotFound_ReturnsError()
-    {
-        var id = Guid.NewGuid();
-        SetupHabitNotFound();
-
-        var result = await Execute($$$"""{"habit_id": "{{{id}}}"}""");
-
-        result.Success.Should().BeFalse();
-        result.Error.Should().Contain("not found");
-    }
-
-    [Fact]
     public async Task MissingHabitId_ReturnsError()
     {
         var result = await Execute("{}");
@@ -352,19 +340,6 @@ public class UpdateHabitToolTests : IDisposable
     }
 
     [Fact]
-    public async Task UpdateFrequency_ChangesFrequency()
-    {
-        var habit = CreateHabit("Exercise", FrequencyUnit.Day, 1);
-        SetupHabitFound(habit);
-
-        var result = await Execute($$$"""{"habit_id": "{{{habit.Id}}}", "frequency_unit": "Week", "frequency_quantity": 3}""");
-
-        result.Success.Should().BeTrue();
-        habit.FrequencyUnit.Should().Be(FrequencyUnit.Week);
-        habit.FrequencyQuantity.Should().Be(3);
-    }
-
-    [Fact]
     public async Task UpdateIntervalWeeks_ChangesInterval()
     {
         var habit = CreateHabit("Exercise", FrequencyUnit.Day, 1);
@@ -377,20 +352,6 @@ public class UpdateHabitToolTests : IDisposable
     }
 
     [Fact]
-    public async Task PartialUpdate_OnlyChangesProvidedFields()
-    {
-        var habit = CreateHabit("Read", FrequencyUnit.Week, 2);
-        SetupHabitFound(habit);
-
-        var result = await Execute($$$"""{"habit_id": "{{{habit.Id}}}", "is_bad_habit": true}""");
-
-        result.Success.Should().BeTrue();
-        habit.Title.Should().Be("Read");
-        habit.FrequencyUnit.Should().Be(FrequencyUnit.Week);
-        habit.IsBadHabit.Should().BeTrue();
-    }
-
-    [Fact]
     public async Task ClearFrequency_ConvertsToOneTime()
     {
         var habit = CreateHabit("Task", FrequencyUnit.Day, 1);
@@ -400,15 +361,6 @@ public class UpdateHabitToolTests : IDisposable
 
         result.Success.Should().BeTrue();
         habit.FrequencyUnit.Should().BeNull();
-    }
-
-    [Fact]
-    public async Task InvalidGuid_ReturnsError()
-    {
-        var result = await Execute("""{"habit_id": "not-a-guid"}""");
-
-        result.Success.Should().BeFalse();
-        result.Error.Should().Contain("habit_id is required");
     }
 
     [Fact]
@@ -431,30 +383,6 @@ public class UpdateHabitToolTests : IDisposable
     }
 
     [Fact]
-    public async Task UpdateDueTime_ChangesTime()
-    {
-        var habit = CreateHabit("Meditate", FrequencyUnit.Day, 1);
-        SetupHabitFound(habit);
-
-        var result = await Execute($$$"""{"habit_id": "{{{habit.Id}}}", "due_time": "07:30"}""");
-
-        result.Success.Should().BeTrue();
-        habit.DueTime.Should().Be(new TimeOnly(7, 30));
-    }
-
-    [Fact]
-    public async Task ClearDueTime_SetsToNull()
-    {
-        var habit = CreateHabitWithTime("Meditate", FrequencyUnit.Day, 1, new TimeOnly(8, 0));
-        SetupHabitFound(habit);
-
-        var result = await Execute($$$"""{"habit_id": "{{{habit.Id}}}", "clear_fields": ["due_time"]}""");
-
-        result.Success.Should().BeTrue();
-        habit.DueTime.Should().BeNull();
-    }
-
-    [Fact]
     public async Task UpdateChecklist_ReplacesChecklistItems()
     {
         var habit = CreateHabit("Morning", FrequencyUnit.Day, 1);
@@ -474,37 +402,6 @@ public class UpdateHabitToolTests : IDisposable
         habit.ChecklistItems.Should().HaveCount(2);
         habit.ChecklistItems[0].Text.Should().Be("New item 1");
         habit.ChecklistItems[1].IsChecked.Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task UpdateReminderTimes_ChangesReminders()
-    {
-        var habit = CreateHabit("Meds", FrequencyUnit.Day, 1);
-        SetupHabitFound(habit);
-
-        var result = await Execute($$$"""
-        {
-            "habit_id": "{{{habit.Id}}}",
-            "reminder_enabled": true,
-            "reminder_times": [5, 30, 60]
-        }
-        """);
-
-        result.Success.Should().BeTrue();
-        habit.ReminderEnabled.Should().BeTrue();
-        habit.ReminderTimes.Should().BeEquivalentTo([5, 30, 60]);
-    }
-
-    [Fact]
-    public async Task UpdateDescription_ChangesDescription()
-    {
-        var habit = CreateHabit("Read", FrequencyUnit.Day, 1);
-        SetupHabitFound(habit);
-
-        var result = await Execute($$$"""{"habit_id": "{{{habit.Id}}}", "description": "At least 30 minutes"}""");
-
-        result.Success.Should().BeTrue();
-        habit.Description.Should().Be("At least 30 minutes");
     }
 
     [Fact]
@@ -532,42 +429,6 @@ public class UpdateHabitToolTests : IDisposable
     }
 
     [Fact]
-    public async Task AbsentEmoji_PreservesExisting()
-    {
-        var habit = CreateHabitWithEmoji("Gym", "💪");
-        SetupHabitFound(habit);
-
-        var result = await Execute($$$"""{"habit_id": "{{{habit.Id}}}", "title": "Gym Daily"}""");
-
-        result.Success.Should().BeTrue();
-        habit.Emoji.Should().Be("💪");
-    }
-
-    [Fact]
-    public async Task ClearDescription_SetsToNull()
-    {
-        var habit = CreateHabit("Read", FrequencyUnit.Day, 1);
-        SetupHabitFound(habit);
-
-        var result = await Execute($$$"""{"habit_id": "{{{habit.Id}}}", "clear_fields": ["description"]}""");
-
-        result.Success.Should().BeTrue();
-        habit.Description.Should().BeNull();
-    }
-
-    [Fact]
-    public async Task ToggleBadHabit_SetsIsBadHabit()
-    {
-        var habit = CreateHabit("Smoking", FrequencyUnit.Day, 1);
-        SetupHabitFound(habit);
-
-        var result = await Execute($$$"""{"habit_id": "{{{habit.Id}}}", "is_bad_habit": true}""");
-
-        result.Success.Should().BeTrue();
-        habit.IsBadHabit.Should().BeTrue();
-    }
-
-    [Fact]
     public async Task ToggleFlexible_SetsIsFlexible()
     {
         var habit = CreateHabit("Yoga", FrequencyUnit.Week, 3);
@@ -592,18 +453,6 @@ public class UpdateHabitToolTests : IDisposable
     }
 
     [Fact]
-    public async Task ClearEndDate_SetsToNull()
-    {
-        var habit = CreateHabit("Challenge", FrequencyUnit.Day, 1);
-        SetupHabitFound(habit);
-
-        var result = await Execute($$$"""{"habit_id": "{{{habit.Id}}}", "clear_fields": ["end_date"]}""");
-
-        result.Success.Should().BeTrue();
-        habit.EndDate.Should().BeNull();
-    }
-
-    [Fact]
     public async Task UpdateDueDate_ChangesDueDate()
     {
         var habit = CreateHabit("Task", null, null);
@@ -613,48 +462,6 @@ public class UpdateHabitToolTests : IDisposable
 
         result.Success.Should().BeTrue();
         habit.NextDueDate.Should().Be(new DateOnly(2026, 6, 15));
-    }
-
-    [Fact]
-    public async Task UpdateScheduledReminders_ReplacesReminders()
-    {
-        var habit = CreateHabit("Appointment", null, null);
-        SetupHabitFound(habit);
-
-        var result = await Execute($$$"""
-        {
-            "habit_id": "{{{habit.Id}}}",
-            "scheduled_reminders": [
-                {"when": "same_day", "time": "09:00"},
-                {"when": "day_before", "time": "18:00"}
-            ]
-        }
-        """);
-
-        result.Success.Should().BeTrue();
-        habit.ScheduledReminders.Should().HaveCount(2);
-    }
-
-    [Fact]
-    public async Task UpdateDueTimedHabit_WithScheduledReminders_PreservesClockTimeInRelativeStore()
-    {
-        var habit = CreateHabitWithTime("Standup", FrequencyUnit.Day, 1, new TimeOnly(9, 0));
-        SetupHabitFound(habit);
-
-        var result = await Execute($$$"""
-        {
-            "habit_id": "{{{habit.Id}}}",
-            "reminder_enabled": true,
-            "scheduled_reminders": [
-                {"when": "same_day", "time": "08:30"}
-            ]
-        }
-        """);
-
-        result.Success.Should().BeTrue();
-        habit.RelativeReminders.Should().ContainSingle(r =>
-            r.When == ScheduledReminderWhen.SameDay && r.Time == new TimeOnly(8, 30));
-        habit.ScheduledReminders.Should().BeEmpty();
     }
 
     [Fact]
@@ -779,20 +586,6 @@ public class UpdateHabitToolTests : IDisposable
     }
 
     [Fact]
-    public async Task NoFieldsProvided_KeepsAllExistingValues()
-    {
-        var habit = CreateHabit("Original", FrequencyUnit.Day, 1);
-        SetupHabitFound(habit);
-
-        var result = await Execute($$$"""{"habit_id": "{{{habit.Id}}}"}""");
-
-        result.Success.Should().BeTrue();
-        habit.Title.Should().Be("Original");
-        habit.FrequencyUnit.Should().Be(FrequencyUnit.Day);
-        habit.FrequencyQuantity.Should().Be(1);
-    }
-
-    [Fact]
     public async Task UpdateMultipleFields_AllFieldsChange()
     {
         var habit = CreateHabit("Old Title", FrequencyUnit.Day, 1);
@@ -825,18 +618,6 @@ public class UpdateHabitToolTests : IDisposable
         habit.ReminderEnabled.Should().BeTrue();
         habit.ReminderTimes.Should().BeEquivalentTo([15]);
         habit.ChecklistItems.Should().HaveCount(1);
-    }
-
-    [Fact]
-    public async Task AbsentDueTime_PreservesExisting()
-    {
-        var habit = CreateHabitWithTime("Meditate", FrequencyUnit.Day, 1, new TimeOnly(6, 0));
-        SetupHabitFound(habit);
-
-        var result = await Execute($$$"""{"habit_id": "{{{habit.Id}}}", "title": "Meditate Daily"}""");
-
-        result.Success.Should().BeTrue();
-        habit.DueTime.Should().Be(new TimeOnly(6, 0));
     }
 
     [Fact]

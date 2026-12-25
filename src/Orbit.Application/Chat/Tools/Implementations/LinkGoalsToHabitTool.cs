@@ -8,14 +8,14 @@ namespace Orbit.Application.Chat.Tools.Implementations;
 
 public class LinkGoalsToHabitTool(
     IMediator mediator,
-    IGenericRepository<Habit> habitRepository) : IAiTool, IArgumentCheckTool, ITransactionalAiTool
+    IGenericRepository<Habit> habitRepository) : CheckedAiTool, ITransactionalAiTool
 {
-    public string Name => "link_goals_to_habit";
+    public override string Name => "link_goals_to_habit";
 
-    public string Description =>
+    public override string Description =>
         "Replace a habit's goal links. Pass the full desired goal list.";
 
-    public object GetParameterSchema()
+    public override object GetParameterSchema()
     {
         var habitId = new { type = JsonSchemaTypes.String };
         var goalIds = new
@@ -39,20 +39,13 @@ public class LinkGoalsToHabitTool(
         };
     }
 
-    public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ExecuteCoreAsync(args, userId, ct, checkOnly: false);
-
-    public Task<Orbit.Domain.Common.Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ChatToolArgumentCheck.CheckAsync(this, args, () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
-
-    private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
+    protected override async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
         if (HabitItemsArgument.Has(args))
             return await ExecuteItemsAsync(args, userId, ct, checkOnly);
 
-        if (!args.TryGetProperty("habit_id", out var habitIdEl) ||
-            !Guid.TryParse(habitIdEl.GetString(), out var habitId))
-            return new ToolResult(false, Error: "habit_id is required and must be a valid GUID.");
+        if (!HabitToolHelpers.TryParseHabitId(args, out var habitId))
+            return HabitToolHelpers.InvalidHabitIdResult();
 
         if (!args.TryGetProperty("goal_ids", out var goalIdsEl) || goalIdsEl.ValueKind != JsonValueKind.Array)
             return new ToolResult(false, Error: "goal_ids is required and must be an array.");

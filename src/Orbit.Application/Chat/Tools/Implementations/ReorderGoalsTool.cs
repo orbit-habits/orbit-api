@@ -5,14 +5,14 @@ using Orbit.Application.Goals.Commands;
 namespace Orbit.Application.Chat.Tools.Implementations;
 
 public class ReorderGoalsTool(
-    IMediator mediator) : IAiTool, IArgumentCheckTool, ITransactionalAiTool
+    IMediator mediator) : CheckedAiTool, ITransactionalAiTool
 {
-    public string Name => "reorder_goals";
+    public override string Name => "reorder_goals";
 
-    public string Description =>
+    public override string Description =>
         "Reorder goals by ID and zero-based position.";
 
-    public object GetParameterSchema() => new
+    public override object GetParameterSchema() => new
     {
         type = JsonSchemaTypes.Object,
         properties = new
@@ -37,13 +37,7 @@ public class ReorderGoalsTool(
         required = new[] { "positions" }
     };
 
-    public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ExecuteCoreAsync(args, userId, ct, checkOnly: false);
-
-    public Task<Orbit.Domain.Common.Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ChatToolArgumentCheck.CheckAsync(this, args, () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
-
-    private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
+    protected override async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
         if (!args.TryGetProperty("positions", out var positionsEl) || positionsEl.ValueKind != JsonValueKind.Array)
             return new ToolResult(false, Error: "positions is required and must be an array.");

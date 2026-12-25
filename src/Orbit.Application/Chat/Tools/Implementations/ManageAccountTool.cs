@@ -6,12 +6,12 @@ using Orbit.Application.Profile.Commands;
 namespace Orbit.Application.Chat.Tools.Implementations;
 
 [ExternalEffectTool]
-public class ManageAccountTool(IMediator mediator) : IPreparedIntentTool
+public class ManageAccountTool(IMediator mediator) : CheckedAiTool, IPreparedIntentTool
 {
-    public string Name => "manage_account";
-    public string Description => "Reset the account, request an account deletion code, or confirm account deletion with a code.";
+    public override string Name => "manage_account";
+    public override string Description => "Reset the account, request an account deletion code, or confirm account deletion with a code.";
 
-    public object GetParameterSchema() => new
+    public override object GetParameterSchema() => new
     {
         type = JsonSchemaTypes.Object,
         properties = new
@@ -22,12 +22,6 @@ public class ManageAccountTool(IMediator mediator) : IPreparedIntentTool
         required = new[] { "action" }
     };
 
-    public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ExecuteCoreAsync(args, userId, ct, checkOnly: false);
-
-    public Task<Orbit.Domain.Common.Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ChatToolArgumentCheck.CheckAsync(this, args, () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
-
     public Task<PreparedToolIntent?> PrepareIntentAsync(JsonElement args, Guid userId, CancellationToken ct)
     {
         args = OptionalToolArguments.OmitOptionalNulls(args, GetParameterSchema());
@@ -37,7 +31,7 @@ public class ManageAccountTool(IMediator mediator) : IPreparedIntentTool
             () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
     }
 
-    private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
+    protected override async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
         var action = JsonArgumentParser.GetOptionalString(args, "action");
         if (string.IsNullOrWhiteSpace(action))
@@ -45,35 +39,13 @@ public class ManageAccountTool(IMediator mediator) : IPreparedIntentTool
 
         return action switch
         {
-            "reset_account" => await ResetAccountAsync(userId, ct, checkOnly),
-            "request_deletion" => await RequestDeletionAsync(userId, ct, checkOnly),
+            "reset_account" => await ChatToolMediator.RunAsync(
+                mediator, new ResetAccountCommand(userId), userId, "Account reset completed", new { success = true }, ct, checkOnly),
+            "request_deletion" => await ChatToolMediator.RunAsync(
+                mediator, new RequestAccountDeletionCommand(userId), userId, "Deletion code requested", new { success = true }, ct, checkOnly),
             "confirm_deletion" => await ConfirmDeletionAsync(args, userId, ct, checkOnly),
             _ => new ToolResult(false, Error: $"Unsupported action '{action}'.")
         };
-    }
-
-    private async Task<ToolResult> ResetAccountAsync(Guid userId, CancellationToken ct, bool checkOnly)
-    {
-        var command = new ResetAccountCommand(userId);
-        if (checkOnly)
-            return await ChatToolArgumentCheck.CheckCommandAsync(mediator, command, ct);
-
-        var result = await mediator.Send(command, ct);
-        return result.IsSuccess
-            ? new ToolResult(true, EntityId: userId.ToString(), EntityName: "Account reset completed", Payload: new { success = true })
-            : ToolResult.FromFailure(result, userId.ToString());
-    }
-
-    private async Task<ToolResult> RequestDeletionAsync(Guid userId, CancellationToken ct, bool checkOnly)
-    {
-        var command = new RequestAccountDeletionCommand(userId);
-        if (checkOnly)
-            return await ChatToolArgumentCheck.CheckCommandAsync(mediator, command, ct);
-
-        var result = await mediator.Send(command, ct);
-        return result.IsSuccess
-            ? new ToolResult(true, EntityId: userId.ToString(), EntityName: "Deletion code requested", Payload: new { success = true })
-            : ToolResult.FromFailure(result, userId.ToString());
     }
 
     private async Task<ToolResult> ConfirmDeletionAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)

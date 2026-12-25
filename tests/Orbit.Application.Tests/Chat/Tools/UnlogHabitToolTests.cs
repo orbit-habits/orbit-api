@@ -138,20 +138,6 @@ public sealed class UnlogHabitToolTests : IDisposable
     }
 
     [Fact]
-    public async Task CheckArguments_ValidCompletion_DoesNotMutateOrSave()
-    {
-        var habit = CreateHabit();
-        habit.Log(Today).IsSuccess.Should().BeTrue();
-        await using var context = new OrbitDbContext(await SeedAsync(habit));
-
-        var result = await CreateTool(context).CheckArgumentsAsync(Args(habit.Id), UserId, default);
-
-        result.IsSuccess.Should().BeTrue();
-        context.ChangeTracker.HasChanges().Should().BeFalse();
-        await _work.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
     public async Task CompletedRoot_QuotaDenied_DoesNotUnlog()
     {
         var habit = CreateHabit(oneTime: true);

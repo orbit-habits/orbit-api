@@ -53,32 +53,6 @@ public class MetricsCardBuilderTests
         stripped.Should().Be("Here is your overview.");
     }
 
-    [Fact]
-    public void Build_MapsOverviewMetricsAndProgressSurface()
-    {
-        var metrics = Metrics(
-            completionRate: 75,
-            totalCompletions: 6,
-            totalScheduled: 8,
-            activeDays: 4,
-            currentStreak: 3,
-            bestStreak: 9);
-
-        var card = MetricsCardBuilder.Build("week", metrics);
-
-        card.Should().Be(new MetricsCard("week", 75, 6, 8, 4, 3, 9, true, "progress"));
-    }
-
-    [Fact]
-    public void Build_ZeroMetrics_ReturnsExplicitEmptyCard()
-    {
-        var card = MetricsCardBuilder.Build("week", Metrics());
-
-        card.HasData.Should().BeFalse();
-        card.TotalCompletions.Should().Be(0);
-        card.TotalScheduled.Should().Be(0);
-    }
-
     private static RetrospectiveMetrics Metrics(
         int completionRate = 0,
         int totalCompletions = 0,

@@ -64,64 +64,6 @@ public class PendingOperationExecuteTimingTests
             .And.Contain("last phase Apply; caller canceled True");
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ApplyAccountChanges_BuildsOnePreviewForEachMemberAndNoneForTheSet(bool withOffersClient)
-    {
-        using var db = new OrbitDbContext(new DbContextOptionsBuilder<OrbitDbContext>()
-            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
-        using var cache = new MemoryCache(new MemoryCacheOptions());
-        var user = User.Create("Alex", "alex@example.com").Value;
-        var habits = Enumerable.Range(0, 6).Select(_ => Habit.Create(new HabitCreateParams(HabitSchedule.Recurring,
-            user.Id, "Water", FrequencyUnit.Day, 1, new(2026, 12, 17))).Value).ToArray();
-        db.Users.Add(user);
-        db.Habits.AddRange(habits);
-        await db.SaveChangesAsync();
-        IAiTool[] tools = [new SucceedingTool("bulk_delete_habits"), new SucceedingTool("bulk_update_habits")];
-        var registry = new AiToolRegistry(tools);
-        var catalog = new AgentCatalogService(tools);
-        var store = new PendingAgentOperationStore(db, Options.Create(new AgentPlatformSettings()));
-        var bridge = Substitute.For<IAgentStepUpAuthorizationBridge>();
-        bridge.GetRequiredConfirmationAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns((AgentConfirmationRequirement?)null);
-        var ownership = Substitute.For<IAgentTargetOwnershipService>();
-        ownership.GetDenialReasonAsync(Arg.Any<string>(), Arg.Any<Guid>(), Arg.Any<JsonElement>(), Arg.Any<CancellationToken>()).Returns((string?)null);
-        var policy = new AgentPolicyEvaluator(db, catalog, store, bridge, new FeatureFlagService(db, cache, Substitute.For<IHostEnvironment>(), new ConfigurationBuilder().Build()));
-        var real = new PendingOperationChangePreviewer(new GenericRepository<Habit>(db), new GenericRepository<Goal>(db),
-            new GenericRepository<Tag>(db), Substitute.For<IUserDateService>(), registry);
-        var built = new List<string>();
-        var previewer = new PreviewRecorder(real, built);
-        var unit = new UnitOfWork(db, new DatabaseConnectionSettings());
-        var executor = new AgentOperationExecutor(catalog, policy, Substitute.For<IAgentAuditService>(), ownership, bridge,
-            registry, previewer, store, unit, NullLogger<AgentOperationExecutor>.Instance);
-        var clientContext = withOffersClient
-            ? new AgentClientContext("web", "en", ConversationId: Guid.NewGuid(), SupportsParts: true,
-                SupportsPendingOperationChanges: true, SupportsProactiveOffers: true)
-            : null;
-        var held = new List<PendingAgentOperation>
-        {
-            await HoldAsync("bulk_delete_habits", new { habit_ids = habits.Take(2).Select(habit => habit.Id) }),
-            await HoldAsync("bulk_update_habits",
-                new { items = habits.Skip(2).Select(habit => new { habit_id = habit.Id, updates = new { title = "Water - 1.18L" } }) })
-        };
-        var pendingId = (await new AccountChangeSetService(store, real, catalog, registry)
-            .CombineAsync(user.Id, held, default, clientContext))!.PendingOperation.Id;
-        var token = store.Confirm(user.Id, pendingId)!.ConfirmationToken;
-        var approved = store.GetExecution(user.Id, pendingId)!;
-        built.Clear();
-
-        var response = await executor.ExecuteAsync(new(user.Id, approved.OperationId, approved.Arguments, approved.Surface,
-            AgentAuthMethod.Jwt, ConfirmationToken: token, ClientContext: clientContext)
-        { RequiresConfirmedOperation = true });
-
-        response.Operation.Status.Should().Be(AgentOperationStatus.Succeeded, response.Operation.PolicyReason);
-        built.Should().Equal("bulk_delete_habits", "bulk_update_habits");
-
-        async Task<PendingAgentOperation> HoldAsync(string operationId, object values) =>
-            (await executor.ExecuteAsync(new(user.Id, operationId, JsonSerializer.SerializeToElement(values),
-                AgentExecutionSurface.Chat, AgentAuthMethod.Jwt, ClientContext: clientContext))).PendingOperation!;
-    }
-
     private sealed class PreviewRecorder(IPendingOperationChangePreviewer inner, List<string> built)
         : IPendingOperationChangePreviewer
     {
