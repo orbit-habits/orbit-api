@@ -7,6 +7,8 @@ namespace Orbit.Application.Auth.Commands;
 
 public record StartAppleSignInCommand(string State, string Language = "en", string? ReferralCode = null) : IRequest<string?>;
 public record CompleteAppleCallbackCommand(string State, string Code, string? User = null) : IRequest<Result<string>>;
+/// <summary>The sign-in page with its Apple error text, or null when Apple sign-in is off.</summary>
+public record GetAppleSignInErrorPageQuery : IRequest<string?>;
 public record TakeAppleHandoffCommand(string Handoff, string State) : IRequest<Result<LoginResponse>>;
 
 public sealed class StartAppleSignInCommandHandler(AppleAuthorizationFlow flow) : IRequestHandler<StartAppleSignInCommand, string?>
@@ -17,6 +19,11 @@ public sealed class StartAppleSignInCommandHandler(AppleAuthorizationFlow flow) 
 public sealed class CompleteAppleCallbackCommandHandler(AppleAuthorizationFlow flow) : IRequestHandler<CompleteAppleCallbackCommand, Result<string>>
 {
     public Task<Result<string>> Handle(CompleteAppleCallbackCommand request, CancellationToken cancellationToken) => flow.CompleteWebCallbackAsync(request.State, request.Code, request.User, cancellationToken);
+}
+
+public sealed class GetAppleSignInErrorPageQueryHandler(AppleAuthorizationFlow flow) : IRequestHandler<GetAppleSignInErrorPageQuery, string?>
+{
+    public Task<string?> Handle(GetAppleSignInErrorPageQuery request, CancellationToken cancellationToken) => Task.FromResult(flow.WebErrorPage());
 }
 
 public sealed class TakeAppleHandoffCommandHandler(AppleAuthorizationFlow flow) : IRequestHandler<TakeAppleHandoffCommand, Result<LoginResponse>>

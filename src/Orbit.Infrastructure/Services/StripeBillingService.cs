@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -26,9 +27,21 @@ public record StripeServiceClients(
 
 public sealed partial class StripeBillingService(
     StripeServiceClients clients,
-    ILogger<StripeBillingService> logger) : IBillingService
+    ILogger<StripeBillingService> logger,
+    TimeProvider? timeProvider = null) : IBillingService
 {
+    /// <summary>
+    /// A double tap inside one window opens one checkout. A later request opens a new one, because Stripe answers a repeated
+    /// key with the first saved answer for at least 24 hours: https://docs.stripe.com/api/idempotent_requests
+    /// </summary>
+    private static readonly TimeSpan CheckoutReuseWindow = TimeSpan.FromMinutes(1);
+
+    private readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
+
     private const string RequestThreeDSecureWhenSupported = "any";
+    private const string OpenCheckout = "open";
+    private const string ExpiredCheckout = "expired";
+    private const int MaxStripePageSize = 100;
 
     public async Task DeleteCustomerAsync(string customerId, CancellationToken cancellationToken)
     {
@@ -99,7 +112,12 @@ public sealed partial class StripeBillingService(
                 LineItems = [new SessionLineItemOptions { Price = priceId, Quantity = 1 }],
                 SuccessUrl = successUrl,
                 CancelUrl = cancelUrl,
-                Metadata = new Dictionary<string, string> { ["userId"] = userId.ToString() },
+                Metadata = new Dictionary<string, string>
+                {
+                    [CheckoutMetadata.UserId] = userId.ToString(),
+                    [CheckoutMetadata.ReferralCoupon] =
+                        string.IsNullOrEmpty(referralCouponId) ? CheckoutMetadata.NoReferralCoupon : referralCouponId
+                },
             };
 
             if (!string.IsNullOrEmpty(referralCouponId))
@@ -111,12 +129,9 @@ public sealed partial class StripeBillingService(
                 options.AllowPromotionCodes = true;
             }
 
-            var idempotencyKey = CreateSessionIdempotencyKey($"orbit-checkout-{userId}",
-                customerId, priceId, successUrl, cancelUrl, referralCouponId ?? "", RequestThreeDSecureWhenSupported);
-            var session = await StripeRetryPolicy.ExecuteWithRetryAsync(
-                () => clients.CheckoutSessions.CreateAsync(
-                    options, new RequestOptions { IdempotencyKey = idempotencyKey }, cancellationToken),
-                cancellationToken);
+            string[] keyParts = [customerId, priceId, successUrl, cancelUrl, referralCouponId ?? "", RequestThreeDSecureWhenSupported,
+                CheckoutMetadata.ReferralCoupon, (_clock.GetUtcNow().Ticks / CheckoutReuseWindow.Ticks).ToString(CultureInfo.InvariantCulture)];
+            var session = await CreateOnlyOpenCheckoutAsync(options, $"orbit-checkout-{userId}", keyParts, cancellationToken);
             return session.Url;
         }
         catch (StripeException ex)
@@ -125,11 +140,67 @@ public sealed partial class StripeBillingService(
         }
     }
 
+    /// <summary>
+    /// Leaves the new page as the only one that the customer can pay. The list comes after the create, so of two requests
+    /// at the same moment the later page stays. A repeated key can answer with a page that another plan ended in the
+    /// meantime, and then the pages that are open now make a new key.
+    /// </summary>
+    private async Task<Session> CreateOnlyOpenCheckoutAsync(
+        SessionCreateOptions options, string keyPrefix, string[] keyParts, CancellationToken ct)
+    {
+        var session = await CreateCheckoutAsync(options, CreateSessionIdempotencyKey(keyPrefix, keyParts), ct);
+        var open = await ListOpenCheckoutsAsync(options.Customer, ct);
+        if (open.All(other => other.Id != session.Id) && await ReadCheckoutStatusAsync(session.Id, ct) == ExpiredCheckout)
+        {
+            session = await CreateCheckoutAsync(options,
+                CreateSessionIdempotencyKey(keyPrefix, [.. keyParts, .. open.Select(other => other.Id).Order(StringComparer.Ordinal)]), ct);
+        }
+
+        foreach (var older in open.Where(other => IsOlderCheckout(other, session)))
+            await ExpireCheckoutAsync(older.Id, ct);
+        return session;
+    }
+
+    private Task<Session> CreateCheckoutAsync(SessionCreateOptions options, string idempotencyKey, CancellationToken ct) =>
+        StripeRetryPolicy.ExecuteWithRetryAsync(
+            () => clients.CheckoutSessions.CreateAsync(options, new RequestOptions { IdempotencyKey = idempotencyKey }, ct), ct);
+
+    private async Task<List<Session>> ListOpenCheckoutsAsync(string customerId, CancellationToken ct)
+    {
+        var sessions = await StripeRetryPolicy.ExecuteWithRetryAsync(
+            () => clients.CheckoutSessions.ListAsync(
+                new SessionListOptions { Customer = customerId, Status = OpenCheckout, Limit = MaxStripePageSize }, cancellationToken: ct), ct);
+        return sessions.Data;
+    }
+
+    private async Task<string> ReadCheckoutStatusAsync(string sessionId, CancellationToken ct) =>
+        (await StripeRetryPolicy.ExecuteWithRetryAsync(
+            () => clients.CheckoutSessions.GetAsync(sessionId, cancellationToken: ct), ct)).Status;
+
+    private static bool IsOlderCheckout(Session other, Session session) =>
+        other.Created < session.Created
+        || other.Created == session.Created && string.CompareOrdinal(other.Id, session.Id) < 0;
+
+    /// <summary>Stripe refuses to expire a page that was paid or that ended in the meantime, and that page needs nothing more.</summary>
+    private async Task ExpireCheckoutAsync(string sessionId, CancellationToken ct)
+    {
+        try
+        {
+            await StripeRetryPolicy.ExecuteWithRetryAsync(
+                () => clients.CheckoutSessions.ExpireAsync(sessionId, cancellationToken: ct), ct);
+        }
+        catch (StripeException ex) when (!StripeRetryPolicy.IsTransient(ex))
+        {
+            if (await ReadCheckoutStatusAsync(sessionId, ct) == OpenCheckout)
+                throw;
+        }
+    }
+
     public async Task<string> CreatePortalSessionAsync(string customerId, string returnUrl, CancellationToken cancellationToken)
     {
         try
         {
-            var idempotencyKey = CreateSessionIdempotencyKey("orbit-portal", customerId, returnUrl);
+            var idempotencyKey = $"orbit-portal-{Guid.NewGuid():N}";
             var session = await StripeRetryPolicy.ExecuteWithRetryAsync(
                 () => clients.PortalSessions.CreateAsync(new Stripe.BillingPortal.SessionCreateOptions
                 {

@@ -69,7 +69,8 @@ public partial class BulkLogHabitsCommandHandler(
             using var batchScope = new HabitLogBatchReadScope(request.UserId, habitMap);
             var dueDateResolution = await HabitDueDateResolutionLoader.LoadAsync(request.UserId,
                 habitLogRepository, habitMap.Values, today.AddDays(-AppConstants.DefaultOverdueWindowDays), ct);
-            var previousStreak = (await services.UserStreakService.CalculateAsync(request.UserId, ct))?.CurrentStreak ?? 0;
+            var completionDates = await services.UserStreakService.LoadCompletionDatesAsync(request.UserId, today, ct);
+            var previousStreak = (await services.UserStreakService.CalculateAsync(request.UserId, ct, completionDates))?.CurrentStreak ?? 0;
             var currentStreak = previousStreak;
 
             for (int i = 0; i < request.Items.Count; i++)
@@ -120,6 +121,9 @@ public partial class BulkLogHabitsCommandHandler(
             var loggedHabitIds = changedHabitIds.ToList();
             if (loggedHabitIds.Count > 0)
             {
+                completionDates = completionDates?.With(results
+                    .Where(r => r.Status == BulkItemStatus.Success && r.LogId is not null && !habitMap[r.HabitId].IsBadHabit)
+                    .Select(r => request.Items[r.Index].Date ?? today));
                 await BestEffortEffect.RunAsync(unitOfWork,
                     token => services.GamificationService.ProcessHabitsLogged(request.UserId, loggedHabitIds, token),
                     exception => LogGamificationBulkLogFailed(logger, exception, request.UserId), ct);
@@ -132,7 +136,7 @@ public partial class BulkLogHabitsCommandHandler(
                 await ConcurrencyRetry.SaveWithRetryAsync(
                     unitOfWork,
                     async c => currentStreak = (await services.UserStreakService.RecalculateAsync(
-                        request.UserId, cancellationToken: c))?.CurrentStreak ?? 0,
+                        request.UserId, cancellationToken: c, completionDates: completionDates))?.CurrentStreak ?? 0,
                     ct);
             }
             return (Result: new BulkLogResult(results, previousStreak, currentStreak), FirstItemError: firstItemError, ItemErrorCount: itemErrorCount);

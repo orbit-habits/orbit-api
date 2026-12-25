@@ -56,13 +56,13 @@ public class GetStreakInfoQueryHandler(
         if (!unlocked)
             return Result.PayGateFailure<StreakInfoResponse>("Streak insights are a Pro feature. Upgrade to unlock!");
 
-        var recalculatedStreak = await CalculateStreakAsync(request, cancellationToken);
+        var today = request.AsOf ?? await userDateService.GetUserTodayAsync(request.UserId, cancellationToken);
+        var completionDates = await userStreakService.LoadCompletionDatesAsync(request.UserId, today, cancellationToken);
+        var recalculatedStreak = await CalculateStreakAsync(request, completionDates, cancellationToken);
 
         var currentStreak = recalculatedStreak?.CurrentStreak ?? user.CurrentStreak;
         var longestStreak = recalculatedStreak?.LongestStreak ?? user.LongestStreak;
         var lastActiveDate = recalculatedStreak?.LastActiveDate ?? user.LastActiveDate;
-
-        var today = request.AsOf ?? await userDateService.GetUserTodayAsync(request.UserId, cancellationToken);
 
         var monthStart = new DateOnly(today.Year, today.Month, 1);
         var monthEnd = monthStart.AddMonths(1);
@@ -95,11 +95,12 @@ public class GetStreakInfoQueryHandler(
             request.UserId,
             today,
             today.AddDays(-1),
-            cancellationToken);
+            cancellationToken,
+            completionDates);
         var isRepairAvailable = repair?.IsAvailable == true;
         DateOnly? repairDate = isRepairAvailable ? repair!.MissedDate : null;
         var repairableGapDates = await userStreakService.GetRepairableGapDatesAsync(
-            request.UserId, today, cancellationToken);
+            request.UserId, today, cancellationToken, completionDates);
 
         if (isRepairAvailable)
         {
@@ -163,9 +164,10 @@ public class GetStreakInfoQueryHandler(
         return DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(firstCreatedAtUtc[0], zone));
     }
 
-    private Task<Orbit.Domain.Models.UserStreakState?> CalculateStreakAsync(GetStreakInfoQuery request, CancellationToken ct) =>
+    private Task<Orbit.Domain.Models.UserStreakState?> CalculateStreakAsync(
+        GetStreakInfoQuery request, Orbit.Domain.Models.StreakCompletionDates? completionDates, CancellationToken ct) =>
         request.AsOf is { } asOf
-            ? userStreakService.CalculateAtAsync(request.UserId, asOf, ct)
-            : userStreakService.CalculateAsync(request.UserId, ct);
+            ? userStreakService.CalculateAtAsync(request.UserId, asOf, ct, completionDates)
+            : userStreakService.CalculateAsync(request.UserId, ct, completionDates);
 
 }

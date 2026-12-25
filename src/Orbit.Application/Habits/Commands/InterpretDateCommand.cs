@@ -27,6 +27,8 @@ public sealed class InterpretDateCommandHandler(IUserDateService dates, IPayGate
         if (reservation.IsFailure)
             return reservation.PropagateError<DateInterpretation>();
         var result = await service.InterpretAsync(request.UserId, input.Value, referenceDate, timeZone, cancellationToken);
+        if (result.IsFailure)
+            await payGate.RefundLastAiMessage(request.UserId, unitOfWork, CancellationToken.None);
         return result.IsFailure
             ? result.PropagateError<DateInterpretation>()
             : Result.Success(new DateInterpretation(result.Value, referenceDate));

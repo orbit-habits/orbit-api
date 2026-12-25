@@ -228,4 +228,23 @@ public class RepairStreakCommandHandlerTests
     {
         public override string SqlState => "23505";
     }
+
+    [Fact]
+    public async Task Handle_RepairOfARunThatAlreadyEarnedItsFreeze_GivesNoSecondFreeze()
+    {
+        var user = CreateUser();
+        user.SetStreakState(7, 7, MissedDate.AddDays(-1));
+        user.AwardStreakFreezeIfEligible().Should().BeTrue();
+        user.SetStreakState(0, 7, null);
+        ArrangeUser(user);
+        _userStreakService.EvaluateRepairAsync(UserId, Today, MissedDate, Arg.Any<CancellationToken>())
+            .Returns(StreakRepairEvaluation.Available(
+                MissedDate, new UserStreakState(7, 7, MissedDate, MissedDate.AddDays(-1), 7)));
+
+        (await _handler.Handle(new RepairStreakCommand(UserId), CancellationToken.None)).IsSuccess.Should().BeTrue();
+        user.SetStreakState(8, 8, Today);
+
+        user.AwardStreakFreezeIfEligible().Should().BeFalse();
+        user.StreakFreezesAccumulated.Should().Be(0);
+    }
 }

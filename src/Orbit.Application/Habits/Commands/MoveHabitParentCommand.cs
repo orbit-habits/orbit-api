@@ -95,8 +95,13 @@ public class MoveHabitParentCommandHandler(
         var allHabits = await repository.FindAsync(h => h.UserId == request.UserId, ct);
         var parentsById = allHabits.ToDictionary(h => h.Id, h => h.ParentHabitId);
         var maxDepth = await config.GetAsync(AppConfigKeys.MaxHabitDepth, AppConstants.MaxHabitDepth, ct);
-        return ValidateMoveCore(request, habit, parent, isGeneral, parent.Schedule == HabitSchedule.General,
+        var move = ValidateMoveCore(request, habit, parent, isGeneral, parent.Schedule == HabitSchedule.General,
             parentsById, maxDepth);
+        if (move.IsFailure || habit.ParentHabitId == parent.Id)
+            return move;
+        return allHabits.Count(h => h.ParentHabitId == parent.Id) >= AppConstants.MaxSubHabits
+            ? Result.Failure(ErrorCopy.English(ValidationErrorCodes.SubHabitLimit), ValidationErrorCodes.SubHabitLimit)
+            : Result.Success();
     }
 
     private static Result ValidateMoveTarget(MoveHabitParentCommand request, Habit? parent)

@@ -7,6 +7,7 @@ using Orbit.Application.Common;
 using Orbit.Application.Notifications;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
+using Orbit.Domain.Models;
 using Orbit.Infrastructure.BackgroundJobs;
 using Orbit.Infrastructure.Persistence;
 using Orbit.Infrastructure.Services.Hosting;
@@ -16,10 +17,13 @@ namespace Orbit.Infrastructure.Services;
 public partial class PeriodCloseNotificationService(
     IServiceScopeFactory scopeFactory,
     ILogger<PeriodCloseNotificationService> logger,
-    IConfiguration configuration) : ScheduledServiceBase, IScheduledJob
+    IConfiguration configuration,
+    TimeProvider? timeProvider = null) : ScheduledServiceBase, IScheduledJob
 {
     private readonly TimeSpan _interval = TimeSpan.FromMinutes(
         configuration.GetValue("BackgroundServices:PeriodCloseNotificationIntervalMinutes", 30));
+
+    private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
 
     public string Name => "period-close-notification";
 
@@ -66,7 +70,9 @@ public partial class PeriodCloseNotificationService(
                     user.TimeZone,
                     user.Id,
                     cancellationToken);
-                if (userToday.Day != 1)
+                var localNow = TimeZoneInfo.ConvertTimeFromUtc(_time.GetUtcNow().UtcDateTime,
+                    TimeZoneHelper.FindTimeZone(user.TimeZone, logger, user.Id));
+                if (userToday.Day != 1 || ProactiveRules.IsQuiet(localNow.Hour))
                     continue;
 
                 var closedMonth = userToday.AddMonths(-1);

@@ -238,9 +238,12 @@ public class UpdateHabitCommandHandler(
     private static Result<HabitUpdateParams> ResolveUpdate(UpdateHabitCommand request, Habit habit, DateOnly today)
     {
         var opts = request.Options ?? new UpdateHabitCommandOptions();
+        var intervalWeeks = request.IntervalWeeks is { } weeks && weeks != habit.IntervalWeeks
+            ? weeks
+            : HabitUpdateValidation.KeptIntervalWeeks(habit, request.FrequencyUnit);
         var schedule = LegacyHabitSchedule.Resolve(request.IsGeneral ?? habit.Schedule == HabitSchedule.General,
             opts.IsFlexible ?? habit.Schedule == HabitSchedule.Flexible, request.FrequencyUnit,
-            request.FrequencyQuantity, request.IsBadHabit, opts.Days, request.IntervalWeeks ?? habit.IntervalWeeks);
+            request.FrequencyQuantity, request.IsBadHabit, opts.Days, intervalWeeks);
         if (schedule.IsFailure)
             return schedule.PropagateError<HabitUpdateParams>();
         return Result.Success(new HabitUpdateParams(schedule.Value,
@@ -265,9 +268,9 @@ public class UpdateHabitCommandHandler(
             ClearRepeatReminder: opts.ClearRepeatReminder,
             Emoji: request.Emoji,
             UserToday: today,
-            IntervalWeeks: request.IntervalWeeks ?? habit.IntervalWeeks,
+            IntervalWeeks: intervalWeeks,
             StartDate: request.StartDate,
-            ResetCompletion: request.IsGeneral == true,
+            ResetCompletion: request.IsGeneral == true && habit.Schedule != HabitSchedule.General,
             MonthDays: request.MonthDays));
 
     }
@@ -293,10 +296,7 @@ public class UpdateHabitCommandHandler(
 
         if (state.GoalLinks is { } goalLinks)
         {
-            foreach (var existingGoal in habit.Goals.ToList())
-                habit.RemoveGoal(existingGoal);
-            foreach (var goal in goalLinks.Requested)
-                habit.AddGoal(goal);
+            habit.ReplaceGoals(goalLinks.Requested);
 
             await goalCompletionService.SyncDerivedGoalsAsync(
                 request.UserId,
@@ -332,7 +332,7 @@ public class UpdateHabitCommandHandler(
         var affectedGoalIds = habit.Goals.Select(g => g.Id).Concat(goalIds).ToHashSet();
         var goals = await goalRepository.FindTrackedAsync(
             g => affectedGoalIds.Contains(g.Id) && g.UserId == userId && !g.IsDeleted,
-            q => q.Include(g => g.Habits).ThenInclude(h => h.Logs),
+            q => q.Include(g => g.Habits),
             cancellationToken);
 
         var requestedGoals = goals.Where(g => goalIds.Contains(g.Id)).ToList();

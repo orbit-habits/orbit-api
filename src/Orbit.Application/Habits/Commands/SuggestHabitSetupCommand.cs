@@ -70,6 +70,8 @@ public partial class SuggestHabitSetupCommandHandler(
         var suggestionMs = ElapsedMilliseconds(suggestionStarted);
         if (suggestionResult.IsFailure)
         {
+            if (!detailsOnly)
+                await payGate.RefundLastAiMessage(request.UserId, unitOfWork, CancellationToken.None);
             LogTiming(logger, stage, "failed", suggestionMs, ElapsedMilliseconds(started), null, null, null);
             return suggestionResult;
         }

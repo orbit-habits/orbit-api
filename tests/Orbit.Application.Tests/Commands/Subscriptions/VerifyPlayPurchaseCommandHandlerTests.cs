@@ -6,8 +6,12 @@ using Microsoft.Extensions.Options;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
 using Orbit.Application.Common;
+using Orbit.Application.Subscriptions;
 using Orbit.Application.Subscriptions.Commands;
 using Orbit.Application.Subscriptions.Services;
+using Orbit.Application.Subscriptions.Queries;
+using Orbit.Application.Tests.Common;
+using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
@@ -30,6 +34,7 @@ public class VerifyPlayPurchaseCommandHandlerTests
 
     public VerifyPlayPurchaseCommandHandlerTests()
     {
+        _unitOfWork.PassThroughTransactions<Result<PlayVerifyResponse>>();
         _handler = new VerifyPlayPurchaseCommandHandler(
             _userRepo, _unitOfWork, _playBilling, _referralConsumer, _cancellations, Settings,
             Substitute.For<ILogger<VerifyPlayPurchaseCommandHandler>>());
@@ -360,4 +365,54 @@ public class VerifyPlayPurchaseCommandHandlerTests
         await act.Should().ThrowAsync<DbUpdateException>();
         await _cancellations.Received(1).AddAsync(Arg.Any<PendingCouponCancellation>(), Arg.Any<CancellationToken>());
     }
+
+    [Fact]
+    public async Task Handle_SubscriptionMadeAgainInThePlayStore_RestoreGrantsProAndGivesGoogleTheAccount()
+    {
+        var user = User.Create("Alex", "test@example.com").Value;
+        StubUser(user);
+        using var google = new PlayBillingTestClient("SUBSCRIPTION_STATE_ACTIVE", DateTime.UtcNow.AddMonths(1),
+            null, Settings, isAcknowledged: false, expiredUserId: UserId);
+
+        var result = await HandlerWith(google.Billing).Handle(Command(), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        user.IsPro.Should().BeTrue();
+        google.Acknowledgements.Should().ContainSingle().Which.Should().Contain(UserId.ToString());
+    }
+
+    [Fact]
+    public async Task Handle_SubscriptionMadeAgainInThePlayStoreByAnotherAccount_IsRefused()
+    {
+        var user = User.Create("Alex", "test@example.com").Value;
+        StubUser(user);
+        using var google = new PlayBillingTestClient("SUBSCRIPTION_STATE_ACTIVE", DateTime.UtcNow.AddMonths(1),
+            null, Settings, isAcknowledged: false, expiredUserId: Guid.NewGuid());
+
+        var result = await HandlerWith(google.Billing).Handle(Command(), CancellationToken.None);
+
+        result.ErrorCode.Should().Be(ErrorCodes.PlayPurchaseAccountMismatch);
+        user.IsPro.Should().BeFalse();
+        google.Acknowledgements.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("play_token_123", true)]
+    [InlineData("another_token", false)]
+    public async Task Handle_GoogleGivesNoAccount_OnlyTheHolderOfThePurchaseIsAccepted(string storedToken, bool accepted)
+    {
+        var user = User.Create("Alex", "test@example.com").Value;
+        user.LinkPlayPurchaseToken(storedToken);
+        StubUser(user);
+        using var google = new PlayBillingTestClient("SUBSCRIPTION_STATE_ACTIVE", DateTime.UtcNow.AddMonths(1), null, Settings);
+
+        var result = await HandlerWith(google.Billing).Handle(Command(), CancellationToken.None);
+
+        result.IsSuccess.Should().Be(accepted);
+        user.IsPro.Should().Be(accepted);
+    }
+
+    private VerifyPlayPurchaseCommandHandler HandlerWith(IPlayBillingService billing) =>
+        new(_userRepo, _unitOfWork, billing, _referralConsumer, _cancellations, Settings,
+            Substitute.For<ILogger<VerifyPlayPurchaseCommandHandler>>());
 }

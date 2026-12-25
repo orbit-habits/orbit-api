@@ -315,6 +315,29 @@ public class HabitLogReaderTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task LastCompletionDate_TakesOneLogOfEachHabitFromTheIndex()
+    {
+        var plan = new RangePlanInterceptor();
+        using var factory = new SqliteOrbitDbContextFactory(plan);
+        var user = User.Create("Long User", "long@example.com").Value;
+        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, user.Id, "Long", FrequencyUnit.Day, 1, Anchor)).Value;
+        for (var day = 0; day < 30; day++)
+            Log(habit, Anchor.AddDays(-day));
+        factory.Context.Users.Add(user);
+        factory.Context.Habits.Add(habit);
+        await factory.Context.SaveChangesAsync();
+        plan.Enabled = true;
+
+        var result = await new HabitLogReader(factory.Context).GetLastCompletionDateAsync(user.Id, CancellationToken.None);
+
+        output.WriteLine(plan.Sql);
+        output.WriteLine(plan.Plan);
+        result.Should().Be(Anchor);
+        plan.Sql.Should().Contain("LIMIT 1");
+        plan.Plan.Should().Contain("IX_HabitLogs_HabitId_Date");
+    }
+
+    [Fact]
     public async Task LastCompletionDate_IncludesRecentGeneralHabit()
     {
         using var factory = new SqliteOrbitDbContextFactory();

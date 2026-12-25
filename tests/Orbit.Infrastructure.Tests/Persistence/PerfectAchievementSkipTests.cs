@@ -118,6 +118,59 @@ public sealed class PerfectAchievementSkipTests : IDisposable
         awards.Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData(1, -1, false, false)]
+    [InlineData(6, -1, false, false)]
+    [InlineData(7, -1, true, false)]
+    [InlineData(29, -1, true, false)]
+    [InlineData(30, -1, true, true)]
+    [InlineData(30, 3, false, false)]
+    public async Task ProcessHabitLogged_DailyHabit_GivesWeekAndMonthOnlyForRealPerfectDays(
+        int days, int missedDaysAgo, bool week, bool month)
+    {
+        var start = Today.AddDays(1 - days);
+        var read = Habit.Create(new HabitCreateParams(
+            HabitSchedule.Recurring, _user.Id, "Read", FrequencyUnit.Day, 1, start)).Value;
+        for (var day = start; day <= Today; day = day.AddDays(1))
+            if (day != Today.AddDays(-missedDaysAgo))
+                read.Log(day).IsSuccess.Should().BeTrue();
+        var smoke = Habit.Create(new HabitCreateParams(
+            HabitSchedule.Recurring, _user.Id, "Smoke", FrequencyUnit.Day, 1, start, IsBadHabit: true)).Value;
+        _factory.Context.Habits.AddRange(read, smoke);
+        await _factory.Context.SaveChangesAsync();
+
+        await Gamification().ProcessHabitLogged(_user.Id, read.Id);
+
+        var earned = EarnedIds();
+        earned.Should().Contain(AchievementDefinitions.PerfectDay);
+        earned.Contains(AchievementDefinitions.PerfectWeek).Should().Be(week);
+        earned.Contains(AchievementDefinitions.PerfectMonth).Should().Be(month);
+    }
+
+    [Fact]
+    public async Task ProcessHabitLogged_AfterAnUnlogOfTheSameDay_DoesNotPayTheXpAgain()
+    {
+        var read = Habit.Create(new HabitCreateParams(
+            HabitSchedule.Recurring, _user.Id, "Read", FrequencyUnit.Day, 1, Today)).Value;
+        _factory.Context.Habits.Add(read);
+        _factory.Context.HabitLogs.Add(read.Log(Today).Value);
+        await _factory.Context.SaveChangesAsync();
+        (await Gamification().ProcessHabitLogged(_user.Id, read.Id))!.XpEarned.Should().BePositive();
+        var paid = _user.TotalXp;
+
+        for (var round = 0; round < 3; round++)
+        {
+            read.Unlog(Today).IsSuccess.Should().BeTrue();
+            await _factory.Context.SaveChangesAsync();
+            _factory.Context.HabitLogs.Add(read.Log(Today).Value);
+            await _factory.Context.SaveChangesAsync();
+            (await Gamification().ProcessHabitLogged(_user.Id, read.Id))!.XpEarned.Should().Be(0);
+        }
+
+        _user.TotalXp.Should().Be(paid);
+        _factory.Context.XpAwardLogs.Count(award => award.Source == XpAwardSource.HabitLog).Should().Be(1);
+    }
+
     private HashSet<string> EarnedIds() =>
         _factory.Context.UserAchievements
             .Where(achievement => achievement.UserId == _user.Id)

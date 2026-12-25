@@ -9,6 +9,7 @@ using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
 using System.Linq.Expressions;
 using Orbit.Application.Common;
+using Orbit.Application.Tests.Common;
 
 namespace Orbit.Application.Tests.Commands.Habits;
 
@@ -27,6 +28,7 @@ public class CreateSubHabitCommandHandlerTests
 
     public CreateSubHabitCommandHandlerTests()
     {
+        _unitOfWork.PassThroughTransactions<Result<Guid>>();
         _handler = new CreateSubHabitCommandHandler(
             _habitRepo, _tagRepo, _userDateService, _unitOfWork, _appConfigService,
             Substitute.For<IPayGateService>(), _cache);
@@ -254,5 +256,26 @@ public class CreateSubHabitCommandHandlerTests
 
         result.IsFailure.Should().BeTrue();
         result.Error.Should().Be(ErrorMessages.MaxDepthReached.Format(2).Message);
+    }
+
+    [Fact]
+    public async Task Handle_ParentWithTheMostSubHabits_RefusesOneMore()
+    {
+        var parent = CreateParentHabit();
+        var family = Enumerable.Range(0, AppConstants.MaxSubHabits).Select(index => Habit.Create(new HabitCreateParams(
+            HabitSchedule.Recurring, UserId, $"Child {index}", FrequencyUnit.Day, 1, DueDate: Today, ParentHabitId: parent.Id)).Value)
+            .Append(parent).ToList();
+        _habitRepo.FindOneTrackedAsync(
+                Arg.Any<Expression<Func<Habit, bool>>>(),
+                Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(parent);
+        _habitRepo.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => family.Where(call.Arg<Expression<Func<Habit, bool>>>().Compile()).ToList());
+
+        var result = await _handler.Handle(new CreateSubHabitCommand(UserId, parent.Id, "One more", null), CancellationToken.None);
+
+        result.ErrorCode.Should().Be(ValidationErrorCodes.SubHabitLimit);
+        await _habitRepo.DidNotReceive().AddAsync(Arg.Any<Habit>(), Arg.Any<CancellationToken>());
     }
 }

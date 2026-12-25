@@ -295,4 +295,39 @@ public class DuplicateHabitCommandHandlerTests
         _habitRepo.AddAsync(Arg.Do<Habit>(added.Add), Arg.Any<CancellationToken>());
         return added;
     }
+
+    [Fact]
+    public async Task Handle_MonthlyHabitDueOnAClampedDay_CopiesItsOwnDay()
+    {
+        var original = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, "Pay the rent",
+            FrequencyUnit.Month, 1, DueDate: new DateOnly(2026, 1, 31))).Value;
+        original.Log(new DateOnly(2026, 1, 31)).IsSuccess.Should().BeTrue();
+        SetupAllHabitsForUser([original]);
+        Habit? copy = null;
+        await _habitRepo.AddAsync(Arg.Do<Habit>(habit => copy = habit), Arg.Any<CancellationToken>());
+
+        (await _handler.Handle(new DuplicateHabitCommand(UserId, original.Id), CancellationToken.None)).IsSuccess.Should().BeTrue();
+
+        copy!.NextDueDate.Should().Be(new DateOnly(2026, 2, 28));
+        copy.OriginalDayOfMonth.Should().Be(31);
+        copy.Log(new DateOnly(2026, 2, 28)).IsSuccess.Should().BeTrue();
+        copy.NextDueDate.Should().Be(new DateOnly(2026, 3, 31));
+    }
+
+    [Fact]
+    public async Task Handle_SubHabits_KeepTheirOrder()
+    {
+        var original = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, "Morning",
+            FrequencyUnit.Day, 1, DueDate: Today)).Value;
+        Habit Child(string title, int position) => Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, UserId, title,
+            FrequencyUnit.Day, 1, DueDate: Today, ParentHabitId: original.Id, Position: position)).Value;
+        SetupAllHabitsForUser([original, Child("Third", 2), Child("First", 0), Child("Second", 1)]);
+        var copies = new List<Habit>();
+        await _habitRepo.AddAsync(Arg.Do<Habit>(copies.Add), Arg.Any<CancellationToken>());
+
+        (await _handler.Handle(new DuplicateHabitCommand(UserId, original.Id), CancellationToken.None)).IsSuccess.Should().BeTrue();
+
+        copies.Where(copy => copy.Title != "Morning").OrderBy(copy => copy.Position).Select(copy => copy.Title)
+            .Should().Equal("First", "Second", "Third");
+    }
 }

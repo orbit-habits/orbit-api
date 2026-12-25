@@ -175,7 +175,9 @@ public partial class HabitsController
         string? Emoji = null,
         IReadOnlyList<RelativeReminderTime>? RelativeReminders = null,
         RepeatReminderOptions? RepeatReminder = null,
-        IReadOnlyList<int>? MonthDays = null);
+        IReadOnlyList<int>? MonthDays = null,
+        int? IntervalWeeks = null,
+        DateOnly? StartDate = null);
 
     public record LinkGoalsRequest(List<Guid> GoalIds);
 

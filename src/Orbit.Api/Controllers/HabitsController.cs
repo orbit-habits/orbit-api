@@ -720,6 +720,8 @@ public partial class HabitsController(IMediator mediator, ILogger<HabitsControll
                 RepeatReminder: request.RepeatReminder),
             TagIds: request.TagIds,
             Emoji: request.Emoji,
+            IntervalWeeks: request.IntervalWeeks,
+            StartDate: request.StartDate,
             MonthDays: request.MonthDays);
 
         var result = await mediator.Send(command, cancellationToken);

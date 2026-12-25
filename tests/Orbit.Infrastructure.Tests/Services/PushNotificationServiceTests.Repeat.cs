@@ -96,6 +96,50 @@ public sealed partial class PushNotificationServiceTests
                 custom.GetProperty(key).GetString().Should().Be(value);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("tag")]
+    [InlineData("doneToken")]
+    public void CreateFcmMessage_TimeToLive_ExpiresEveryShapeOfReminder(string? metadata)
+    {
+        var data = metadata is null ? null : new Dictionary<string, string> { [metadata] = "value" };
+
+        PushNotificationService.CreateFcmMessage("token", "Água", "Para hoje", "/", data, TimeSpan.FromHours(1))
+            .Android.TimeToLive.Should().Be(TimeSpan.FromHours(1));
+    }
+
+    [Fact]
+    public async Task Reminder_ReachesAppleWithAnExpiryAndAnotherNoticeKeepsTheDefault()
+    {
+        _dbContext.PushSubscriptions.Add(PushSubscription.Create(_userId, "ios-token", "apns", "apns").Value);
+        await _dbContext.SaveChangesAsync();
+        using var key = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+        var expirations = new List<string?>();
+        var handler = new StubHttpMessageHandler(request =>
+        {
+            expirations.Add(request.Headers.TryGetValues("apns-expiration", out var values) ? values.Single() : null);
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK);
+        });
+        var now = new DateTimeOffset(2027, 9, 26, 12, 0, 0, TimeSpan.Zero);
+        var clock = Substitute.For<TimeProvider>();
+        clock.GetUtcNow().Returns(now);
+        using var sender = new ApnsPushSender(new HttpClient(handler), Options.Create(new Orbit.Infrastructure.Configuration.ApnsSettings
+        {
+            KeyId = "KEY",
+            TeamId = "TEAM",
+            Topic = "org.useorbit.app",
+            PrivateKey = key.ExportPkcs8PrivateKeyPem()
+        }), NullLogger<ApnsPushSender>.Instance, clock);
+        using var service = new PushNotificationService(_dbContext, Options.Create(_vapidSettings),
+            NullLogger<PushNotificationService>.Instance, new HttpClient(), sender, Substitute.For<IWnsPushSender>());
+
+        await service.TrySendManyAsync([
+            new Orbit.Domain.Models.PushDelivery(_userId, "Water", "Due today", "/", TimeToLive: TimeSpan.FromHours(1))]);
+        await service.TrySendToUserAsync(_userId, "Goal", "Body", "/progress");
+
+        expirations.Should().Equal(now.AddHours(1).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture), null);
+    }
+
     [Fact]
     public void CreateFcmMessage_MetadataWithoutDoneToken_KeepsOsRenderedNotification()
     {

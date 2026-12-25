@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using System.Text.Json;
 using FluentAssertions;
 using FluentValidation.TestHelper;
@@ -40,6 +41,22 @@ public class CreateGoalCommandHandlerTests
 
         _userDateService.GetUserTodayAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>())
             .Returns(Today);
+    }
+
+    [Theory]
+    [InlineData(null, 5)]
+    [InlineData(2, 2)]
+    public async Task Handle_NewGoal_GoesAfterTheLastGoalUnlessThePositionIsGiven(int? position, int expected)
+    {
+        _goalRepo.ProjectAsync(Arg.Any<Expression<Func<Goal, bool>>>(),
+                Arg.Any<Func<IQueryable<Goal>, IQueryable<int>>>(), Arg.Any<CancellationToken>())
+            .Returns([4]);
+        var command = new CreateGoalCommand(UserId, "Read", null, 10, "books", null);
+        if (position is { } given) command = command with { Position = given };
+
+        (await _handler.Handle(command, CancellationToken.None)).IsSuccess.Should().BeTrue();
+
+        await _goalRepo.Received(1).AddAsync(Arg.Is<Goal>(goal => goal.Position == expected), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -187,7 +204,6 @@ public class CreateGoalCommandHandlerTests
         var second = CreateHabit("Second");
         _habitRepo.FindTrackedAsync(
             Arg.Any<System.Linq.Expressions.Expression<Func<Habit, bool>>>(),
-            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(),
             Arg.Any<CancellationToken>())
             .Returns([first, second]);
         var command = new CreateGoalCommand(UserId, "Goal", null, 10, "units", null, HabitIds: [first.Id, second.Id]);
@@ -207,7 +223,6 @@ public class CreateGoalCommandHandlerTests
     {
         _habitRepo.FindTrackedAsync(
             Arg.Any<System.Linq.Expressions.Expression<Func<Habit, bool>>>(),
-            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(),
             Arg.Any<CancellationToken>())
             .Returns([]);
         var command = new CreateGoalCommand(UserId, "Goal", null, 10, "units", null, HabitIds: [Guid.NewGuid()]);
@@ -260,7 +275,6 @@ public class CreateGoalCommandHandlerTests
         habit.Log(Today, advanceDueDate: false);
         _habitRepo.FindTrackedAsync(
             Arg.Any<System.Linq.Expressions.Expression<Func<Habit, bool>>>(),
-            Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(),
             Arg.Any<CancellationToken>())
             .Returns([habit]);
         Goal? createdGoal = null;

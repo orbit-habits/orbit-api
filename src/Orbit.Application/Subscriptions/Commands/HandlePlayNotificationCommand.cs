@@ -59,7 +59,7 @@ public partial class HandlePlayNotificationCommandHandler(
         if (claimRow is null) return Result.Success();
         var leaseId = claimRow.ProcessingLeaseId
             ?? throw new InvalidOperationException("The Play notification claim has no processing lease.");
-        var stateCommitted = false;
+        var isCompleted = false;
 
         try
         {
@@ -76,11 +76,10 @@ public partial class HandlePlayNotificationCommandHandler(
                 if (current.ProcessingLeaseId != leaseId)
                     throw new BillingProviderException("The Play notification processing lease was replaced.");
                 claimRow = current;
-                var user = state is null ? null : await ResolveNotificationUserAsync(notification, state, token);
+                var user = state is null ? null : await LockNotificationUserAsync(
+                    notification, notification.PurchaseToken, state, token);
                 if (user is not null && state is not null)
                 {
-                    await unitOfWork.AcquireUserRowLockAsync(user.Id, token);
-                    await userRepository.ReloadAsync(user, token);
                     var couponId = ApplySubscriptionState(user, state, notification.PurchaseToken,
                         notification.NotificationType, state.GrantsOrbitPro(_settings));
                     if (!string.IsNullOrEmpty(couponId))
@@ -90,11 +89,19 @@ public partial class HandlePlayNotificationCommandHandler(
                         processedNotificationRepository.Update(claimRow);
                     }
                 }
-                claimRow.Complete(leaseId, _clock.GetUtcNow().UtcDateTime);
+                if (user is null || !NeedsAcknowledgement(state))
+                    claimRow.Complete(leaseId, _clock.GetUtcNow().UtcDateTime);
                 await unitOfWork.SaveChangesAsync(token);
                 return user;
             }, processing.Token);
-            stateCommitted = true;
+            if (outcome is not null && state is not null && NeedsAcknowledgement(state))
+            {
+                await playBilling.AcknowledgeAsync(state.ProductId, notification.PurchaseToken, processing.Token,
+                    state.AccountToAttach(outcome.Id));
+                claimRow.Complete(leaseId, _clock.GetUtcNow().UtcDateTime);
+                await unitOfWork.SaveChangesAsync(cancellationToken);
+            }
+            isCompleted = true;
             if (outcome is { } updatedUser && state is not null)
             {
                 await QueueCouponAsync(claimRow, cancellationToken);
@@ -104,13 +111,13 @@ public partial class HandlePlayNotificationCommandHandler(
         }
         catch (BillingProviderException ex)
         {
-            if (!stateCommitted) await ReleaseClaimAsync(messageId, leaseId);
+            if (!isCompleted) await ReleaseClaimAsync(messageId, leaseId);
             LogVerifyFailed(logger, ex, notification.NotificationType);
             return Result.Failure(ErrorMessages.PlayNotificationVerificationFailed);
         }
         catch
         {
-            if (!stateCommitted) await ReleaseClaimAsync(messageId, leaseId);
+            if (!isCompleted) await ReleaseClaimAsync(messageId, leaseId);
             throw;
         }
     }
@@ -176,16 +183,44 @@ public partial class HandlePlayNotificationCommandHandler(
         await processedNotificationRepository.DeleteAsync(p => p.MessageId == messageId && p.ProcessingLeaseId == leaseId, CancellationToken.None);
     }
 
+    /// <summary>Locks the account of the purchase. Null when no account has it, or when the account has a newer purchase.</summary>
+    private async Task<User?> LockNotificationUserAsync(
+        SubscriptionNotification notification, string purchaseToken, PlaySubscriptionState state, CancellationToken cancellationToken)
+    {
+        var user = await ResolveNotificationUserAsync(notification, state, cancellationToken);
+        if (user is null)
+            return null;
+
+        await unitOfWork.AcquireUserRowLockAsync(user.Id, cancellationToken);
+        await userRepository.ReloadAsync(user, cancellationToken);
+        if (CanApplyTo(user, state, purchaseToken))
+            return user;
+
+        LogOlderPurchase(logger, notification.NotificationType, user.Id);
+        return null;
+    }
+
     private async Task<User?> ResolveNotificationUserAsync(
         SubscriptionNotification notification, PlaySubscriptionState state, CancellationToken cancellationToken)
     {
         var user = await userRepository.FindOneTrackedIgnoringFiltersAsync(
             u => u.PlayPurchaseToken == notification.PurchaseToken, cancellationToken);
 
+        if (user is null && state.AccountId() is { } accountId)
+        {
+            user = await userRepository.FindOneTrackedIgnoringFiltersAsync(u => u.Id == accountId, cancellationToken);
+        }
+
         if (user is null && !string.IsNullOrEmpty(state.LinkedPurchaseToken))
         {
             user = await userRepository.FindOneTrackedIgnoringFiltersAsync(
                 u => u.PlayPurchaseToken == state.LinkedPurchaseToken, cancellationToken);
+        }
+
+        if (user is null && !string.IsNullOrEmpty(state.ExpiredPurchaseToken))
+        {
+            user = await userRepository.FindOneTrackedIgnoringFiltersAsync(
+                u => u.PlayPurchaseToken == state.ExpiredPurchaseToken, cancellationToken);
         }
 
         if (user is null)
@@ -194,7 +229,7 @@ public partial class HandlePlayNotificationCommandHandler(
             return null;
         }
 
-        if (Guid.TryParse(state.ObfuscatedAccountId, out var purchaseAccountId) && purchaseAccountId != user.Id)
+        if (state.AccountId() is { } purchaseAccountId && purchaseAccountId != user.Id)
         {
             LogAccountMismatch(logger, user.Id);
             return null;
@@ -202,6 +237,22 @@ public partial class HandlePlayNotificationCommandHandler(
 
         return user;
     }
+
+    private bool NeedsAcknowledgement(PlaySubscriptionState? state) =>
+        state is { IsAcknowledged: false } && state.GrantsOrbitPro(_settings);
+
+    /// <summary>
+    /// Google sends messages again and in any order. A purchase that the account does not hold yet may only add access,
+    /// so a late message of an older purchase never ends or shortens the subscription that replaced it. A change of plan that
+    /// is pending or was canceled does not end the paid purchase that it names.
+    /// https://developer.android.com/google/play/billing/rtdn-reference
+    /// </summary>
+    private bool CanApplyTo(User user, PlaySubscriptionState state, string purchaseToken) =>
+        state.GrantsOrbitPro(_settings)
+            ? state.Follows(purchaseToken, user.PlayPurchaseToken)
+                || string.IsNullOrEmpty(user.PlayPurchaseToken)
+                || !(user.PlayCoverageExpiresAtUtc >= state.ExpiresAt)
+            : user.PlayPurchaseToken == purchaseToken;
 
     private string? ApplySubscriptionState(
         User user, PlaySubscriptionState state, string purchaseToken, int notificationType, bool grantsPro)
@@ -262,6 +313,8 @@ public partial class HandlePlayNotificationCommandHandler(
     [LoggerMessage(EventId = 6, Level = LogLevel.Warning, Message = "Play RTDN account mismatch for user {UserId}; skipping")]
     private static partial void LogAccountMismatch(ILogger logger, Guid userId);
 
+    [LoggerMessage(EventId = 7, Level = LogLevel.Information, Message = "Skipping Play RTDN type {NotificationType} of an older purchase of user {UserId}")]
+    private static partial void LogOlderPurchase(ILogger logger, int notificationType, Guid userId);
 
     private sealed class PubSubEnvelope
     {

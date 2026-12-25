@@ -37,17 +37,23 @@ public class GetXpHistoryQueryHandler(
         if (!unlocked)
             return Result.PayGateFailure<XpHistoryResponse>("XP insights are a Pro feature. Upgrade to unlock!");
 
-        var fromUtc = request.DateFrom.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
-        var toExclusiveUtc = request.DateTo.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+        var timeZone = TimeZoneHelper.FindTimeZone(user.TimeZone, userId: user.Id);
+        var localStartUtc = TimeZoneHelper.StartOfDayUtc(request.DateFrom, timeZone);
+        var toExclusiveUtc = TimeZoneHelper.StartOfDayUtc(request.DateTo.AddDays(1), timeZone);
+        var baselineDate = DateOnly.FromDateTime(localStartUtc);
+        var fromUtc = baselineDate.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
 
-        var baseline = await history.ReadBaselineAsync(request.UserId, request.DateFrom, cancellationToken);
+        var baseline = await history.ReadBaselineAsync(request.UserId, baselineDate, cancellationToken);
 
-        var inRangeRows = await xpAwardLogRepository.FindAsync(
+        var rows = await xpAwardLogRepository.FindAsync(
             x => x.UserId == request.UserId && x.AwardedAtUtc >= fromUtc && x.AwardedAtUtc < toExclusiveUtc,
             cancellationToken);
 
-        var dailyByDate = inRangeRows
-            .GroupBy(r => DateOnly.FromDateTime(r.AwardedAtUtc))
+        baseline += rows.Where(r => r.AwardedAtUtc < localStartUtc).Sum(r => r.Amount);
+        var dailyByDate = rows
+            .Where(r => r.AwardedAtUtc >= localStartUtc)
+            .GroupBy(r => DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(
+                DateTime.SpecifyKind(r.AwardedAtUtc, DateTimeKind.Utc), timeZone)))
             .ToDictionary(g => g.Key, g => g.Sum(r => r.Amount));
 
         var points = new List<XpHistoryPoint>();

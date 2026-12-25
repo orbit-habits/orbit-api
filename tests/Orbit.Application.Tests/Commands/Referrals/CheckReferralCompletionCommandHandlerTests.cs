@@ -93,6 +93,7 @@ public class CheckReferralCompletionCommandHandlerTests : IDisposable
     [Fact]
     public async Task Handle_ThreeDistinctDays_GrantsBothPartiesOnceAndQueuesDelivery()
     {
+        _referrer.StartTrial(_nowAtUtc.AddDays(-1));
         await QualifyingLogsAsync();
         var earliestExpiryAtUtc = DateTime.UtcNow.AddDays(7);
         (await RunAsync()).IsSuccess.Should().BeTrue();
@@ -245,6 +246,7 @@ public class CheckReferralCompletionCommandHandlerTests : IDisposable
     [Fact]
     public async Task Handle_ConcurrentLoser_ReturnsSuccessAndOnlyWinnerGrants()
     {
+        _referred.StartTrial(_nowAtUtc.AddDays(-1));
         await QualifyingLogsAsync();
         using var winnerDb = new OrbitDbContext(_options);
         var winnerWork = Substitute.For<IUnitOfWork>().PassThroughTransactions();
@@ -395,6 +397,33 @@ public class CheckReferralCompletionCommandHandlerTests : IDisposable
 
         _referrer.ReferralCouponId.Should().Be("coupon_play");
         await rewards.DidNotReceive().ApplyCouponToSubscriptionAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_SecondCouponBeforeTheFirstIsUsed_KeepsBothForTwoPurchases()
+    {
+        _referrer.SetPlaySubscription("play_current", _nowAtUtc.AddDays(30));
+        _referrer.SetReferralCoupon("coupon_first");
+        await _db.SaveChangesAsync();
+        await QualifyingLogsAsync();
+        await RunAsync();
+        var rewards = Substitute.For<IReferralRewardService>();
+        rewards.CreateReferralCouponAsync(_referrer.Id, Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns("coupon_second");
+        var job = new DeliverReferralRewardJob(_repos, rewards, Substitute.For<IPushNotificationService>(), _work);
+        var consumer = new Orbit.Application.Subscriptions.Services.PlayReferralCouponConsumer(
+            Microsoft.Extensions.Options.Options.Create(new Orbit.Application.Common.GooglePlaySettings { ReferralOfferId = "referral10" }),
+            _jobs, Microsoft.Extensions.Logging.Abstractions.NullLogger<Orbit.Application.Subscriptions.Services.PlayReferralCouponConsumer>.Instance);
+        var offer = new Orbit.Application.Common.PlaySubscriptionState(true, _nowAtUtc.AddDays(60), SubscriptionInterval.Monthly,
+            true, "orbit_pro", null, null, "referral10");
+
+        await job.ExecuteAsync(_referral.Id, _referrer.Id, CancellationToken.None);
+        await job.ExecuteAsync(_referral.Id, _referrer.Id, CancellationToken.None);
+        _db.ChangeTracker.Clear();
+        var stored = await _db.Users.SingleAsync(u => u.Id == _referrer.Id);
+
+        consumer.ConsumeOnNewPurchase(stored, offer, "play_next").Should().Be("coupon_first");
+        consumer.ConsumeOnNewPurchase(stored, offer, "play_after_next").Should().Be("coupon_second");
+        stored.ReferralCouponId.Should().BeNull();
     }
 
     [Fact]

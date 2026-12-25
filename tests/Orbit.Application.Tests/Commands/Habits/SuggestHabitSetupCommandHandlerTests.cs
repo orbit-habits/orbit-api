@@ -204,12 +204,15 @@ public class SuggestHabitSetupCommandHandlerTests
         var handler = HandlerWithRealPayGate();
 
         var first = await handler.Handle(ScheduleCommand(), CancellationToken.None);
-        MessagesUsed.Should().Be(1);
+        MessagesUsed.Should().Be(0);
         var second = await handler.Handle(ScheduleCommand(), CancellationToken.None);
 
-        MessagesUsed.Should().Be(2);
+        MessagesUsed.Should().Be(0);
         first.IsFailure.Should().BeTrue();
         second.IsFailure.Should().BeTrue();
+        AnswerBothModelCalls();
+        (await handler.Handle(ScheduleCommand(), CancellationToken.None)).IsSuccess.Should().BeTrue();
+        MessagesUsed.Should().Be(1);
     }
 
     [Fact]
@@ -363,5 +366,17 @@ public class SuggestHabitSetupCommandHandlerTests
         states.Select(state => state["OutcomeCode"]).Should().Equal("ai", "cache");
         states.Should().OnlyContain(state => state.ContainsKey("SuggestionMs") && state.ContainsKey("LatencyMs"));
         states.SelectMany(state => state.Values).Should().NotContain("Call Alice");
+    }
+
+    [Fact]
+    public async Task Handle_AiFails_GivesTheMessageBack()
+    {
+        _payGate.TryConsumeAiMessage(UserId, _unitOfWork, Arg.Any<CancellationToken>()).Returns(Result.Success());
+        _suggestionService.SuggestSetupAsync("Run", "en", Arg.Any<CancellationToken>())
+            .Returns(Result.Failure<HabitSetupSuggestion>("AI service temporarily unavailable"));
+
+        await _handler.Handle(new SuggestHabitSetupCommand(UserId, "Run", "en"), CancellationToken.None);
+
+        await _payGate.Received(1).RefundLastAiMessage(UserId, _unitOfWork, Arg.Any<CancellationToken>());
     }
 }

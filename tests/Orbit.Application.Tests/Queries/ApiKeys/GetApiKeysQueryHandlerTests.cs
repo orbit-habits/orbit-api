@@ -202,4 +202,21 @@ public class GetApiKeysQueryHandlerTests : IAsyncLifetime
         response.IsRevoked.Should().BeFalse();
         response.LastUsedAtUtc.Should().BeNull();
     }
+
+    [Fact]
+    public async Task Handle_RevokedAndExpiredKeys_ReadsAndSendsOnlyTheActiveOnes()
+    {
+        var active = ApiKey.Create(UserId, "Active").Value.Entity;
+        var revoked = ApiKey.Create(UserId, "Revoked").Value.Entity;
+        revoked.Revoke();
+        var expired = ApiKey.Create(UserId, "Expired").Value.Entity;
+        typeof(ApiKey).GetProperty(nameof(ApiKey.ExpiresAtUtc))!.SetValue(expired, DateTime.UtcNow.AddMinutes(-1));
+        var stored = new[] { active, revoked, expired };
+        _apiKeyRepo.FindAsync(Arg.Any<Expression<Func<ApiKey, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => stored.Where(call.Arg<Expression<Func<ApiKey, bool>>>().Compile()).ToList());
+
+        var result = await _handler.Handle(new GetApiKeysQuery(UserId), CancellationToken.None);
+
+        result.Value.Should().ContainSingle().Which.Name.Should().Be("Active");
+    }
 }

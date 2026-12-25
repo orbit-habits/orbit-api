@@ -45,6 +45,20 @@ public static class TimeZoneHelper
         }
     }
 
+    /// <summary>
+    /// The first UTC instant of a local day. When the clock skips midnight, the day starts at the end of the gap.
+    /// When midnight happens two times, the day starts at the first one.
+    /// </summary>
+    public static DateTime StartOfDayUtc(DateOnly date, TimeZoneInfo timeZone)
+    {
+        var midnight = date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified);
+        while (timeZone.IsInvalidTime(midnight))
+            midnight = midnight.AddMinutes(1);
+        return timeZone.IsAmbiguousTime(midnight)
+            ? new DateTimeOffset(midnight, timeZone.GetAmbiguousTimeOffsets(midnight).Max()).UtcDateTime
+            : TimeZoneInfo.ConvertTimeToUtc(midnight, timeZone);
+    }
+
     public static bool IsBrazilTimeZone(string? timeZoneId)
     {
         if (string.IsNullOrWhiteSpace(timeZoneId))

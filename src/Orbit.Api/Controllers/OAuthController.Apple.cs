@@ -48,13 +48,13 @@ public partial class OAuthController
         Response.Headers["Referrer-Policy"] = "no-referrer";
         if (request.Error is not null || string.IsNullOrEmpty(request.Code) || request.State.Length > 256
             || request.Code.Length > 4096 || request.User?.Length > 16_384)
-            return Unauthorized();
+            return InvalidGoogleState();
         var result = await flow.CompleteAsync(request.State, request.Code, request.User, true, cancellationToken);
         if (result.IsFailure)
-            return Unauthorized();
+            return InvalidGoogleState();
         var context = JsonSerializer.Deserialize<ConsentEntry>(result.Value.Request.McpContext!);
         if (context is null)
-            return Unauthorized();
+            return InvalidGoogleState();
         if (!OAuthRedirectUri.IsValid(context.RedirectUri))
             return InvalidGoogleState();
         var client = await ValidateClientAsync(context.ClientId, context.RedirectUri, cancellationToken);

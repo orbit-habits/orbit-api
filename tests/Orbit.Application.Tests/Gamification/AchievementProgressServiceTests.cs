@@ -162,6 +162,21 @@ public class AchievementProgressServiceTests
     }
 
     [Fact]
+    public async Task LoadAsync_EveryVolumeAchievementEarned_SkipsTheCompletionCount()
+    {
+        var user = CreateUser();
+        StubHabits(CreateHabit());
+        StubCounts();
+        var earned = AchievementDefinitions.All
+            .Where(definition => definition.Metric == ProgressMetric.TotalCompletions)
+            .Select(definition => definition.Id).ToHashSet();
+
+        await _service.LoadAsync(user, earned, CancellationToken.None);
+
+        await _habitLogRepo.DidNotReceive().CountAsync(Arg.Any<Expression<Func<HabitLog, bool>>>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task LoadAsync_NoHabits_SkipsAllLogQueries()
     {
         var user = CreateUser();

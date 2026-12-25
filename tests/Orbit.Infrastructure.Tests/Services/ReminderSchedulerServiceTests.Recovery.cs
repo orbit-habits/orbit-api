@@ -34,7 +34,7 @@ public partial class ReminderSchedulerServiceTests
         var retry = false;
         var sender = Substitute.For<IApnsPushSender>();
         sender.SendAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(),
-            Arg.Any<CancellationToken>(), Arg.Any<string?>(), Arg.Any<IReadOnlyDictionary<string, string>?>())
+            Arg.Any<CancellationToken>(), Arg.Any<string?>(), Arg.Any<IReadOnlyDictionary<string, string>?>(), Arg.Any<TimeSpan?>())
             .Returns(async call =>
             {
                 var body = call.ArgAt<string>(2);
@@ -82,7 +82,7 @@ public partial class ReminderSchedulerServiceTests
         await db.SaveChangesAsync();
         var sender = Substitute.For<IApnsPushSender>();
         sender.SendAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(),
-            Arg.Any<CancellationToken>(), Arg.Any<string?>(), Arg.Any<IReadOnlyDictionary<string, string>?>())
+            Arg.Any<CancellationToken>(), Arg.Any<string?>(), Arg.Any<IReadOnlyDictionary<string, string>?>(), Arg.Any<TimeSpan?>())
             .Returns(call => call.ArgAt<string>(2) == "Delivered" ? ApnsDeliveryOutcome.Delivered : ApnsDeliveryOutcome.Retained);
         var push = new PushNotificationService(db, Options.Create(new VapidSettings()),
             NullLogger<PushNotificationService>.Instance, new HttpClient(), sender, Substitute.For<IWnsPushSender>());
@@ -94,16 +94,16 @@ public partial class ReminderSchedulerServiceTests
         rows.Single(row => row.Id == delivered.Id).PushSentAtUtc.Should().NotBeNull();
         rows.Single(row => row.Id == retry.Id).PushSentAtUtc.Should().BeNull();
         sender.SendAsync(Arg.Any<string>(), Arg.Any<string>(), "Retry", Arg.Any<string?>(),
-            Arg.Any<CancellationToken>(), Arg.Any<string?>(), Arg.Any<IReadOnlyDictionary<string, string>?>())
+            Arg.Any<CancellationToken>(), Arg.Any<string?>(), Arg.Any<IReadOnlyDictionary<string, string>?>(), Arg.Any<TimeSpan?>())
             .Returns(ApnsDeliveryOutcome.Delivered);
         await service.CheckAndSendReminders(default);
         await service.CheckAndSendReminders(default);
 
         (await db.SentReminders.AsNoTracking().ToListAsync()).Should().OnlyContain(row => row.PushSentAtUtc != null);
         await sender.Received(1).SendAsync("apns-token", habit.Title, "Delivered", "/", Arg.Any<CancellationToken>(),
-            Arg.Any<string?>(), Arg.Any<IReadOnlyDictionary<string, string>?>());
+            Arg.Any<string?>(), Arg.Any<IReadOnlyDictionary<string, string>?>(), Arg.Any<TimeSpan?>());
         await sender.Received(2).SendAsync("apns-token", habit.Title, "Retry", "/", Arg.Any<CancellationToken>(),
-            Arg.Any<string?>(), Arg.Any<IReadOnlyDictionary<string, string>?>());
+            Arg.Any<string?>(), Arg.Any<IReadOnlyDictionary<string, string>?>(), Arg.Any<TimeSpan?>());
     }
 
     [Fact]

@@ -111,11 +111,11 @@ public partial class PushNotificationService(
                             if (logger.IsEnabled(LogLevel.Warning)) LogFcmNotInitialized(logger, 1);
                             return;
                         }
-                        await messaging.SendAsync(CreateFcmMessage(sub.Endpoint, d.Title, d.Body, d.Url, d.Data), token);
+                        await messaging.SendAsync(CreateFcmMessage(sub.Endpoint, d.Title, d.Body, d.Url, d.Data, d.TimeToLive), token);
                         success = true;
                         break;
                     case PushTransport.Apns:
-                        var apns = await apnsSender.SendAsync(sub.Endpoint, d.Title, d.Body, d.Url, deadline.Token, sub.ApnsTopic, d.Data);
+                        var apns = await apnsSender.SendAsync(sub.Endpoint, d.Title, d.Body, d.Url, deadline.Token, sub.ApnsTopic, d.Data, d.TimeToLive);
                         if (apns == ApnsDeliveryOutcome.Stale) stale.Add(sub);
                         success = apns == ApnsDeliveryOutcome.Delivered;
                         break;
@@ -183,7 +183,7 @@ public partial class PushNotificationService(
             try
             {
                 var response = await SendFcmBatchAsync(chunk.Select(s => CreateFcmMessage(s.Subscription.Endpoint,
-                    s.Delivery.Title, s.Delivery.Body, s.Delivery.Url, s.Delivery.Data)).ToList(), ct);
+                    s.Delivery.Title, s.Delivery.Body, s.Delivery.Url, s.Delivery.Data, s.Delivery.TimeToLive)).ToList(), ct);
                 ct.ThrowIfCancellationRequested();
                 for (var i = 0; i < response.Responses.Count; i++)
                 {
@@ -202,7 +202,7 @@ public partial class PushNotificationService(
                     try
                     {
                         var d = send.Delivery;
-                        await messaging.SendAsync(CreateFcmMessage(send.Subscription.Endpoint, d.Title, d.Body, d.Url, d.Data), token);
+                        await messaging.SendAsync(CreateFcmMessage(send.Subscription.Endpoint, d.Title, d.Body, d.Url, d.Data, d.TimeToLive), token);
                         delivered.TryAdd(send.DeliveryIndex, 0);
                     }
                     catch (Exception failure) when (!token.IsCancellationRequested)
@@ -326,7 +326,7 @@ public partial class PushNotificationService(
     private static bool IsTransient(HttpStatusCode? status) =>
         status is HttpStatusCode.TooManyRequests || (int?)status >= 500;
 
-    internal static Message CreateFcmMessage(string token, string title, string body, string? url, IReadOnlyDictionary<string, string>? metadata = null)
+    internal static Message CreateFcmMessage(string token, string title, string body, string? url, IReadOnlyDictionary<string, string>? metadata = null, TimeSpan? timeToLive = null)
     {
         var data = metadata is null ? new Dictionary<string, string>() : new Dictionary<string, string>(metadata);
         if (url is not null)
@@ -342,7 +342,7 @@ public partial class PushNotificationService(
             return new Message
             {
                 Token = token,
-                Android = new AndroidConfig { Priority = Priority.High },
+                Android = new AndroidConfig { Priority = Priority.High, TimeToLive = timeToLive },
                 Data = data
             };
         }
@@ -351,8 +351,9 @@ public partial class PushNotificationService(
         {
             Token = token,
             Notification = new Notification { Title = title, Body = body },
-            Android = data.TryGetValue("tag", out var tag)
-                ? new AndroidConfig { Notification = new AndroidNotification { Tag = tag } } : null,
+            Android = data.TryGetValue("tag", out var tag) || timeToLive is not null
+                ? new AndroidConfig { TimeToLive = timeToLive, Notification = tag is null ? null : new AndroidNotification { Tag = tag } }
+                : null,
             Data = data
         };
     }

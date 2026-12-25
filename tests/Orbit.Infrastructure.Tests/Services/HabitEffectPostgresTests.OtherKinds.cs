@@ -440,11 +440,8 @@ public sealed partial class HabitEffectPostgresTests
     /// <summary>Records, for each push of a person, whether the unit of work of the request holds an open transaction.</summary>
     private sealed class TransactionRecordingPush(IUnitOfWork unitOfWork, List<bool> openTransactions) : IPushNotificationService
     {
-        public Task SendToUserAsync(Guid userId, string title, string body, string? url = null, CancellationToken cancellationToken = default)
-        {
-            openTransactions.Add(unitOfWork.HasActiveTransaction);
-            return Task.CompletedTask;
-        }
+        public Task SendToUserAsync(Guid userId, string title, string body, string? url = null, CancellationToken cancellationToken = default) =>
+            TrySendToUserAsync(userId, title, body, url, cancellationToken);
 
         public Task<IReadOnlySet<int>> TrySendManyAsync(IReadOnlyList<PushDelivery> deliveries, CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlySet<int>>(new HashSet<int>());
@@ -455,7 +452,11 @@ public sealed partial class HabitEffectPostgresTests
         public Task SendManyAsync(IReadOnlyList<PushDelivery> deliveries, CancellationToken cancellationToken = default) => Task.CompletedTask;
 
         public Task<bool> TrySendToUserAsync(Guid userId, string title, string body, string? url = null,
-            CancellationToken cancellationToken = default) => Task.FromResult(true);
+            CancellationToken cancellationToken = default)
+        {
+            openTransactions.Add(unitOfWork.HasActiveTransaction);
+            return Task.FromResult(true);
+        }
 
         public Task<bool> TrySendReminderToUserAsync(Guid userId, string title, string body, IReadOnlyDictionary<string, string> data,
             string? url = null, CancellationToken cancellationToken = default) => Task.FromResult(true);

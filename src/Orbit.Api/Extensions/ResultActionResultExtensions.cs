@@ -45,6 +45,7 @@ public static class ResultActionResultExtensions
 
         [ErrorCodes.DuplicateTagName] = StatusCodes.Status409Conflict,
         [ErrorCodes.AlreadyReferred] = StatusCodes.Status409Conflict,
+        [ErrorCodes.SubscriptionAlreadyActive] = StatusCodes.Status409Conflict,
         [ErrorCodes.SkipUndoConflict] = StatusCodes.Status409Conflict,
         [ErrorCodes.ConcurrentUpdateConflict] = StatusCodes.Status409Conflict,
         [ErrorCodes.StreakRepairUnavailable] = StatusCodes.Status409Conflict,

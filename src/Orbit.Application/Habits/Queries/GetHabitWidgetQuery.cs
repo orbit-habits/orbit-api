@@ -54,7 +54,7 @@ public class GetHabitWidgetQueryHandler(
             cancellationToken,
             user.WeekStartDay);
 
-        var habits = await LoadWidgetHabits(request.UserId, today, cancellationToken);
+        var habits = await LoadWidgetHabits(request.UserId, today, user.WeekStartDay, cancellationToken);
         var dueDateResolution = await HabitDueDateResolutionLoader.LoadAsync(
             request.UserId,
             habitLogRepository,
@@ -95,6 +95,7 @@ public class GetHabitWidgetQueryHandler(
     private async Task<IReadOnlyList<Habit>> LoadWidgetHabits(
         Guid userId,
         DateOnly today,
+        int weekStartDay,
         CancellationToken cancellationToken)
     {
         var rows = await habitRepository.ProjectAsync(
@@ -115,7 +116,7 @@ public class GetHabitWidgetQueryHandler(
         if (habits.Count == 0)
             return habits;
 
-        var logs = await LoadWidgetLogs(habits, today, cancellationToken);
+        var logs = await LoadWidgetLogs(habits, today, weekStartDay, cancellationToken);
         foreach (var habit in habits)
             habit.LoadScheduleLogsForRead(logs[habit.Id]
                 .Select(log => HabitLog.FromSummaryRead(log.HabitId, log.Date, log.Value)));
@@ -125,11 +126,13 @@ public class GetHabitWidgetQueryHandler(
     /// <summary>
     /// Reads the logs of the two days that the widget can show. A recurring habit with an open day before today
     /// also needs older logs, because a log on a missed day means that the habit is not overdue. One bound serves
-    /// all these habits: the oldest open day of them.
+    /// all these habits: the oldest open day of them. A flexible habit needs the logs of its current period, because
+    /// they tell if its goal is met.
     /// </summary>
     private async Task<ILookup<Guid, WidgetLogRow>> LoadWidgetLogs(
         List<Habit> habits,
         DateOnly today,
+        int weekStartDay,
         CancellationToken cancellationToken)
     {
         var tomorrow = today.AddDays(1);
@@ -142,11 +145,16 @@ public class GetHabitWidgetQueryHandler(
         var readFrom = today.AddDays(-AppConstants.MaxReadRangeDays);
         if (openFrom < readFrom)
             openFrom = readFrom;
+        var flexible = habits.Where(habit => habit.Schedule == HabitSchedule.Flexible).ToList();
+        var flexibleIds = flexible.Select(habit => habit.Id).ToList();
+        var periodFrom = flexible.Select(habit => HabitScheduleService.GetWindowStart(habit, today, weekStartDay))
+            .Append(today).Min();
 
         var logs = await habitLogRepository.ProjectAsync(
             log => log.Date <= tomorrow
                 && ((habitIds.Contains(log.HabitId) && log.Date >= today)
-                    || (missableIds.Contains(log.HabitId) && log.Date >= openFrom)),
+                    || (missableIds.Contains(log.HabitId) && log.Date >= openFrom)
+                    || (flexibleIds.Contains(log.HabitId) && log.Date >= periodFrom)),
             query => query.Select(log => new WidgetLogRow(log.HabitId, log.Date, log.Value)),
             cancellationToken);
         return logs.ToLookup(log => log.HabitId);
@@ -183,7 +191,10 @@ public class GetHabitWidgetQueryHandler(
         IReadOnlySet<Guid> dueDateResolution)
     {
         var scheduledDates = HabitScheduleService.GetScheduledDates(habit, date, date, weekStartDay);
-        return scheduledDates.Count > 0
+        var isDue = scheduledDates.Count > 0
+            && (habit.Schedule != HabitSchedule.Flexible
+                || HabitScheduleService.IsFlexibleHabitDueOnDate(habit, date, habit.Logs, weekStartDay));
+        return isDue
             || (!habit.IsCompleted && HabitScheduleService.IsOverdueOnDate(
                 habit,
                 date,

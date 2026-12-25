@@ -13798,6 +13798,32 @@
         ],
         "parameters": [
           {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int32",
+              "default": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int32",
+              "default": 50
+            }
+          },
+          {
             "name": "api-version",
             "in": "header",
             "schema": {
@@ -24971,6 +24997,22 @@
               ],
               "format": "int32"
             }
+          },
+          "intervalWeeks": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "startDate": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date"
           }
         }
       },
@@ -34008,7 +34050,6 @@
       "UpdateGoalRequest": {
         "required": [
           "title",
-          "description",
           "targetValue",
           "unit"
         ],
@@ -34016,12 +34057,6 @@
         "properties": {
           "title": {
             "type": "string"
-          },
-          "description": {
-            "type": [
-              "null",
-              "string"
-            ]
           },
           "targetValue": {
             "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
@@ -34040,6 +34075,12 @@
               "string"
             ],
             "format": "date"
+          },
+          "description": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },

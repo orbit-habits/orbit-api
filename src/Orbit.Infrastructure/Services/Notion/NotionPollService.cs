@@ -13,6 +13,12 @@ internal sealed class NotionPollService(OrbitDbContext db, NotionAccessGate gate
     IUserDateService dates, IUnitOfWork unitOfWork, TimeProvider clock,
     IProductAnalytics analytics, ILogger<NotionPollService> logger)
 {
+    /// <summary>
+    /// Less than the 15 minutes between two runs of the job. A poll stores a time a little after the start of its run,
+    /// so a full 15 minutes would skip each second run.
+    /// </summary>
+    internal static readonly TimeSpan MinimumPollAge = TimeSpan.FromMinutes(14);
+
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     public async Task PollAsync(Guid userId, CancellationToken ct)
@@ -21,12 +27,12 @@ internal sealed class NotionPollService(OrbitDbContext db, NotionAccessGate gate
         var connection = await db.NotionConnections.AsNoTracking().SingleOrDefaultAsync(c => c.UserId == userId, ct);
         if (connection is null || connection.Status == NotionConnectionStatus.ReconnectRequired) return;
         var nowUtc = clock.GetUtcNow().UtcDateTime;
-        if (connection.LastPollAtUtc > nowUtc.AddMinutes(-15)) return;
+        if (connection.LastPollAtUtc > nowUtc - MinimumPollAge) return;
         var user = await db.Users.AsNoTracking().SingleOrDefaultAsync(u => u.Id == userId, ct);
         if (user is null || !user.HasProAccess) return;
         var today = await dates.GetUserTodayAsync(userId, ct);
         var userTimeZone = TimeZoneHelper.FindTimeZone(user.TimeZone, logger, userId);
-        var cutoff = nowUtc.AddMinutes(-15);
+        var cutoff = nowUtc - MinimumPollAge;
         var claimed = await db.NotionConnections.Where(c => c.Id == connection.Id
             && c.Status != NotionConnectionStatus.ReconnectRequired
             && (c.LastPollAtUtc == null || c.LastPollAtUtc <= cutoff))

@@ -68,14 +68,22 @@ public class PayGateService(
         return consumption.IsSuccess ? Result.Success() : consumption.PropagateError();
     }
 
-    public async Task<Result> RefundAiMessage(Guid userId, DateOnly reservedDate, IUnitOfWork unitOfWork,
-        CancellationToken ct = default)
+    public Task<Result> RefundLastAiMessage(Guid userId, IUnitOfWork unitOfWork, CancellationToken ct = default) =>
+        RefundAsync(userId, user => user.AiMessagesLocalDate, unitOfWork, ct);
+
+    public Task<Result> RefundAiMessage(Guid userId, DateOnly reservedDate, IUnitOfWork unitOfWork,
+        CancellationToken ct = default) =>
+        RefundAsync(userId, _ => reservedDate, unitOfWork, ct);
+
+    private async Task<Result> RefundAsync(Guid userId, Func<User, DateOnly?> reservedDate, IUnitOfWork unitOfWork,
+        CancellationToken ct)
     {
         var refund = await ConcurrencyRetry.ExecuteAsync(userRepository, unitOfWork,
             token => userRepository.FindOneTrackedAsync(user => user.Id == userId, cancellationToken: token),
             user =>
             {
-                user.RefundAiMessage(reservedDate);
+                if (reservedDate(user) is { } date)
+                    user.RefundAiMessage(date);
                 return Task.FromResult(Result.Success());
             }, ErrorMessages.UserNotFound, ct);
         return refund.IsSuccess ? Result.Success() : refund.PropagateError();

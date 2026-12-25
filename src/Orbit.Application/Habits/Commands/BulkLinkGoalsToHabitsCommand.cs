@@ -43,7 +43,7 @@ public class BulkLinkGoalsToHabitsCommandHandler(
             .Concat(request.Items.SelectMany(item => item.GoalIds)).ToHashSet();
         var goals = (await goalRepository.FindTrackedAsync(
             goal => goalIds.Contains(goal.Id) && goal.UserId == request.UserId,
-            query => query.Include(goal => goal.Habits).ThenInclude(habit => habit.Logs), cancellationToken)).ToList();
+            query => query.Include(goal => goal.Habits), cancellationToken)).ToList();
 
         var results = new List<BulkLinkGoalsItemResult>();
         var affected = new HashSet<Guid>();
@@ -69,10 +69,7 @@ public class BulkLinkGoalsToHabitsCommandHandler(
             }
             foreach (var goalId in habit.Goals.Select(goal => goal.Id).Concat(item.GoalIds))
                 affected.Add(goalId);
-            foreach (var existing in habit.Goals.ToList())
-                habit.RemoveGoal(existing);
-            foreach (var goal in requested)
-                habit.AddGoal(goal);
+            habit.ReplaceGoals(requested);
             results.Add(new(index, BulkItemStatus.Success, item.HabitId));
         }
 

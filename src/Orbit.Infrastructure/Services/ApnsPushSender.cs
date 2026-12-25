@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -32,7 +33,7 @@ public sealed class ApnsPushSender : IApnsPushSender, IDisposable
         _time = time;
     }
 
-    public async Task<ApnsDeliveryOutcome> SendAsync(string deviceToken, string title, string body, string? url, CancellationToken cancellationToken, string? topic = null, IReadOnlyDictionary<string, string>? data = null)
+    public async Task<ApnsDeliveryOutcome> SendAsync(string deviceToken, string title, string body, string? url, CancellationToken cancellationToken, string? topic = null, IReadOnlyDictionary<string, string>? data = null, TimeSpan? timeToLive = null)
     {
         if (!_settings.IsConfigured || (topic is not null && topic != _settings.DesktopTopic))
             return ApnsDeliveryOutcome.Retained;
@@ -45,10 +46,10 @@ public sealed class ApnsPushSender : IApnsPushSender, IDisposable
         try
         {
             var providerToken = GetProviderToken();
-            var first = await SendToHostAsync(_settings.UseSandbox ? SandboxHost : ProductionHost, deviceToken, title, body, url, data, deliveryTopic, providerToken, cancellationToken);
+            var first = await SendToHostAsync(_settings.UseSandbox ? SandboxHost : ProductionHost, deviceToken, title, body, url, data, deliveryTopic, providerToken, timeToLive, cancellationToken);
             if (first != HostResult.BadDeviceToken || _settings.UseSandbox || !_settings.SandboxFallback)
                 return ToOutcome(first);
-            return ToOutcome(await SendToHostAsync(SandboxHost, deviceToken, title, body, url, data, deliveryTopic, providerToken, cancellationToken));
+            return ToOutcome(await SendToHostAsync(SandboxHost, deviceToken, title, body, url, data, deliveryTopic, providerToken, timeToLive, cancellationToken));
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is HttpRequestException or TaskCanceledException or JsonException or CryptographicException or ArgumentException)
         {
@@ -70,7 +71,7 @@ public sealed class ApnsPushSender : IApnsPushSender, IDisposable
         _ => ApnsDeliveryOutcome.Retained
     };
 
-    private async Task<HostResult> SendToHostAsync(string host, string deviceToken, string title, string body, string? url, IReadOnlyDictionary<string, string>? data, string deliveryTopic, string providerToken, CancellationToken cancellationToken)
+    private async Task<HostResult> SendToHostAsync(string host, string deviceToken, string title, string body, string? url, IReadOnlyDictionary<string, string>? data, string deliveryTopic, string providerToken, TimeSpan? timeToLive, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, $"https://{host}/3/device/{Uri.EscapeDataString(deviceToken)}")
         {
@@ -81,6 +82,8 @@ public sealed class ApnsPushSender : IApnsPushSender, IDisposable
         request.Headers.Authorization = new AuthenticationHeaderValue("bearer", providerToken);
         request.Headers.Add("apns-topic", deliveryTopic);
         request.Headers.Add("apns-push-type", "alert");
+        if (timeToLive is { } lifetime)
+            request.Headers.Add("apns-expiration", (_time.GetUtcNow() + lifetime).ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture));
         if (data is not null && data.TryGetValue("tag", out var tag))
             request.Headers.Add("apns-collapse-id", tag);
         using var response = await _http.SendAsync(request, cancellationToken);

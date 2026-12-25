@@ -47,44 +47,58 @@ public partial class VerifyPlayPurchaseCommandHandler(
             return Result.Failure<PlayVerifyResponse>(ErrorMessages.PlayPurchaseNotActive);
         }
 
-        if (!Guid.TryParse(state.ObfuscatedAccountId, out var purchaseAccountId) || purchaseAccountId != request.UserId)
+        var isOwner = state.AccountId() is { } purchaseAccountId
+            ? purchaseAccountId == request.UserId
+            : state.Follows(request.PurchaseToken, user.PlayPurchaseToken);
+        if (!isOwner)
         {
             LogAccountMismatch(logger, request.UserId);
             return Result.Failure<PlayVerifyResponse>(ErrorMessages.PlayPurchaseAccountMismatch);
         }
 
+        var verifyResult = await SavePurchaseAsync(request, state, cancellationToken);
+        if (verifyResult.IsFailure)
+            return verifyResult;
+
+        LogPlayPurchaseVerified(logger, request.UserId, state.ExpiresAt);
         if (!state.IsAcknowledged)
-        {
-            try
-            {
-                await playBilling.AcknowledgeAsync(state.ProductId, request.PurchaseToken, cancellationToken);
-            }
-            catch (BillingProviderException ex)
-            {
-                LogAcknowledgeError(logger, ex, request.UserId);
-            }
-        }
-
-        var consumedCouponId = referralCouponConsumer.ConsumeOnNewPurchase(user, state, request.PurchaseToken);
-
-        user.SetPlaySubscription(request.PurchaseToken, state.ExpiresAt, state.Interval, state.IsInGracePeriod);
-        if (!string.IsNullOrEmpty(consumedCouponId))
-            await couponCancellationRepository.AddAsync(PendingCouponCancellation.Create(user.Id, consumedCouponId), cancellationToken);
-        var verifyResult = await SavePlayTokenAsync(request, user, cancellationToken);
-        if (verifyResult.IsSuccess)
-        {
-            LogPlayPurchaseVerified(logger, request.UserId, state.ExpiresAt);
-        }
+            await AcknowledgeAsync(request, state, cancellationToken);
         return verifyResult;
     }
 
-    private async Task<Result<PlayVerifyResponse>> SavePlayTokenAsync(
-        VerifyPlayPurchaseCommand request, User user, CancellationToken cancellationToken)
+    private async Task AcknowledgeAsync(
+        VerifyPlayPurchaseCommand request, PlaySubscriptionState state, CancellationToken cancellationToken)
     {
         try
         {
-            await unitOfWork.SaveChangesAsync(cancellationToken);
-            return BuildResponse(user);
+            await playBilling.AcknowledgeAsync(state.ProductId, request.PurchaseToken, cancellationToken,
+                state.AccountToAttach(request.UserId));
+        }
+        catch (BillingProviderException ex)
+        {
+            LogAcknowledgeError(logger, ex, request.UserId);
+        }
+    }
+
+    private async Task<Result<PlayVerifyResponse>> SavePurchaseAsync(
+        VerifyPlayPurchaseCommand request, PlaySubscriptionState state, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await unitOfWork.ExecuteInTransactionAsync(async ct =>
+            {
+                await unitOfWork.AcquireUserRowLockAsync(request.UserId, ct);
+                var user = await userRepository.FindOneTrackedAsync(u => u.Id == request.UserId, cancellationToken: ct);
+                if (user is null)
+                    return Result.Failure<PlayVerifyResponse>(ErrorMessages.UserNotFound);
+                await userRepository.ReloadAsync(user, ct);
+                var consumedCouponId = referralCouponConsumer.ConsumeOnNewPurchase(user, state, request.PurchaseToken);
+                user.SetPlaySubscription(request.PurchaseToken, state.ExpiresAt, state.Interval, state.IsInGracePeriod);
+                if (!string.IsNullOrEmpty(consumedCouponId))
+                    await couponCancellationRepository.AddAsync(PendingCouponCancellation.Create(user.Id, consumedCouponId), ct);
+                await unitOfWork.SaveChangesAsync(ct);
+                return BuildResponse(user);
+            }, cancellationToken);
         }
         catch (DbUpdateException)
         {
@@ -111,7 +125,6 @@ public partial class VerifyPlayPurchaseCommandHandler(
 
     [LoggerMessage(EventId = 2, Level = LogLevel.Warning, Message = "Play purchase not active for user {UserId}")]
     private static partial void LogPurchaseNotActive(ILogger logger, Guid userId);
-
 
     [LoggerMessage(EventId = 4, Level = LogLevel.Error, Message = "Failed to acknowledge Play purchase for user {UserId}")]
     private static partial void LogAcknowledgeError(ILogger logger, Exception ex, Guid userId);

@@ -6,6 +6,7 @@ using Orbit.Application.ApiKeys.Commands;
 using Orbit.Application.ApiKeys.Services;
 using Orbit.Application.Auth.Services;
 using Orbit.Application.Common;
+using Orbit.Application.Tests.Common;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
@@ -26,6 +27,7 @@ public class CreateApiKeyCommandHandlerTests : IAsyncLifetime
 
     public CreateApiKeyCommandHandlerTests()
     {
+        _unitOfWork.PassThroughTransactions<Result<CreateApiKeyResponse>>();
         _appConfigService.GetAsync(AppConfigKeys.MaxActiveApiKeys, 5, Arg.Any<CancellationToken>()).Returns(5);
         _challengeService = new EmailChallengeService(ChallengeTestDatabase.For(_cache).Store(TimeProvider.System));
         _handler = new CreateApiKeyCommandHandler(
@@ -245,4 +247,20 @@ public class CreateApiKeyCommandHandlerTests : IAsyncLifetime
         EmailChallengeOperation.ApiKeyManagement,
         UserId,
         TimeSpan.FromMinutes(10));
+
+    [Fact]
+    public async Task Handle_TwoRequestsTogether_CountsTheKeysOnlyUnderTheAccountLock()
+    {
+        var isLocked = false;
+        _unitOfWork.AcquireUserRowLockAsync(UserId, Arg.Any<CancellationToken>())
+            .Returns(_ => { isLocked = true; return Task.CompletedTask; });
+        var countedUnderLock = false;
+        _apiKeyRepo.CountAsync(Arg.Any<Expression<Func<ApiKey, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns(_ => { countedUnderLock = isLocked; return 0; });
+
+        var result = await _handler.Handle(new CreateApiKeyCommand(UserId, "My API Key"), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        countedUnderLock.Should().BeTrue();
+    }
 }

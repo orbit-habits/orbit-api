@@ -35,6 +35,8 @@ public sealed class RefineHabitSuggestionQueryHandler(HabitSuggestionService sug
         var reservation = await payGate.TryConsumeAiMessage(request.UserId, unitOfWork, ct);
         if (reservation.IsFailure) return reservation.PropagateError<HabitSuggestionDraft>();
         var result = await suggestions.GenerateAsync(request.UserId, request.Instruction, request.Language, 1, request.Draft, ct);
+        if (result.IsFailure)
+            await payGate.RefundLastAiMessage(request.UserId, unitOfWork, CancellationToken.None);
         return result.IsSuccess ? Result.Success(result.Value.Drafts[0]) : result.PropagateError<HabitSuggestionDraft>();
     }
 }

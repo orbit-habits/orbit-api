@@ -107,7 +107,7 @@ public class BulkRestoreHabitsCommandHandler(
         }
 
         await HabitRestoration.ApplyAsync(
-            request.UserId, restored.Values, goalCompletionService, userStreakService, unitOfWork, userDateService, cancellationToken);
+            request.UserId, restored.Values, habitRepository, goalCompletionService, userStreakService, unitOfWork, userDateService, cancellationToken);
 
         return Result.Success(new BulkRestoreResult(results));
     }

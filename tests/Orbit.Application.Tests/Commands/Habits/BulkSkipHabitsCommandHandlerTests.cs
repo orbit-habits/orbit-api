@@ -282,4 +282,19 @@ public class BulkSkipHabitsCommandHandlerTests
         habit.StartDate.Should().Be(Today);
         habit.Logs.Count(log => log.Value == 0).Should().Be(flexible ? 1 : 0);
     }
+
+    [Theory]
+    [InlineData(-2, 1)]
+    [InlineData(6, 7)]
+    public async Task Handle_OneTimeTask_NeverMovesBeforeItsOwnDueDate(int dueOffset, int expectedOffset)
+    {
+        var task = Habit.Create(new HabitCreateParams(HabitSchedule.OneTime, UserId, "Task", null, null,
+            DueDate: Today.AddDays(dueOffset))).Value;
+        SetupHabitsForUser([task]);
+
+        var result = await _handler.Handle(new BulkSkipHabitsCommand(UserId, [new BulkSkipItem(task.Id)]), CancellationToken.None);
+
+        result.Value.Results[0].Status.Should().Be(BulkItemStatus.Success);
+        task.NextDueDate.Should().Be(Today.AddDays(expectedOffset));
+    }
 }

@@ -28,6 +28,9 @@ public partial class CreateCheckoutCommandHandler(
         if (user is null)
             return Result.Failure<CheckoutResponse>(ErrorMessages.UserNotFound);
 
+        if (user.HasActivePaidSubscription)
+            return Result.Failure<CheckoutResponse>(ErrorMessages.SubscriptionAlreadyActive);
+
         var countryCode = await SubscriptionPricingCountryResolver.ResolveCountryCodeAsync(
             user,
             request.CountryCode,
@@ -52,6 +55,9 @@ public partial class CreateCheckoutCommandHandler(
                 user.SetStripeCustomerId(customerId);
                 await unitOfWork.SaveChangesAsync(cancellationToken);
             }
+
+            if (user.ReadyWaitingReferralCoupon())
+                await unitOfWork.SaveChangesAsync(cancellationToken);
 
             if (!string.IsNullOrEmpty(user.ReferralCouponId))
             {

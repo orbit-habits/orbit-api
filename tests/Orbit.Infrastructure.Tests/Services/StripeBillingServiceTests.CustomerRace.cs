@@ -30,10 +30,8 @@ public partial class StripeBillingServiceTests
                 key.Should().Be($"orbit-customer-create-{UserId}");
                 return remote.GetOrAdd(key, _ => new Customer { Id = "cus_shared" });
             });
-        var checkout = Substitute.For<SessionService>();
-        checkout.CreateAsync(Arg.Any<SessionCreateOptions>(), Arg.Any<RequestOptions>(), Arg.Any<CancellationToken>())
-            .Returns(new Session { Url = "https://checkout.stripe.com/session" });
-        var billing = new StripeBillingService(new(customers, checkout, new Stripe.BillingPortal.SessionService(),
+        var pages = new StripeCheckoutPages(() => DateTime.UtcNow);
+        var billing = new StripeBillingService(new(customers, pages.Service, new Stripe.BillingPortal.SessionService(),
             new SubscriptionService(), new InvoiceService(), new PriceService(), new CouponService()), NullLogger<StripeBillingService>.Instance);
         var settings = Options.Create(new StripeSettings { YearlyPriceIdUsd = "price_yearly_usd", SuccessUrl = SuccessUrl, CancelUrl = CancelUrl });
         var records = Enumerable.Range(0, 2).Select(_ => User.Create("User", "user@example.com").Value).ToArray();
@@ -50,6 +48,7 @@ public partial class StripeBillingServiceTests
         }).ToArray();
         (await Task.WhenAll(requests)).Should().OnlyContain(result => result.IsSuccess);
         remote.Should().ContainSingle();
+        pages.OpenUrls.Should().ContainSingle();
         records.Should().OnlyContain(user => user.StripeCustomerId == "cus_shared");
         await customers.Received(2).CreateAsync(Arg.Any<CustomerCreateOptions>(), Arg.Any<RequestOptions>(), Arg.Any<CancellationToken>());
     }

@@ -40,6 +40,9 @@ public sealed class ApiKeysControllerTests : IDisposable
         var users = Substitute.For<IGenericRepository<User>>();
         users.GetByIdAsync(UserId, Arg.Any<CancellationToken>()).Returns(_user);
         _config.GetAsync(AppConfigKeys.MaxActiveApiKeys, 5, Arg.Any<CancellationToken>()).Returns(5);
+        _unitOfWork.ExecuteInTransactionAsync(
+                Arg.Any<Func<CancellationToken, Task<Result<CreateApiKeyResponse>>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<Func<CancellationToken, Task<Result<CreateApiKeyResponse>>>>()(call.Arg<CancellationToken>()));
         _services = RealMediator.Create(ports => ports
             .AddSingleton(users)
             .AddSingleton(_keys)

@@ -129,7 +129,7 @@ public partial class CreateHabitCommandHandler(
             return subResult.PropagateError<Guid>();
 
         var linkResult = await LinkTagsAndGoalsAsync(
-            habit, request.UserId, request.TagIds, request.GoalIds, today, cancellationToken);
+            habit, request.UserId, request.TagIds, request.GoalIds, cancellationToken);
         if (linkResult.IsFailure)
             return linkResult.PropagateError<Guid>();
 
@@ -166,7 +166,7 @@ public partial class CreateHabitCommandHandler(
         var subPosition = 0;
         foreach (var subTitle in request.SubHabits)
         {
-            var childResult = Habit.Create(new HabitCreateParams(parent.Schedule == HabitSchedule.General ? HabitSchedule.General
+            var childResult = Habit.Create(new HabitCreateParams(parent.Schedule is HabitSchedule.General or HabitSchedule.Flexible ? parent.Schedule
                     : parent.FrequencyUnit is null ? HabitSchedule.OneTime : HabitSchedule.Recurring,
                 request.UserId,
                 subTitle,
@@ -194,7 +194,7 @@ public partial class CreateHabitCommandHandler(
 
     private async Task<Result<IReadOnlyList<Guid>>> LinkTagsAndGoalsAsync(
         Habit habit, Guid userId, IReadOnlyList<Guid>? tagIds,
-        IReadOnlyList<Guid>? goalIds, DateOnly today, CancellationToken cancellationToken)
+        IReadOnlyList<Guid>? goalIds, CancellationToken cancellationToken)
     {
         if (tagIds is { Count: > 0 })
         {
@@ -212,10 +212,9 @@ public partial class CreateHabitCommandHandler(
 
         if (goalIds is { Count: > 0 })
         {
-            var logCutoff = HabitMetricsCalculator.GetStreakLogCutoff(today);
             var goals = await repos.GoalRepository.FindTrackedAsync(
                 g => goalIds.Contains(g.Id) && g.UserId == userId,
-                q => q.Include(g => g.Habits).ThenInclude(h => h.Logs.Where(log => log.Date >= logCutoff)),
+                q => q.Include(g => g.Habits),
                 cancellationToken);
 
             var goalsResolved = OwnershipValidation.AllResolved(goalIds, goals, g => g.Id, ErrorMessages.GoalNotFound);

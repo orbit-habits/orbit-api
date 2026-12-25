@@ -1131,6 +1131,20 @@ public partial class OAuthControllerTests : IDisposable
     }
 
     [Fact]
+    public async Task VerifyCode_PortugueseBrowser_MakesThePortugueseAccount()
+    {
+        _controller.HttpContext.Request.Headers.AcceptLanguage = "pt-BR,pt;q=0.9";
+        _mediator.Send(Arg.Any<VerifyCodeCommand>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Failure<LoginResponse>(ErrorMessages.InvalidVerificationCode));
+
+        await _controller.VerifyCode(new("test@example.com", "123456", "state-abc", "challenge-xyz",
+            "https://claude.ai/api/mcp/auth_callback", "https://claude.ai/oauth/mcp-oauth-client-metadata"), CancellationToken.None);
+
+        await _mediator.Received(1).Send(
+            Arg.Is<VerifyCodeCommand>(command => command.Language == "pt-BR"), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task VerifyCode_Failure_ReturnsBadRequestWithErrorCode()
     {
         _mediator.Send(Arg.Any<VerifyCodeCommand>(), Arg.Any<CancellationToken>())

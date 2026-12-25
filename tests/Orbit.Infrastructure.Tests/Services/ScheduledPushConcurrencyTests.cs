@@ -65,10 +65,10 @@ public sealed class ScheduledPushConcurrencyTests
 
         if (freeze)
             await new StreakFreezeAutoActivationService(services.GetRequiredService<IServiceScopeFactory>(),
-                NullLogger<StreakFreezeAutoActivationService>.Instance, configuration).RunAsync(default);
+                NullLogger<StreakFreezeAutoActivationService>.Instance, configuration, new Noon()).RunAsync(default);
         else
             await new PeriodCloseNotificationService(services.GetRequiredService<IServiceScopeFactory>(),
-                NullLogger<PeriodCloseNotificationService>.Instance, configuration).RunAsync(default);
+                NullLogger<PeriodCloseNotificationService>.Instance, configuration, new Noon()).RunAsync(default);
 
         await apns.Received(4).SendAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(),
             Arg.Any<CancellationToken>(), Arg.Any<string?>(), Arg.Any<IReadOnlyDictionary<string, string>?>());
@@ -76,6 +76,11 @@ public sealed class ScheduledPushConcurrencyTests
         queries.MaxConcurrent.Should().Be(2);
         (await db.Notifications.AsNoTracking().Select(row => row.UserId).ToListAsync()).Should().BeEquivalentTo(recipients);
         if (freeze) (await db.StreakFreezes.CountAsync()).Should().Be(4);
+    }
+
+    private sealed class Noon : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
     }
 
     private sealed class DelayedSubscriptionQuery : DbCommandInterceptor

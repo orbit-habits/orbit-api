@@ -270,6 +270,55 @@ public class HabitScheduleReadShapeTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task IncludeGeneral_StatementCountDoesNotGrowWithTheGeneralHabits()
+    {
+        var small = await CountSchedulePage(generalCount: 5);
+        var large = await CountSchedulePage(generalCount: 250);
+
+        large.CommandCount.Should().Be(small.CommandCount);
+    }
+
+    private static async Task<CountingDbCommandInterceptor> CountSchedulePage(int generalCount)
+    {
+        var counter = new CountingDbCommandInterceptor();
+        using var factory = new SqliteOrbitDbContextFactory(counter);
+        var db = factory.Context;
+        var user = User.Create("Pages", "schedule-pages@example.test").Value;
+        db.Users.Add(user);
+        for (var index = 0; index < generalCount; index++)
+            db.Habits.Add(Habit.Create(new HabitCreateParams(HabitSchedule.General,
+                user.Id, $"General {index}", null, null, Today)).Value);
+        int?[] positions = [3, null, 0, 2, 1, null];
+        var sameTime = Today.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+        var daily = positions.Select((position, index) =>
+        {
+            var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, user.Id, $"Daily {index}",
+                FrequencyUnit.Day, 1, Today, CreatedAtUtc: sameTime)).Value;
+            if (position is { } value) habit.SetPosition(value);
+            return habit;
+        }).ToList();
+        db.Habits.AddRange(daily);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var expected = daily.OrderBy(habit => habit.Position ?? int.MaxValue).ThenBy(habit => habit.Id)
+            .Select(habit => habit.Id).Skip(4).Take(2);
+        var dates = Substitute.For<IUserDateService>();
+        dates.GetUserTodayAsync(user.Id, Arg.Any<CancellationToken>()).Returns(Today);
+        var handler = new GetHabitScheduleQueryHandler(new GenericRepository<Habit>(db),
+            new HabitScheduleLogReader(db), new HabitSchedulePageLoader(db), dates,
+            Substitute.For<IUnitOfWork>(), Substitute.For<IRepeatReminderReader>());
+        counter.Reset();
+
+        var result = await handler.Handle(new(user.Id, Today, Today, IncludeGeneral: generalCount > 0, Page: 3, PageSize: 2), default);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value.TotalCount.Should().Be(6);
+        result.Value.Items.Where(item => !item.IsGeneral).Select(item => item.Id).Should().Equal(expected);
+        result.Value.Items.Count(item => item.IsGeneral).Should().Be(generalCount);
+        return counter;
+    }
+
+    [Fact]
     public async Task TodayPage_MaterializesOnlyPageLogsWithinTheResponseWindow()
     {
         var counter = new CountingDbCommandInterceptor();

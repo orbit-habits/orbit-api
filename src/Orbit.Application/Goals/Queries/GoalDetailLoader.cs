@@ -13,7 +13,7 @@ namespace Orbit.Application.Goals.Queries;
 /// <see cref="GoalDetailDto"/>. Callers that also need goal metrics reuse <see cref="Goal"/> and
 /// <see cref="UserToday"/> rather than reloading.
 /// </summary>
-internal record GoalDetailResult(Goal Goal, DateOnly UserToday, int WeekStartDay, GoalDetailDto Dto);
+internal record GoalDetailResult(Goal Goal, DateOnly UserToday, int WeekStartDay, TimeZoneInfo TimeZone, GoalDetailDto Dto);
 
 /// <summary>
 /// Loads a single owner-scoped goal with its progress logs and windowed habit logs, applies the
@@ -31,6 +31,7 @@ internal static class GoalDetailLoader
     {
         var userToday = await userDateService.GetUserTodayAsync(userId, cancellationToken);
         var weekStartDay = await userDateService.GetUserWeekStartDayAsync(userId, cancellationToken);
+        var timeZone = await userDateService.GetUserTimeZoneAsync(userId, cancellationToken);
         var logCutoff = HabitMetricsCalculator.GetStreakLogCutoff(userToday);
         // ProgressHistory returns every goal progress entry. https://github.com/thomasluizon/orbit-tickets/issues/743
         var goals = await goalRepository.FindAsync(
@@ -73,6 +74,6 @@ internal static class GoalDetailLoader
             goal.CompletedAtUtc, progressPercentage, progressHistory, linkedHabits,
             goal.IsProgressDerived);
 
-        return new GoalDetailResult(goal, userToday, weekStartDay, dto);
+        return new GoalDetailResult(goal, userToday, weekStartDay, timeZone, dto);
     }
 }

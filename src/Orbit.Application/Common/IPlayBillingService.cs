@@ -18,11 +18,19 @@ public interface IPlayBillingService
     /// <summary>Stops renewal without revoking the current paid period.</summary>
     Task CancelAsync(string purchaseToken, CancellationToken cancellationToken);
 
-    /// <summary>Acknowledges a purchase within Google's 3-day auto-refund window. Caller must skip when already acknowledged.</summary>
-    Task AcknowledgeAsync(string productId, string purchaseToken, CancellationToken cancellationToken);
+    /// <summary>
+    /// Acknowledges a purchase within Google's 3-day auto-refund window. Caller must skip when already acknowledged.
+    /// <paramref name="resubscribedAccountId"/> attaches the Orbit account to a subscription that the person made again in
+    /// the Play store. Google accepts it only for that kind of purchase and removes its own link after the acknowledgement.
+    /// </summary>
+    Task AcknowledgeAsync(string productId, string purchaseToken, CancellationToken cancellationToken,
+        Guid? resubscribedAccountId = null);
 }
 
-/// <summary>Authoritative Play subscription state resolved from purchases.subscriptionsv2.get.</summary>
+/// <summary>
+/// Authoritative Play subscription state resolved from purchases.subscriptionsv2.get. The expired values come from
+/// outOfAppPurchaseContext, which Google sends only for a subscription that the person made again in the Play store.
+/// </summary>
 public sealed record PlaySubscriptionState(
     bool IsActive,
     DateTime ExpiresAt,
@@ -33,4 +41,6 @@ public sealed record PlaySubscriptionState(
     string? ObfuscatedAccountId,
     string? OfferId = null,
     bool IsInGracePeriod = false,
-    bool CanRenew = false);
+    bool CanRenew = false,
+    string? ExpiredAccountId = null,
+    string? ExpiredPurchaseToken = null);

@@ -436,6 +436,27 @@ public class GetRecapQueryHandlerTests
         result.Value.GoalCompletions.Should().Be(1);
     }
 
+    [Theory]
+    [InlineData("2026-08-31", "2026-09-06")]
+    [InlineData("2026-08-31", "2026-09-05")]
+    [InlineData("2026-09-06", "2026-09-12")]
+    public async Task Handle_PeriodAtAMidnightThatTheClockSkips_ReturnsTheRecap(string from, string to)
+    {
+        _userRepo.GetByIdAsync(UserId, Arg.Any<CancellationToken>())
+            .Returns(CreateUser("America/Santiago", new DateTime(2025, 1, 1, 12, 0, 0, DateTimeKind.Utc)));
+        StubHabits();
+        var insideTheLastHour = DateOnly.Parse(to, System.Globalization.CultureInfo.InvariantCulture)
+            .ToDateTime(new TimeOnly(12, 0), DateTimeKind.Utc);
+        StubGoalCount(CreateCompletedGoal(insideTheLastHour));
+
+        var result = await _handler.Handle(
+            new GetRecapQuery(UserId, DateOnly.Parse(from, System.Globalization.CultureInfo.InvariantCulture),
+                DateOnly.Parse(to, System.Globalization.CultureInfo.InvariantCulture), "week"),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+    }
+
     [Fact]
     public async Task Handle_MonthBeforeLocalizedAccountMonth_ReturnsNamedFailure()
     {

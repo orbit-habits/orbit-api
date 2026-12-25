@@ -28,7 +28,7 @@ public class GetGoalMetricsQueryHandlerTests
             _userDateService,
             _goalProgressReadSyncer);
         _userDateService.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(Today);
-        _goalProgressReadSyncer.ComputeFreshValuesAsync(UserId, Today, Arg.Any<CancellationToken>())
+        _goalProgressReadSyncer.ComputeFreshValuesForGoalsAsync(UserId, Today, Arg.Is<IReadOnlyCollection<Guid>>(ids => ids.Single() == GoalId), Arg.Any<CancellationToken>())
             .Returns(new Dictionary<Guid, int>());
     }
 
@@ -109,7 +109,7 @@ public class GetGoalMetricsQueryHandlerTests
         badHabit.AddGoal(goal);
         goal.AddHabit(badHabit);
         ArrangeGoal(goal);
-        _goalProgressReadSyncer.ComputeFreshValuesAsync(UserId, Today, Arg.Any<CancellationToken>())
+        _goalProgressReadSyncer.ComputeFreshValuesForGoalsAsync(UserId, Today, Arg.Is<IReadOnlyCollection<Guid>>(ids => ids.Single() == GoalId), Arg.Any<CancellationToken>())
             .Returns(new Dictionary<Guid, int> { [goal.Id] = 2 });
 
         var result = await _handler.Handle(new GetGoalMetricsQuery(UserId, GoalId), CancellationToken.None);
@@ -131,7 +131,7 @@ public class GetGoalMetricsQueryHandlerTests
             DueDate: Today)).Value;
         goal.AddHabit(habit);
         ArrangeGoal(goal);
-        _goalProgressReadSyncer.ComputeFreshValuesAsync(UserId, Today, Arg.Any<CancellationToken>())
+        _goalProgressReadSyncer.ComputeFreshValuesForGoalsAsync(UserId, Today, Arg.Is<IReadOnlyCollection<Guid>>(ids => ids.Single() == GoalId), Arg.Any<CancellationToken>())
             .Returns(new Dictionary<Guid, int> { [goal.Id] = 3 });
 
         var result = await _handler.Handle(new GetGoalMetricsQuery(UserId, GoalId), CancellationToken.None);
@@ -140,5 +140,24 @@ public class GetGoalMetricsQueryHandlerTests
         result.Value.ProgressPercentage.Should().Be(30);
         goal.CurrentValue.Should().Be(3);
         goal.Status.Should().Be(GoalStatus.Active);
+    }
+
+    [Fact]
+    public async Task Handle_GoalMadeInTheEvening_CountsItsDaysFromTheLocalDay()
+    {
+        var today = new DateOnly(2026, 3, 25);
+        var goal = Goal.Create(UserId, "Read", 100, "pages").Value;
+        typeof(Goal).GetProperty(nameof(Goal.CreatedAtUtc))!.SetValue(goal, new DateTime(2026, 3, 21, 1, 0, 0, DateTimeKind.Utc));
+        goal.UpdateProgress(50).IsSuccess.Should().BeTrue();
+        ArrangeGoal(goal);
+        _userDateService.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(today);
+        _userDateService.GetUserTimeZoneAsync(UserId, Arg.Any<CancellationToken>())
+            .Returns(TimeZoneInfo.FindSystemTimeZoneById("America/Sao_Paulo"));
+        _goalProgressReadSyncer.ComputeFreshValuesForGoalsAsync(UserId, today, Arg.Is<IReadOnlyCollection<Guid>>(ids => ids.Single() == GoalId), Arg.Any<CancellationToken>())
+            .Returns(new Dictionary<Guid, int>());
+
+        var result = await _handler.Handle(new GetGoalMetricsQuery(UserId, GoalId), CancellationToken.None);
+
+        result.Value.VelocityPerDay.Should().Be(10);
     }
 }

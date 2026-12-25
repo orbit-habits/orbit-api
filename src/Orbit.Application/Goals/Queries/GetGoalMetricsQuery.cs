@@ -2,6 +2,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Orbit.Application.Common;
 using Orbit.Application.Goals.Services;
+using Orbit.Application.Habits.Services;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
@@ -20,16 +21,18 @@ public class GetGoalMetricsQueryHandler(
     {
         var userToday = await userDateService.GetUserTodayAsync(request.UserId, cancellationToken);
         var weekStartDay = await userDateService.GetUserWeekStartDayAsync(request.UserId, cancellationToken);
-        var freshValues = await goalProgressReadSyncer.ComputeFreshValuesAsync(
+        var timeZone = await userDateService.GetUserTimeZoneAsync(request.UserId, cancellationToken);
+        var freshValues = await goalProgressReadSyncer.ComputeFreshValuesForGoalsAsync(
             request.UserId,
             userToday,
+            [request.GoalId],
             cancellationToken);
-        var streakWindowStart = userToday.AddDays(-AppConstants.MaxStreakLookbackDays);
+        var logCutoff = HabitMetricsCalculator.GetStreakLogCutoff(userToday);
 
         var goals = await goalRepository.FindAsync(
             g => g.Id == request.GoalId && g.UserId == request.UserId,
             q => q.Include(g => g.ProgressLogs)
-                  .Include(g => g.Habits).ThenInclude(h => h.Logs.Where(l => l.Date >= streakWindowStart)),
+                  .Include(g => g.Habits).ThenInclude(h => h.Logs.Where(l => l.Date >= logCutoff)),
             cancellationToken);
         var goal = goals.Count > 0 ? goals[0] : null;
 
@@ -39,7 +42,7 @@ public class GetGoalMetricsQueryHandler(
         if (freshValues.TryGetValue(goal.Id, out var freshValue))
             GoalProgressSyncService.ApplyReadValue(goal, freshValue);
 
-        var metrics = GoalMetricsCalculator.Calculate(goal, userToday, weekStartDay);
+        var metrics = GoalMetricsCalculator.Calculate(goal, userToday, weekStartDay, timeZone);
         return Result.Success(metrics);
     }
 }

@@ -21,7 +21,7 @@ public sealed class NotionAutoSyncService(IServiceScopeFactory scopeFactory, Tim
         using var scope = scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<OrbitDbContext>();
         var nowUtc = clock.GetUtcNow().UtcDateTime;
-        var cutoff = nowUtc.AddMinutes(-15);
+        var cutoff = nowUtc - NotionPollService.MinimumPollAge;
         var userIds = await db.NotionConnections.AsNoTracking()
             .Where(c => c.Status != NotionConnectionStatus.ReconnectRequired && (c.LastPollAtUtc == null || c.LastPollAtUtc <= cutoff))
             .Join(db.Users.Where(u => u.IsLifetimePro || u.BonusProExpiresAtUtc > nowUtc

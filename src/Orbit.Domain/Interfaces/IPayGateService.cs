@@ -17,6 +17,8 @@ public interface IPayGateService
         IUnitOfWork unitOfWork,
         CancellationToken ct = default);
 
+    /// <summary>Gives back the message that the last reservation took, after the AI answered nothing.</summary>
+    Task<Result> RefundLastAiMessage(Guid userId, IUnitOfWork unitOfWork, CancellationToken ct = default);
     Task<Result> RefundAiMessage(Guid userId, DateOnly reservedDate, IUnitOfWork unitOfWork,
         CancellationToken ct = default);
 

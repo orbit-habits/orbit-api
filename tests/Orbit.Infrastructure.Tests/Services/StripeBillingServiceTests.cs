@@ -18,21 +18,17 @@ public partial class StripeBillingServiceTests
     private const string CancelUrl = "https://app.useorbit.org/upgrade";
     private const string ReturnUrl = "https://app.useorbit.org/profile";
     private static readonly Guid UserId = Guid.Parse("7092bf88-d132-46df-b4ee-2dcc2197cd69");
-    private readonly List<(SessionCreateOptions Options, RequestOptions Request)> _checkoutRequests = [];
+    private readonly StripeCheckoutPages _pages;
+    private List<(SessionCreateOptions Options, RequestOptions Request)> _checkoutRequests => _pages.Requests;
     private readonly List<(PortalCreateOptions Options, RequestOptions Request)> _portalRequests = [];
     private readonly CustomerService _customers = Substitute.For<CustomerService>();
     private readonly SubscriptionService _subscriptions = Substitute.For<SubscriptionService>();
     private readonly StripeBillingService _service;
+    private readonly StoppedClock _clock = new() { Now = new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero) };
 
     public StripeBillingServiceTests()
     {
-        var checkout = Substitute.For<SessionService>();
-        checkout.CreateAsync(Arg.Any<SessionCreateOptions>(), Arg.Any<RequestOptions>(), Arg.Any<CancellationToken>())
-            .Returns(call =>
-            {
-                _checkoutRequests.Add((call.ArgAt<SessionCreateOptions>(0), call.ArgAt<RequestOptions>(1)));
-                return Task.FromResult(new Session { Url = "https://checkout.stripe.com/session" });
-            });
+        _pages = new StripeCheckoutPages(() => _clock.Now.UtcDateTime);
         var portal = Substitute.For<PortalSessionService>();
         portal.CreateAsync(Arg.Any<PortalCreateOptions>(), Arg.Any<RequestOptions>(), Arg.Any<CancellationToken>())
             .Returns(call =>
@@ -42,9 +38,9 @@ public partial class StripeBillingServiceTests
             });
         var invoices = Substitute.For<InvoiceService>();
         _service = new StripeBillingService(
-            new StripeServiceClients(_customers, checkout, portal, _subscriptions,
+            new StripeServiceClients(_customers, _pages.Service, portal, _subscriptions,
                 invoices, new PriceService(), new CouponService()),
-            NullLogger<StripeBillingService>.Instance);
+            NullLogger<StripeBillingService>.Instance, _clock);
     }
 
     [Fact]
@@ -256,7 +252,11 @@ public partial class StripeBillingServiceTests
             LineItems = [new SessionLineItemOptions { Price = "price_test", Quantity = 1 }],
             SuccessUrl = SuccessUrl,
             CancelUrl = CancelUrl,
-            Metadata = new Dictionary<string, string> { ["userId"] = UserId.ToString() },
+            Metadata = new Dictionary<string, string>
+            {
+                ["userId"] = UserId.ToString(),
+                ["referralCouponId"] = string.IsNullOrEmpty(coupon) ? "none" : coupon
+            },
             Discounts = string.IsNullOrEmpty(coupon) ? null : [new SessionDiscountOptions { Coupon = coupon }],
             AllowPromotionCodes = string.IsNullOrEmpty(coupon) ? true : null,
         });
@@ -272,6 +272,25 @@ public partial class StripeBillingServiceTests
 
         first.Should().NotBeNullOrEmpty();
         second.Should().Be(first);
+    }
+
+    [Fact]
+    public async Task Checkout_SamePlanLaterOnTheSameDay_AsksForANewPage()
+    {
+        var first = await CheckoutKeyAsync();
+        _clock.Now = _clock.Now.AddSeconds(30);
+        var doubleTap = await CheckoutKeyAsync();
+        _clock.Now = _clock.Now.AddMinutes(10);
+        var later = await CheckoutKeyAsync();
+
+        doubleTap.Should().Be(first);
+        later.Should().NotBe(first);
+    }
+
+    private sealed class StoppedClock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; }
+        public override DateTimeOffset GetUtcNow() => Now;
     }
 
     [Theory]
@@ -364,13 +383,36 @@ public partial class StripeBillingServiceTests
     }
 
     [Fact]
-    public async Task Portal_IdenticalRequests_UseSameKey()
+    public async Task Portal_OpenedAgain_AsksForANewPage()
     {
         var first = await PortalKeyAsync();
         var second = await PortalKeyAsync();
 
         first.Should().NotBeNullOrEmpty();
-        second.Should().Be(first);
+        second.Should().NotBe(first);
+    }
+
+    [Fact]
+    public async Task Portal_StripeFailsOnce_TheRetryKeepsTheKey()
+    {
+        var keys = new List<string>();
+        var portal = Substitute.For<PortalSessionService>();
+        portal.CreateAsync(Arg.Any<PortalCreateOptions>(), Arg.Any<RequestOptions>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                keys.Add(call.Arg<RequestOptions>().IdempotencyKey);
+                return keys.Count == 1
+                    ? throw new StripeException("unavailable") { HttpStatusCode = System.Net.HttpStatusCode.ServiceUnavailable }
+                    : new PortalSession { Url = "https://billing.stripe.com/session" };
+            });
+        var service = new StripeBillingService(new StripeServiceClients(_customers, new SessionService(), portal,
+            _subscriptions, new InvoiceService(), new PriceService(), new CouponService()),
+            NullLogger<StripeBillingService>.Instance);
+
+        await service.CreatePortalSessionAsync("cus_test", ReturnUrl, CancellationToken.None);
+
+        keys.Should().HaveCount(2);
+        keys[1].Should().Be(keys[0]);
     }
 
     [Theory]

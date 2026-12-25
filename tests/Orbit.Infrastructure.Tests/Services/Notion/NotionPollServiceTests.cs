@@ -278,7 +278,7 @@ public class NotionPollServiceTests
         var now = test.Clock.Now;
         test.Clock.Now = now.AddDays(daysUntilExpiry - AppConstants.ReferralBonusProDays);
         var user = User.Create("Bonus", "bonus@example.com", test.Clock).Value;
-        user.StartTrial(now.UtcDateTime.AddDays(-1));
+        user.StartTrial(test.Clock.Now.UtcDateTime.AddDays(-1));
         user.GrantBonusProDays(AppConstants.ReferralBonusProDays);
         test.Clock.Now = now;
         test.Db.Users.Add(user);
@@ -311,6 +311,26 @@ public class NotionPollServiceTests
             NullLogger<NotionAutoSyncService>.Instance);
         await scheduled.RunAsync(CancellationToken.None);
         await test.Api.Received(1).SearchAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task ScheduledTick_NextRunAFewSecondsEarlierThanTheLastPoll_UpdatesAgain()
+    {
+        using var test = new NotionTestContext();
+        await test.SeedConnectionAsync();
+        var services = new ServiceCollection();
+        services.AddSingleton<OrbitDbContext>(_ => test.Db);
+        services.AddScoped(_ => test.Poller());
+        using var provider = services.BuildServiceProvider();
+        var scheduled = new NotionAutoSyncService(provider.GetRequiredService<IServiceScopeFactory>(), test.Clock,
+            NullLogger<NotionAutoSyncService>.Instance);
+        await scheduled.RunAsync(CancellationToken.None);
+        test.Db.ChangeTracker.Clear();
+
+        test.Clock.Now = test.Clock.Now.AddMinutes(15).AddSeconds(-20);
+        await scheduled.RunAsync(CancellationToken.None);
+
+        await test.Api.Received(2).SearchAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]

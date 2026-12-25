@@ -9,6 +9,7 @@ namespace Orbit.Infrastructure.Services;
 
 public partial class StripeCouponRewardService(
     IGenericRepository<User> userRepository,
+    SubscriptionService subscriptionService,
     IOptions<StripeSettings> stripeSettings,
     ILogger<StripeCouponRewardService> logger) : IReferralRewardService
 {
@@ -47,10 +48,21 @@ public partial class StripeCouponRewardService(
 
     public async Task ApplyCouponToSubscriptionAsync(string subscriptionId, string couponId, CancellationToken cancellationToken = default)
     {
-        var subscriptionService = new SubscriptionService();
+        var options = new SubscriptionGetOptions();
+        options.AddExpand("discounts");
+        var subscription = await subscriptionService.GetAsync(subscriptionId, options, cancellationToken: cancellationToken);
+        var current = subscription.Discounts ?? [];
+        if (current.Any(discount => discount.Source?.CouponId == couponId))
+            return;
+
+        // Stripe replaces every discount of the subscription with the list that it receives: https://docs.stripe.com/api/subscriptions/update
         await subscriptionService.UpdateAsync(subscriptionId, new SubscriptionUpdateOptions
         {
-            Discounts = [new SubscriptionDiscountOptions { Coupon = couponId }]
+            Discounts =
+            [
+                .. current.Select(discount => new SubscriptionDiscountOptions { Discount = discount.Id }),
+                new SubscriptionDiscountOptions { Coupon = couponId }
+            ]
         }, cancellationToken: cancellationToken);
 
         if (logger.IsEnabled(LogLevel.Information))

@@ -46,6 +46,15 @@ public class Goal : Entity, ITimestamped, ISoftDeletable
             return;
 
         habit.RemoveGoal(this);
+        ReleaseDerivedProgress();
+    }
+
+    /// <summary>
+    /// Runs after a linked habit is unlinked or deleted. A goal that no live habit feeds any more returns to
+    /// manual progress. The link to a deleted habit stays, so a restore of the habit gives it back.
+    /// </summary>
+    public void ReleaseDerivedProgress()
+    {
         UpdatedAtUtc = DateTime.UtcNow;
         if (HasActiveLinkedHabits)
             return;
@@ -57,13 +66,26 @@ public class Goal : Entity, ITimestamped, ISoftDeletable
     }
 
     /// <summary>
+    /// Makes <paramref name="habits"/> the linked habits. A habit that stays linked is not touched,
+    /// so a repeated list keeps the progress of the goal.
+    /// </summary>
+    public void ReplaceHabits(IReadOnlyCollection<Habit> habits)
+    {
+        foreach (var habit in habits)
+            AddHabit(habit);
+        foreach (var existing in _habits.Where(existing => !habits.Contains(existing)).ToList())
+            RemoveHabit(existing);
+    }
+
+    /// <summary>
     /// Clears a streak goal's synced progress back to zero. A streak goal with no linked habits
     /// has nothing to count, so any retained CurrentValue is stale; callers reset it so reads never
-    /// report a streak the goal can no longer justify. Returns true when this cleared a non-zero value.
+    /// report a streak the goal can no longer justify. A goal that is not Active keeps its value.
+    /// Returns true when this cleared a non-zero value.
     /// </summary>
     public bool ResetStreakProgress()
     {
-        if (Type != GoalType.Streak || (CurrentValue == 0 && StreakSyncedAtUtc is null))
+        if (Type != GoalType.Streak || Status != GoalStatus.Active || (CurrentValue == 0 && StreakSyncedAtUtc is null))
             return false;
 
         CurrentValue = 0;
@@ -74,13 +96,13 @@ public class Goal : Entity, ITimestamped, ISoftDeletable
 
     /// <summary>
     /// Clears an Active Standard goal's derived completion count when its final habit is unlinked.
-    /// A Completed goal keeps the value that justified its earned completion so CurrentValue,
-    /// Status, and CompletedAtUtc cannot become contradictory when the link is removed. With no
+    /// A Completed or Abandoned goal keeps its value so CurrentValue, Status, and CompletedAtUtc
+    /// cannot become contradictory when the link is removed. With no
     /// linked habits either goal returns to manual progress. Returns true when the value changed.
     /// </summary>
     public bool ResetStandardProgress()
     {
-        if (Type != GoalType.Standard || Status == GoalStatus.Completed || CurrentValue == 0)
+        if (Type != GoalType.Standard || Status != GoalStatus.Active || CurrentValue == 0)
             return false;
 
         CurrentValue = 0;
@@ -243,12 +265,16 @@ public class Goal : Entity, ITimestamped, ISoftDeletable
         if (coreFieldsValidation is not null)
             return Result.Failure<GoalEditTransition>(coreFieldsValidation);
 
+        var targetChanged = TargetValue != targetValue;
         Title = title.Trim();
         Description = description?.Trim();
         TargetValue = targetValue;
         Unit = unit.Trim();
         Deadline = deadline;
         UpdatedAtUtc = DateTime.UtcNow;
+
+        if (!targetChanged)
+            return Result.Success(GoalEditTransition.None);
 
         if (Status == GoalStatus.Active && CurrentValue >= TargetValue)
         {

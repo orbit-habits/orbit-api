@@ -275,4 +275,28 @@ public class MoveHabitParentCommandHandlerTests
         }
         return chain;
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Handle_ParentWithTheMostSubHabits_RefusesOnlyANewChild(bool alreadyChild)
+    {
+        var parent = CreateTestHabit("Parent");
+        var children = Enumerable.Range(0, AppConstants.MaxSubHabits).Select(index => CreateTestHabit($"Child {index}")).ToList();
+        children.ForEach(child => child.SetParentHabitId(parent.Id));
+        var habit = alreadyChild ? children[0] : CreateTestHabit("One more");
+        _habitRepo.FindOneTrackedAsync(
+                Arg.Any<Expression<Func<Habit, bool>>>(),
+                includes: Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(habit, parent);
+        _habitRepo.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns(children.Append(parent).Append(habit).Distinct().ToList());
+
+        var result = await _handler.Handle(new MoveHabitParentCommand(UserId, habit.Id, parent.Id), CancellationToken.None);
+
+        result.IsSuccess.Should().Be(alreadyChild);
+        if (!alreadyChild)
+            result.ErrorCode.Should().Be(ValidationErrorCodes.SubHabitLimit);
+    }
 }

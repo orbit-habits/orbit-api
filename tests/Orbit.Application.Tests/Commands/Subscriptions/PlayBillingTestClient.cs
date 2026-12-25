@@ -16,17 +16,32 @@ internal sealed class PlayBillingTestClient : IDisposable
 {
     private readonly AndroidPublisherService _publisher;
 
+    private readonly ResponseHandler _handler;
+
     public IPlayBillingService Billing { get; }
 
-    public PlayBillingTestClient(string subscriptionState, DateTime expiresAt, Guid userId,
-        IOptions<GooglePlaySettings> settings, bool isTestPurchase = false)
+    /// <summary>The body of each acknowledgement that Google received.</summary>
+    public IReadOnlyList<string> Acknowledgements => _handler.Acknowledgements;
+
+    public PlayBillingTestClient(string subscriptionState, DateTime expiresAt, Guid? userId,
+        IOptions<GooglePlaySettings> settings, bool isTestPurchase = false, bool isAcknowledged = true,
+        Guid? expiredUserId = null, string? expiredPurchaseToken = null)
     {
         var json = JsonSerializer.Serialize(new
         {
             subscriptionState,
-            acknowledgementState = "ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED",
+            acknowledgementState = isAcknowledged ? "ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED" : "ACKNOWLEDGEMENT_STATE_PENDING",
             testPurchase = isTestPurchase ? new { } : null,
-            externalAccountIdentifiers = new { obfuscatedExternalAccountId = userId.ToString() },
+            externalAccountIdentifiers = userId is null ? null : new { obfuscatedExternalAccountId = userId.ToString() },
+            outOfAppPurchaseContext = expiredUserId is null && expiredPurchaseToken is null
+                ? null
+                : new
+                {
+                    expiredExternalAccountIdentifiers = expiredUserId is null
+                        ? null
+                        : new { obfuscatedExternalAccountId = expiredUserId.ToString() },
+                    expiredPurchaseToken,
+                },
             lineItems = new[]
             {
                 new
@@ -37,27 +52,38 @@ internal sealed class PlayBillingTestClient : IDisposable
                 },
             },
         }, new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull });
+        _handler = new ResponseHandler(json);
         _publisher = new AndroidPublisherService(new BaseClientService.Initializer
         {
-            HttpClientFactory = new ResponseFactory(json),
+            HttpClientFactory = new ResponseFactory(_handler),
             ApplicationName = "Orbit.Tests",
+            GZipEnabled = false,
         });
         Billing = new GooglePlayBillingService(_publisher, settings);
     }
 
     public void Dispose() => _publisher.Dispose();
 
-    private sealed class ResponseFactory(string json) : HttpClientFactory
+    private sealed class ResponseFactory(ResponseHandler handler) : HttpClientFactory
     {
-        protected override HttpMessageHandler CreateHandler(CreateHttpClientArgs args) => new ResponseHandler(json);
+        protected override HttpMessageHandler CreateHandler(CreateHttpClientArgs args) => handler;
     }
 
     private sealed class ResponseHandler(string json) : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        public List<string> Acknowledgements { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith(":acknowledge", StringComparison.Ordinal))
+            {
+                Acknowledgements.Add(await request.Content!.ReadAsStringAsync(cancellationToken));
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("") };
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(json, Encoding.UTF8, "application/json"),
-            });
+            };
+        }
     }
 }

@@ -143,14 +143,18 @@ public class UpdateGoalCommandHandlerTests
     }
 
     [Fact]
-    public async Task Handle_DeadlineInPast_ReturnsFailureAndDoesNotLoadGoal()
+    public async Task Handle_NewDeadlineInPast_ReturnsFailureAndKeepsTheGoal()
     {
+        var goal = Goal.Create(new Goal.CreateGoalParams(UserId, "Run", 100, "km", Deadline: Today.AddDays(-5))).Value;
+        SetupGoalFound(goal);
         var command = new UpdateGoalCommand(UserId, GoalId, "Title", null, 100, "km", Today.AddDays(-1));
 
         var result = await _handler.Handle(command, CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
         result.ErrorCode.Should().Be(ErrorCodes.DeadlineInPast);
+        goal.Title.Should().Be("Run");
+        goal.Deadline.Should().Be(Today.AddDays(-5));
         await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
@@ -253,4 +257,17 @@ public class UpdateGoalCommandHandlerTests
         await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task Handle_RenameWithTheStoredPastDeadline_Renames()
+    {
+        var goal = Goal.Create(new Goal.CreateGoalParams(UserId, "Run", 100, "km", Deadline: Today.AddDays(-1))).Value;
+        SetupGoalFound(goal);
+
+        var result = await _handler.Handle(
+            new UpdateGoalCommand(UserId, GoalId, "Run far", null, 100, "km", Today.AddDays(-1)), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        goal.Title.Should().Be("Run far");
+        goal.Deadline.Should().Be(Today.AddDays(-1));
+    }
 }

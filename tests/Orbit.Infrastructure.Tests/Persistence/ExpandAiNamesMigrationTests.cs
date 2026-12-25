@@ -124,7 +124,13 @@ public class ExpandAiNamesMigrationTests
             ALTER TABLE previous_release_user DROP COLUMN "HasTriedAi", DROP COLUMN "ProactiveAiEnabled";
             UPDATE previous_release_user SET "Id" = '{previousRelease}', "Email" = 'previous@example.com', "ReferralCode" = NULL,
                 "PublicProfileSlug" = NULL, "ProactiveAstraEnabled" = FALSE, "HasTriedAstra" = TRUE;
-            INSERT INTO "Users" SELECT * FROM previous_release_user;
+            DO $insert$
+            DECLARE previous_columns text;
+            BEGIN
+                SELECT string_agg(quote_ident(attname), ', ' ORDER BY attnum) INTO previous_columns FROM pg_attribute
+                WHERE attrelid = 'previous_release_user'::regclass AND attnum > 0 AND NOT attisdropped;
+                EXECUTE format('INSERT INTO "Users" (%1$s) SELECT %1$s FROM previous_release_user', previous_columns);
+            END $insert$;
             """);
         (await ReadUserColumns(db, previousRelease)).Should().Equal([false, false, true, true], "an insert that names only the previous columns reaches the new ones");
 

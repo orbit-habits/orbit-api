@@ -23,7 +23,8 @@ public static class SlipPatternDetectionService
         var localEntries = recentLogs.Select(l =>
         {
             var localTime = TimeZoneInfo.ConvertTimeFromUtc(l.CreatedAtUtc, userTimeZone);
-            return (localTime.DayOfWeek, localTime.Hour);
+            int? hour = DateOnly.FromDateTime(localTime) == l.Date ? localTime.Hour : null;
+            return (l.Date.DayOfWeek, Hour: hour);
         }).ToList();
 
         var dayGroups = localEntries
@@ -38,15 +39,14 @@ public static class SlipPatternDetectionService
 
         foreach (var dayGroup in dayGroups)
         {
-            var hourBuckets = dayGroup
-                .GroupBy(e => e.Hour / 2)
+            var topBucket = dayGroup
+                .Where(e => e.Hour.HasValue)
+                .GroupBy(e => e.Hour!.Value / 2)
                 .OrderByDescending(g => g.Count())
-                .ToList();
+                .FirstOrDefault();
 
-            var topBucket = hourBuckets[0];
-
-            int? peakHour = topBucket.Count() >= MinBucketCountForTimePeak
-                ? topBucket.Key * 2 + 1
+            int? peakHour = topBucket?.Count() >= MinBucketCountForTimePeak
+                ? topBucket!.Key * 2 + 1
                 : null;
 
             var occurrenceCount = dayGroup.Count();

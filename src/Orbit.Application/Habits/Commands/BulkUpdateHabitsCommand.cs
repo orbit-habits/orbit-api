@@ -366,7 +366,7 @@ public sealed partial class BulkUpdateHabitsCommandHandler(
             : resolved.Select(item => (item.Habit, item.Update)).ToList();
         resolved = resolved.Select((item, position) => (item.Index, item.Habit, prepared[position].Update)).ToList();
         var links = await BulkHabitUpdateLinks.LoadAsync(ports, repository, userId, items,
-            resolved.Select(item => item.Habit).ToList(), today, forWrite, cancellationToken);
+            resolved.Select(item => item.Habit).ToList(), forWrite, cancellationToken);
         var related = links.HasTree ? null : await LoadRelatedAsync(userId, prepared, repository, cancellationToken);
         var valid = new List<PlannedItem>();
         foreach (var item in resolved)

@@ -110,8 +110,8 @@ public sealed class ReadBlockFactory(IUserDateService dates, IReadQueryTokenServ
             && DateOnly.TryParseExact(fromText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var fromDate))
         {
             var toDate = JsonArgumentParser.ParseDateOnly(args, "date_to") ?? fromDate;
-            return (TimeZoneInfo.ConvertTimeToUtc(fromDate.ToDateTime(TimeOnly.MinValue), zone),
-                TimeZoneInfo.ConvertTimeToUtc(toDate.AddDays(1).ToDateTime(TimeOnly.MinValue), zone));
+            return (TimeZoneHelper.StartOfDayUtc(fromDate, zone),
+                TimeZoneHelper.StartOfDayUtc(toDate.AddDays(1), zone));
         }
         var nowAtUtc = TimeProvider.System.GetUtcNow().UtcDateTime;
         return (nowAtUtc, nowAtUtc.AddDays(60));

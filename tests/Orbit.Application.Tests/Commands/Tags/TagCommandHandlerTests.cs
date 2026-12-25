@@ -196,4 +196,75 @@ public class TagCommandHandlerTests
         result.IsFailure.Should().BeTrue();
         result.Error.Should().Be(ErrorMessages.HabitNotFound.Message);
     }
+
+    [Fact]
+    public async Task CreateTag_SameNameInAnotherLetterCase_IsADuplicate()
+    {
+        var stored = new[] { Tag.Create(UserId, "Gym", "#ff0000").Value };
+        _tagRepo.AnyAsync(Arg.Any<Expression<Func<Tag, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => stored.Any(call.Arg<Expression<Func<Tag, bool>>>().Compile()));
+
+        var result = await new CreateTagCommandHandler(_tagRepo, _unitOfWork, new MemoryCache(new MemoryCacheOptions()))
+            .Handle(new CreateTagCommand(UserId, " gym ", "#ff0000"), CancellationToken.None);
+
+        result.ErrorCode.Should().Be(ErrorMessages.DuplicateTagName.Code);
+    }
+
+    [Fact]
+    public async Task UpdateTag_SameNameInAnotherLetterCase_IsADuplicate()
+    {
+        var other = Tag.Create(UserId, "Gym", "#ff0000").Value;
+        var tag = Tag.Create(UserId, "Home", "#ff0000").Value;
+        SetupTag(tag, [tag, other]);
+
+        var result = await new UpdateTagCommandHandler(_tagRepo, _unitOfWork, new MemoryCache(new MemoryCacheOptions()))
+            .Handle(new UpdateTagCommand(UserId, tag.Id, "GYM", "#ff0000"), CancellationToken.None);
+
+        result.ErrorCode.Should().Be(ErrorMessages.DuplicateTagName.Code);
+        tag.Name.Should().Be("Home");
+    }
+
+    [Fact]
+    public async Task CreateTag_EqualRequestSavedFirst_IsADuplicate()
+    {
+        _unitOfWork.SaveChangesAsync(Arg.Any<CancellationToken>())
+            .Returns<int>(_ => throw new Microsoft.EntityFrameworkCore.DbUpdateException("duplicate", new UniqueViolation()));
+
+        var result = await new CreateTagCommandHandler(_tagRepo, _unitOfWork, new MemoryCache(new MemoryCacheOptions()))
+            .Handle(new CreateTagCommand(UserId, "Gym", "#ff0000"), CancellationToken.None);
+
+        result.ErrorCode.Should().Be(ErrorMessages.DuplicateTagName.Code);
+        _tagRepo.Received(1).Remove(Arg.Is<Tag>(tag => tag.Name == "Gym"));
+    }
+
+    [Fact]
+    public async Task UpdateTag_EqualNameSavedFirst_IsADuplicateAndKeepsTheOldName()
+    {
+        var tag = Tag.Create(UserId, "Home", "#ff0000").Value;
+        SetupTag(tag, [tag]);
+        _unitOfWork.SaveChangesAsync(Arg.Any<CancellationToken>())
+            .Returns<int>(_ => throw new Microsoft.EntityFrameworkCore.DbUpdateException("duplicate", new UniqueViolation()));
+
+        var result = await new UpdateTagCommandHandler(_tagRepo, _unitOfWork, new MemoryCache(new MemoryCacheOptions()))
+            .Handle(new UpdateTagCommand(UserId, tag.Id, "Gym", "#00ff00"), CancellationToken.None);
+
+        result.ErrorCode.Should().Be(ErrorMessages.DuplicateTagName.Code);
+        (tag.Name, tag.Color).Should().Be(("Home", "#ff0000"));
+    }
+
+    private void SetupTag(Tag tag, Tag[] stored)
+    {
+        _tagRepo.FindOneTrackedAsync(
+                Arg.Any<Expression<Func<Tag, bool>>>(),
+                Arg.Any<Func<IQueryable<Tag>, IQueryable<Tag>>?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(tag);
+        _tagRepo.FindAsync(Arg.Any<Expression<Func<Tag, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns(call => stored.Where(call.Arg<Expression<Func<Tag, bool>>>().Compile()).ToList());
+    }
+
+    private sealed class UniqueViolation : System.Data.Common.DbException
+    {
+        public override string SqlState => "23505";
+    }
 }

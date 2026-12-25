@@ -13,6 +13,8 @@ using Orbit.Application.Notifications.Commands;
 using Orbit.Application.Notifications.Queries;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
+using Orbit.Infrastructure.Persistence;
+using Orbit.Infrastructure.Tests.Persistence;
 
 namespace Orbit.Infrastructure.Tests.Controllers;
 
@@ -33,7 +35,7 @@ public sealed class NotificationControllerTests : IDisposable
     {
         _services = RealMediator.Create(services => services
             .AddSingleton(_notifications).AddSingleton(_pushSubscriptions).AddSingleton(_aggregate)
-            .AddSingleton(_pushService).AddSingleton(_unitOfWork));
+            .AddSingleton(_pushService).AddSingleton(Substitute.For<IGenericRepository<User>>()).AddSingleton(_unitOfWork));
         _controller = new NotificationController(RealMediator.Of(_services), _logger);
         var claims = new[] { new Claim(ClaimTypes.NameIdentifier, UserId.ToString()) };
         var identity = new ClaimsIdentity(claims, "Test");
@@ -76,6 +78,34 @@ public sealed class NotificationControllerTests : IDisposable
         var body = result.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeOfType<GetNotificationsResponse>().Subject;
         body.Items.Should().ContainSingle(item => item.Id == row.Id);
         body.UnreadCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task GetNotifications_OffsetAndLimit_ReturnTheRowsAfterTheFirstPage()
+    {
+        using var factory = new SqliteOrbitDbContextFactory();
+        var rows = Enumerable.Range(0, 60).Select(index =>
+        {
+            var row = Notification.Create(UserId, $"Notice {index}", "Body");
+            typeof(Notification).GetProperty(nameof(Notification.CreatedAtUtc))!
+                .SetValue(row, new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc).AddMinutes(-index));
+            return row;
+        }).ToList();
+        factory.Context.Notifications.AddRange(rows);
+        await factory.Context.SaveChangesAsync();
+        await using var services = RealMediator.Create(collection => collection
+            .AddSingleton<IGenericRepository<Notification>>(new GenericRepository<Notification>(factory.Context))
+            .AddSingleton<INotificationInboxAggregateReader>(new NotificationInboxAggregateReader(factory.Context)));
+        var controller = new NotificationController(RealMediator.Of(services), _logger) { ControllerContext = _controller.ControllerContext };
+
+        var older = await controller.GetNotifications(CancellationToken.None, offset: 50, limit: 50);
+        var first = await controller.GetNotifications(CancellationToken.None);
+
+        Items(older).Should().Equal(rows.Skip(50).Select(row => row.Id));
+        Items(first).Should().Equal(rows.Take(50).Select(row => row.Id));
+
+        static IEnumerable<Guid> Items(IActionResult result) => result.Should().BeOfType<OkObjectResult>()
+            .Which.Value.Should().BeOfType<GetNotificationsResponse>().Subject.Items.Select(item => item.Id);
     }
 
     [Fact]
@@ -285,11 +315,12 @@ public sealed class NotificationControllerTests : IDisposable
     public async Task TestPush_Success_ReturnsOk()
     {
         _pushSubscriptions.CountAsync(Arg.Any<Expression<Func<PushSubscription, bool>>>(), Arg.Any<CancellationToken>()).Returns(2);
+        _pushService.TrySendToUserAsync(UserId, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns(true);
 
         var result = await _controller.TestPush(CancellationToken.None);
 
         result.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeEquivalentTo(new TestPushNotificationResponse(2, "sent"));
-        await _pushService.Received(1).SendToUserAsync(UserId, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+        await _pushService.Received(1).TrySendToUserAsync(UserId, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -298,15 +329,15 @@ public sealed class NotificationControllerTests : IDisposable
         var result = await _controller.TestPush(CancellationToken.None);
 
         result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(400);
-        await _pushService.DidNotReceiveWithAnyArgs().SendToUserAsync(default, default!, default!, default, default);
+        await _pushService.DidNotReceiveWithAnyArgs().TrySendToUserAsync(default, default!, default!, default, default);
     }
 
     [Fact]
     public async Task TestPush_FailedStatus_StillReturnsOk()
     {
         _pushSubscriptions.CountAsync(Arg.Any<Expression<Func<PushSubscription, bool>>>(), Arg.Any<CancellationToken>()).Returns(1);
-        _pushService.SendToUserAsync(UserId, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
-            .Returns<Task>(_ => throw new HttpRequestException("Send error"));
+        _pushService.TrySendToUserAsync(UserId, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns<Task<bool>>(_ => throw new HttpRequestException("Send error"));
 
         var result = await _controller.TestPush(CancellationToken.None);
 

@@ -31,6 +31,8 @@ public partial class HandleWebhookCommandHandler(
     /// </summary>
     private const string OtherProductCheckoutMode = "payment";
 
+    private static readonly TimeSpan ProviderDeadline = TimeSpan.FromSeconds(10);
+
     private readonly StripeSettings _settings = stripeSettings.Value;
 
     public async Task<Result> Handle(HandleWebhookCommand request, CancellationToken cancellationToken)
@@ -120,7 +122,7 @@ public partial class HandleWebhookCommandHandler(
     private async Task<Subscription> FetchSubscriptionAsync(string id, CancellationToken ct)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromSeconds(10));
+        deadline.CancelAfter(ProviderDeadline);
         return await subscriptionService.GetAsync(id, cancellationToken: deadline.Token);
     }
 
@@ -135,7 +137,7 @@ public partial class HandleWebhookCommandHandler(
 
         var subscriptionId = session?.SubscriptionId ?? session?.Subscription?.Id;
 
-        if (session?.Metadata?.TryGetValue("userId", out var userIdStr) != true
+        if (session?.Metadata?.TryGetValue(CheckoutMetadata.UserId, out var userIdStr) != true
             || !Guid.TryParse(userIdStr, out var uid))
         {
             LogCheckoutUserIdExtractionFailed(logger);
@@ -169,20 +171,124 @@ public partial class HandleWebhookCommandHandler(
         var interval = GetSubscriptionInterval(subscription);
         var periodEnd = GetPeriodEnd(subscription, interval);
 
-        user.SetStripeCustomerId(customerId ?? "");
-        user.SetStripeSubscription(subscriptionId, periodEnd, interval, eventCreatedAtUtc);
-
-        if (!string.IsNullOrEmpty(user.ReferralCouponId))
+        var isNewSubscription = user.StripeSubscriptionId != subscriptionId;
+        if (isNewSubscription && HasEnded(subscription))
         {
-            LogClearingReferralCoupon(logger, user.ReferralCouponId, user.Id);
-            user.SetReferralCoupon(null);
+            UseCheckoutCoupon(user, session, isNewSubscription);
+            LogCheckoutOfEndedSubscription(logger, user.Id, subscriptionId, subscription.Status);
+            return false;
         }
+
+        if (await FindOtherLiveSubscriptionAsync(user, subscription, ct) is { } other)
+            return await KeepNewestSubscriptionAsync(user, session, subscription, other, ct);
+
+        user.SetStripeCustomerId(customerId ?? "");
+        user.SetStripeSubscription(subscriptionId, periodEnd, interval,
+            isNewSubscription ? TimeForNewSubscription(user, eventCreatedAtUtc) : eventCreatedAtUtc);
+
+        UseCheckoutCoupon(user, session, isNewSubscription);
 
         await unitOfWork.SaveChangesAsync(ct);
         LogUserUpgradedToPro(logger, user.Id, periodEnd);
         AnalyticsCapture.SafeCaptureUserEvent(productAnalytics, logger, user, "subscription_started");
         return true;
     }
+
+    /// <summary>
+    /// The stored time can come from the end of the subscription held before, and it must not refuse the one just paid, whose
+    /// state was read from Stripe a moment ago. A later time still counts, so an older message of the new subscription stays
+    /// refused. Stripe promises no order: https://docs.stripe.com/webhooks#event-ordering
+    /// </summary>
+    private static DateTime? TimeForNewSubscription(User user, DateTime eventCreatedAtUtc) =>
+        eventCreatedAtUtc < user.StripeSubscriptionEventCreatedAtUtc ? null : eventCreatedAtUtc;
+
+    /// <summary>
+    /// Removes only the coupon that the checkout names, so a coupon earned while the page was open stays. A checkout from
+    /// before that field removes the ready coupon, as it did then.
+    /// </summary>
+    private void UseCheckoutCoupon(User user, Session session, bool isNewSubscription)
+    {
+        var usedCouponId = session.Metadata?.GetValueOrDefault(CheckoutMetadata.ReferralCoupon) switch
+        {
+            null => isNewSubscription && !string.IsNullOrEmpty(user.ReferralCouponId) ? user.UseReferralCoupon() : null,
+            CheckoutMetadata.NoReferralCoupon => null,
+            var couponId => user.UseReferralCoupon(couponId) ? couponId : null
+        };
+        if (usedCouponId is not null)
+            LogClearingReferralCoupon(logger, usedCouponId, user.Id);
+    }
+
+    /// <summary>The subscription that the account already holds, when Stripe can still renew it beside the one just paid.</summary>
+    private async Task<Subscription?> FindOtherLiveSubscriptionAsync(User user, Subscription paid, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(user.StripeSubscriptionId) || user.StripeSubscriptionId == paid.Id)
+            return null;
+        try
+        {
+            var held = await FetchSubscriptionAsync(user.StripeSubscriptionId, ct);
+            return IsLive(held) ? held : null;
+        }
+        catch (StripeException ex) when (IsMissing(ex))
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Two paid checkouts must not leave two subscriptions that renew. The account row is written before the cancel, in one
+    /// transaction, so the message of the canceled subscription waits and then finds no account to downgrade. A cancel that
+    /// fails rolls the event back, and Stripe sends it again: https://docs.stripe.com/webhooks#retries
+    /// </summary>
+    private async Task<bool> KeepNewestSubscriptionAsync(
+        User user, Session session, Subscription paid, Subscription held, CancellationToken ct)
+    {
+        var (newest, older) = paid.Created >= held.Created ? (paid, held) : (held, paid);
+        var interval = GetSubscriptionInterval(newest);
+        await unitOfWork.ExecuteOnceInTransactionAsync(async token =>
+        {
+            user.SetStripeCustomerId(session.CustomerId ?? session.Customer?.Id ?? "");
+            user.SetStripeSubscription(newest.Id, GetPeriodEnd(newest, interval), interval);
+            UseCheckoutCoupon(user, session, isNewSubscription: true);
+            await unitOfWork.SaveChangesAsync(token);
+            await CancelWithCreditAsync(older, token);
+        }, ct);
+        LogSecondSubscriptionCanceled(logger, user.Id, older.Id, newest.Id);
+        if (newest == paid)
+            AnalyticsCapture.SafeCaptureUserEvent(productAnalytics, logger, user, "subscription_started");
+        return true;
+    }
+
+    /// <summary>
+    /// The final invoice turns the unused time into a credit for the next invoice of the customer. A subscription whose
+    /// invoice is not paid gets no credit, because Stripe would credit time that nobody paid:
+    /// https://docs.stripe.com/billing/subscriptions/prorations
+    /// </summary>
+    private async Task CancelWithCreditAsync(Subscription subscription, CancellationToken ct)
+    {
+        var isPaid = subscription.Status == "active";
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(ProviderDeadline);
+        try
+        {
+            await subscriptionService.CancelAsync(subscription.Id,
+                new SubscriptionCancelOptions { Prorate = isPaid, InvoiceNow = isPaid }, cancellationToken: deadline.Token);
+        }
+        catch (StripeException ex) when (IsMissing(ex))
+        {
+            LogSecondSubscriptionAlreadyGone(logger, subscription.Id);
+        }
+    }
+
+    /// <summary>
+    /// The statuses that give no access. An unpaid subscription still exists, but Stripe asks to revoke its access:
+    /// https://docs.stripe.com/billing/subscriptions/overview#subscription-statuses
+    /// </summary>
+    private static bool HasEnded(Subscription subscription) => !IsLive(subscription) || subscription.Status == "unpaid";
+
+    private static bool IsLive(Subscription subscription) => subscription.Status is not ("canceled" or "incomplete_expired");
+
+    private static bool IsMissing(StripeException exception) =>
+        exception.HttpStatusCode == System.Net.HttpStatusCode.NotFound || exception.StripeError?.Code == "resource_missing";
 
     private static bool CanLinkCheckoutCustomer(User user, string? customerId) =>
         user.StripeCustomerGeneration == 0
@@ -388,6 +494,15 @@ public partial class HandleWebhookCommandHandler(
 
     [LoggerMessage(EventId = 17, Level = LogLevel.Information, Message = "Checkout session {Id} grants nothing, payment status={PaymentStatus}")]
     private static partial void LogCheckoutAwaitingPayment(ILogger logger, string? id, string? paymentStatus);
+
+    [LoggerMessage(EventId = 18, Level = LogLevel.Warning, Message = "User {UserId} paid two checkouts: canceled subscription {OlderId}, kept {NewestId}")]
+    private static partial void LogSecondSubscriptionCanceled(ILogger logger, Guid userId, string olderId, string newestId);
+
+    [LoggerMessage(EventId = 19, Level = LogLevel.Information, Message = "Second subscription {SubId} was already gone")]
+    private static partial void LogSecondSubscriptionAlreadyGone(ILogger logger, string subId);
+
+    [LoggerMessage(EventId = 20, Level = LogLevel.Warning, Message = "User {UserId} paid subscription {SubId}, which already ended with status={Status}: no Pro given")]
+    private static partial void LogCheckoutOfEndedSubscription(ILogger logger, Guid userId, string subId, string status);
 
     private static SubscriptionInterval GetSubscriptionInterval(Subscription subscription)
     {
