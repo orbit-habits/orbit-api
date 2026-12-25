@@ -30,34 +30,32 @@ public class GoalProgressReadSyncer(
     {
         var restrict = requestedGoals is not null;
         var requestedIds = requestedGoals?.ToArray() ?? [];
-        var weekStartDay = await userDateService.GetUserWeekStartDayAsync(userId, cancellationToken);
         var candidates = await goalRepository.FindAsync(
             g => g.UserId == userId && (!restrict || requestedIds.Contains(g.Id))
                  && g.Status == GoalStatus.Active
                  && (g.Type == GoalType.Streak || g.Habits.Any()),
             cancellationToken);
 
-        if (candidates.Count == 0)
-            return new Dictionary<Guid, int>();
-
-        var streakWindowStart = userToday.AddDays(-AppConstants.MaxStreakLookbackDays);
-        var goalIds = candidates.Select(g => g.Id).ToHashSet();
-
-        var goals = await goalRepository.FindAsync(
-            g => goalIds.Contains(g.Id),
-            q => q.Include(g => g.Habits).ThenInclude(h => h.Logs.Where(l => l.Date >= streakWindowStart)),
-            cancellationToken);
-        var standardIds = goals.Where(goal => goal.Type == GoalType.Standard)
+        var standardIds = candidates.Where(goal => goal.Type == GoalType.Standard)
             .Select(goal => goal.Id).ToList();
         var standardCounts = await GoalStandardCompletionReader.ReadCountsAsync(
             goalRepository, userId, standardIds, cancellationToken);
+        var freshValues = standardIds.ToDictionary(goalId => goalId, goalId => standardCounts.GetValueOrDefault(goalId));
 
-        var freshValues = new Dictionary<Guid, int>();
-        foreach (var goal in goals)
+        var streakIds = candidates.Where(goal => goal.Type == GoalType.Streak)
+            .Select(goal => goal.Id).ToHashSet();
+        if (streakIds.Count == 0)
+            return freshValues;
+
+        var weekStartDay = await userDateService.GetUserWeekStartDayAsync(userId, cancellationToken);
+        var streakWindowStart = userToday.AddDays(-AppConstants.MaxStreakLookbackDays);
+        var streakGoals = await goalRepository.FindAsync(
+            g => streakIds.Contains(g.Id),
+            q => q.Include(g => g.Habits).ThenInclude(h => h.Logs.Where(l => l.Date >= streakWindowStart)),
+            cancellationToken);
+        foreach (var goal in streakGoals)
         {
-            var readValue = goal.Type == GoalType.Standard && goal.HasActiveLinkedHabits
-                ? standardCounts.GetValueOrDefault(goal.Id)
-                : GoalProgressSyncService.ComputeReadValue(goal, userToday, weekStartDay);
+            var readValue = GoalProgressSyncService.ComputeReadValue(goal, userToday, weekStartDay);
             if (readValue.HasValue)
                 freshValues[goal.Id] = readValue.Value;
         }
