@@ -1,5 +1,5 @@
 using Microsoft.EntityFrameworkCore;
-using Orbit.Application.Common;
+using Orbit.Application.Habits.Services;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
@@ -40,26 +40,28 @@ public class GoalProgressReadSyncer(
         if (candidates.Count == 0)
             return new Dictionary<Guid, int>();
 
-        var streakWindowStart = userToday.AddDays(-AppConstants.MaxStreakLookbackDays);
-        var goalIds = candidates.Select(g => g.Id).ToHashSet();
-
-        var goals = await goalRepository.FindAsync(
-            g => goalIds.Contains(g.Id),
-            q => q.Include(g => g.Habits).ThenInclude(h => h.Logs.Where(l => l.Date >= streakWindowStart)),
-            cancellationToken);
-        var standardIds = goals.Where(goal => goal.Type == GoalType.Standard)
+        var freshValues = new Dictionary<Guid, int>();
+        var standardIds = candidates.Where(goal => goal.Type == GoalType.Standard)
             .Select(goal => goal.Id).ToList();
         var standardCounts = await GoalStandardCompletionReader.ReadCountsAsync(
             goalRepository, userId, standardIds, cancellationToken);
+        foreach (var goalId in standardIds)
+            freshValues[goalId] = standardCounts.GetValueOrDefault(goalId);
 
-        var freshValues = new Dictionary<Guid, int>();
-        foreach (var goal in goals)
+        var streakIds = candidates.Where(goal => goal.Type == GoalType.Streak)
+            .Select(goal => goal.Id).ToHashSet();
+        if (streakIds.Count == 0)
+            return freshValues;
+
+        var logCutoff = HabitMetricsCalculator.GetStreakLogCutoff(userToday);
+        var streakGoals = await goalRepository.FindAsync(
+            g => streakIds.Contains(g.Id),
+            q => q.Include(g => g.Habits).ThenInclude(h => h.Logs.Where(l => l.Date >= logCutoff)),
+            cancellationToken);
+        foreach (var goal in streakGoals)
         {
-            var readValue = goal.Type == GoalType.Standard && goal.HasActiveLinkedHabits
-                ? standardCounts.GetValueOrDefault(goal.Id)
-                : GoalProgressSyncService.ComputeReadValue(goal, userToday, weekStartDay);
-            if (readValue.HasValue)
-                freshValues[goal.Id] = readValue.Value;
+            if (GoalProgressSyncService.ComputeReadValue(goal, userToday, weekStartDay) is { } readValue)
+                freshValues[goal.Id] = readValue;
         }
 
         return freshValues;
