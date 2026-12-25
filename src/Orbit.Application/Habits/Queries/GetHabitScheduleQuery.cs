@@ -561,7 +561,7 @@ public class GetHabitScheduleQueryHandler(
         var generalLookup = generalHabits.ToLookup(h => h.ParentHabitId);
         var generalTopLevel = generalLookup[null]
             .OrderBy(h => h.Position ?? int.MaxValue)
-            .ThenBy(h => h.CreatedAtUtc)
+            .ThenBy(h => h.CreatedAtUtc).ThenBy(h => h.Id)
             .ToList();
 
         var ctx = new ScheduleMapContext(
