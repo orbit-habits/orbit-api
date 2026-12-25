@@ -99,8 +99,8 @@ public class GetProfileQueryHandler(
         var currentLevel = LevelDefinitions.GetLevelForXp(user.TotalXp);
         var levelTitle = currentLevel.Title;
 
-        var enabledFlags = await featureFlagService.GetEnabledKeysForUserAsync(request.UserId, cancellationToken);
-        var canViewGamification = GamificationAccess.IsUnlocked(user, enabledFlags);
+        var enabledFlags = await featureFlagService.GetEnabledKeysForUsersAsync([user], cancellationToken);
+        var canViewGamification = GamificationAccess.IsUnlocked(user, enabledFlags[user.Id]);
 
         var today = await streakServices.UserDateService.GetUserTodayAsync(request.UserId, cancellationToken);
         var currentStreak = user.LastActiveDate < today.AddDays(-1)

@@ -563,9 +563,16 @@ db.ProactiveItems.Where(i => ids.Contains(i.UserId)
         return TimeZoneInfo.ConvertTimeToUtc(local, zone);
     }
 
+    /// <summary>
+    /// Clients poll this read, so an account with no open item costs one query. An open item of an earlier day
+    /// counts too, because this read ends it.
+    /// </summary>
     public async Task<ProactiveItem?> GetCurrentAsync(Guid userId, CancellationToken cancellationToken)
     {
         var nowUtc = clock.GetUtcNow().UtcDateTime;
+        var hasOpenItem = await EligibleUsers(userId, nowUtc)
+            .AnyAsync(u => db.ProactiveItems.Any(i => i.UserId == u.Id && i.EndedAtUtc == null), cancellationToken);
+        if (!hasOpenItem) return null;
         var batch = await LoadAsync(userId, nowUtc, cancellationToken);
         var user = batch.Users.SingleOrDefault();
         if (user is null) return null;

@@ -13,6 +13,10 @@ public static class DailySummaryPendingProjection
             .ThenBy(item => item.DayOrder)
             .FirstOrDefault();
 
+    public static string OrderBasis(DailySummaryPendingHabit step) =>
+        step.IsOverdue ? "oldest overdue occurrence"
+        : step.DueTime.HasValue || step.DueEndTime.HasValue ? "first scheduled time" : "personal day order";
+
     public static IReadOnlyList<DailySummaryPendingHabit> Project(
         IReadOnlyList<HabitScheduleItem> schedule, DateOnly today)
     {

@@ -1,6 +1,7 @@
 using System.Linq.Expressions;
 using FluentAssertions;
 using MediatR;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging.Abstractions;
 using Orbit.Application.Goals.Services;
@@ -14,6 +15,8 @@ using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
+using Orbit.Infrastructure.Persistence;
+using Orbit.Infrastructure.Services;
 
 namespace Orbit.Application.Tests.Queries.Habits;
 
@@ -21,7 +24,10 @@ public sealed class DailySummaryNarrativeCacheTests : IDisposable
 {
     private readonly Guid userId = Guid.NewGuid();
     private readonly DateOnly today = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1));
-    private readonly MemoryCache cache = new(new MemoryCacheOptions());
+    private readonly MemoryCache memory = new(new MemoryCacheOptions());
+    private readonly OrbitDbContext versions = new(new DbContextOptionsBuilder<OrbitDbContext>()
+        .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+    private readonly VersionedMemoryCache cache;
     private readonly ISummaryService summaries = Substitute.For<ISummaryService>();
     private readonly GetDailySummaryQueryHandler handler;
     private readonly LogHabitCommandHandler logHandler;
@@ -29,6 +35,7 @@ public sealed class DailySummaryNarrativeCacheTests : IDisposable
 
     public DailySummaryNarrativeCacheTests()
     {
+        cache = new(memory, new UserCacheVersions(versions));
         var repo = Substitute.For<IGenericRepository<Habit>>();
         repo.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
             Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>>(), Arg.Any<CancellationToken>()).Returns(habits);
@@ -126,5 +133,9 @@ public sealed class DailySummaryNarrativeCacheTests : IDisposable
 
     private Task<Result<DailySummaryResponse>> Read() => handler.Handle(new(userId, today, today, "en"), default);
 
-    public void Dispose() => cache.Dispose();
+    public void Dispose()
+    {
+        memory.Dispose();
+        versions.Dispose();
+    }
 }

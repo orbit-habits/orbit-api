@@ -117,7 +117,8 @@ public class UserStreakServiceTests
             : []);
         _userRepository.GetByIdAsync(UserId, Arg.Any<CancellationToken>()).Returns(user);
         var flags = Substitute.For<IFeatureFlagService>();
-        flags.GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>()).Returns(Array.Empty<string>());
+        flags.GetEnabledKeysForUsersAsync(Arg.Any<IReadOnlyCollection<User>>(), Arg.Any<CancellationToken>())
+            .Returns(new Dictionary<Guid, IReadOnlyList<string>> { [user.Id] = [] });
         var profile = new GetProfileQueryHandler(
             _userRepository, Substitute.For<IGenericRepository<ApiKey>>(), _streakFreezeRepository,
             Substitute.For<IHabitLogReader>(), new ProfileStreakServices(_userDateService, _sut),

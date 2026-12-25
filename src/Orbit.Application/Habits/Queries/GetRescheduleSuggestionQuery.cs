@@ -66,7 +66,7 @@ public class GetRescheduleSuggestionQueryHandler(
                 dueDateResolution.Contains(habit.Id)))
             return Result.Failure<RescheduleSuggestionResponse>(ErrorMessages.HabitNotOverdue);
 
-        var cacheKey = CacheKey(request.HabitId, habit.NextDueDate, effectiveLanguage) + cacheVersion;
+        var cacheKey = CacheKey(request.HabitId, habit.NextDueDate, userToday, effectiveLanguage) + cacheVersion;
         if (cache.TryGetValue(cacheKey, out RescheduleSuggestionResponse? cached) && cached is not null)
             return Result.Success(cached with { FromCache = true });
 
@@ -95,6 +95,6 @@ public class GetRescheduleSuggestionQueryHandler(
         return "en";
     }
 
-    private static string CacheKey(Guid habitId, DateOnly dueDate, string language) =>
-        string.Create(System.Globalization.CultureInfo.InvariantCulture, $"reschedule:{habitId}:{dueDate:yyyy-MM-dd}:{language.ToLowerInvariant()}");
+    private static string CacheKey(Guid habitId, DateOnly dueDate, DateOnly userToday, string language) =>
+        string.Create(System.Globalization.CultureInfo.InvariantCulture, $"reschedule:{habitId}:{dueDate:yyyy-MM-dd}:{userToday:yyyy-MM-dd}:{language.ToLowerInvariant()}");
 }
