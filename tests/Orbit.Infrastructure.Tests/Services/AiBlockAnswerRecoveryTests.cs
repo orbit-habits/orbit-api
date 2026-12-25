@@ -32,6 +32,9 @@ namespace Orbit.Infrastructure.Tests.Services;
 
 public class AiBlockAnswerRecoveryTests
 {
+    private static Task<Result<ChatInputCheck>> Clean(string message, CancellationToken ct) =>
+        Task.FromResult(Result.Success(new ChatInputCheck(false)));
+
     [Fact]
     public async Task FailureCompensatesBothClaimAndQuota_ThenSuccessIsPersistedAndReplayed()
     {
@@ -61,19 +64,19 @@ public class AiBlockAnswerRecoveryTests
             ClientContext: new(SupportsParts: true));
 
         var failure = await service.ExecuteAsync(request,
-            _ => Task.FromResult(Result.Failure<ChatResponse>(ErrorMessages.AiUnavailable)), default);
+            _ => Task.FromResult(Result.Failure<ChatResponse>(ErrorMessages.AiUnavailable)), Clean, Clean, default);
         failure.IsFailure.Should().BeTrue();
         (await store.GetAsync(block.Id, user.Id, default))!.AnsweredAtUtc.Should().BeNull();
         (await db.Users.AsNoTracking().SingleAsync(item => item.Id == user.Id)).GetAiMessagesUsedToday(date).Should().Be(0);
 
         var reply = new ChatResponse("Evening works.", [], Parts: [new ChatTextPart("Evening works.")]);
-        var success = await service.ExecuteAsync(request, _ => Task.FromResult(Result.Success(reply)), default);
+        var success = await service.ExecuteAsync(request, _ => Task.FromResult(Result.Success(reply)), Clean, Clean, default);
         success.IsSuccess.Should().BeTrue();
         var stored = await store.GetAsync(block.Id, user.Id, default);
         stored!.MatchesAnswer(request.BlockAnswer!).Should().BeTrue();
         stored.ResponseJson.Should().NotBeNull();
         stored.ReservedAllowanceDate.Should().Be(date);
-        var replay = await service.ExecuteAsync(request, _ => throw new InvalidOperationException("Replay must not call AI"), default);
+        var replay = await service.ExecuteAsync(request, _ => throw new InvalidOperationException("Replay must not call AI"), Clean, Clean, default);
         replay.Value.Should().BeEquivalentTo(reply);
         (await db.Users.AsNoTracking().SingleAsync(item => item.Id == user.Id)).GetAiMessagesUsedToday(date).Should().Be(1);
     }
@@ -134,14 +137,14 @@ public class AiBlockAnswerRecoveryTests
             return Task.FromResult(Result.Success(reply));
         }
 
-        var first = await service.ExecuteAsync(request, Produce, default);
-        var second = await service.ExecuteAsync(request, Produce, default);
+        var first = await service.ExecuteAsync(request, Produce, Clean, Clean, default);
+        var second = await service.ExecuteAsync(request, Produce, Clean, Clean, default);
 
         first.Value.Should().BeEquivalentTo(reply);
         second.Value.Should().BeEquivalentTo(reply);
         calls.Should().Be(committed ? 0 : 1);
         (await db.Users.AsNoTracking().SingleAsync(item => item.Id == user.Id)).GetAiMessagesUsedToday(date).Should().Be(1);
-        (await service.ExecuteAsync(request with { BlockAnswer = new(block.Id, ["a"]) }, Produce, default))
+        (await service.ExecuteAsync(request with { BlockAnswer = new(block.Id, ["a"]) }, Produce, Clean, Clean, default))
             .ErrorCode.Should().Be(ErrorCodes.AiBlockAnswered);
         (await store.ReleaseAnswerAsync(block.Id, user.Id, claim, default)).Should().BeFalse();
     }
@@ -214,7 +217,7 @@ public class AiBlockAnswerRecoveryTests
             Substitute.For<IProductAnalytics>(), Substitute.For<IFeatureFlagService>(), pending, Substitute.For<IUserDateService>(),
             previewer: refresh == "missing" ? null : replayPreviewer);
 
-        var replay = await service.ExecuteAsync(request, _ => throw new InvalidOperationException("No new execution"), default);
+        var replay = await service.ExecuteAsync(request, _ => throw new InvalidOperationException("No new execution"), Clean, Clean, default);
 
         var execution = pending.GetExecution(user.Id, held.Id)!;
         var revisions = new PendingOperationRevisionService(pending, previewer,
@@ -234,7 +237,7 @@ public class AiBlockAnswerRecoveryTests
             service = new AiBlockAnswerService(store, new UnitOfWork(db, new DatabaseConnectionSettings()),
                 quota, executor, new GenericRepository<User>(db),
                 Substitute.For<IProductAnalytics>(), Substitute.For<IFeatureFlagService>(), pending, Substitute.For<IUserDateService>(), previewer: replayPreviewer);
-            replay = await service.ExecuteAsync(request, _ => throw new InvalidOperationException("No new execution"), default);
+            replay = await service.ExecuteAsync(request, _ => throw new InvalidOperationException("No new execution"), Clean, Clean, default);
         }
 
         replay.IsSuccess.Should().BeTrue();
@@ -273,7 +276,7 @@ public class AiBlockAnswerRecoveryTests
             operation.OperationId == execution.OperationId
             && operation.Arguments.GetRawText() == execution.Arguments.GetRawText()
             && operation.ConfirmationToken == confirmation.ConfirmationToken), Arg.Any<CancellationToken>());
-        (await service.ExecuteAsync(request, _ => throw new InvalidOperationException("No new execution"), default))
+        (await service.ExecuteAsync(request, _ => throw new InvalidOperationException("No new execution"), Clean, Clean, default))
             .Value.PendingOperations.Should().BeEmpty();
     }
 
@@ -297,7 +300,7 @@ public class AiBlockAnswerRecoveryTests
         quota.RefundAiMessage(user.Id, today, Arg.Any<IUnitOfWork>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
         quota.CanCreateHabits(user.Id, 1, Arg.Any<CancellationToken>()).Returns(Result.Success());
         var work = new UnitOfWork(db, new DatabaseConnectionSettings());
-        var tool = new CreateHabitTool(dates, Orbit.Tests.Shared.HabitToolCommandMediator.Create(habits, tags, goals, dates, quota, work, configureTransactions: false));
+        var tool = new BulkCreateHabitsTool(Orbit.Tests.Shared.HabitToolCommandMediator.Create(habits, tags, goals, dates, quota, work, configureTransactions: false));
         var store = new IssuedAiBlockStore(db);
         var block = IssuedAiBlock.Create(user.Id, new("choice", "When?", [new("a", "Morning"), new("b", "Evening")], []));
         await store.AddAsync(block, default);
@@ -309,32 +312,32 @@ public class AiBlockAnswerRecoveryTests
                 var result = await tool.ExecuteAsync(request.Arguments, user.Id, call.Arg<CancellationToken>());
                 result.Success.Should().BeTrue();
                 (await db.Habits.CountAsync()).Should().Be(1);
-                return new AgentExecuteOperationResponse(new("create_habit", "create_habit", AgentRiskClass.Low,
+                return new AgentExecuteOperationResponse(new("bulk_create_habits", "bulk_create_habits", AgentRiskClass.Low,
                     AgentConfirmationRequirement.None, AgentOperationStatus.Failed, PolicyReason: "failure_after_save"));
             });
         var ai = Substitute.For<IAiIntentService>();
         ai.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(new AiResponse
             {
-                ToolCalls = [new("create_habit", "write", JsonSerializer.Deserialize<JsonElement>(
-                    """{"title":"Walk","frequency_unit":"Day"}"""))]
+                ToolCalls = [new("bulk_create_habits", "write", JsonSerializer.Deserialize<JsonElement>(
+                    """{"habits":[{"title":"Walk","frequency_unit":"Day"}]}"""))],
+                ConversationContext = new()
             }));
-        var prompt = Substitute.For<ISystemPromptBuilder>();
-        prompt.BuildStatic(Arg.Any<PromptBuildRequest>()).Returns("static");
-        prompt.BuildAccountContext(Arg.Any<PromptBuildRequest>()).Returns("dynamic");
+        ai.ContinueAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolOutput>>(),
+            Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Failure<AiResponse>(ErrorMessages.AiUnavailable));
         var flags = Substitute.For<IFeatureFlagService>();
         flags.GetEnabledKeysForUserAsync(user.Id, Arg.Any<CancellationToken>()).Returns(Array.Empty<string>());
         var syncer = Substitute.For<IGoalProgressReadSyncer>();
         syncer.ComputeFreshValuesAsync(user.Id, today, Arg.Any<CancellationToken>()).Returns(new Dictionary<Guid, int>());
         var handler = new ProcessUserChatCommandHandler(
-            new(habits, goals, users, tags,
-                new GenericRepository<ChecklistTemplate>(db), flags),
-            new(ai, new AiToolRegistry([tool]), prompt, new AgentCatalogService()),
+            new(habits, goals, users, tags, flags),
+            new(ai, new AiToolRegistry([tool]), new AgentCatalogService()),
             new(dates, Substitute.For<IUserStreakService>(), quota, work, Substitute.For<IServiceScopeFactory>(),
-                executor, Substitute.For<IPendingClarificationStore>(), syncer, Substitute.For<IGamificationService>(),
+                executor, Substitute.For<IGamificationService>(),
                 Substitute.For<IMediator>(), Substitute.For<IProductAnalytics>(), Substitute.For<IHabitScheduleLogReader>(),
                 store, Substitute.For<IPendingAgentOperationStore>()),
-            NullLogger<ProcessUserChatCommandHandler>.Instance, Substitute.For<IAppConfigService>(), Orbit.Infrastructure.Tests.ModerationTestDouble.Clean());
+            NullLogger<ProcessUserChatCommandHandler>.Instance, Orbit.Infrastructure.Tests.ModerationTestDouble.Clean());
 
         var response = await handler.Handle(new(user.Id, "Evening", BlockAnswer: new(block.Id, ["b"])), default);
 

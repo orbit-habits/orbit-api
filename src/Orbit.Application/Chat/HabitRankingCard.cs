@@ -1,6 +1,5 @@
 using System.Globalization;
 using Orbit.Application.Habits.Queries;
-using Orbit.Domain.Models;
 
 namespace Orbit.Application.Chat;
 
@@ -8,31 +7,6 @@ public sealed record HabitRankingCard(HabitRankingResponse Ranking, string Surfa
 
 public static class HabitRankingCardBuilder
 {
-    public const string Kind = "habitRanking";
-    public const string Directive = "[[orbit:ranking]]";
-    public const string PromptInstruction = "After get_habit_ranking succeeds, place [[orbit:ranking]] on its own line. "
-        + "It contains completion log counts and absolute dates, not rates. Never substitute get_retrospective. "
-        + "Do not invent missing rows. Use the query token for later pages or refresh. "
-        + "For most completed habits, including 'Which habits did I complete most in the last 3 weeks?' "
-        + "and 'Quais hábitos eu mais concluí nas últimas 3 semanas?', call get_habit_ranking before emitting a directive. "
-        + "Last N weeks means N*7 local days ending today, inclusive, unless complete calendar weeks are explicitly requested. "
-        + "For 3 weeks use relative_period=last_n_weeks and period_count=3. Do not ask to choose rolling or calendar weeks. "
-        + "A window longer than the recorded history still uses all available records in that window.";
-
-    public static bool IsSupported(AgentClientContext? client) => client?.SupportsParts == true
-        && client.PartKinds?.Contains(Kind, StringComparer.Ordinal) == true;
-
-    public static HabitRankingCard? Build(HabitRankingResponse? response)
-    {
-        if (response is null || response.Query.DateFrom >= response.Query.DateToExclusive
-            || response.Query.Metric != HabitRankingDefinition.CompletionLogRecords
-            || response.Rows.Any(row => row.HabitId == Guid.Empty || row.CompletedCount < 1)
-            || response.Offset < 0 || response.Offset + response.Rows.Count > response.TotalCount
-            || string.IsNullOrWhiteSpace(response.QueryToken) || string.IsNullOrWhiteSpace(response.Revision))
-            return null;
-        return new HabitRankingCard(response);
-    }
-
     public static string Readable(HabitRankingResponse response, string? language)
     {
         var portuguese = language?.StartsWith("pt", StringComparison.OrdinalIgnoreCase) == true;

@@ -45,17 +45,13 @@ public sealed partial class ChatWriteHoldHandlerTests : IDisposable
     private readonly IGenericRepository<Goal> _goalRepo = Substitute.For<IGenericRepository<Goal>>();
     private readonly IGenericRepository<User> _userRepo = Substitute.For<IGenericRepository<User>>();
     private readonly IGenericRepository<Tag> _tagRepo = Substitute.For<IGenericRepository<Tag>>();
-    private readonly IGenericRepository<ChecklistTemplate> _templateRepo = Substitute.For<IGenericRepository<ChecklistTemplate>>();
     private readonly IFeatureFlagService _featureFlagService = Substitute.For<IFeatureFlagService>();
     private readonly IAiIntentService _aiIntentService = Substitute.For<IAiIntentService>();
-    private readonly ISystemPromptBuilder _promptBuilder = Substitute.For<ISystemPromptBuilder>();
     private readonly IUserDateService _userDateService = Substitute.For<IUserDateService>();
     private readonly IUserStreakService _userStreakService = Substitute.For<IUserStreakService>();
     private readonly IPayGateService _payGate = Substitute.For<IPayGateService>();
     private readonly IUnitOfWork _unitOfWork = Substitute.For<IUnitOfWork>();
-    private readonly IGoalProgressReadSyncer _goalProgressReadSyncer = Substitute.For<IGoalProgressReadSyncer>();
     private readonly IServiceScopeFactory _scopeFactory = Substitute.For<IServiceScopeFactory>();
-    private readonly IPendingClarificationStore _clarificationStore = Substitute.For<IPendingClarificationStore>();
     private readonly IGamificationService _gamificationService = Substitute.For<IGamificationService>();
     private readonly IMediator _mediator = Substitute.For<IMediator>();
     private readonly IProductAnalytics _productAnalytics = Substitute.For<IProductAnalytics>();
@@ -111,6 +107,7 @@ public sealed partial class ChatWriteHoldHandlerTests : IDisposable
                 _habitRepo, _tagRepo, _goalRepo, _userDateService, _payGate, _unitOfWork, configureTransactions: false)),
             new SendSupportRequestTool(_mediator, SupportRateLimit.Create()),
             new DeleteHabitTool(_mediator, _habitRepo),
+            new BulkDeleteHabitsTool(_mediator, _habitRepo),
             new LinkGoalsToHabitTool(_mediator, _habitRepo),
             new AssignTagsTool(_habitRepo, _tagRepo, _unitOfWork),
             new CreateGoalTool(_mediator),
@@ -155,75 +152,6 @@ public sealed partial class ChatWriteHoldHandlerTests : IDisposable
         GC.SuppressFinalize(this);
     }
 
-    [Fact]
-    public async Task Handle_BulkFallback_SupersedesCoveredSinglesAndApprovalUpdatesFullSet()
-    {
-        var habits = SetupUpdateHabits();
-        AiResponse Single(int index) => new()
-        {
-            ToolCalls = [new AiToolCall("update_habit", $"single_{index}", JsonSerializer.SerializeToElement(new
-            {
-                habit_id = habits[index].Id, description = "Shared"
-            }))],
-            ConversationContext = new()
-        };
-        ScriptToolCall(Single(0).ToolCalls![0].Args.GetRawText(), "update_habit");
-        var forwarded = new List<AiToolCallResult>();
-        var round = 0;
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
-                Arg.Any<IReadOnlyList<AiToolCallResult>>(), Arg.Any<Func<AiStreamEvent, Task>?>(),
-                Arg.Any<CancellationToken>())
-            .Returns(call =>
-            {
-                forwarded.AddRange(call.ArgAt<IReadOnlyList<AiToolCallResult>>(1));
-                return Result.Success(++round switch
-                {
-                    1 => Single(1),
-                    2 => Single(2),
-                    3 => new AiResponse
-                    {
-                        ToolCalls = [new AiToolCall("bulk_update_habits", "bulk", JsonSerializer.SerializeToElement(new
-                        {
-                            filter = new { all = true }, updates = new { description = "Shared" }
-                        }))],
-                        ConversationContext = new()
-                    },
-                    _ => new AiResponse { TextMessage = "Review the changes to all three habits." }
-                });
-            });
-        var held = new List<AgentExecuteOperationResponse>();
-
-        var result = await CreateHandler(HoldReplayWrites(held)).Handle(new ProcessUserChatCommand(_userId,
-            "Change the description of all my habits to Shared",
-            ClientContext: new AgentClientContext(SupportsPendingOperationChanges: true)), CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        forwarded.Should().HaveCount(4);
-        forwarded[2].Success.Should().BeFalse();
-        forwarded[2].Error.Should().Contain("bulk_update_habits");
-        held.Select(item => item.Operation.OperationId).Should().Equal("update_habit", "update_habit", "bulk_update_habits");
-        var pending = result.Value.PendingOperations.Should().ContainSingle().Subject;
-        pending.ChangeTargetCount.Should().Be(3);
-        pending.Items!.Select(item => item.EntityId).Should().BeEquivalentTo(habits.Select(habit => habit.Id));
-        habits.Should().OnlyContain(habit => habit.Description == null);
-        foreach (var single in held.Take(2))
-        {
-            _pendingOperationStore.GetExecution(_userId, single.PendingOperation!.Id).Should().BeNull();
-            _pendingOperationStore.Confirm(_userId, single.PendingOperation.Id).Should().BeNull();
-        }
-        _dbContext.PendingAgentOperations.Where(item => item.ConsumedAtUtc == null)
-            .Should().ContainSingle().Which.Id.Should().Be(pending.Id);
-        var execution = _pendingOperationStore.GetExecution(_userId, pending.Id)!;
-        var confirmation = _pendingOperationStore.Confirm(_userId, pending.Id)!;
-
-        var approved = await _executor.ExecuteAsync(new AgentExecuteOperationRequest(_userId,
-            execution.OperationId, execution.Arguments, execution.Surface, AgentAuthMethod.Jwt,
-            ConfirmationToken: confirmation.ConfirmationToken));
-
-        approved.Operation.Status.Should().Be(AgentOperationStatus.Succeeded);
-        habits.Should().OnlyContain(habit => habit.Description == "Shared");
-    }
-
     [Theory]
     [InlineData("outside_filter")]
     [InlineData("different_fields")]
@@ -252,9 +180,8 @@ public sealed partial class ChatWriteHoldHandlerTests : IDisposable
         {
             ScriptToolCall(singleArgs.GetRawText(), "update_habit");
             var round = 0;
-            _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
-                    Arg.Any<IReadOnlyList<AiToolCallResult>>(), Arg.Any<Func<AiStreamEvent, Task>?>(),
-                    Arg.Any<CancellationToken>())
+            _aiIntentService.ContinueAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolOutput>>(),
+                Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
                 .Returns(_ => Result.Success(++round == 1 ? new AiResponse
                 {
                     ToolCalls = [new AiToolCall("bulk_update_habits", "bulk", bulkArgs)],
@@ -287,38 +214,6 @@ public sealed partial class ChatWriteHoldHandlerTests : IDisposable
         if (reason == "previous_turn") _pendingOperationStore.Confirm(_userId, single.Id).Should().NotBeNull();
         else _pendingOperationStore.Confirm(_userId, single.Id).Should().BeNull();
         habits.Should().OnlyContain(habit => habit.Description == null);
-    }
-
-    [Fact]
-    public async Task Handle_BulkPreviewInSameRound_RemovesCoveredSinglesBeforeAccumulatingResponse()
-    {
-        var habits = SetupUpdateHabits();
-        ScriptToolCall("{}", "bulk_update_habits");
-        _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(),
-                Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new AiResponse
-            {
-                ToolCalls = habits.Take(2).Select((habit, index) => new AiToolCall("update_habit", $"single_{index}",
-                        JsonSerializer.SerializeToElement(new { habit_id = habit.Id, description = "Shared" })))
-                    .Append(new AiToolCall("bulk_update_habits", "bulk", JsonSerializer.SerializeToElement(new
-                    {
-                        filter = new { all = true },
-                        updates = new { description = "Shared" }
-                    }))).ToList(),
-                ConversationContext = new()
-            }));
-        var held = new List<AgentExecuteOperationResponse>();
-
-        var result = await CreateHandler(HoldReplayWrites(held)).Handle(new ProcessUserChatCommand(_userId,
-            "Change all descriptions", ClientContext: new AgentClientContext(SupportsPendingOperationChanges: true)),
-            CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        held.Should().HaveCount(2, "the two singles join into one call");
-        var bulk = result.Value.PendingOperations.Should().ContainSingle().Subject;
-        bulk.ChangeTargetCount.Should().Be(3);
-        _pendingOperationStore.GetExecution(_userId, held[0].PendingOperation!.Id).Should().BeNull();
-        _pendingOperationStore.GetExecution(_userId, bulk.Id).Should().NotBeNull();
     }
 
     private Habit[] SetupUpdateHabits()
@@ -502,7 +397,7 @@ public sealed partial class ChatWriteHoldHandlerTests : IDisposable
             ConfirmationToken: confirmation.ConfirmationToken), CancellationToken.None);
 
         executed.Operation.Status.Should().Be(AgentOperationStatus.Succeeded);
-        executed.Operation.TargetName.Should().Be("Beber agua");
+        _habitRepo.ReceivedCalls().Where(call => call.GetMethodInfo().Name == "AddAsync").Select(call => ((Habit)call.GetArguments()[0]!).Title).Should().Equal("Beber agua");
         await _habitRepo.Received(1).AddAsync(Arg.Any<Habit>(), Arg.Any<CancellationToken>());
         _pendingOperationStore.GetExecution(_userId, pendingId).Should().BeNull();
     }
@@ -525,7 +420,6 @@ public sealed partial class ChatWriteHoldHandlerTests : IDisposable
             (await handler.Handle(new(_userId, message, History: history.ToList()), default)).IsSuccess.Should().BeTrue();
             history.Add(new("user", message));
         }
-        history.Count.Should().BeGreaterThan(AppConstants.MaxAiModelHistoryMessages);
         await _habitRepo.DidNotReceiveWithAnyArgs().AddAsync(default!, default);
         var execution = _pendingOperationStore.GetExecution(_userId, pending.Id)!;
         execution.PreviewFingerprint.Should().Be(pending.PreviewFingerprint);
@@ -535,30 +429,9 @@ public sealed partial class ChatWriteHoldHandlerTests : IDisposable
             execution.Surface, AgentAuthMethod.Jwt, ConfirmationToken: confirmation.ConfirmationToken), default);
 
         executed.Operation.Status.Should().Be(AgentOperationStatus.Succeeded);
-        executed.Operation.TargetName.Should().Be("Beber agua");
+        _habitRepo.ReceivedCalls().Where(call => call.GetMethodInfo().Name == "AddAsync").Select(call => ((Habit)call.GetArguments()[0]!).Title).Should().Equal("Beber agua");
         await _habitRepo.Received(1).AddAsync(Arg.Any<Habit>(), Arg.Any<CancellationToken>());
         _pendingOperationStore.GetExecution(_userId, pending.Id).Should().BeNull();
-    }
-
-    [Fact]
-    public async Task Handle_HabitTitleWithNoSchedule_AsksTheQuestionBeforeTheCard()
-    {
-        ScriptToolCall("""{"title":"Rotina da manha"}""");
-
-        var clientContext = new AgentClientContext(SupportsPendingOperationChanges: true, Locale: "pt-BR");
-
-        var result = await CreateHandler().Handle(new ProcessUserChatCommand(
-            _userId, "Crie a rotina da manha", ClientContext: clientContext), CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value.PendingOperations.Should().BeNullOrEmpty();
-        await _clarificationStore.Received(1).CreateAsync(_userId, "create_habit",
-            Arg.Any<string>(), "frequency_unit", Arg.Any<string>(), Arg.Any<string>(),
-            Arg.Any<CancellationToken>(),
-            Arg.Is<AgentClientContext?>(stashed => stashed != null
-                && stashed.Locale == clientContext.Locale
-                && stashed.SupportsPendingOperationChanges == true));
-        await _habitRepo.DidNotReceiveWithAnyArgs().AddAsync(default!, default);
     }
 
     [Fact]
@@ -614,18 +487,16 @@ public sealed partial class ChatWriteHoldHandlerTests : IDisposable
     private ProcessUserChatCommandHandler CreateHandler(IAgentOperationExecutor? executor = null, IPayGateService? payGate = null,
         AiToolRegistry? tools = null)
     {
-        var aiDeps = new ChatAiDependencies(_aiIntentService, tools ?? _toolRegistry,
-            _promptBuilder, _catalogService);
+        var aiDeps = new ChatAiDependencies(new OfferedToolsModel(_aiIntentService, tools ?? _toolRegistry), tools ?? _toolRegistry, _catalogService);
         var dataDeps = new ChatDataDependencies(_habitRepo, _goalRepo, _userRepo,
-            _tagRepo, _templateRepo, _featureFlagService);
+            _tagRepo, _featureFlagService);
         var executionDeps = new ChatExecutionDependencies(
-            _userDateService, _userStreakService, payGate ?? _payGate, _unitOfWork, _scopeFactory, executor ?? _executor,
-            _clarificationStore, _goalProgressReadSyncer, _gamificationService, _mediator,
+            _userDateService, _userStreakService, payGate ?? _payGate, _unitOfWork, _scopeFactory, executor ?? _executor, _gamificationService, _mediator,
             _productAnalytics, _scheduleLogReader, Substitute.For<IIssuedAiBlockStore>(),
             _pendingOperationStore);
 
         return new ProcessUserChatCommandHandler(dataDeps, aiDeps, executionDeps,
-            _handlerLogger, Substitute.For<IAppConfigService>(), Orbit.Application.Tests.ModerationTestDouble.Clean());
+            _handlerLogger, Orbit.Application.Tests.ModerationTestDouble.Clean(), failedTurns: _failedTurns);
     }
 
     private void ScriptToolCall(string arguments, string operationId = "create_habit")
@@ -642,20 +513,34 @@ public sealed partial class ChatWriteHoldHandlerTests : IDisposable
                     Options = new object()
                 }
             }));
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
-                Arg.Any<IReadOnlyList<AiToolCallResult>>(), Arg.Any<Func<AiStreamEvent, Task>?>(),
-                Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new AiResponse { TextMessage = "Confirme para criar." }));
+        ScriptAnswer();
     }
+
+    private AiToolOutput[] SentOutputs() => [.. _aiIntentService.ReceivedCalls()
+        .Where(call => call.GetMethodInfo().Name == nameof(IAiIntentService.ContinueAsync))
+        .SelectMany(call => (IReadOnlyList<AiToolOutput>)call.GetArguments()[1]!)];
+
+    private void SkipSucceeds() => _mediator.Send(Arg.Any<BulkSkipHabitsCommand>(), Arg.Any<CancellationToken>()).Returns(call =>
+        Result.Success(new BulkSkipResult(call.Arg<BulkSkipHabitsCommand>().Items
+            .Select((item, index) => new BulkSkipItemResult(index, BulkItemStatus.Success, item.HabitId)).ToArray())));
+
+    private const string ModelAnswer = "Confirme para criar.";
+
+    private void ScriptAnswer() =>
+        _aiIntentService.ContinueAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolOutput>>(),
+            Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Success(new AiResponse { TextMessage = ModelAnswer }));
 
     private void SetupDependencies()
     {
+        ScriptAnswer();
+        _mediator.Send(Arg.Any<CheckChatCommandQuery>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
+        Orbit.Tests.Shared.RepositoryProjections.FromFind<Habit, ChatHabitCandidate>(_habitRepo, includes: true);
         _unitOfWork.PassThroughTransactions();
         _unitOfWork.PassThroughTransactions<ToolResult>();
         _unitOfWork.PassThroughTransactions<AgentExecuteOperationResponse>();
         var scopeProvider = Substitute.For<IServiceProvider>();
         scopeProvider.GetService(typeof(IAgentOperationExecutor)).Returns(_executor);
-        scopeProvider.GetService(typeof(IPendingClarificationStore)).Returns(_clarificationStore);
         var scope = Substitute.For<IServiceScope>();
         scope.ServiceProvider.Returns(scopeProvider);
         _scopeFactory.CreateScope().Returns(scope);
@@ -669,10 +554,6 @@ public sealed partial class ChatWriteHoldHandlerTests : IDisposable
         _userDateService.GetUserWeekStartDayAsync(_userId, Arg.Any<CancellationToken>()).Returns(1);
         _userStreakService.RecalculateAsync(_userId, cancellationToken: Arg.Any<CancellationToken>())
             .Returns(new UserStreakState(1, 1, Today));
-        _goalProgressReadSyncer.ComputeFreshValuesAsync(Arg.Any<Guid>(), Arg.Any<DateOnly>(),
-            Arg.Any<CancellationToken>()).Returns(new Dictionary<Guid, int>());
-        _promptBuilder.BuildStatic(Arg.Any<PromptBuildRequest>()).Returns("static prompt");
-        _promptBuilder.BuildAccountContext(Arg.Any<PromptBuildRequest>()).Returns("dynamic prompt");
         _scheduleLogReader.ReadDaysAsync(Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<DateOnly>(),
             Arg.Any<DateOnly>(), Arg.Any<CancellationToken>()).Returns(Array.Empty<HabitScheduleLogDay>());
         _habitRepo.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
@@ -680,15 +561,5 @@ public sealed partial class ChatWriteHoldHandlerTests : IDisposable
             .Returns(new List<Habit>().AsReadOnly());
         _habitRepo.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<CancellationToken>())
             .Returns(new List<Habit>().AsReadOnly());
-        _habitRepo.ProjectAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
-                Arg.Any<Func<IQueryable<Habit>, IQueryable<ChatHabitCandidate>>>(), Arg.Any<CancellationToken>())
-            .Returns(async call =>
-            {
-                var predicate = call.Arg<Expression<Func<Habit, bool>>>();
-                var habits = await _habitRepo.FindAsync(predicate,
-                    query => query.Include(habit => habit.Tags), call.Arg<CancellationToken>());
-                return (IReadOnlyList<ChatHabitCandidate>)call.Arg<Func<IQueryable<Habit>, IQueryable<ChatHabitCandidate>>>()(
-                    habits.Where(predicate.Compile()).AsQueryable()).ToArray();
-            });
     }
 }

@@ -182,9 +182,11 @@ public sealed partial class PreviewGoldenTests : IDisposable
         yield return ("14-set-offer-member", AccountChangeSet.OperationName, ChangeSet(
             ("update_habit", Json(new { habit_id = _read.Id, title = "Read more" })),
             ("bulk_create_habits", """{"habits":[{"title":"Daily routine","frequency_unit":"Day","frequency_quantity":1,"sub_habits":[{"title":"Stretch","suggested_fields":{"repeat_reminder":{"interval_minutes":120},"reminder_enabled":true,"emoji":"🌱"}}]}]}""")), true);
-        yield return ("15-picklist-skip", "bulk_skip_habits", AskTool.BuildBulkArguments("skip_habits", water[..2]
-            .Select(id => new AiBlockItem(id.ToString(), "Water", JsonSerializer.SerializeToElement(new { habit_id = id, date = "2026-10-19" })))
-            .ToArray()).GetRawText(), false);
+        yield return ("15-picklist-skip", "bulk_skip_habits", Json(new
+        {
+            revised_items = water[..2]
+            .Select(id => new { habit_id = id, date = "2026-10-19" })
+        }), false);
     }
 
     private static string ChangeSet(params (string OperationId, string Arguments)[] members) =>

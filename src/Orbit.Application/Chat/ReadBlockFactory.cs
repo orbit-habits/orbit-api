@@ -166,14 +166,14 @@ public sealed class ReadBlockFactory(IUserDateService dates, IReadQueryTokenServ
     }
 
     public QueryReadBlock? Capture(string tool, JsonElement args, Guid userId, object? payload,
-        ReadQueryTicket? previous = null, string? revisionOverride = null)
+        ReadQueryTicket? previous = null)
     {
         var offset = JsonArgumentParser.GetOptionalInt(args, "offset") ?? 0;
         var projection = previous?.Kind == "metrics" && payload is PeriodAnalyticsResponse analytics
             ? new Projection("metrics", MetricsCardBuilder.BuildPeriod(analytics.Total), analytics.SourceRevision)
             : Project(tool, payload, userId, offset);
         if (projection?.Block is null) return null;
-        var revision = revisionOverride ?? projection.Revision ?? ReadRevision.Hash(payload);
+        var revision = projection.Revision ?? ReadRevision.Hash(payload);
         var ticket = new ReadQueryTicket(userId, previous?.QueryId ?? Guid.NewGuid(), tool, args.Clone(), projection.Kind,
             revision, previous?.ExpiresAtUtc ?? TimeProvider.System.GetUtcNow().UtcDateTime.AddDays(30), offset);
         var metadata = Metadata(ticket, projection, offset);

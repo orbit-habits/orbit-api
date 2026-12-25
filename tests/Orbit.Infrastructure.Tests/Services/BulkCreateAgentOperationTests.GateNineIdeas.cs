@@ -2,7 +2,6 @@ using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
-using Orbit.Application.Chat;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
@@ -27,8 +26,7 @@ public sealed partial class BulkCreateAgentOperationTests
         var before = JsonSerializer.Serialize(baseline.Habits.Single(habit => habit.Id == existing.Id));
         using var fixture = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,
             "Fixtures", "BrainDumps", $"g9d-brain-dump-ideas-{language}-r1.json")));
-        var arguments = TerminalWriteDirective.ExecutionArguments(fixture.RootElement.GetProperty("toolCalls").EnumerateArray()
-            .Single(call => call.GetProperty("name").GetString() == "bulk_create_habits").GetProperty("arguments"));
+        var arguments = CapturedCreation(fixture);
         var request = await ConfirmAsync(arguments);
         using (var held = _factory.CreateContext())
             held.Habits.Should().ContainSingle().Which.Id.Should().Be(existing.Id);
@@ -50,5 +48,15 @@ public sealed partial class BulkCreateAgentOperationTests
         var ideaTitle = fixture.RootElement.GetProperty("suggestionResult").GetProperty("drafts")[0].GetProperty("title").GetString();
         rows.Should().ContainSingle(habit => habit.Title == ideaTitle && habit.Schedule == HabitSchedule.Recurring);
         _pending.GetAwaiting(_userId).Should().BeEmpty();
+    }
+
+    /// <summary>The habits that the model sent in a stored conversation, without the control field of the design of that time.</summary>
+    private static JsonElement CapturedCreation(JsonDocument fixture)
+    {
+        var arguments = fixture.RootElement.GetProperty("toolCalls").EnumerateArray()
+            .Single(call => call.GetProperty("name").GetString() == "bulk_create_habits").GetProperty("arguments")
+            .Deserialize<Dictionary<string, JsonElement>>()!;
+        arguments.Remove("orbit_write_complete");
+        return JsonSerializer.SerializeToElement(arguments);
     }
 }

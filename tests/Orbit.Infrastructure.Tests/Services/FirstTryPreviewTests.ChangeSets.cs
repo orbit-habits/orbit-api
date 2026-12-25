@@ -3,7 +3,6 @@ using System.Text.Json.Nodes;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Orbit.Application.Chat;
-using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Models;
 
@@ -86,14 +85,14 @@ public sealed partial class FirstTryPreviewTests
     public async Task PickListCreateFromAClientWithOffers_ApprovesAndRevisesWithoutAStalePreview(string locale)
     {
         var client = OfferClient(locale);
-        var item = new AiBlockItem("draft", "Journal", JsonSerializer.SerializeToElement(new
+        var item = new
         {
             title = "Journal",
             frequency_unit = "Day",
             frequency_quantity = 1
-        }));
+        };
         var bind = () => _executor.ExecuteAsync(new AgentExecuteOperationRequest(_userId, "bulk_create_habits",
-            AskTool.BuildBulkArguments("create_habits", [item]), AgentExecutionSurface.Chat, AgentAuthMethod.Jwt,
+            JsonSerializer.SerializeToElement(new { habits = new[] { item } }), AgentExecutionSurface.Chat, AgentAuthMethod.Jwt,
             IncludeChangePreview: true, PreviewOnly: true, ClientContext: client)
         {
             PendingOperationConversation = new PendingOperationConversation(_conversationId, DateTime.UtcNow)

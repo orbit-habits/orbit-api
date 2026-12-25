@@ -34,7 +34,7 @@ instance marked Completed as a positive log: the existing instance projection al
 uses that state for skips. No grid aggregation or replacement schedule engine is
 introduced in chat. The complete month is returned without sampling or paging.
 
-The model continuation receives only the window, user-local today and one summary
+The result that the model reads holds only the window, user-local today and one summary
 per habit, nested children included: scheduled, completed, skipped and missed day
 counts. A positive log wins over a skip on the same day. Future and current unlogged
 dates are not missed. Positive logs of habits being reduced count as slip days, never
@@ -69,5 +69,5 @@ parts/status-block kill flags apply to every refresh.
 habit-month tokens before executing the read. Do not use that route for this kind.
 
 Replay negotiates the kind again and falls back to localized text when the client
-does not advertise it. A successful single month answer has one short introduction
-with no figures, then its block, and survives a failed model continuation.
+does not advertise it. The model puts the
+block in its answer with the card name of the result.

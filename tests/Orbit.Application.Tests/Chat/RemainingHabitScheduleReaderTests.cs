@@ -4,7 +4,6 @@ using FluentAssertions;
 using NSubstitute;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Tools.Implementations;
-using Orbit.Application.Chat.Validators;
 using Orbit.Application.Gamification;
 using Orbit.Application.Gamification.Models;
 using Orbit.Application.Habits.Queries;
@@ -44,50 +43,21 @@ public class RemainingHabitScheduleReaderTests
     [InlineData(HabitSchedule.Flexible, true)]
     [InlineData(HabitSchedule.General, false)]
     [InlineData(HabitSchedule.General, true)]
-    public void CardsAndTodayFacts_KeepCompletionAfterCursorAdvances(HabitSchedule schedule, bool rehydrate)
+    public void TodayFacts_KeepCompletionAfterCursorAdvances(HabitSchedule schedule, bool rehydrate)
     {
         var habit = Create(schedule, rehydrate);
-        var before = HabitListCardBuilder.Build([habit], Today, "all", supportsDoneStatus: true);
-        before.Items.Should().ContainSingle().Which.Status.Should().Be(schedule == HabitSchedule.General ? "general" : "today");
+        var before = TestCards.Snapshot([habit], Today);
+        before.TodayIds.Contains(habit.Id).Should().Be(schedule != HabitSchedule.General);
+        before.DoneTodayIds.Should().BeEmpty();
         habit.Log(Today).IsSuccess.Should().BeTrue();
 
-        var facts = HabitTodaySnapshot.FromLoadedHabits([habit], Today);
+        var facts = TestCards.Snapshot([habit], Today);
 
         facts.TodayIds.Contains(habit.Id).Should().Be(schedule != HabitSchedule.General);
         facts.OverdueIds.Should().BeEmpty();
         facts.DoneTodayIds.Should().Contain(habit.Id);
-        HabitListCardBuilder.Build([habit], Today, "all", supportsDoneStatus: true)
-            .Items.Should().ContainSingle().Which.Status.Should().Be("done");
-        HabitListCardBuilder.Build([habit], Today, "all").Items.Should().ContainSingle().Which.Status
-            .Should().Be(schedule is HabitSchedule.OneTime or HabitSchedule.General ? "none"
-                : schedule == HabitSchedule.Recurring ? "none" : "today");
         habit.StartDate.Should().Be(Today);
         habit.NextDueDate.Should().Be(schedule == HabitSchedule.Recurring ? Today.AddDays(1) : Today);
-    }
-
-    [Theory]
-    [InlineData(HabitSchedule.OneTime, false)]
-    [InlineData(HabitSchedule.OneTime, true)]
-    [InlineData(HabitSchedule.Recurring, false)]
-    [InlineData(HabitSchedule.Recurring, true)]
-    [InlineData(HabitSchedule.Flexible, false)]
-    [InlineData(HabitSchedule.Flexible, true)]
-    [InlineData(HabitSchedule.General, false)]
-    [InlineData(HabitSchedule.General, true)]
-    public void Correction_KeepsScheduleAndRejectsUnrequestedTypeChange(HabitSchedule schedule, bool rehydrate)
-    {
-        var habit = Create(schedule, rehydrate);
-        var validator = new HabitCorrectionProposalValidator();
-        var same = JsonSerializer.SerializeToElement(new
-        {
-            title = "Renamed",
-            is_general = schedule == HabitSchedule.General,
-            is_flexible = schedule == HabitSchedule.Flexible
-        });
-        validator.Validate(new HabitCorrectionProposal("Rename it", same, habit)).IsValid.Should().BeTrue();
-        var changed = JsonSerializer.SerializeToElement(new { is_general = schedule != HabitSchedule.General });
-        validator.Validate(new HabitCorrectionProposal("Rename it", changed, habit)).Errors
-            .Should().Contain(error => error.ErrorCode == "CORRECTION_PRESERVES_SCHEDULE");
     }
 
     [Theory]

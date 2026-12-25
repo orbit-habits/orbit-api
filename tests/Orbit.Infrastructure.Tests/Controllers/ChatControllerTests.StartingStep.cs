@@ -2,6 +2,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.Mvc;
 using NSubstitute;
+using Orbit.Application.Chat.Commands;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
 
@@ -12,20 +13,18 @@ public partial class ChatControllerTests
     [Theory]
     [InlineData(false, "en", "Study", "Open the book")]
     [InlineData(true, "pt-BR", "Estudar", "Abrir o livro")]
-    public async Task Chat_PreviousStartingStep_ReachesCommand(bool stream, string language, string goal, string step)
+    public async Task Chat_PreviousStartingStepOfAnInstalledApp_IsAccepted(bool stream, string language, string goal, string step)
     {
         var previous = new StartingStep(goal, step, language);
         var context = JsonSerializer.Serialize(new AgentClientContext(PreviousStartingStep: previous), new JsonSerializerOptions(JsonSerializerDefaults.Web));
         ModelReplies("Reply");
 
-        if (stream)
-            await Real.ProcessChatStream("...", null, null, default, clientContext: context);
-        else
-            await Real.ProcessChat("...", null, null, default, clientContext: context);
+        var response = stream
+            ? await Real.ProcessChatStream("...", null, null, default, clientContext: context)
+            : await Real.ProcessChat("...", null, null, default, clientContext: context);
 
-        await Port<IAiIntentService>().Received().SendWithToolsAsync(Arg.Is<AiToolRequest>(request =>
-            request.DynamicContext!.Contains(goal) && request.DynamicContext.Contains(step)),
-            Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>());
+        if (stream) response.Should().BeOfType<EmptyResult>();
+        else response.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeOfType<ChatResponse>().Which.AiMessage.Should().Be("Reply");
     }
 
     [Theory]

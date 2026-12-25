@@ -8,12 +8,12 @@ namespace Orbit.Domain.Models;
 /// </summary>
 public sealed record AgentTargetResource(string Name, IReadOnlyList<string> Fields);
 
-/// <summary>One target field of an agent call: its resource, its name, its value, and whether the root object holds it.</summary>
-public sealed record AgentTargetField(AgentTargetResource Resource, string Name, JsonElement Value, bool AtRoot);
+/// <summary>One target field of an agent call: its resource, its name and its value.</summary>
+public sealed record AgentTargetField(AgentTargetResource Resource, string Name, JsonElement Value);
 
 /// <summary>
 /// The one catalog of the argument fields that name records of the person. The ownership check reads the ids that it
-/// checks from it, and the chat correction of a denied write reads the targets and the change of a write from it.
+/// checks from it.
 /// </summary>
 public static class AgentTargets
 {
@@ -32,8 +32,6 @@ public static class AgentTargets
     /// <summary>The fields whose objects hold more target fields: positions, habits, sub-habits, items, revised items, templates and a filter.</summary>
     private static readonly string[] Containers = ["positions", "habits", "sub_habits", "filter", "items", "templates", "revised_items"];
 
-    public static bool IsTargetField(string name) => ResourceOf(name) is not null;
-
     /// <summary>
     /// Each target field of the arguments: in the root object, in the objects of an array, and in the container fields
     /// below them. A target field holds ids, so the walk does not go into its value.
@@ -41,23 +39,23 @@ public static class AgentTargets
     public static IReadOnlyList<AgentTargetField> Collect(JsonElement arguments)
     {
         var fields = new List<AgentTargetField>();
-        Walk(arguments, root: true);
+        Walk(arguments);
         return fields;
 
-        void Walk(JsonElement node, bool root)
+        void Walk(JsonElement node)
         {
             if (node.ValueKind == JsonValueKind.Array)
             {
-                foreach (var item in node.EnumerateArray()) Walk(item, root: false);
+                foreach (var item in node.EnumerateArray()) Walk(item);
                 return;
             }
             if (node.ValueKind != JsonValueKind.Object) return;
             foreach (var property in node.EnumerateObject())
             {
                 if (ResourceOf(property.Name) is { } resource)
-                    fields.Add(new AgentTargetField(resource, property.Name, property.Value, root));
+                    fields.Add(new AgentTargetField(resource, property.Name, property.Value));
                 else if (Containers.Contains(property.Name, StringComparer.Ordinal))
-                    Walk(property.Value, root: false);
+                    Walk(property.Value);
             }
         }
     }

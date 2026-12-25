@@ -1,0 +1,228 @@
+{
+  "$defs": {
+    "ids": { "type": "array", "items": { "type": "string" } },
+    "date": { "type": "string", "description": "YYYY-MM-DD" },
+    "time": { "type": "string", "description": "HH:mm, 24 hours" },
+    "days": { "type": "array", "items": { "type": "string", "enum": ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] } },
+    "checklist": { "type": "array", "items": { "type": "object", "properties": { "text": { "type": "string" }, "is_checked": { "type": "boolean" } }, "required": ["text", "is_checked"] } },
+    "filter": {
+      "type": "object",
+      "description": "Items that match every field.",
+      "properties": {
+        "all": { "type": "boolean" },
+        "habit_ids": { "$ref": "#/$defs/ids" },
+        "tag": { "type": "string" },
+        "search": { "type": "string", "description": "Words of the title" },
+        "is_completed": { "type": "boolean", "description": "Default false" },
+        "has_emoji": { "type": "boolean" },
+        "is_general": { "type": "boolean" },
+        "is_bad_habit": { "type": "boolean" },
+        "frequency": { "type": "string", "enum": ["Day", "Week", "Month", "Year", "OneTime"] }
+      }
+    },
+    "fields": {
+      "description": { "type": "string" },
+      "emoji": { "type": "string" },
+      "frequency_quantity": { "type": "integer" },
+      "interval_weeks": { "type": "integer", "description": "With days: 2 is every second week" },
+      "days": { "$ref": "#/$defs/days" },
+      "month_days": { "type": "array", "items": { "type": "integer" }, "description": "Days of the month, 1 to 31" },
+      "due_date": { "type": "string", "description": "YYYY-MM-DD. The date of a task, or the first day of a habit" },
+      "end_date": { "type": "string", "description": "YYYY-MM-DD, the last day of a habit" },
+      "due_time": { "type": "string", "description": "HH:mm, the start" },
+      "due_end_time": { "type": "string", "description": "HH:mm, the end. Alone it is a deadline" },
+      "is_bad_habit": { "type": "boolean" },
+      "is_general": { "type": "boolean", "description": "A task with no date" },
+      "is_flexible": { "type": "boolean", "description": "A count for each period, on any day" },
+      "checklist_items": { "$ref": "#/$defs/checklist" },
+      "reminder_enabled": { "type": "boolean" },
+      "reminder_times": { "type": "array", "items": { "type": "integer" }, "description": "Minutes before due_time. 0 is at the time" },
+      "scheduled_reminders": { "type": "array", "description": "For an item with no time", "items": { "type": "object", "properties": { "when": { "type": "string", "enum": ["day_before", "same_day"] }, "time": { "$ref": "#/$defs/time" } }, "required": ["when", "time"] } },
+      "repeat_reminder": { "type": "object", "description": "A reminder again and again until the item is done", "properties": { "interval_minutes": { "type": "integer", "description": "15, 20, 30, 45, 60, or whole hours up to 1380" }, "active_start": { "$ref": "#/$defs/time" }, "active_end": { "$ref": "#/$defs/time" } }, "required": ["interval_minutes"] },
+      "slip_alert_enabled": { "type": "boolean", "description": "Bad habit: a warning before the usual slip time" }
+    },
+    "item": {
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "habit_id": { "type": "string", "description": "An item that exists already: it moves under this parent and keeps its data. Send its present title" },
+        "frequency_unit": { "type": "string", "enum": ["OneTime", "Day", "Week", "Month", "Year"] },
+        "...": "fields",
+        "goal_ids": { "$ref": "#/$defs/ids" },
+        "tag_names": { "type": "array", "items": { "type": "string" }, "description": "Old or new tags" },
+        "sub_habits": { "type": "array", "items": { "$ref": "#/$defs/item" }, "description": "Items inside this item" }
+      },
+      "required": ["title"]
+    }
+  },
+  "tools": [
+    {
+      "name": "bulk_create_habits",
+      "description": "Create one or more items: tasks, habits, bad habits, each with its sub-habits. Send all new items of the request in one call. To join items that exist, create the new parent and put each old item in sub_habits with its habit_id.",
+      "properties": {
+        "habits": { "type": "array", "items": { "$ref": "#/$defs/item" } },
+        "parent_habit_id": { "type": "string", "description": "An item that exists and gets these items inside it" }
+      },
+      "required": ["habits"]
+    },
+    {
+      "name": "update_habit",
+      "description": "Change one item. Send only the fields that change. Call it one time for each item when the new values differ.",
+      "properties": {
+        "habit_id": { "type": "string" },
+        "title": { "type": "string" },
+        "frequency_unit": { "type": "string", "enum": ["Day", "Week", "Month", "Year"] },
+        "...": "fields",
+        "goal_ids": { "$ref": "#/$defs/ids" },
+        "tag_ids": { "$ref": "#/$defs/ids", "description": "The complete new list of tags" },
+        "parent_habit_id": { "type": "string", "description": "Move the item inside this item" },
+        "clear_parent": { "type": "boolean", "description": "Move the item out of its parent" },
+        "clear_fields": { "type": "array", "items": { "type": "string", "enum": ["description", "emoji", "frequency_unit", "end_date", "due_time", "due_end_time", "repeat_reminder"] }, "description": "Fields to empty. frequency_unit makes the habit a one-time task" }
+      },
+      "required": ["habit_id"]
+    },
+    {
+      "name": "bulk_update_habits",
+      "description": "Give many items the same new values in one call, for example move all overdue tasks to one date.",
+      "properties": {
+        "filter": { "$ref": "#/$defs/filter" },
+        "updates": {
+          "type": "object",
+          "properties": {
+            "frequency_unit": { "type": "string", "enum": ["Day", "Week", "Month", "Year"] },
+            "...": "fields",
+            "clear_fields": { "type": "array", "items": { "type": "string", "enum": ["description", "emoji", "frequency_unit", "frequency_quantity", "interval_weeks", "end_date", "due_time", "due_end_time", "repeat_reminder"] } }
+          }
+        }
+      },
+      "required": ["filter", "updates"]
+    },
+    {
+      "name": "bulk_delete_habits",
+      "description": "Delete items. The sub-habits of a deleted item go with it. The person can restore them for some days.",
+      "properties": { "habit_ids": { "$ref": "#/$defs/ids" } },
+      "required": ["habit_ids"]
+    },
+    {
+      "name": "restore_habits",
+      "description": "Bring back deleted items.",
+      "properties": { "habit_ids": { "$ref": "#/$defs/ids" } },
+      "required": ["habit_ids"]
+    },
+    {
+      "name": "bulk_log_habits",
+      "description": "Record items as done, or a slip of a bad habit, on one or more dates. Use one call for each set of items that share the same dates.",
+      "properties": { "habit_ids": { "$ref": "#/$defs/ids" }, "date": { "type": "string", "description": "YYYY-MM-DD, default today" }, "dates": { "type": "array", "items": { "type": "string" } } },
+      "required": ["habit_ids"]
+    },
+    {
+      "name": "unlog_habit",
+      "description": "Take back the record of one item on one date.",
+      "properties": { "habit_id": { "type": "string" }, "date": { "type": "string", "description": "YYYY-MM-DD, default today" } },
+      "required": ["habit_id"]
+    },
+    {
+      "name": "bulk_skip_habits",
+      "description": "Skip items for one date: the day does not count as missed. A skipped task goes to the next day. With to_date, a repeating habit moves its open occurrence to that day one time and keeps its pattern. A task moves with a new due_date and not with this tool.",
+      "properties": { "habit_ids": { "$ref": "#/$defs/ids" }, "date": { "type": "string", "description": "YYYY-MM-DD, default today" }, "to_date": { "type": "string", "description": "YYYY-MM-DD, the day that gets the items" } },
+      "required": ["habit_ids"]
+    },
+    {
+      "name": "update_checklist",
+      "description": "Add one step to the checklist of an item, or send the complete new checklist.",
+      "properties": { "habit_id": { "type": "string" }, "item_to_add": { "type": "string" }, "checklist_items": { "$ref": "#/$defs/checklist" } },
+      "required": ["habit_id"]
+    },
+    {
+      "name": "duplicate_habit",
+      "description": "Make a copy of one item with all its settings.",
+      "properties": { "habit_id": { "type": "string" } },
+      "required": ["habit_id"]
+    },
+    {
+      "name": "reorder_habits",
+      "description": "Set the order of items in the list. Position 0 is the top.",
+      "properties": { "positions": { "type": "array", "items": { "type": "object", "properties": { "habit_id": { "type": "string" }, "position": { "type": "integer" } }, "required": ["habit_id", "position"] } } },
+      "required": ["positions"]
+    },
+    {
+      "name": "bulk_update_habit_emojis",
+      "description": "Set or clear the icon of many items. infer_from_title picks an icon for each title.",
+      "properties": { "habit_ids": { "$ref": "#/$defs/ids" }, "filter": { "$ref": "#/$defs/filter" }, "emoji": { "type": "string" }, "infer_from_title": { "type": "boolean" }, "emoji_mode": { "type": "string", "enum": ["infer", "set", "clear"] }, "replace_existing": { "type": "boolean" } }
+    },
+    {
+      "name": "assign_tags",
+      "description": "Set the tags of items. The list replaces their present tags. A name that does not exist becomes a new tag.",
+      "properties": { "habit_ids": { "$ref": "#/$defs/ids" }, "tag_names": { "type": "array", "items": { "type": "string" } } },
+      "required": ["habit_ids", "tag_names"]
+    },
+    { "name": "create_tag", "description": "Create a tag with no item.", "properties": { "name": { "type": "string" }, "color": { "type": "string", "description": "#RRGGBB" } }, "required": ["name", "color"] },
+    { "name": "update_tag", "description": "Rename or recolor a tag.", "properties": { "tag_id": { "type": "string" }, "name": { "type": "string" }, "color": { "type": "string", "description": "#RRGGBB" } }, "required": ["tag_id", "name", "color"] },
+    { "name": "delete_tag", "description": "Delete a tag. Its items stay.", "properties": { "tag_id": { "type": "string" } }, "required": ["tag_id"] },
+    { "name": "list_tags", "description": "The tags with their colors.", "properties": {} },
+    {
+      "name": "create_goal",
+      "description": "Create a goal. Standard counts a value up to the target. Streak counts days in a row of its habits.",
+      "properties": { "title": { "type": "string" }, "description": { "type": "string" }, "target_value": { "type": "number" }, "unit": { "type": "string" }, "deadline": { "$ref": "#/$defs/date" }, "goal_type": { "type": "string", "enum": ["Standard", "Streak"] }, "habit_ids": { "$ref": "#/$defs/ids", "description": "Habits that help this goal" } },
+      "required": ["title", "target_value", "unit"]
+    },
+    {
+      "name": "update_goal",
+      "description": "Change the title, note, target, unit or deadline of a goal. Send only what changes.",
+      "properties": { "goal_id": { "type": "string" }, "title": { "type": "string" }, "description": { "type": "string" }, "target_value": { "type": "number" }, "unit": { "type": "string" }, "deadline": { "$ref": "#/$defs/date" }, "clear_fields": { "type": "array", "items": { "type": "string", "enum": ["description", "deadline"] } } },
+      "required": ["goal_id"]
+    },
+    { "name": "update_goal_progress", "description": "Set the current value of a goal. The value is the new total, not the amount to add.", "properties": { "goal_id": { "type": "string" }, "current_value": { "type": "number" }, "note": { "type": "string" } }, "required": ["goal_id", "current_value"] },
+    { "name": "update_goal_status", "description": "Complete, abandon or reopen a goal.", "properties": { "goal_id": { "type": "string" }, "status": { "type": "string", "enum": ["Active", "Completed", "Abandoned"] } }, "required": ["goal_id", "status"] },
+    { "name": "link_habits_to_goal", "description": "Set the complete list of habits that help a goal.", "properties": { "goal_id": { "type": "string" }, "habit_ids": { "$ref": "#/$defs/ids" } }, "required": ["goal_id", "habit_ids"] },
+    { "name": "delete_goal", "description": "Delete a goal. Its habits stay.", "properties": { "goal_id": { "type": "string" } }, "required": ["goal_id"] },
+    { "name": "reorder_goals", "description": "Set the order of the goals.", "properties": { "positions": { "type": "array", "items": { "type": "object", "properties": { "goal_id": { "type": "string" }, "position": { "type": "integer" } }, "required": ["goal_id", "position"] } } }, "required": ["positions"] },
+    { "name": "query_goals", "description": "Find goals, also completed or abandoned ones.", "properties": { "search": { "type": "string" }, "status": { "type": "string", "enum": ["Active", "Completed", "Abandoned"] }, "include_completed": { "type": "boolean" }, "include_linked_habits": { "type": "boolean" } } },
+    { "name": "review_goals", "description": "The pace of each active goal: on track or late, and the date when it ends at this pace.", "properties": {} },
+    {
+      "name": "query_habits",
+      "description": "Find items that are not in the list of the account, for example completed ones, or see the items of one date.",
+      "properties": { "search": { "type": "string" }, "date": { "$ref": "#/$defs/date" }, "include_overdue": { "type": "boolean" }, "is_completed": { "type": "boolean" }, "tag": { "type": "string" }, "is_bad_habit": { "type": "boolean" }, "limit": { "type": "integer" }, "offset": { "type": "integer" } }
+    },
+    {
+      "name": "get_history",
+      "description": "Count what was done and what was planned in any period, and group it. Use it for each number that the list of the account does not show: another period, a comparison of two periods, a month, a tag, or the exact dates and notes (group by day and habit). It adds up for you: to compare two periods, call it one time for each period and use the two totals.",
+      "properties": {
+        "from": { "$ref": "#/$defs/date" },
+        "to": { "$ref": "#/$defs/date" },
+        "group_by": { "type": "array", "items": { "type": "string", "enum": ["habit", "weekday", "day", "week", "month", "tag", "hour"] }, "description": "One or two. hour is the hour at which the person made the record" },
+        "habit_ids": { "$ref": "#/$defs/ids" },
+        "tag": { "type": "string" },
+        "bad_habits": { "type": "boolean", "description": "true counts slips. Default false" }
+      },
+      "required": ["from", "to", "group_by"]
+    },
+    { "name": "get_habit_metrics", "description": "The current streak, the longest streak and the rates of one habit since it began.", "properties": { "habit_id": { "type": "string" } }, "required": ["habit_id"] },
+    { "name": "get_habit_month", "description": "The calendar of one month, day by day. It gives a card.", "properties": { "window": { "type": "string", "enum": ["month", "date_range"] }, "date_from": { "$ref": "#/$defs/date" }, "date_to": { "$ref": "#/$defs/date" } }, "required": ["window", "date_from", "date_to"] },
+    { "name": "get_gamification_overview", "description": "Streak, streak freezes, XP, level and achievements.", "properties": {} },
+    { "name": "get_notifications", "description": "The notifications in the app.", "properties": { "limit": { "type": "integer" } } },
+    { "name": "update_notifications", "description": "Mark notifications as read, or send a test notification.", "properties": { "action": { "type": "string", "enum": ["mark_read", "mark_all_read", "test_push"] }, "notification_id": { "type": "string" } }, "required": ["action"] },
+    { "name": "delete_notifications", "description": "Delete notifications.", "properties": { "action": { "type": "string", "enum": ["delete_one", "delete_all", "delete_selected"] }, "notification_id": { "type": "string" }, "notification_ids": { "$ref": "#/$defs/ids" } }, "required": ["action"] },
+    { "name": "get_checklist_templates", "description": "The saved checklists.", "properties": { "template_id": { "type": "string" } } },
+    { "name": "create_checklist_template", "description": "Save a pattern of a checklist that the person can load into an item later. It is no item and shows in no list. A list to use, such as a packing list, is an item with a checklist.", "properties": { "name": { "type": "string" }, "items": { "type": "array", "items": { "type": "string" } } }, "required": ["name", "items"] },
+    { "name": "update_checklist_template", "description": "Change a saved checklist. The items replace the old list.", "properties": { "template_id": { "type": "string" }, "name": { "type": "string" }, "items": { "type": "array", "items": { "type": "string" } } }, "required": ["template_id"] },
+    { "name": "delete_checklist_template", "description": "Delete a saved checklist.", "properties": { "template_id": { "type": "string" } }, "required": ["template_id"] },
+    { "name": "get_calendar_overview", "description": "The events of the connected Google Calendar, and the state of the connection.", "properties": { "date_from": { "$ref": "#/$defs/date" }, "date_to": { "$ref": "#/$defs/date" } } },
+    { "name": "manage_calendar_sync", "description": "Turn the Google Calendar sync on or off, run it now, or choose the calendars.", "properties": { "action": { "type": "string", "enum": ["set_selected_calendars", "set_auto_sync", "dismiss_import", "dismiss_suggestion", "run_sync"] }, "calendar_ids": { "$ref": "#/$defs/ids" }, "enabled": { "type": "boolean" }, "suggestion_id": { "type": "string" } }, "required": ["action"] },
+    { "name": "get_notion_tasks", "description": "The tasks of the connected Notion, and the state of the connection.", "properties": {} },
+    { "name": "get_profile", "description": "The settings and the account data of the person.", "properties": {} },
+    { "name": "update_profile_preferences", "description": "Change one setting.", "properties": { "action": { "type": "string", "enum": ["set_name", "set_timezone", "set_language", "set_week_start_day", "set_clock_format", "set_theme_preference", "complete_onboarding", "complete_tour", "reset_tour"] }, "name": { "type": "string" }, "timezone": { "type": "string", "description": "IANA name" }, "language": { "type": "string", "enum": ["en", "pt-BR"] }, "week_start_day": { "type": "integer", "description": "0 is Sunday, 1 is Monday" }, "uses_24_hour_clock": { "type": "boolean" }, "theme_preference": { "type": "string", "enum": ["dark", "light", "system"] } }, "required": ["action"] },
+    { "name": "set_ai_summary", "description": "Turn the AI summary of the day on or off.", "properties": { "enabled": { "type": "boolean" } }, "required": ["enabled"] },
+    { "name": "set_proactive_ai", "description": "Turn the messages that Orbit starts by itself on or off.", "properties": { "enabled": { "type": "boolean" } }, "required": ["enabled"] },
+    { "name": "get_subscription_overview", "description": "The plan of the person, the billing and the prices.", "properties": { "include_status": { "type": "boolean" }, "include_billing": { "type": "boolean" }, "include_plans": { "type": "boolean" } } },
+    { "name": "manage_subscription", "description": "Make the link to buy Pro or to manage the subscription.", "properties": { "action": { "type": "string", "enum": ["create_checkout", "create_portal"] }, "interval": { "type": "string", "enum": ["monthly", "yearly"] } }, "required": ["action"] },
+    { "name": "get_referral_overview", "description": "The invite link of the person and its results.", "properties": {} },
+    { "name": "get_referral_code", "description": "Make the invite code when the person has none.", "properties": {} },
+    { "name": "manage_account", "description": "Erase all data of the account, or start to delete the account.", "properties": { "action": { "type": "string", "enum": ["reset_account", "request_deletion", "confirm_deletion"] }, "code": { "type": "string" } }, "required": ["action"] },
+    { "name": "get_api_keys", "description": "The API keys of the person.", "properties": {} },
+    { "name": "manage_api_keys", "description": "Create or revoke an API key.", "properties": { "action": { "type": "string", "enum": ["create", "revoke"] }, "key_id": { "type": "string" }, "name": { "type": "string" }, "scopes": { "type": "array", "items": { "type": "string" } }, "is_read_only": { "type": "boolean" }, "expires_at_utc": { "type": "string" } }, "required": ["action"] },
+    { "name": "send_support_request", "description": "Send a message to the people of Orbit.", "properties": { "subject": { "type": "string" }, "message": { "type": "string" } }, "required": ["subject", "message"] },
+    { "name": "describe_feature", "description": "How a function of the app works and where to turn it on. The plan does not matter: read it before you answer how to get or connect something.", "properties": { "feature_key": { "type": "string", "enum": ["freezes", "frequencies", "gamification", "google-calendar", "notifications", "paygate", "schedule-math", "streaks"] } }, "required": ["feature_key"] },
+    { "name": "withdraw_changes", "description": "Take back changes that still wait for the approval, because the person refused or corrected them.", "properties": { "change_ids": { "$ref": "#/$defs/ids" } }, "required": ["change_ids"] }
+  ]
+}

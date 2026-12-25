@@ -70,7 +70,7 @@ public sealed class AiDailyBudget(IServiceScopeFactory scopes) : IAiDailyBudget
                     ? EF.Property<long>(call, "ChargedTokens") * LegacyMaxMicroDollarsPerToken
                     : call.ChargedMicroDollars)
                 }).SingleOrDefaultAsync(token);
-            if (!account.IsUnmetered && ((totals?.Calls ?? 0) >= callLimit || reservedMicroDollars > spendLimit - (totals?.MicroDollars ?? 0)))
+            if (!account.IsUnmetered && ((totals?.Calls ?? 0) >= callLimit || (totals?.MicroDollars ?? 0) >= spendLimit))
                 throw new AiBudgetExceededException();
             var call = AiBudgetCall.Reserve(userId, localDate, reservedMicroDollars, evalDateUtc);
             db.AiBudgetCalls.Add(call);

@@ -1,15 +1,17 @@
-using System.Text.Json;
-using System.Text.Json.Nodes;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Orbit.Application.Chat;
+using Orbit.Application.Chat.Commands;
 using Orbit.Application.Common;
 using Orbit.Application.Habits.Commands;
+using Orbit.Application.Tests.Chat;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Orbit.Application.Tests.Commands.Chat;
 
@@ -31,7 +33,6 @@ public sealed partial class ChatWriteHoldHandlerTests
             });
         var services = Substitute.For<IServiceProvider>();
         services.GetService(typeof(IAgentOperationExecutor)).Returns(readExecutor);
-        services.GetService(typeof(IPendingClarificationStore)).Returns(_clarificationStore);
         var scope = Substitute.For<IServiceScope>();
         scope.ServiceProvider.Returns(services);
         _scopeFactory.CreateScope().Returns(scope);
@@ -51,13 +52,14 @@ public sealed partial class ChatWriteHoldHandlerTests
         }).ToArray();
         _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(new AiResponse { ToolCalls = calls.Where(call => call.Name == "query_habits").ToArray(), ConversationContext = new() }));
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
-                Arg.Any<IReadOnlyList<AiToolCallResult>>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+        _aiIntentService.ContinueAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolOutput>>(),
+            Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(new AiResponse
             {
                 ToolCalls = calls.Where(call => call.Name != "query_habits").ToArray(),
+                TextMessage = calls.All(call => call.Name == "query_habits") ? ModelAnswer : null,
                 ConversationContext = new()
-            }));
+            }), Result.Success(new AiResponse { TextMessage = ModelAnswer }));
     }
 
     private static string GateEightLookupMessage(string language, Habit[] habits) => language == "en"
@@ -76,8 +78,8 @@ public sealed partial class ChatWriteHoldHandlerTests
             ClientContext: new(SupportsParts: true, SupportsPendingOperationChanges: true, Locale: language)), default);
 
         result.IsSuccess.Should().BeTrue(result.Error);
-        result.Value.AiMessage.Should().BeNullOrEmpty();
-        result.Value.Parts.Should().BeNullOrEmpty();
+        result.Value.AiMessage.Should().Be(ModelAnswer);
+        result.Value.Parts.Should().Equal(new ChatTextPart(ModelAnswer));
         var pending = result.Value.PendingOperations.Should().ContainSingle().Which;
         pending.Items.Should().HaveCount(count);
         var skip = pending.Items!.Single(item => item.EntityId == habits[^1].Id);
@@ -86,22 +88,13 @@ public sealed partial class ChatWriteHoldHandlerTests
         var stored = _pendingOperationStore.GetExecution(_userId, pending.Id)!;
         if (count == 2)
         {
-            AccountChangeSet.Read(stored.Arguments)!.Select(member => member.OperationId).Should().Equal("update_habit", "skip_habit");
+            AccountChangeSet.Read(stored.Arguments)!.Select(member => member.OperationId).Should().Equal("update_habit", "bulk_skip_habits");
             pending.Items.Single(item => item.EntityId == habits[0].Id).Fields.Should()
                 .Contain(field => field.Field == "title" && field.NewValue == "Drink water");
         }
         else
-            stored.OperationId.Should().Be("skip_habit");
-        var forwarded = _aiIntentService.ReceivedCalls().SelectMany(call => call.GetArguments())
-            .OfType<IReadOnlyList<AiToolCallResult>>().Single();
-        var skippedId = habits[^1].Id.ToString();
-        forwarded.Select(result => result.Payload).OfType<HabitListCard>().SelectMany(card => card.Items)
-            .Should().Contain(item => item.Id == skippedId && item.IsSkippedOnDate == true);
+            stored.OperationId.Should().Be("bulk_skip_habits");
+        SentOutputs().Select(output => output.Error()).Should().OnlyContain(error => error == null);
         await _mediator.DidNotReceive().Send(Arg.Any<SkipHabitCommand>(), Arg.Any<CancellationToken>());
-        var sent = _aiIntentService.ReceivedCalls().SelectMany(call => call.GetArguments()).OfType<AiToolRequest>().Single();
-        sent.SystemPrompt.Should().Contain("A read showing an occurrence as skipped does not fulfill a requested skip");
-        var query = sent.ToolDeclarations.Select(declaration => JsonSerializer.SerializeToElement(declaration))
-            .Single(declaration => declaration.GetProperty("name").GetString() == "query_habits");
-        query.GetProperty("description").GetString().Should().Contain("even when isSkippedOnDate is true");
     }
 }

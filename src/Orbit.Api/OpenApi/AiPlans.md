@@ -1,80 +1,16 @@
 # AI turn plans
 
-Chat responses, conversation display turns and stream events append optional
-`plan`. Its fields are `id` (UUID), `title` and ordered `steps`. Each step has
-`id`, `text`, `status`, `tool` and `phase`, with optional `toolCallId` and
-`pendingOperationId`. The tool identifier and phase bind progress to execution;
-render only the model-authored title and text. Status is `pending`, `running`,
-`done`, `failed` or `skipped`. Phase is `execution` or `approval`.
+The chat no longer makes a plan. This file describes the plans of stored conversations and the fields that stay for installed apps.
 
-The model calls `present_plan` alongside the first action tools in the same
-response. The plan covers at least two action calls, or a write preview plus
-approval. A single read and a plain text reply have no plan. The control call
-does not dispatch an account operation, count as a composition read, or add
-a model round. A control call without action calls cannot cause a continuation.
-Invalid or repeated plans do not replace the accepted plan or trigger actions.
-Plan titles and step text follow the conversation language, use plain words,
-contain no internal tool or habit type names and fit within 40 characters.
-The plan has at least two steps. There is no fixed fallback copy.
+Chat responses, conversation display turns and stream events keep the optional `plan`. Its fields are `id` (UUID), `title` and the ordered `steps`. Each step has `id`, `text`, `status`, `tool` and `phase`, with the optional `toolCallId` and `pendingOperationId`. The status is `pending`, `running`, `done`, `failed` or `skipped`. The phase is `execution` or `approval`. The stream types `plan` and `plan_step` stay in the contract, and the server does not send them.
 
-The stream publishes `{"type":"plan","plan":{...}}` before dispatching the
-first action. Changes use
-`{"type":"plan_step","planId":"<UUID>","planStep":{...}}`.
-Replace the matching step by ID, including updated call and preview bindings.
-The final chat response contains the complete plan with the latest statuses.
-Concurrent reads can finish in either order; a completed read publishes its
-status while other reads remain running. Steps never execute account actions.
+## Changes of a stored plan
 
-For writes, the execution row describes preparing the preview. The approval
-row remains pending and carries the actual pending-operation ID. Combined
-previews rebind their approval rows to the combined pending operation. Approval
-makes these rows running; execution success makes them done, and a denial or
-failure makes them failed. Approval alone never means done. A recorded rejection
-or expiry outcome makes its approval rows skipped. Steps that were not reached
-when the turn ends become skipped, while rows awaiting approval remain pending.
+A stored plan can have an approval step that waits for a preview. The approval endpoints update it:
 
-The existing approval endpoints are ordinary HTTP responses after the chat
-stream has closed. Confirmation, rejection through preview revision, and
-execution append the updated `plan` to their respective responses. Apply that
-block to the original plan by its ID. Approval does not open another model
-turn or stream. An active chat stream continues to use `plan_step` events.
-When conversation recording is disabled, the plan remains available for the
-current streamed turn and the client can reconcile its preview bindings from
-the existing typed approval and execution outcomes.
+- Confirmation, rejection and execution add the updated `plan` to their response. The client replaces the plan with the same ID.
+- An approval sets the step to `running`. A successful execution sets it to `done`. A denial or a failure sets it to `failed`. A rejection or an expiry sets it to `skipped`. An approval alone never means `done`.
+- Confirmation and rejection change the stored plan in the transaction of the preview (`PendingAgentOperationStore.SaveChangesWithConversationOutcomes`).
+- The update after an execution is separate. When it fails, the server logs an error with `PendingOperationId` and keeps the primary response.
 
-The complete plan is stored inside the assistant turn's encrypted
-`ResponseJson`. Preview transitions patch that JSON in the same protected
-transaction as their existing outcomes. Execution writes its actual terminal
-status. Conversation reload exposes the same plan as an optional typed turn
-field, preserving `responseJson` and every existing field. No migration is
-required. The `ai_conversation_recording` gate is rechecked for recording
-and updates; when off, no plan is stored. Deleting the conversation deletes
-its plan with the rest of the turn.
-
-Plan response updates are auxiliary after a committed approval, rejection or
-execution. A failed update logs an error with `PendingOperationId` and preserves
-the primary response; request cancellation still propagates. Confirmation and
-rejection patch the stored plan atomically with their pending-state changes through
-`PendingAgentOperationStore.SaveChangesWithConversationOutcomes`.
-
-Execution cannot share that transaction: `ExecuteWithPolicyAsync` uses a shared
-transaction only for transactional tools and account change sets. The executor
-records the actual terminal outcome in the agent audit store with source
-`pending_operation_execution` and the pending operation ID as `TargetId`, then
-attempts the auxiliary plan update. If both writes are unavailable, the primary
-response is preserved and reload leaves the execution unresolved rather than
-inferring success from a consumed confirmation.
-
-Conversation display and model-history reads repair unfinished approval steps
-from the owner's pending state and explicit execution outcome. Approval alone
-stays running. A consumed confirmation without an execution outcome never proves
-success or rejection, including after its approval window expires. A failed execution remains failed even when its confirmation was consumed.
-Reconfirmation excludes older execution outcomes. Repair is bounded to the loaded
-page, takes the same user write lock and rechecks `ai_conversation_recording`
-before writing encrypted plan JSON. Disabling recording prevents repair writes.
-No schema migration or additional configuration is required.
-
-Old clients may ignore the additional fields and unknown stream event types.
-Old payloads without plans still deserialize. No client capability is needed
-to receive the additive fields, and existing parts and action blocks retain
-their composition and approval behavior.
+The plan is in the encrypted `ResponseJson` of the assistant turn. A read of the conversation repairs an unfinished approval step from the state of the preview and the recorded execution outcome. A consumed confirmation without an execution outcome proves no success and no rejection. The repair covers only the loaded page, takes the write lock of the user and checks `ai_conversation_recording` again before it writes. When the flag is off, the server stores and repairs no plan. The deletion of the conversation deletes the plan.

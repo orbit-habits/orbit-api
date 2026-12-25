@@ -1,5 +1,4 @@
 using System.Text.Json.Serialization;
-using Orbit.Application.Common;
 using Orbit.Application.Habits.Queries;
 using Orbit.Domain.Models;
 
@@ -12,7 +11,4 @@ public sealed record HabitMonthCard(DateOnly DateFrom, DateOnly DateTo, DateOnly
 public static class HabitMonthCardBuilder
 {
     public const string Kind = "habitMonth";
-
-    public static string Introduction(HabitMonthCard card) => LocaleHelper.IsPortuguese(card.Language)
-        ? "Aqui está seu calendário de hábitos." : "Here is your habit calendar.";
 }

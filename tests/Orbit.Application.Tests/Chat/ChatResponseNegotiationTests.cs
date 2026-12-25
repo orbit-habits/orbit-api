@@ -21,7 +21,8 @@ public sealed class ChatResponseNegotiationTests
         var suggestion = new StartingStep("Study", "Open the book", "en");
         var client = new AgentClientContext(SupportsParts: true, PartKinds: ["oneSmallStep"], SupportsStartingStepContext: original);
         var response = Replay(ChatResponseNegotiation.ForClient(new(null, [],
-            Parts: [new ChatBlockPart("oneSmallStep", OneSmallStepCard.Build(suggestion))]), client, []));
+            Parts: [new ChatBlockPart("oneSmallStep", new OneSmallStepCard(suggestion,
+                [new("smaller", "Make it smaller", "Make it smaller", suggestion), new("create", "Add it", "Add it")]))]), client, []));
 
         var negotiated = ChatResponseNegotiation.ForClient(response, client with { SupportsStartingStepContext = current }, []);
 

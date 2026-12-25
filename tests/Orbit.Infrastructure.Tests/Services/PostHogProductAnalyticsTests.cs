@@ -37,8 +37,6 @@ public class PostHogProductAnalyticsTests
     [InlineData("ai_follow_up_sent", "astra_follow_up_sent")]
     [InlineData("ai_block_issued", "astra_block_issued")]
     [InlineData("ai_block_answered", "astra_block_answered")]
-    [InlineData("ai_answer_composed", "astra_answer_composed")]
-    [InlineData("ai_composition_follow_ups", "astra_composition_follow_ups")]
     [InlineData("ai_proactive_item_created", "astra_proactive_item_created")]
     [InlineData("ai_proactive_item_ended", "astra_proactive_item_ended")]
     public void CaptureUserEvent_RenamedEvent_SendsTheNewAndThePreviousNameWithTheSameProperties(string eventName, string previous)

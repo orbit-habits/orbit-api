@@ -40,14 +40,12 @@ namespace Orbit.Infrastructure.Tests.Controllers;
 public sealed partial class OfferDeadlineControllerTests
 {
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task EquivalentGoalRequest_ReadOfferUsesNoSelectorAndPreservesCancellation(bool continuation, bool callerCancelled)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GoalRequest_ShowsTheReadCardAndPreservesCancellation(bool callerCancelled)
     {
         var input = JsonNode.Parse(await File.ReadAllTextAsync(FixturePath("OfferDeadlineRequest.json")))!.AsObject();
-        using var transport = new DeadlineTransport(continuation, stallMain: callerCancelled);
+        using var transport = new DeadlineTransport(callerCancelled);
         using var http = new HttpClient(transport);
         using var caller = new CancellationTokenSource();
         var (controller, goal, offers, mediator, messages) = CreateController(http, caller.Token);
@@ -76,8 +74,7 @@ public sealed partial class OfferDeadlineControllerTests
         }
 
         transport.Cancelled.Should().Be(callerCancelled);
-        transport.Requests.Should().HaveCount(callerCancelled ? 1 : continuation ? 2 : 1);
-        transport.Requests.Should().OnlyContain(body => !body.Contains(ProactiveOfferPlanner.SelectionInstruction, StringComparison.Ordinal));
+        transport.Requests.Should().HaveCount(callerCancelled ? 1 : 2);
         transport.Requests[0].Should().Contain("Run five kilometers");
         if (callerCancelled)
             messages.Should().Contain("AI completion cancelled by the caller at completion");
@@ -191,13 +188,12 @@ public sealed partial class OfferDeadlineControllerTests
         var offers = Substitute.For<IConversationOfferStore>();
         offers.DismissedAsync(user.Id, Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(new HashSet<string>());
         var handler = new ProcessUserChatCommandHandler(
-            new(habits, goals, users, Repository<Tag>(), Repository<ChecklistTemplate>(), flags),
-            new(intent, registry, Substitute.For<ISystemPromptBuilder>(), catalog),
-            new(dates, Substitute.For<IUserStreakService>(), payGate, work, scopes, executor,
-                clarifications, progress, Substitute.For<IGamificationService>(), mediator,
+            new(habits, goals, users, Repository<Tag>(), flags),
+            new(intent, registry, catalog),
+            new(dates, Substitute.For<IUserStreakService>(), payGate, work, scopes, executor, Substitute.For<IGamificationService>(), mediator,
                 Substitute.For<IProductAnalytics>(), Substitute.For<IHabitScheduleLogReader>(),
                 Substitute.For<IIssuedAiBlockStore>(), pending),
-            new CaptureLogger<ProcessUserChatCommandHandler>(messages), Substitute.For<IAppConfigService>(),
+            new CaptureLogger<ProcessUserChatCommandHandler>(messages),
             ModerationTestDouble.Clean(), offerStore: offers);
         mediator.Send(Arg.Any<ProcessUserChatCommand>(), Arg.Any<CancellationToken>())
             .Returns(call => handler.Handle(call.Arg<ProcessUserChatCommand>(), call.Arg<CancellationToken>()));
@@ -240,7 +236,7 @@ public sealed partial class OfferDeadlineControllerTests
             Func<TState, Exception?, string> formatter) => messages.Add(formatter(state, exception));
     }
 
-    private sealed class DeadlineTransport(bool continuation, bool stallMain = false) : HttpMessageHandler
+    private sealed class DeadlineTransport(bool stallMain) : HttpMessageHandler
     {
         public List<string> Requests { get; } = [];
         public bool Cancelled { get; private set; }
@@ -249,7 +245,7 @@ public sealed partial class OfferDeadlineControllerTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Requests.Add(await request.Content!.ReadAsStringAsync(cancellationToken));
-            if (stallMain || Requests.Count > (continuation ? 2 : 1))
+            if (stallMain || Requests.Count > 2)
             {
                 StalledRequestEntered.TrySetResult();
                 try { await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken); }
@@ -259,13 +255,12 @@ public sealed partial class OfferDeadlineControllerTests
                     throw;
                 }
             }
-            var response = ResponsesTestData.Response(Requests.Count == 2 ? "Ready." : null);
+            var response = ResponsesTestData.Response(Requests.Count == 2 ? "Ready.\n```orbit\n{\"block\":\"card\",\"id\":\"card1\"}\n```" : null);
             if (Requests.Count == 1)
             {
                 var capture = JsonNode.Parse(await File.ReadAllTextAsync(FixturePath("GoalRead.json"), cancellationToken))!;
                 var call = capture["toolCalls"]![0]!;
                 var arguments = call["arguments"]!.DeepClone();
-                arguments[TerminalReadDirective.CompleteArgument] = !continuation;
                 response.OutputItems.Add(ResponseItem.CreateFunctionCallItem("read", call["name"]!.GetValue<string>(),
                     BinaryData.FromString(arguments.ToJsonString())));
             }

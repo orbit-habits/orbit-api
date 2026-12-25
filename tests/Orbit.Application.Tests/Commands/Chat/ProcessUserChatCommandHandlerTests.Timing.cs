@@ -46,11 +46,6 @@ public partial class ProcessUserChatCommandHandlerTests
             clock.Advance(2);
             return Today;
         });
-        _promptBuilder.BuildStatic(Arg.Any<PromptBuildRequest>()).Returns(_ =>
-        {
-            clock.Advance(3);
-            return "private prompt";
-        });
         _unitOfWork.SaveChangesAsync(Arg.Any<CancellationToken>()).Returns(_ =>
         {
             clock.Advance(5);
@@ -69,8 +64,8 @@ public partial class ProcessUserChatCommandHandlerTests
         var completion = CreateTimedCompletion(clock);
         _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(),
             Arg.Any<CancellationToken>()).Returns(_ => CompleteAsync(ToolResponse(tool.Name, "call", "{}")));
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolCallResult>>(),
-            Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+        _aiIntentService.ContinueAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolOutput>>(),
+            Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(_ => CompleteAsync(new AiResponse { TextMessage = "Done." }));
 
         var result = await CreateHandler(tool).Handle(new ProcessUserChatCommand(UserId,
@@ -79,19 +74,11 @@ public partial class ProcessUserChatCommandHandlerTests
 
         result.IsSuccess.Should().BeTrue();
         var timing = result.Value.EvalTrace!.Timing!;
-        var names = new List<string> { "moderation", "context_load", "context_load", "prompt_build",
-            "budget", "budget", "model_call", "budget", "tool_call" };
-        var milliseconds = new List<double> { 1, 2, 0, 3, 11, 0, 13, 0, 7 };
-        if (!failTool)
-        {
-            names.AddRange(["budget", "budget", "model_call", "budget"]);
-            milliseconds.AddRange([11, 0, 13, 0]);
-        }
-        names.AddRange(["save", "composition", "other"]);
-        milliseconds.AddRange([5, 0, 0]);
-        timing.Phases.Select(phase => phase.Name).Should().Equal(names);
-        timing.Phases.Select(phase => phase.Milliseconds).Should().Equal(milliseconds);
-        timing.TotalMilliseconds.Should().Be(failTool ? 42 : 66);
+        (string Name, double Milliseconds)[] phases = [("moderation", 1), ("context_load", 2), ("prompt_build", 0),
+            ("budget", 11), ("budget", 0), ("model_call", 13), ("budget", 0), ("tool_call", 7),
+            ("budget", 11), ("budget", 0), ("model_call", 13), ("budget", 0), ("save", 5), ("other", 5)];
+        timing.Phases.Select(phase => (phase.Name, phase.Milliseconds)).Should().Equal(phases);
+        timing.TotalMilliseconds.Should().Be(68);
         timing.Phases.Sum(phase => phase.Milliseconds).Should().Be(timing.TotalMilliseconds);
         result.Value.EvalTrace.ToolCalls.Single().Status.Should().Be(failTool ? "Failed" : "Succeeded");
         AssertTimingLog(timing);

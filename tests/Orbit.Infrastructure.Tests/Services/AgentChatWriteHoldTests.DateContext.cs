@@ -41,7 +41,7 @@ public partial class AgentChatWriteHoldTests
         await _dbContext.SaveChangesAsync();
         var mediator = Substitute.For<IMediator>();
         mediator.Send(Arg.Any<CheckChatCommandQuery>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
-        var registry = new AiToolRegistry([new CreateHabitTool(dates, mediator)]);
+        var registry = new AiToolRegistry([new BulkCreateHabitsTool(mediator)]);
         var habits = new GenericRepository<Habit>(_dbContext);
         var goals = new GenericRepository<Goal>(_dbContext);
         var tags = new GenericRepository<Tag>(_dbContext);
@@ -63,23 +63,22 @@ public partial class AgentChatWriteHoldTests
                 return Result.Success(requests.Count == 1
                     ? new AiResponse
                     {
-                        ToolCalls = [new("create_habit", "reservation", script.GetProperty("create_arguments"))],
+                        ToolCalls = [new("bulk_create_habits", "reservation",
+                            JsonSerializer.SerializeToElement(new { habits = new[] { script.GetProperty("create_arguments") } }))],
                         ConversationContext = new AiConversationContext { Messages = new List<object>(), Options = new object() }
                     }
                     : new AiResponse { TextMessage = script.GetProperty("follow_up_answer").GetString() });
             });
-        model.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolCallResult>>(),
-                Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new AiResponse()));
+        model.ContinueAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolOutput>>(),
+            Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Success(new AiResponse { TextMessage = "Review it." }));
         var handler = new ProcessUserChatCommandHandler(
-            new ChatDataDependencies(habits, goals, new GenericRepository<User>(_dbContext), tags,
-                new GenericRepository<ChecklistTemplate>(_dbContext), Substitute.For<IFeatureFlagService>()),
-            new ChatAiDependencies(model, registry, Substitute.For<ISystemPromptBuilder>(), _catalogService),
+            new ChatDataDependencies(habits, goals, new GenericRepository<User>(_dbContext), tags, Substitute.For<IFeatureFlagService>()),
+            new ChatAiDependencies(model, registry, _catalogService),
             new ChatExecutionDependencies(dates, Substitute.For<IUserStreakService>(), payGate, work,
-                Substitute.For<IServiceScopeFactory>(), CreateExecutor(registry, previewer), Substitute.For<IPendingClarificationStore>(),
-                progress, Substitute.For<IGamificationService>(), mediator, Substitute.For<IProductAnalytics>(),
+                Substitute.For<IServiceScopeFactory>(), CreateExecutor(registry, previewer), Substitute.For<IGamificationService>(), mediator, Substitute.For<IProductAnalytics>(),
                 Substitute.For<IHabitScheduleLogReader>(), Substitute.For<IIssuedAiBlockStore>(), _pendingOperationStore, previewer),
-            NullLogger<ProcessUserChatCommandHandler>.Instance, Substitute.For<IAppConfigService>(), ModerationTestDouble.Clean());
+            NullLogger<ProcessUserChatCommandHandler>.Instance, ModerationTestDouble.Clean());
         var client = new AgentClientContext(ConversationId: Guid.NewGuid(), SupportsParts: true,
             SupportsPendingOperationChanges: true, Locale: language);
         var first = await handler.Handle(new(_userId, script.GetProperty("first_message").GetString()!,
@@ -104,8 +103,14 @@ public partial class AgentChatWriteHoldTests
         second.IsSuccess.Should().BeTrue(second.Error);
         second.Value.AiMessage.Should().Be(script.GetProperty("follow_up_answer").GetString());
         second.Value.Parts!.OfType<ChatBlockPart>().Should().BeEmpty();
-        requests[1].DynamicContext.Should().ContainAll("conversation_last_previews", pending.Id.ToString(), "2026-12-31",
-            outcome == "edited" ? "21:00" : "20:30", "\"Outcome\":\"" + outcome + "\"");
+        requests[1].DynamicContext.Should().ContainAll("2026-12-31", outcome == "edited" ? "21:00" : "20:30",
+            $"[{pending.Id.ToString()[..8]}] " + outcome switch
+            {
+                "approved" => "approved and saved",
+                "rejected" => "refused by the person",
+                "expired" => "too old, not saved",
+                _ => "still waits for the approval"
+            });
         pending.Items.Should().ContainSingle().Which.Fields.Should().Contain(field => field.Field == "due_date"
             && field.NewValue == "2026-12-31" && field.Provenance == "requested" && field.IsEditable && field.ValueType == "date");
         requests[1].AccountContext.Should().Contain("America/Sao_Paulo");
@@ -114,6 +119,6 @@ public partial class AgentChatWriteHoldTests
 
         var other = await handler.Handle(new(_userId, followUp, ClientContext: client with { ConversationId = Guid.NewGuid() }), default);
         other.IsSuccess.Should().BeTrue(other.Error);
-        requests[2].DynamicContext.Should().NotContain("conversation_last_previews");
+        requests[2].DynamicContext.Should().NotContain(pending.Id.ToString()[..8]);
     }
 }

@@ -43,7 +43,23 @@ public sealed partial class PlanCommittedOutcomeTests
     }
 
     [Fact]
-    public async Task RevisedPreview_StaysOutOfTheModelContextAndKeepsTheInstalledClientFields()
+    public async Task ApprovedCreateWithoutRevision_CarriesNoRevisedPreview()
+    {
+        using var fixture = new Fixture();
+        var id = await fixture.ProposeAsync(operationId: "create_habit", toolArguments: ReadPagesHabit);
+
+        var response = await ConfirmAndExecuteAsync(fixture, id);
+
+        response.Operation.Status.Should().Be(AgentOperationStatus.Succeeded, JsonSerializer.Serialize(response));
+        fixture.Db.ChangeTracker.Clear();
+        var outcome = await StoredOutcomeAsync(fixture, id);
+        outcome.GetProperty("Outcome").GetString().Should().Be("approved");
+        outcome.TryGetProperty("Execution", out _).Should().BeTrue();
+        outcome.TryGetProperty("RevisedPreview", out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task RevisedPreview_KeepsTheInstalledClientFields()
     {
         using var fixture = new Fixture();
         var id = await fixture.ProposeAsync(operationId: "create_habit", toolArguments: ReadPagesHabit);
@@ -62,11 +78,6 @@ public sealed partial class PlanCommittedOutcomeTests
         outcome.GetProperty("Arguments").GetProperty("title").GetString().Should().Be("Ler 30 paginas 2048");
         outcome.GetProperty("Revision").ValueKind.Should().Be(JsonValueKind.Number);
         outcome.GetProperty("RevisedPreview").ValueKind.Should().Be(JsonValueKind.Object);
-        var history = (await fixture.HistoryAsync()).Messages.Single(message => message.Role == "assistant");
-        using var context = JsonDocument.Parse(history.ModelContext!.Json);
-        context.RootElement.GetProperty("preview_outcomes").EnumerateArray().Single().EnumerateObject()
-            .Select(property => property.Name)
-            .Should().Equal("PendingOperationId", "Outcome", "Arguments", "Revision");
     }
 
     [Fact]

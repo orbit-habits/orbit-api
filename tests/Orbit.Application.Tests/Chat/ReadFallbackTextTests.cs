@@ -57,7 +57,7 @@ public class ReadFallbackTextTests
     [MemberData(nameof(Branches))]
     public void StoredBlocksKeepTurnLocaleWhenDowngraded(string language, object block, string label, string figure, string identifier)
     {
-        var (_, kind, _) = ReadBlockTelemetry.Describe(block);
+        var kind = TestCards.KindOf(block);
         var original = new ChatResponse(null, [], Parts: [new ChatBlockPart(kind, block)]);
         var replay = JsonSerializer.Deserialize<ChatResponse>(JsonSerializer.Serialize(original, ChatStreamEvent.SerializerOptions), ChatStreamEvent.SerializerOptions)!;
         var result = ChatResponseNegotiation.ForClient(replay, new(SupportsParts: true, PartKinds: []), [], language, "America/Sao_Paulo");
@@ -138,7 +138,7 @@ public class ReadFallbackTextTests
             text.Split('\n')[0].Should().Contain(label, "{0} must use the shared period label", block.GetType().Name);
             if (start == end)
                 text.Should().NotContain(" to ").And.NotContain(" a ");
-            var (_, kind, _) = ReadBlockTelemetry.Describe(block);
+            var kind = TestCards.KindOf(block);
             var stored = JsonSerializer.Deserialize<ChatResponse>(JsonSerializer.Serialize(
                 new ChatResponse(null, [], Parts: [new ChatBlockPart(kind, block)]), ChatStreamEvent.SerializerOptions),
                 ChatStreamEvent.SerializerOptions)!;

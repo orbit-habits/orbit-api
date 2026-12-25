@@ -71,19 +71,6 @@ public class QueryHabitsTool(
     private sealed record ScheduleContext(DateOnly Date, HabitTodaySnapshot Facts);
     private sealed record HabitQueryResult(IReadOnlyList<Habit> Habits, ScheduleContext? Schedule, IReadOnlyDictionary<Guid, int> AppListRank, IReadOnlyDictionary<Guid, string> IndexSuffixes);
 
-    internal async Task<Orbit.Domain.Common.Result<(DateOnly Today, IReadOnlyList<Habit> Habits)>> ReadRestartSetAsync(
-        Guid userId, CancellationToken ct)
-    {
-        var user = ChatTurnReadScope.For(userId)?.User ?? await userRepository.GetByIdAsync(userId, ct);
-        if (user is null)
-            return Orbit.Domain.Common.Result.Failure<(DateOnly, IReadOnlyList<Habit>)>(ErrorMessages.UserNotFound);
-        var today = await userDateService.GetUserTodayAsync(userId, ct);
-        var query = await QueryHabitsAsync(userId,
-            new HabitFilters(false, null, null, null, false, today, true, null, null),
-            today, user.WeekStartDay, ct, useTurnSnapshot: false);
-        return Orbit.Domain.Common.Result.Success((today, query.Habits));
-    }
-
     public async Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct)
     {
         var user = ChatTurnReadScope.For(userId)?.User ?? await userRepository.GetByIdAsync(userId, ct);
@@ -116,7 +103,8 @@ public class QueryHabitsTool(
         var earliestMoved = allHabits.Min(habit => habit.MovedOccurrenceDate);
         var (page, pageHabits) = await ReadPageAsync(args, userId, rows, filters.Search, today, includeMetrics, limit, ct, earliestMoved);
         var output = pageHabits.Count == 0 && query.Schedule is null
-            ? "No habits found matching the given filters."
+            ? string.IsNullOrWhiteSpace(filters.Search) ? "No habits found matching the given filters."
+                : "No item has these words in its name. Read the list with no search to find an item with a near meaning."
             : BuildOutput(pageHabits, today, user.WeekStartDay, includeMetrics, query.Schedule, parentTitles, query);
         return new ToolResult(true, EntityName: output,
             Payload: new HabitListCard(query.Schedule is null ? "all" : query.Schedule.Date == today ? "today" : "date",
@@ -129,7 +117,6 @@ public class QueryHabitsTool(
                     ScheduleRevision = query.Schedule?.Facts.SourceRevision
                 }))
             {
-                Selection = BuildSelection(args, filters.Search, rows.Count, page),
                 SkippedIds = query.Schedule?.Facts.SkippedIds.Select(id => id.ToString())
                     .Intersect(page.Select(item => item.Id)).ToHashSet() ?? []
             });
@@ -157,17 +144,6 @@ public class QueryHabitsTool(
             ? row with { Emoji = habit.Emoji, Tags = habit.Tags.Select(tag => new HabitTagItem(tag.Id, tag.Name, tag.Color)).ToList() } : row).ToList();
         var pageHabits = pageIds.Where(hydratedById.ContainsKey).Select(id => hydratedById[id]).ToList();
         return (page, pageHabits);
-    }
-
-    private static HabitSelectionCandidates? BuildSelection(JsonElement args, string? search, int total,
-        IReadOnlyList<HabitListCardItem> page)
-    {
-        var hasPurpose = args.TryGetProperty("for_selection", out var selection)
-            && selection.ValueKind is JsonValueKind.True or JsonValueKind.False;
-        var requested = hasPurpose && selection.ValueKind == JsonValueKind.True;
-        var ambiguous = !string.IsNullOrWhiteSpace(search) && total > 1;
-        return total > 0 && (requested || ambiguous)
-            ? new HabitSelectionCandidates(search, page, requested || !hasPurpose) : null;
     }
 
     private static void AppendReadRows(Habit habit, int depth, List<HabitListCardItem> rows,
@@ -252,12 +228,12 @@ public class QueryHabitsTool(
         HabitFilters f,
         DateOnly today,
         int weekStartDay,
-        CancellationToken ct, bool useTurnSnapshot = true)
+        CancellationToken ct)
     {
         var normalizedSearch = NormalizeSearchValue(f.Search);
         var normalizedTag = NormalizeSearchValue(f.Tag);
 
-        var (account, candidates, doneToday) = await LoadCandidatesAsync(userId, f, today, ct, useTurnSnapshot);
+        var (account, candidates, doneToday) = await LoadCandidatesAsync(userId, f, today, ct);
         var rank = AppListRank(account);
         var index = SiblingTitleDisambiguator.IndexGroups(account.Habits, habit => !habit.IsBadHabit && doneToday.Contains(habit.Id))
             .SelectMany(group => SiblingTitleDisambiguator.ComputeSuffixes(group)).ToDictionary(entry => entry.Key, entry => entry.Value);
@@ -304,18 +280,18 @@ public class QueryHabitsTool(
     public sealed record HabitTagNames(Guid Id, string[] Names);
 
     private async Task<(AccountHabits Account, IReadOnlyList<Habit> Candidates, IReadOnlySet<Guid> DoneToday)> LoadCandidatesAsync(Guid userId, HabitFilters f,
-        DateOnly today, CancellationToken ct, bool useTurnSnapshot)
+        DateOnly today, CancellationToken ct)
     {
         IReadOnlySet<Guid> doneToday = new HashSet<Guid>();
         async Task<IReadOnlyList<Habit>> LoadAsync()
         {
             var candidates = await habitRepository.ProjectAsync(habit => habit.UserId == userId,
-                q => ChatHabitCandidate.Select(q, today, false), ct);
+                q => ChatHabitCandidate.Select(q, today), ct);
             doneToday = candidates.Where(candidate => candidate.CompletedToday).Select(candidate => candidate.Schedule.Id).ToHashSet();
             return candidates.Select(candidate => candidate.ToHabit(userId)).ToArray();
         }
-        var scope = useTurnSnapshot ? ChatTurnReadScope.For(userId) : null;
-        var habits = scope is null ? await LoadAsync() : await scope.ReadHabitsAsync(habitRepository, today, false, ct);
+        var scope = ChatTurnReadScope.For(userId);
+        var habits = scope is null ? await LoadAsync() : await scope.ReadHabitsAsync(habitRepository, today, ct);
         return (AccountHabits.Of(habits), habits.Where(h => (f.IsGeneral == null || (h.Schedule == HabitSchedule.General) == f.IsGeneral.Value)
                 && (f.IsBadHabit == null || h.IsBadHabit == f.IsBadHabit.Value)
                 && (!f.FrequencyOneTime || h.Schedule == HabitSchedule.OneTime || h.Schedule == HabitSchedule.General)
@@ -426,7 +402,6 @@ public class QueryHabitsTool(
         AddNotDueLabel(labels, habit, today);
         if (habit.IsBadHabit) labels.Add("BAD HABIT");
         if (isCompleted) labels.Add("COMPLETED");
-
 
         if (habit.Goals.Count > 0) labels.Add($"Goals: {string.Join(", ", habit.Goals.Select(g => $"{g.Title} ({g.Id})"))}");
 

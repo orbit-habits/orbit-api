@@ -30,7 +30,7 @@ public partial class ProcessUserChatCommandHandlerTests
         UseProductionReadExecutor(tool);
         SetupAiResponse(ToolResponse(tool.Name, "gamification_read", JsonSerializer.Serialize(new
         { include_profile = profile, include_achievements = achievements, include_streak = streak })));
-        ContinueWithReadDirective("[[orbit:read:gamification_read]]");
+        AnswerAfterTools(FirstCard);
 
         var result = await handler.Handle(new(UserId, "Show my progress", ClientContext: new(
             SupportsParts: true, PartKinds: [kind], SupportsStreakCard: true)), default);
@@ -67,7 +67,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var handler = CreateHandler(tool);
         UseProductionReadExecutor(tool);
         SetupAiResponse(ToolResponse(tool.Name, "profile", """{"include_profile":true,"include_achievements":false,"include_streak":false}"""));
-        ContinueWithReadDirective("Your progress.\n[[orbit:read:profile]]");
+        AnswerAfterTools("Your progress.\n" + FirstCard);
 
         var result = await handler.Handle(new(UserId, "Show my level", ClientContext: new(
             SupportsParts: parts, PartKinds: advertisesKind ? ["gamification"] : ["streak"], SupportsStreakCard: true)), default);
@@ -75,14 +75,13 @@ public partial class ProcessUserChatCommandHandlerTests
         result.IsSuccess.Should().BeTrue();
         result.Value.Streak.Should().BeNull();
         result.Value.Parts?.OfType<ChatBlockPart>().Should().BeEmpty();
-        result.Value.AiMessage.Should().Be("Your progress.");
+        result.Value.AiMessage.Should().StartWith("Your progress.\n\n").And.Contain("Level: ").And.Contain("XP: 120");
         using var final = JsonDocument.Parse(ChatStreamEvent.Final(result.Value).ToJson());
         final.RootElement.GetProperty("response").TryGetProperty("gamification", out _).Should().BeFalse();
         final.RootElement.GetProperty("response").GetProperty("operations").EnumerateArray().Single()
             .TryGetProperty("readBlock", out _).Should().BeFalse("unadvertised kinds must not leak through operation metadata");
-        await _aiIntentService.Received(1).ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
-            Arg.Is<IReadOnlyList<AiToolCallResult>>(results => results.Single().ReadDirective == null),
-            Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>());
+        await _aiIntentService.Received(1).ContinueAsync(Arg.Any<AiConversationContext>(), Arg.Is<IReadOnlyList<AiToolOutput>>(results => results.Count == 1),
+            Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>());
     }
 
     [Theory]
@@ -96,7 +95,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var handler = CreateHandler(tool);
         UseProductionReadExecutor(tool);
         SetupAiResponse(ToolResponse(tool.Name, "combined", "{}"));
-        ContinueWithReadDirective("[[orbit:streak]]");
+        AnswerAfterTools(FirstCard);
 
         var result = await handler.Handle(new(UserId, "Show my streak", ClientContext: new(
             SupportsParts: parts, PartKinds: ["streak"], SupportsStreakCard: true)), default);

@@ -98,7 +98,7 @@ public partial class AgentOperationExecutor
     {
         var results = new List<AgentOperationResult>();
         members = JoinMembersOfOneKind(members);
-        if (members.Count > toolRegistry.GetAll().Count(tool => !tool.IsReadOnly))
+        if (members.Count > AccountChangeSetService.MostRuns(toolRegistry))
             return new ToolResult(false, Error: "change_set_too_large");
         foreach (var member in members)
         {
@@ -122,8 +122,7 @@ public partial class AgentOperationExecutor
     /// </summary>
     internal static IReadOnlyList<OperationExecutionContext> JoinMembersOfOneKind(IReadOnlyList<OperationExecutionContext> members)
     {
-        var calls = members.Select((member, index) => new AiToolCall(member.Operation.Id, index.ToString(System.Globalization.CultureInfo.InvariantCulture), member.Arguments))
-            .Where(call => WriteArrayForms.Of(call.Name)?.Target == call.Name).ToArray();
+        var calls = members.Select((member, index) => new AiToolCall(member.Operation.Id, index.ToString(System.Globalization.CultureInfo.InvariantCulture), member.Arguments)).ToArray();
         var merge = WriteArrayForms.Merge(calls);
         if (merge.Joined.Count == 0) return members;
         return [.. members.Select((member, index) => (member, id: index.ToString(System.Globalization.CultureInfo.InvariantCulture)))

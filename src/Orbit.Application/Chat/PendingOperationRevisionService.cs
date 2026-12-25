@@ -178,10 +178,6 @@ public sealed partial class PendingOperationRevisionService(
                 && (offered[item.ItemId].Fields.Any(existing => existing.Field == field.Name)
                     || !PendingOperationChangePreviewer.CanReviseHabitField(operationForItem(item.ItemId), field.Name))))
                 return "field_not_offered";
-            foreach (var choice in offered[item.ItemId].FieldOptions ?? [])
-                if (edits.TryGetProperty(choice.Field, out var selected)
-                    && !choice.Options.Any(option => JsonElement.DeepEquals(option.Value, selected)))
-                    return "option_not_offered";
         }
 
         return null;
@@ -253,9 +249,7 @@ public sealed partial class PendingOperationRevisionService(
             return previewResult.ErrorCode ?? "validation_error";
         if (previewResult.Value?.Items is not { Count: > 0 } items)
             return "preview_unavailable";
-        return items.SelectMany(item => item.ValidationErrors ?? [])
-            .FirstOrDefault(error => error.ErrorCode == "parent_choice_required")?.ErrorCode
-            ?? (items.Any(item => item.ValidationErrors is { Count: > 0 }) ? "validation_error" : null);
+        return items.Any(item => item.ValidationErrors is { Count: > 0 }) ? "validation_error" : null;
     }
 
     /// <summary>
@@ -488,13 +482,9 @@ public sealed partial class PendingOperationRevisionService(
                 && edits.TryGetProperty(ParentHabitId, out var parent))
             {
                 if (item.Placement is null) copy.Remove(HabitPlacementRecommendation.Argument);
-                copy.Remove(HabitHeadingParents.CandidateIdsField);
-                copy.Remove(HabitHeadingParents.SuggestedParentField);
                 if (parent.ValueKind == JsonValueKind.Null)
                     copy.Remove(ParentHabitId);
             }
-            if (item.Edits is { ValueKind: JsonValueKind.Object } changed && changed.TryGetProperty(HabitId, out _))
-                copy.Remove(HabitHeadingParents.ExistingCandidatesField);
             if (copy.ContainsKey("preview_item_id") || item.ItemId != revisedHabits.Count.ToString(System.Globalization.CultureInfo.InvariantCulture))
                 copy["preview_item_id"] = item.ItemId;
             revisedHabits.Add(copy);

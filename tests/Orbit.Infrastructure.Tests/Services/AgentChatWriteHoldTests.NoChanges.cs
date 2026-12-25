@@ -57,94 +57,49 @@ public partial class AgentChatWriteHoldTests
     }
 
     [Theory]
-    [InlineData("en", "add an icon to every habit without one", "All your habits already have an icon.", false)]
-    [InlineData("pt-BR", "coloca um ícone em todo hábito que não tem", "Todos os seus hábitos já têm ícone.", false)]
-    [InlineData("en", "add an icon to every habit without one", "All your habits already have an icon.", true)]
-    [InlineData("pt-BR", "coloca um ícone em todo hábito que não tem", "Todos os seus hábitos já têm ícone.", true)]
-    public Task Handle_IconRequestWithZeroTargets_ReturnsShortLocalizedSuccess(
-        string language, string message, string expected, bool supportsParts) =>
-        AssertNoChangesChatAsync("bulk_update_habit_emojis", """{"filter":{"has_emoji":false}}""",
-            language, message, expected, supportsParts);
+    [InlineData("bulk_update_habit_emojis", """{"filter":{"has_emoji":false}}""")]
+    [InlineData("bulk_update_habits", """{"filter":{"is_bad_habit":true},"updates":{"description":"New"}}""")]
+    [InlineData("bulk_log_habits", """{"filter":{"is_bad_habit":true}}""")]
+    [InlineData("bulk_log_habits", """{"filter":{"is_bad_habit":true},"dates":["2026-10-24"]}""")]
+    [InlineData("bulk_skip_habits", """{"filter":{"is_bad_habit":true}}""")]
+    [InlineData("bulk_delete_habits", """{"filter":{"is_bad_habit":true}}""")]
+    [InlineData("bulk_update_habit_emojis", """{"filter":{"search":"Read","has_emoji":false},"emoji":"📚"}""")]
+    [InlineData("bulk_update_habit_emojis", """{"filter":{"search":"Read"},"emoji":"📚"}""")]
+    public Task Handle_AChangeWithNoTarget_ShowsNoCardAndTellsTheModel(string operationId, string arguments) =>
+        AssertNoCardAsync(operationId, arguments);
 
     [Theory]
-    [InlineData("bulk_update_habits", """{"filter":{"is_bad_habit":true},"updates":{"description":"New"}}""", "en")]
-    [InlineData("bulk_update_habits", """{"filter":{"is_bad_habit":true},"updates":{"description":"New"}}""", "pt-BR")]
-    [InlineData("bulk_reschedule_habits", """{"filter":{"is_bad_habit":true},"due_date":"2026-10-25"}""", "en")]
-    [InlineData("bulk_reschedule_habits", """{"filter":{"is_bad_habit":true},"due_date":"2026-10-25"}""", "pt-BR")]
-    [InlineData("bulk_log_habits", """{"filter":{"is_bad_habit":true}}""", "en")]
-    [InlineData("bulk_log_habits", """{"filter":{"is_bad_habit":true}}""", "pt-BR")]
-    [InlineData("bulk_log_habits", """{"filter":{"is_bad_habit":true},"dates":["2026-10-24"]}""", "en")]
-    [InlineData("bulk_log_habits", """{"filter":{"is_bad_habit":true},"dates":["2026-10-24"]}""", "pt-BR")]
-    [InlineData("bulk_skip_habits", """{"filter":{"is_bad_habit":true}}""", "en")]
-    [InlineData("bulk_skip_habits", """{"filter":{"is_bad_habit":true}}""", "pt-BR")]
-    [InlineData("bulk_delete_habits", """{"filter":{"is_bad_habit":true}}""", "en")]
-    [InlineData("bulk_delete_habits", """{"filter":{"is_bad_habit":true}}""", "pt-BR")]
-    public Task Handle_ZeroBulkTargets_ReturnsShortLocalizedSuccess(string operationId, string arguments, string language) =>
-        AssertNoChangesChatAsync(operationId, arguments, language,
-            language == "en" ? "Apply the change to matching habits" : "Aplica a alteração nos hábitos correspondentes",
-            language == "en" ? "No habits need changes." : "Nenhum hábito precisa de alterações.", true);
+    [InlineData("""{"filter":{"search":"meditação"}}""")]
+    [InlineData("""{"filter":{"search":"meditação","is_bad_habit":true}}""")]
+    public Task Handle_AChangeOfAMissingName_ShowsNoCardAndTellsTheModel(string arguments) =>
+        AssertNoCardAsync("bulk_delete_habits", arguments);
 
-    [Theory]
-    [InlineData("en", false, false)]
-    [InlineData("pt-BR", false, true)]
-    [InlineData("en", true, true)]
-    [InlineData("pt-BR", true, false)]
-    public Task Handle_MissingSearch_ReturnsLocalizedMissingName(string language, bool combined, bool supportsParts) =>
-        AssertNoChangesChatAsync("bulk_delete_habits",
-            combined ? """{"filter":{"search":"meditação","is_bad_habit":true}}""" : """{"filter":{"search":"meditação"}}""",
-            language, language == "en" ? "Delete my meditation habit" : "Exclua meu hábito de meditação",
-            language == "en" ? "I couldn't find this habit: meditação. Which habit would you like to use?"
-                : "Não encontrei este hábito: meditação. Qual hábito você quer usar?", supportsParts, missingName: true);
-
-    [Theory]
-    [InlineData("en", true)]
-    [InlineData("pt-BR", false)]
-    public Task Handle_MissingSearchAlongsideEmptyFilter_PreservesMissingName(string language, bool supportsParts) =>
-        AssertNoChangesChatAsync("bulk_delete_habits", """{"filter":{"search":"meditação"}}""",
-            language, language == "en" ? "Delete meditation and all bad habits" : "Exclua meditação e todos os maus hábitos",
-            language == "en" ? "I couldn't find this habit: meditação. Which habit would you like to use?"
-                : "Não encontrei este hábito: meditação. Qual hábito você quer usar?", supportsParts,
-            missingName: true, includeEmptyFilter: true);
-
-    [Theory]
-    [InlineData("en", false)]
-    [InlineData("pt-BR", false)]
-    [InlineData("en", true)]
-    [InlineData("pt-BR", true)]
-    public Task Handle_SearchMatchesOnlyNoOps_ReturnsNoChanges(string language, bool combined) =>
-        AssertNoChangesChatAsync("bulk_update_habit_emojis",
-            combined ? """{"filter":{"search":"Read","has_emoji":false},"emoji":"📚"}""" : """{"filter":{"search":"Read"},"emoji":"📚"}""",
-            language, language == "en" ? "Set the Read icon to 📚" : "Coloca 📚 no hábito Read",
-            language == "en" ? "No habits need changes." : "Nenhum hábito precisa de alterações.", true);
-
-    private async Task AssertNoChangesChatAsync(string operationId, string arguments, string language,
-        string message, string expected, bool supportsParts, bool missingName = false, bool includeEmptyFilter = false)
+    private async Task AssertNoCardAsync(string operationId, string arguments)
     {
         var (tools, previewer, inference, work) = await NoChangesToolsAsync(operationId);
-        var user = await _dbContext.Users.SingleAsync();
-        user.SetLanguage(language == "en" ? "pt-BR" : "en");
         var executor = CreateExecutor(tools, previewer);
         var intent = Substitute.For<IAiIntentService>();
         intent.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(new AiResponse
             {
-                ToolCalls = includeEmptyFilter
-                    ? [new(operationId, "change", Parse(arguments)), new(operationId, "empty", Parse("""{"filter":{"is_bad_habit":true}}"""))]
-                    : [new(operationId, "change", Parse(arguments))],
+                ToolCalls = [new(operationId, "change", Parse(arguments))],
                 ConversationContext = new AiConversationContext()
             }));
-        intent.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolCallResult>>(),
-            Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(missingName
-                ? Result.Success(new AiResponse { TextMessage = "Choose a habit.", ConversationContext = new AiConversationContext() })
-                : Result.Failure<AiResponse>(ErrorMessages.AiUnavailable));
+        var output = string.Empty;
+        intent.ContinueAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolOutput>>(),
+            Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                output = call.Arg<IReadOnlyList<AiToolOutput>>().Single().Text;
+                return Result.Success(new AiResponse { TextMessage = "Nothing to change." });
+            });
         var quota = Substitute.For<IPayGateService>();
         quota.TryConsumeAiMessage(_userId, work, Arg.Any<CancellationToken>()).Returns(Result.Success());
         work.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task>>(), Arg.Any<CancellationToken>())
             .Returns(call => call.Arg<Func<CancellationToken, Task>>()(call.Arg<CancellationToken>()));
         var flags = Substitute.For<IFeatureFlagService>();
         flags.GetEnabledKeysForUserAsync(_userId, Arg.Any<CancellationToken>())
-            .Returns(supportsParts ? new[] { FeatureFlagKeys.AiBlockFirst } : Array.Empty<string>());
+            .Returns(Array.Empty<string>());
         var syncer = Substitute.For<IGoalProgressReadSyncer>();
         syncer.ComputeFreshValuesAsync(_userId, Arg.Any<DateOnly>(), Arg.Any<CancellationToken>())
             .Returns(new Dictionary<Guid, int>());
@@ -161,33 +116,21 @@ public partial class AgentChatWriteHoldTests
             .Returns(Array.Empty<HabitScheduleLogDay>());
         var handler = new ProcessUserChatCommandHandler(
             new(new GenericRepository<Habit>(_dbContext), new GenericRepository<Goal>(_dbContext),
-                new GenericRepository<User>(_dbContext), new GenericRepository<Tag>(_dbContext),
-                new GenericRepository<ChecklistTemplate>(_dbContext), flags),
-            new(intent, tools, Substitute.For<ISystemPromptBuilder>(), _catalogService),
-            new(dates, Substitute.For<IUserStreakService>(), quota, work, scopes, executor,
-                Substitute.For<IPendingClarificationStore>(), syncer, Substitute.For<IGamificationService>(),
+                new GenericRepository<User>(_dbContext), new GenericRepository<Tag>(_dbContext), flags),
+            new(intent, tools, _catalogService),
+            new(dates, Substitute.For<IUserStreakService>(), quota, work, scopes, executor, Substitute.For<IGamificationService>(),
                 Substitute.For<IMediator>(), Substitute.For<IProductAnalytics>(), logs,
                 Substitute.For<IIssuedAiBlockStore>(), _pendingOperationStore),
-            NullLogger<ProcessUserChatCommandHandler>.Instance, Substitute.For<IAppConfigService>(), ModerationTestDouble.Clean());
+            NullLogger<ProcessUserChatCommandHandler>.Instance, ModerationTestDouble.Clean());
 
-        var response = await handler.Handle(new(_userId, message,
-            ClientContext: new AgentClientContext(Locale: language, SupportsParts: supportsParts)), default);
+        var response = await handler.Handle(new(_userId, "Change them"), default);
 
         response.IsSuccess.Should().BeTrue(response.Error);
-        response.Value.AiMessage.Should().Be(expected);
+        output.Should().MatchRegex("No matching habits found|nothing_to_change").And.NotContain("saved");
+        response.Value.AiMessage.Should().Be("Nothing to change.");
         response.Value.PendingOperations.Should().BeEmpty();
         response.Value.PolicyDenials.Should().BeEmpty();
         response.Value.Actions.Should().BeEmpty();
-        if (missingName && !includeEmptyFilter)
-            response.Value.Operations.Should().BeEmpty();
-        else
-            response.Value.Operations.Should().ContainSingle().Which.Status.Should().Be(AgentOperationStatus.Succeeded);
-        if (supportsParts)
-            response.Value.Parts.Should().ContainSingle().Which.Should().BeOfType<ChatTextPart>().Which.Text.Should().Be(expected);
-        await intent.Received(1).SendWithToolsAsync(Arg.Is<AiToolRequest>(request => request.UserMessage == message),
-            Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>());
-        if (!missingName)
-            await intent.DidNotReceiveWithAnyArgs().ContinueWithToolResultsAsync(default!, default!, default, default);
         await inference.DidNotReceiveWithAnyArgs().InferAsync(default, default!, default);
     }
 
@@ -206,6 +149,7 @@ public partial class AgentChatWriteHoldTests
         var repository = new GenericRepository<Habit>(_dbContext);
         var work = Substitute.For<IUnitOfWork>();
         var mediator = Substitute.For<IMediator>();
+        mediator.Send(Arg.Any<CheckChatCommandQuery>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
         var dates = Substitute.For<IUserDateService>();
         dates.GetUserTodayAsync(_userId, Arg.Any<CancellationToken>()).Returns(today);
         var replay = new BulkHabitReplayPlanner(Substitute.For<IIdempotencyContext>(), Substitute.For<IIdempotencyStore>(), work);

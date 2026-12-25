@@ -29,6 +29,29 @@ public partial class ProcessUserChatCommandHandlerTests
         _ = _conversationRecorder.Received(1).RecordAsync(Arg.Is<ConversationTurnCapture>(turn => turn.TurnId == turnId));
     }
 
+    [Fact]
+    public async Task ConversationRecorder_FlagOff_DoesNotRecord()
+    {
+        SetupUserAndPayGate();
+        SetupAiResponse(new AiResponse { TextMessage = "Hello" });
+        var result = await CreateHandler().Handle(new ProcessUserChatCommand(UserId, "Hello"), CancellationToken.None);
+        result.IsSuccess.Should().BeTrue();
+        _ = _conversationRecorder.DidNotReceiveWithAnyArgs().RecordAsync(default!);
+    }
+
+    [Fact]
+    public async Task ConversationRecorder_CrisisWithFlagOff_DoesNotRecord()
+    {
+        SetupUserAndPayGate();
+        LoseModeration();
+
+        var result = await CreateHandler().Handle(new(UserId, "I want to hurt myself"), default);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value.AiMessage.Should().Contain(CrisisSupportGuard.EnglishResource);
+        _ = _conversationRecorder.DidNotReceiveWithAnyArgs().RecordAsync(default!);
+    }
+
     [Theory]
     [InlineData(false, true)]
     public async Task ConversationRecorder_UnavailableBlockModeration_QueuesDiagnosticWithoutRunningTurn(bool flagged, bool unavailable)
@@ -55,43 +78,20 @@ public partial class ProcessUserChatCommandHandlerTests
     }
 
     [Fact]
-    public async Task ConversationRecorder_BlockAnswerModeration_IncludesRecordedToolResult()
-    {
-        SetupUserAndPayGate();
-        EnableRecording();
-        _unitOfWork.PassThroughTransactions<Result<PreparedAiBlockAnswer>>();
-        var conversationId = Guid.NewGuid();
-        var context = Orbit.Infrastructure.Services.ConversationTurnRecorder.BuildModelContext("Reply", null, "[{\"marker\":\"recorded-tool-output\"}]", "[]");
-        _conversationRecorder.LoadHistoryAsync(UserId, conversationId, Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new StoredConversationHistory(true, [new("user", "Hi") { ServerOwned = true },
-                Orbit.Infrastructure.Services.ConversationTurnRecorder.AssistantHistory("Reply", null, context)])));
-        var block = IssuedAiBlock.Create(UserId, new("choice", "When?", [new("a", "Morning"), new("b", "Evening")], []));
-        _blockStore.GetAsync(block.Id, UserId, Arg.Any<CancellationToken>()).Returns(block);
-        string? moderated = null;
-        _moderation.CheckTextAsync(Arg.Do<string>(text => moderated = text), Arg.Any<CancellationToken>())
-            .Returns(new ModerationResult(true, false, ["harassment"]));
-
-        await CreateHandler().Handle(new(UserId, "Morning", BlockAnswer: new(block.Id, ["a"]),
-            ClientContext: new(ConversationId: conversationId)), default);
-
-        moderated.Should().Contain("recorded-tool-output");
-    }
-
-    [Fact]
     public async Task ConversationRecorder_TwoSuccessfulTools_PreservesOrderAndArguments()
     {
         SetupUserAndPayGate();
         EnableRecording();
-        var first = ReadTool("read_one", new ToolResult(true));
-        var second = ReadTool("read_two", new ToolResult(true));
+        var first = ReadTool("query_habits", new ToolResult(true));
+        var second = ReadTool("query_goals", new ToolResult(true));
         SetupAiResponse(new AiResponse
         {
-            ToolCalls = [new AiToolCall("read_one", "one", ParseArguments("{\"value\":1}")),
-                new AiToolCall("read_two", "two", ParseArguments("{\"value\":2}"))],
+            ToolCalls = [new AiToolCall("query_habits", "one", ParseArguments("{\"value\":1}")),
+                new AiToolCall("query_goals", "two", ParseArguments("{\"value\":2}"))],
             ConversationContext = TestConversationContext
         });
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolCallResult>>(),
-            Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+        _aiIntentService.ContinueAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolOutput>>(),
+            Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(new AiResponse { TextMessage = "Done" }));
         ConversationTurnCapture? recorded = null;
         _conversationRecorder.RecordAsync(Arg.Do<ConversationTurnCapture>(turn => recorded = turn)).Returns(true);

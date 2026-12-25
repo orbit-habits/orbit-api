@@ -29,6 +29,9 @@ namespace Orbit.Infrastructure.Tests.Controllers;
 
 public sealed class ChatBlockCloseTests : IDisposable
 {
+    private static Task<Result<ChatInputCheck>> Clean(string message, CancellationToken ct) =>
+        Task.FromResult(Result.Success(new ChatInputCheck(false)));
+
     private readonly ConversationTurnRecorderTests.Fixture _fixture = new();
     private readonly IPayGateService _allowance = Substitute.For<IPayGateService>();
     private readonly IAiIntentService _model = Substitute.For<IAiIntentService>();
@@ -166,7 +169,7 @@ public sealed class ChatBlockCloseTests : IDisposable
         new AiBlockAnswerService(_store, _work, _allowance, Substitute.For<IAgentOperationExecutor>(),
                 Substitute.For<IGenericRepository<User>>(), Substitute.For<IProductAnalytics>(), _fixture.Flags,
                 Substitute.For<IPendingAgentOperationStore>(), Substitute.For<IUserDateService>())
-            .PrepareAsync(new(UserId, "Morning", BlockAnswer: new(blockId, ["a"])), default);
+            .PrepareAsync(new(UserId, "Morning", BlockAnswer: new(blockId, ["a"])), Clean, Clean, default);
 
     private ChatController Controller(Guid userId, params Claim[] claims) =>
         new(_services.GetRequiredService<IMediator>(), Substitute.For<IImageValidationService>(), NullLogger<ChatController>.Instance)

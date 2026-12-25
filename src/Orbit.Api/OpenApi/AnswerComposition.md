@@ -1,21 +1,19 @@
 # AI answer composition
 
-This file is the producer contract for chat composition. It states the wire shape and the rules that a client can depend on. The model-facing strings live in code, in `HabitModelInstructions.cs`, `AskTool.cs`, `SuggestBreakdownTool.cs` and `ErrorCopy.cs`. The date contract is in [AiDateContext.md](AiDateContext.md).
+This file is the producer contract of a chat answer. It states the wire shape and the rules that a client can depend on. The instruction of the model is in `LoopInstructions.cs`. The loop is described in [the tools README](../../Orbit.Application/Chat/Tools/README.md). The date contract is in [AiDateContext.md](AiDateContext.md).
 
 ## Contents
 
 - Capability negotiation
-- Read composition
-- Family to block table
-- Ask forms
-- Habit lists and metrics
+- How an answer is made
+- Blocks of an answer
 - Writes and previews
-- Restart plans
-- Brain dump approval
-- One small starting step
-- Follow-up context
-- Proactive offers
-- Streams, storage and telemetry
+- Habit lists and metrics
+- Bulk previews
+- Fields that stay for installed apps
+- Offers
+- Stream events
+- Storage
 - Provider requests and truncation
 
 ## Capability negotiation
@@ -34,9 +32,13 @@ A client sends these optional fields in `clientContext`. Omission or `false` kee
 | `supportsMessageAllowance` | The client reads `messageAllowanceConsumed`. |
 | `conversationId` | The identity of the stored conversation. |
 
-The server selects the tool catalog from these fields. It never uses the words of a message. A kind that is not in `partKinds` gets readable text. A replay of a stored answer negotiates again against the current capabilities and flags.
+| `supportsToolSteps` | The client reads `step` events. |
 
-The database flag `ai_block_first` is off at seed. When it is on, the server composes blocks for a client that sends `supportsParts`. When it is off, the server uses negotiated directive assembly. A client with proactive offers always gets server composition. A kill flag that is on disables its capability:
+A kind that is not in `partKinds` gets readable text. A replay of a stored answer negotiates again against the current capabilities and flags. The tools of the model are the same for each client.
+
+An app from before `parts` reads each card in a field of its own, for example `habitList`, `goalList` or `streak`. The first card of a kind fills that field. A second card of the same kind comes as text.
+
+A kill flag that is on disables its capability:
 
 | Flag | Capability |
 | --- | --- |
@@ -51,72 +53,50 @@ The database flag `ai_block_first` is off at seed. When it is on, the server com
 
 A client reads each flag of this file under its `ai_` key in `GET /api/config`. Until the contract stage, the response also serves each key under its previous prefix, such as `astra_parts_disabled` for `ai_parts_disabled`, with the state of its `ai_` key, for installed apps. An administrator changes only the `ai_` key.
 
+The database flag `ai_block_first` is off at seed. It has two effects. When it is on, a client with parts gets the empty habit list of a metrics search as a block, and the answer to a `pickList` has a preview with no text.
+
 Moderation replies and chat errors use `clientContext.locale`, or else the profile language. A legacy client gets HTTP 400 with `CONTENT_MODERATION_REFUSED`. A client with `supportsMessageAllowance` gets a normal response with `messageAllowanceConsumed: false`.
 
-## Read composition
+## How an answer is made
 
-A read tool declares the required boolean `orbit_read_complete`. The value is `true` when the round fully answers the request. It is `false` for a prerequisite lookup and when a read or a write remains. The server removes the argument before it runs the tool.
+The model writes the answer as Markdown. It can put blocks between the words. A block is a fenced code block with the language `orbit` and one JSON object. The server splits the text and builds `parts` in the same order. `aiMessage` holds the same answer with readable text in the place of each block.
 
-The server skips the next model call when all of these are true:
-
-- Every call declares `true`, and every call ran.
-- Every tool is read-only, and every result succeeded with a typed projection.
-- No clarification, write or pending operation remains.
-
-Then the server composes the answer from the typed results. Any other case keeps the tool loop. The server never invents narrative and never runs an unapproved write.
-
-- Blocks come from successful typed results. A model directive cannot create a block.
-- Reads render in the recorded order. One goal list renders for each answer. Equivalent reads merge. Different entity IDs, date windows and metrics stay separate.
-- A lookup is a prerequisite when its entity IDs first appear in that result and feed a later round.
-- A complete empty habit, goal or record list keeps its typed block with `items: []`, `total: 0` and complete metadata.
-- A client without the block gets readable text from the same result. The day label is `Today` or `Hoje` when the date is the account day from `IUserDateService.GetUserTodayAsync`.
-- Model-written JSON envelopes are narrative input only. The server discards model blocks and actions.
+- The rows of a block come from the account and never from the model. The model sends only IDs, or the name of a card that a tool result gave.
+- The server drops a block that is not valid or that names no owned record. The words stay.
+- The server removes an ID that the model writes in its words.
+- An answer that is empty after two rounds is a failure. A failed message costs no allowance.
 
 When `RequireApiKeyCreationStepUp` is on, `ApiKeyManagementAuthorization` raises the `get_api_keys` read to a `PendingConfirmation` operation with `StepUp` and action key `viewApiKeys`. The chat emits no `recordList`.
 
-`get_daily_summary` with `generate_narrative: true` composes one sentence beside the `daySummary` block. The model returns `habitId` and `summary` for the first actionable pending step. The server drops the sentence when the ID differs, the JSON is not valid or the sentence has digits.
+## Blocks of an answer
 
-## Family to block table
+| Block of the model | Part kind | Content |
+| --- | --- | --- |
+| `habits` | `habitList` | Rows of the named items, with `scope: "all"` |
+| `goals` | `goalList` | The named active goals with their progress |
+| `chart` | `chart` | `kind` (`bar`, `line` or `donut`), `title`, optional `unit`, 2 to 60 `points` of `label` and `value` |
+| `question` | `question` | See [QuestionBlocks.md](QuestionBlocks.md) |
+| `card` | The kind of the read | The typed block of one read of the same message, with its `read` metadata |
+| `next` | none | Fills `followUps` with at most two messages of 40 characters |
 
-| Family | First surface |
-| --- | --- |
-| Habits and schedules | Query-bound `habitList` or `daySummary` |
-| Logs and history | `recordList` with the `habitHistory` subtype |
-| Metrics, streaks, level and achievements | Focused `metrics` or `streak` |
-| Rankings | `habitRanking` |
-| Totals and comparisons | `periodTotal` or `periodComparison` |
-| Goals | Query-bound `goalList` |
-| Calendar and sync | `calendar`, with the real recovery state |
-| Notifications, tags, templates and keys | The relevant `recordList` subtype |
-| Profile, settings, plan and referrals | The relevant `accountRows` subtype |
-| Retrospectives | Focused `periodInsight` |
-| Editable habit suggestions | `habitSuggestions`, with no prose around it |
-| Writes and outcomes | The pending preview or the action outcome |
-| Clarification and choices | `choice` or `pickList`; the question lives in the block |
-| Proactive chat turns | The read block, or a short no-data nudge |
-| Empty, partial and stale | The relevant block, with its completeness and recovery |
-| Failure, quota, plan, offline and refusal | The typed terminal outcome or a short status |
-| Help, coaching and small talk | One to three lines of at most 180 characters, one sentence per line |
+The reads that give a card are the ones with a typed block: habit and goal lists, a month, streaks and levels, the calendar, notifications, tags, templates, keys, the profile, the plan and referrals.
+
+A client without the `chart` kind gets the points as a Markdown table.
 
 `StreakCard` has the optional `firstEligibleDate`, the local date of the earliest creation of an active habit. It is absent when no active habit exists.
 
-## Ask forms
+## Writes and previews
 
-The server declares `ask` only for JWT clients that advertise parts and one of `choice`, `pickList` or `question`, when the kill flags allow it. Other clients get readable clarification text.
-
-- The schema requires an `input` object with one form. `choice` needs a question and options. `pickList` needs a title, an action and items. `question` needs `questions`.
-- Every `ask.input` form requires `missing_input`: `habit_setup`, `preference`, `check_in`, `record_selection` or `bulk_selection`.
-- A `pickList` item for `create_habits` has `arguments` as a JSON string of one `bulk_create_habits` item. For `log_habits` and `skip_habits` it is a `{habit_id, date}` object.
-- The initial request never declares `ask`. A successful typed account read, or a typed create result for a missing field, unlocks it. A create result binds `draft_call_id` and `missing_field`.
-- Record selection and the log and skip `pickList` actions need a successful `query_habits` with `for_selection=true` earlier in the turn.
-- An accepted `ask` ends the reply. An invalid `ask` returns the failed constraint to the model, which can retry once. An `ask` cannot end a round with unfinished account reads.
-- A singular name with duplicate titles needs one fresh selection read and one `choice` before a write. A full-set request uses `for_selection=false`.
-
-The answer to a `choice` carries the selected option IDs and labels as `AiChoiceSelection`. A selection never approves a write.
-
-A bound habit-setup block stores an `AiDraftClarification`. The server merges the answered field into the stored draft, and the create tool prepares the normal preview. An absent or expired draft returns the expired-block error before it charges allowance.
-
-When composition and an ask kind are on, a tool-free final answer is a JSON envelope with `aiMessage` and `kind`. Only `kind: "answer"` is complete. Any other envelope gets one correction in the same turn.
+- Each change waits for the approval of the person. The model reads that the change waits, and says so in its words.
+- The server joins the changes of one message into one preview with one approval. More changes than one approval can save give more previews. It never adds a change that the model did not request.
+- A change that the model takes back in the same message leaves the answer. A change of an earlier message closes when the answer that takes it back is complete.
+- A failed message closes the previews that it prepared, because the person did not see them.
+- `pendingOperations`, `actions` and `operations` stay compatible. The client renders each pending operation once.
+- A partial result rolls back every write of the approval.
+- A client without parts gets readable `aiMessage` text for a pending write. The text never claims an execution.
+- Daily allowance exhaustion returns HTTP 403 with `errorCode: PAY_GATE`, and the same code on SSE errors.
+- `HABIT_LIMIT_REACHED` goes to the model as an error of the call. The model names the limit and the next step.
+- `update_checklist` takes `item_to_add` or `checklist_items`, never both. `item_to_add` appends one unchecked item through `AppendChecklistItemCommand`.
 
 ## Habit lists and metrics
 
@@ -126,68 +106,23 @@ A list with skipped rows needs `supportsSkippedHabitRows: true` and the parts, k
 
 The completion series of habit metrics appears only when its scheduled-completion total equals the period log count.
 
-## Writes and previews
+## Bulk previews
 
-A write tool declares the required boolean `orbit_write_complete`. The model sets it to `true` only when the round covers every requested change. The server removes it before validation. The write loop ends when every call ran, every call is a write with a pending or coalesced preview, and one preview remains at least.
+Bulk preview `items` have the optional nullable string `habitType`. `Task` is for one-time items. `Habit` is for recurring or flexible items. `General` is for one-time tasks with no date. The server derives it from the schedule. Null means unknown. `entityId` identifies a reused item. A reused item keeps the stored title and shows only the changed fields.
 
-- `pendingOperations`, `actions` and `operations` stay compatible. The client renders each pending operation once.
-- The server combines the held writes of a turn into one preview. It never adds a write that the person did not request.
-- A write denied with `target_not_owned` beside a prepared preview gets one correction with owned IDs. A failed correction withdraws the turn's previews. A failed write or empty turn answers `chat.answer.changeNeeded` if only the person can settle each failure, else `chat.answer.askWhichChange` when the rules refused the model's change lists, and `chat.answer.serverError` only when the server failed. A turn whose change lists all named no record answers `chat.answer.refusedSelection` first, because the model's call was refused and the server did not fail. Each has an `EarlierKept` form.
-- Eligible skips can share one atomic approval with other changes. A partial result rolls back every write.
-- `HABIT_LIMIT_REACHED` returns a typed failure. The server composes the limit and the next step, a sub-habit under an owned habit. It prepares no preview.
-- Daily allowance exhaustion returns HTTP 403 with `errorCode: PAY_GATE`, and the same code on SSE errors.
-- A client without parts gets readable `aiMessage` text for a pending write. The text never claims an execution.
-- `suggest_habits.count` is a required integer from 1 to 5. Other values return `HABIT_SUGGESTION_INVALID`.
-- `update_checklist` takes `item_to_add` or `checklist_items`, never both. `item_to_add` appends one unchecked item through `AppendChecklistItemCommand`. A full list that adds items keeps the stored list as an unchanged prefix.
+A preview of `rescheduleHabits` has complete `items`, editable `due_date` fields and `previewFingerprint`. `changes` holds only real differences.
 
-## Restart plans
+## Fields that stay for installed apps
 
-A restart request reads `query_habits` with `date: "today"`, `is_completed: false`, `include_overdue: true`, `for_selection: false` and `orbit_read_complete: false`. The model reads every page and then sends one `bulk_reschedule_habits` call:
+The chat no longer produces these values. The fields, the negotiation and the stored answers stay, so an installed app and an old conversation continue to work.
 
-```json
-{
-  "restart_plan": true,
-  "items": [
-    { "habit_id": "owned habit UUID", "updates": { "due_date": "YYYY-MM-DD" } }
-  ],
-  "orbit_write_complete": true
-}
-```
+- The kinds `choice`, `pickList`, `habitSuggestions`, `oneSmallStep`, `periodTotal`, `periodComparison`, `periodInsight`, `daySummary` and `habitRanking`. The person can answer an open `choice` or `pickList` until it expires.
+- `followUpContext`. New answers have only `followUps`.
+- `plan` and the events `plan` and `plan_step`. See [AiPlans.md](AiPlans.md).
+- `fieldOptions` of a preview item. See [ExistingParentPreviews.md](ExistingParentPreviews.md).
+- `clientContext.previousStartingStep`. The server validates it. The model does not read it.
 
-`restart_plan` is a required boolean: `true` for a restart, `false` for an ordinary reschedule. `items` replaces the shared `filter` and `due_date`.
-
-The server checks a declared restart before dispatch:
-
-- The same turn has a successful `query_habits` for the complete due and overdue set. The pages share one source revision.
-- `items` matches that set exactly, has unique IDs and changes only `due_date`.
-- Each date is from local today to seven days later.
-- Strictly fewer habits stay today than the full set.
-
-A refusal names the absent and extra habits and stages no preview. A valid single restart preview completes the turn, also when `orbit_write_complete` is `false`.
-
-The response is one `pendingOperations` entry with action `rescheduleHabits`, complete `items`, editable `due_date` fields and `previewFingerprint`. `changes` holds only real differences.
-
-## Brain dump approval
-
-An unstructured message uses `bulk_create_habits` for one combined pending preview. The model resolves owned activities with `query_habits` and sends `habit_id` for reuse. `suggest_habits` supplies drafts when the person asks for ideas, and `existingHabitId` maps to `habit_id`. A reused item keeps the stored title and sends only the requested fields.
-
-`suggest_habits.excluded_activities` is an optional list of titles that the preview already plans.
-
-- A supplied list, including `[]`, asks for new activities outside the list and the account. Omission or null keeps ordinary suggestions and adjustments.
-- The list holds at most 100 titles. Each title has a letter or a digit and at most 200 characters.
-- The server rejects a draft with a listed `existingHabitId` or title. A rejected draft gets one correction. A repeated failure returns `HABIT_SUGGESTION_UNAVAILABLE`. Invalid input returns `HABIT_SUGGESTION_INVALID`.
-
-The server defers a `bulk_create_habits` call in a round with reads. Its result has `status: awaiting_reads`, no preview and no saved data. The model sends the complete call in a later round. A turn that ends without a nonempty preview returns a failure, and an empty output uses `AI_UNAVAILABLE`.
-
-Bulk preview `items` have the optional nullable string `habitType`. `Task` is for one-time items. `Habit` is for recurring or flexible items. `General` is for one-time tasks with no date. The server derives it from the schedule. Null means unknown. `entityId` identifies a reused item.
-
-One held bulk preview removes the read blocks. A combined preview after `suggest_habits` holds each issued draft once, under its title. The server rejects an absent, renamed, duplicate or invalid draft.
-
-## One small starting step
-
-`suggest_breakdown` has the optional `one_small_step` (boolean, default `false`) and `language` (`en` or `pt-BR`). With `one_small_step: true`, `title` is the activity. `suggested_sub_habits` holds exactly one item whose `title` is the starting action. Both texts are nonempty, on one line, and at most 200 characters. A failed call gets one correction in the same turn.
-
-A successful result ends a round that holds only such results. The response has no prose and one part:
+A stored `oneSmallStep` part has this shape:
 
 ```json
 {
@@ -206,13 +141,9 @@ A successful result ends a round that holds only such results. The response has 
 
 The client advertises `supportsParts: true` and `oneSmallStep` in `partKinds`. Without `supportsStartingStepContext: true`, each action has only `id`, `label` and `message`. An unsupported client gets text with only the step.
 
-An action sends its `message` as a new chat request. An action is never a confirmation. For `smaller`, a client with `supportsStartingStepContext` copies `previousStep` to `clientContext.previousStartingStep` (`goal`, `step`, `language`). A malformed value returns the HTTP 400 client-context error. The server adds the value to the dynamic context as untrusted data.
+An action sends its `message` as a new chat request. An action is never a confirmation. Without `supportsStartingStepContext: true`, each action has only `id`, `label` and `message`.
 
-A save request uses `create_habit` for a one-time task, or `update_checklist` with `item_to_add` for an owned habit. Every save uses the normal approval preview.
-
-## Follow-up context
-
-`followUps` is an optional array of two questions at most. A client with `supportsFollowUpContext: true` gets `followUpContext` entries for supported reads:
+A stored `followUpContext` entry has this shape:
 
 ```json
 {
@@ -224,38 +155,47 @@ A save request uses `create_habit` for a one-time task, or `update_checklist` wi
 }
 ```
 
-A label has at most 40 characters. `context`, `target` and `queryId` come from the successful read.
 
-## Proactive offers
+## Offers
 
-A client turns on offers with `clientContext.supportsProactiveOffers: true`, `supportsParts: true`, `supportsPendingOperationChanges: true` and a nonempty `conversationId` UUID. Omission keeps the prompts, schemas and read path unchanged.
+A client turns on offers with `clientContext.supportsProactiveOffers: true`, `supportsParts: true`, `supportsPendingOperationChanges: true` and a nonempty `conversationId` UUID.
 
-For these clients, the create and edit schemas of habits, goals and checklist templates add the optional `suggested_fields`. It lists the fields whose values are optional offers. Requested fields stay out of it. An invalid name, shape or value returns a repairable failure that names the field.
+A chat answer holds no offer. The execution of an approved log or skip can hold `nextAction`: when it completes the last open sub-habit of a day, it offers the parent habit. `nextAction` has `offerKey`, `kind` and `label`, and the optional `surface`, `prompt`, `entityId` and `date`. No kind approves a write.
 
-The first offer turn carries `offer_account_facts`, bounded habit, goal and tag indexes. Each offer turn carries `offer_suggestion_candidates`.
-
-`PendingOperationChange` has the optional `provenance` (`requested`, `stored` or `suggested`) and `removal` (`offerKey`, `field`, optional `fields`). The revision endpoint accepts `items[].removeSuggestedFields`, and `revise_pending_changes` accepts `items[].remove_suggested_fields`. A removal restores the earlier configuration.
-
-Read tools of offer clients declare `orbit_offer_intent`: `aim`, `dated_event`, `inspect` or `none`. A preview next action uses a tool-free selector with a three-second deadline. A selector failure keeps the preview.
-
-A validated action appears in `read.nextAction`, or in `nextAction` of a pending preview. It has `offerKey`, `kind` and `label`, and the optional `surface`, `prompt`, `entityId` and `date`. The kinds are `openSurface`, `continueChat` and `preparePreview`. No kind approves a write.
+`PendingOperationChange` has the optional `provenance` (`requested`, `stored` or `suggested`) and `removal` (`offerKey`, `field`, optional `fields`). The revision endpoint accepts `items[].removeSuggestedFields`, and the MCP tool `revise_pending_changes` accepts `items[].remove_suggested_fields`. A removal restores the earlier configuration.
 
 To select a chat action, the client sends its `offerKey` as `clientContext.selectedOfferKey` in the same conversation. The server loads the issued action by key, owner and conversation. It refreshes the bound query and needs the same revision. A stale or dismissed action returns `stale_offer` and starts nothing. A successful selection consumes the offer.
 
-`POST /api/chat/offers/dismiss` accepts `{ "conversationId": "<uuid>", "offerKeys": ["<semantic-key>"] }` and returns 204. It takes one to 100 keys of at most 200 characters each. `clientContext.dismissedOfferKeys` reports the same event on the next turn, and the model can report `orbit_dismissed_offer_keys`. The server accepts only keys that it issued to the same account and conversation.
+`POST /api/chat/offers/dismiss` accepts `{ "conversationId": "<uuid>", "offerKeys": ["<semantic-key>"] }` and returns 204. It takes one to 100 keys of at most 200 characters each. `clientContext.dismissedOfferKeys` reports the same event on the next turn. The server accepts only keys that it issued to the same account and conversation.
 
 The table `ConversationOffers` stores one row for each account, conversation and semantic offer key. A dismissal survives the reissue of the offer. The server encrypts each definition. A conversation delete, an account reset and an account deletion remove the rows. Account export includes them.
 
-## Streams, storage and telemetry
+## Stream events
 
-Composition withholds model answer deltas. Final SSE and synchronous delivery use the same response.
+| Event | Content |
+| --- | --- |
+| `started` | See [ai-turn-idempotency.md](../../../infra/ai-turn-idempotency.md). |
+| `delta` | Words of the answer, while the model writes them. |
+| `part` | One complete block at its place between the words. Only a client with `chart` in `partKinds` gets it. |
+| `step` | The domain and the access (`read` or `write`) of a tool that starts. Only a client with `supportsToolSteps` gets it. |
+| `reset` | The client removes the words and the blocks that it showed. The server sends the correct ones again. |
+| `final` | The complete answer. It replaces everything that the stream showed. |
+| `error` | The failure. |
+
+The JSON of a block never comes as a `delta`. Final SSE and synchronous delivery use the same response.
+
+A streamed call of the model can take `AI:StreamingCompletionTimeoutSeconds` (180 by default). A stream with no data for `AI:NetworkTimeoutSeconds` (60 by default) ends sooner. The complete message has 240 seconds.
+
+## Storage
 
 When `ai_conversation_recording` is on, `ChatResponse.conversationId` identifies the stored thread. The server writes the negotiated parts and compact tool results to the encrypted `ConversationTurns` table in `ResponseJson`. A request with a known conversation ID uses the stored history and ignores client history. [ServerConversations.md](ServerConversations.md) holds pagination, images, deletion, retention and export.
 
 ## Provider requests and truncation
 
+`AI:ChatReasoningEffort` sets the reasoning effort of the chat. The default is `low`. Every other purpose stays at low.
+
+The account text stays equal while the account does not change, so the provider bills it at the cache price. A change of the account comes as a list next to the message where it is new.
+
 A habit tree has at most five levels with the root. A six-level call returns validation feedback and prepares no preview.
 
-An `Incomplete` `max_output_tokens` round with no output usage and no text gets one retry with the same input. A run of 257 whitespace characters in function-call arguments cancels the stream and uses the same one retry. A second failure stays truncated. The server never parses partial arguments.
-
-One answer holds a write call of 100 records: a per-habit entry lists only its changed fields in `set_fields`, and `same_settings` lists the titles that share one new entry.
+An `Incomplete` `max_output_tokens` round with no output usage and no text gets one retry with the same input. A run of 257 whitespace characters in function-call arguments cancels the stream and uses the same one retry. A second failure stays truncated. The server never parses partial arguments. A truncated answer keeps the words that came and ends with a sentence that says that it is partial. A truncated answer with no words and no change is a failure and costs no allowance.

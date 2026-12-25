@@ -388,7 +388,7 @@ namespace Orbit.Infrastructure.Migrations
                         {
                             Key = "ProAiMessagesPerWeek",
                             Description = "Weekly AI message limit for Pro users",
-                            Value = "250"
+                            Value = "100"
                         },
                         new
                         {
@@ -400,19 +400,19 @@ namespace Orbit.Infrastructure.Migrations
                         {
                             Key = "ProAiCallsPerWeek",
                             Description = "Weekly AI call safety budget for Pro users",
-                            Value = "5500"
+                            Value = "2200"
                         },
                         new
                         {
                             Key = "FreeAiMicroDollarsPerDay",
                             Description = "Daily AI safety budget for Free users in USD micro-dollars",
-                            Value = "150000"
+                            Value = "80000"
                         },
                         new
                         {
                             Key = "ProAiMicroDollarsPerWeek",
                             Description = "Weekly AI safety budget for Pro users in USD micro-dollars",
-                            Value = "6000000"
+                            Value = "500000"
                         },
                         new
                         {

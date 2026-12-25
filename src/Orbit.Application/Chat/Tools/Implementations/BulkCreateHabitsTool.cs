@@ -4,8 +4,6 @@ using System.Text.Json.Nodes;
 using MediatR;
 using Orbit.Application.Common;
 using Orbit.Application.Habits.Commands;
-using Orbit.Application.Habits.Services;
-using Orbit.Domain.Enums;
 using Orbit.Domain.ValueObjects;
 
 namespace Orbit.Application.Chat.Tools.Implementations;
@@ -176,6 +174,10 @@ public partial class BulkCreateHabitsTool(
             if (!check.Success)
                 return new(check, null, []);
         }
+        var moved = planner.Reuses.Where(reuse => reuse.ParentIsGeneral is not null)
+            .Select(reuse => new HabitUnderNewParent(reuse.Changes.HabitId, reuse.ParentIsGeneral!.Value, reuse.Changes.Changes.HasIsGeneral ? reuse.Changes.Changes.IsGeneral : null)).ToList();
+        if (moved.Count > 0 && await mediator.Send(new CheckChatCommandQuery(new HabitsUnderNewParentRequest(userId, moved)), ct) is { IsFailure: true } mismatch)
+            return new(ToolResult.FromFailure(mismatch), null, []);
         var updates = planner.Reuses.Select(reuse => reuse.Changes).Where(changes => changes.HasAnyChange).ToList();
         if (updates.Count > 0)
         {
@@ -351,7 +353,7 @@ public partial class BulkCreateHabitsTool(
         {
             type = JsonSchemaTypes.String,
             @enum = new[] { HabitPlacement.SubHabit, HabitPlacement.ChecklistItem, HabitPlacement.NewParent },
-            description = "Optional explicit placement choice for an addition to parent_habit_id. Omit to use the server recommendation. Preserve every other proposal field when switching."
+            description = "Optional explicit placement choice for an addition to parent_habit_id. Omit it to make a sub-habit. Preserve every other proposal field when switching."
         };
         properties["reminder_enabled"] = new { type = JsonSchemaTypes.Boolean };
         properties["reminder_times"] = new { type = JsonSchemaTypes.Array, items = new { type = JsonSchemaTypes.Integer } };

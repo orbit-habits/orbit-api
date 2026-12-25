@@ -6,6 +6,8 @@ namespace Orbit.Application.Chat;
 
 internal static class ModelPayloadBudget
 {
+    private const int MaxNameLength = 64;
+
     private static readonly JsonSerializerOptions SerializerOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -15,10 +17,9 @@ internal static class ModelPayloadBudget
     public static bool Fits(object payload, int reservedCharacters = 0) =>
         JsonSerializer.Serialize(payload, SerializerOptions).Length <= AppConstants.MaxAiToolPayloadJsonLength - reservedCharacters;
 
-    public static string ShortName(string name, int maxLength = 64)
+    public static string ShortName(string name)
     {
-        if (name.Length <= maxLength) return name;
-        var length = maxLength > 0 && char.IsHighSurrogate(name[maxLength - 1]) ? maxLength - 1 : maxLength;
-        return name[..length];
+        if (name.Length <= MaxNameLength) return name;
+        return name[..(char.IsHighSurrogate(name[MaxNameLength - 1]) ? MaxNameLength - 1 : MaxNameLength)];
     }
 }

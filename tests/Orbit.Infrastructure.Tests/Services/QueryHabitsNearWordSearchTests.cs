@@ -33,11 +33,11 @@ public class QueryHabitsNearWordSearchTests
     }
 
     [Fact]
-    public async Task Search_Hidratacao_FindsBeberAgua()
+    public async Task Search_ATypo_FindsTheTitle()
     {
-        var read = await SearchAsync("hidratação", "Beber água", "Meditar", "Correr");
+        var read = await SearchAsync("medtar", "Beber água", "Meditar", "Correr");
 
-        read.Should().Contain("Beber água").And.NotContain("Meditar").And.NotContain("Correr");
+        read.Should().Contain("Meditar").And.NotContain("Beber água").And.NotContain("Correr");
     }
 
     [Fact]
@@ -49,10 +49,10 @@ public class QueryHabitsNearWordSearchTests
     }
 
     [Fact]
-    public async Task Search_NoNearWord_FindsNothing()
+    public async Task Search_AWordWithANearMeaning_FindsNothing()
     {
-        var read = await SearchAsync("hidratação", "Meditar", "Correr");
+        var read = await SearchAsync("hidratação", "Beber água", "Correr");
 
-        read.Should().Contain("No habits found");
+        read.Should().Contain("No item has these words in its name").And.NotContain("Beber água");
     }
 }

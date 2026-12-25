@@ -17,6 +17,7 @@ using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Chat.Validators;
 using Orbit.Application.Goals.Services;
 using Orbit.Application.Tests.Chat.Tools;
+using Orbit.Application.Tests.Chat;
 using Orbit.Application.Tests.Common;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
@@ -29,8 +30,7 @@ using Orbit.Infrastructure.Services;
 namespace Orbit.Application.Tests.Commands.Chat;
 
 /// <summary>
-/// The product rule of the one-call change: when the model sends one single call for each of 80 records, the whole chat handler
-/// makes one write call, one preview that holds the 80 records, one pending operation and, after approval, one command.
+/// The model may send one call for each of 80 records. The person still gets one card with one approval that saves all of them.
 /// The pipeline is the real one: the chat handler, the policy and the executor, the previewer, the pending store and the MediatR
 /// handlers of <see cref="ChatToolPipeline"/>. Only the model is a double.
 /// </summary>
@@ -38,7 +38,28 @@ public sealed partial class ChatWriteHoldHandlerTests
 {
     private const int EightyRecords = 80;
 
-    private sealed record OneCallKind(string Target, string Field, string? Command, Func<OneCallWorld, int, object> Single);
+    private readonly List<AiToolOutput> _roundResults = [];
+
+    private static AiToolCall Call(string name, string id, object arguments) => new(name, id, JsonSerializer.SerializeToElement(arguments));
+
+    private Task<Result<ChatResponse>> RunRoundsAsync(OneCallRun run, string message, AiToolCall first, params AiToolCall[][] next) =>
+        RunTurnAsync(run, message, [first], next);
+
+    /// <summary>One turn: the calls of the first model response, then one response for each later round, then the answer.</summary>
+    private Task<Result<ChatResponse>> RunTurnAsync(OneCallRun run, string message, AiToolCall[] first, params AiToolCall[][] next)
+    {
+        _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Success(new AiResponse { ToolCalls = first, ConversationContext = new() }));
+        var replies = next.Select(calls => Result.Success(new AiResponse { ToolCalls = calls, ConversationContext = new() }))
+            .Append(Result.Success(new AiResponse { TextMessage = "Review the changes." })).ToArray();
+        _aiIntentService.ContinueAsync(Arg.Any<AiConversationContext>(), Arg.Do<IReadOnlyList<AiToolOutput>>(_roundResults.AddRange),
+                Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+            .Returns(replies[0], replies[1..]);
+        return run.Handler.Handle(new ProcessUserChatCommand(_userId, message, ClientContext: new AgentClientContext(
+            SupportsParts: true, SupportsPendingOperationChanges: true, PartKinds: ["choice", "question", "pickList"])), CancellationToken.None);
+    }
+
+    private sealed record OneCallKind(string? Command, Func<OneCallWorld, int, object> Single);
 
     /// <summary>The records of one run: the pipeline that holds them and the ids that the single calls name.</summary>
     private sealed class OneCallWorld(ChatToolPipeline pipeline, Guid userId, DateOnly today)
@@ -47,7 +68,6 @@ public sealed partial class ChatWriteHoldHandlerTests
         public List<Habit> Habits { get; } = [];
         public List<Goal> Goals { get; } = [];
         public Tag Tag { get; } = Tag.Create(userId, "Focus", "#336699").Value;
-        public Habit Parent { get; } = Habit.Create(new HabitCreateParams(HabitSchedule.OneTime, userId, "Parent", null, null, today)).Value;
         public Guid UserId { get; } = userId;
         public DateOnly Today { get; } = today;
 
@@ -76,25 +96,15 @@ public sealed partial class ChatWriteHoldHandlerTests
 
     private static readonly IReadOnlyDictionary<string, OneCallKind> OneCallKinds = new Dictionary<string, OneCallKind>
     {
-        ["update_habit"] = new("bulk_update_habits", "items", nameof(Orbit.Application.Habits.Commands.BulkUpdateHabitsCommand),
-            (world, index) => new { habit_id = world.Habits[index].Id, description = "Shared" }),
-        ["move_habit_parent"] = new("move_habit_parent", "items", "Move",
-            (world, index) => new { habit_id = world.Habits[index].Id, parent_id = world.Parent.Id }),
-        ["delete_habit"] = new("bulk_delete_habits", "habit_ids", nameof(Orbit.Application.Habits.Commands.BulkDeleteHabitsCommand),
-            (world, index) => new { habit_id = world.Habits[index].Id }),
-        ["log_habit"] = new("bulk_log_habits", "revised_items", nameof(Orbit.Application.Habits.Commands.BulkLogHabitsCommand),
+        ["delete_habit"] = new("BulkDeleteHabitsCommand", (world, index) => new { habit_id = world.Habits[index].Id }),
+        ["log_habit"] = new("BulkLogHabitsCommand",
             (world, index) => new { habit_id = world.Habits[index].Id, date = world.Today.AddDays(-(index % 5)).ToString("yyyy-MM-dd") }),
-        ["unlog_habit"] = new("unlog_habit", "items", "BulkUnlogHabitsCommand",
-            (world, index) => new { habit_id = world.Habits[index].Id, date = world.Today.ToString("yyyy-MM-dd") }),
-        ["assign_tags"] = new("assign_tags", "habit_ids", null,
-            (world, index) => new { habit_id = world.Habits[index].Id, tag_ids = new[] { world.Tag.Id } }),
-        ["create_goal"] = new("create_goal", "items", "CreateGoal",
-            (_, index) => new { title = $"Goal {index}", target_value = 10, unit = "times" }),
-        ["delete_goal"] = new("delete_goal", "items", "DeleteGoal",
-            (world, index) => new { goal_id = world.Goals[index].Id }),
-        ["create_tag"] = new("create_tag", "items", "CreateTag",
-            (_, index) => new { name = $"Tag {index}", color = "#336699" }),
-        ["update_checklist"] = new("update_checklist", "items", "Checklist",
+        ["unlog_habit"] = new("BulkUnlogHabitsCommand", (world, index) => new { habit_id = world.Habits[index].Id, date = world.Today.ToString("yyyy-MM-dd") }),
+        ["assign_tags"] = new(null, (world, index) => new { habit_id = world.Habits[index].Id, tag_ids = new[] { world.Tag.Id } }),
+        ["create_goal"] = new("BulkCreateGoalsCommand", (_, index) => new { title = $"Goal {index}", target_value = 10, unit = "times" }),
+        ["delete_goal"] = new("BulkDeleteGoalsCommand", (world, index) => new { goal_id = world.Goals[index].Id }),
+        ["create_tag"] = new("BulkCreateTagsCommand", (_, index) => new { name = $"Tag {index}", color = "#336699" }),
+        ["update_checklist"] = new("BulkUpdateChecklistCommand",
             (world, index) => new { habit_id = world.Habits[index].Id, checklist_items = new[] { new { text = $"Step {index}", is_checked = false } } })
     };
 
@@ -125,8 +135,6 @@ public sealed partial class ChatWriteHoldHandlerTests
             return;
         }
         world.AddHabits(logged: tool == "unlog_habit");
-        if (tool == "move_habit_parent")
-            world.Pipeline.Habits.Add(world.Parent);
         if (tool == "assign_tags")
             world.Pipeline.Tags.Add(world.Tag);
     }
@@ -152,7 +160,6 @@ public sealed partial class ChatWriteHoldHandlerTests
             new BulkCreateHabitsTool(mediator),
             new CreateHabitTool(pipeline.UserDates, mediator),
             new UpdateHabitTool(pipeline.HabitRepository, pipeline.UserDates, mediator),
-            new MoveHabitParentTool(mediator, pipeline.HabitRepository),
             new BulkDeleteHabitsTool(mediator, pipeline.HabitRepository),
             new DeleteHabitTool(mediator, pipeline.HabitRepository),
             new UnlogHabitTool(pipeline.HabitRepository, pipeline.UserDates, pipeline.UnitOfWork, payGate,
@@ -170,10 +177,7 @@ public sealed partial class ChatWriteHoldHandlerTests
             new ListTagsTool(mediator),
             new DeleteTagTool(mediator),
             new UpdateTagTool(mediator),
-            new QueryHabitsTool(pipeline.HabitRepository, pipeline.Users, pipeline.UserDates, _scheduleLogReader),
-            new AskTool(new BulkCreateHabitsTool(mediator),
-                new BulkLogHabitsTool(mediator, pipeline.HabitRepository, pipeline.UserDates, planner),
-                new BulkSkipHabitsTool(mediator, pipeline.HabitRepository, pipeline.UserDates, planner), pipeline.UserDates)
+            new QueryHabitsTool(pipeline.HabitRepository, pipeline.Users, pipeline.UserDates, _scheduleLogReader)
         ]);
         var catalog = new AgentCatalogService(registry.GetAll());
         var previewer = new PendingOperationChangePreviewer(pipeline.HabitRepository, pipeline.GoalRepository, pipeline.TagRepository,
@@ -197,13 +201,11 @@ public sealed partial class ChatWriteHoldHandlerTests
             return response;
         });
         var handler = new ProcessUserChatCommandHandler(
-            new ChatDataDependencies(pipeline.HabitRepository, pipeline.GoalRepository, pipeline.Users, pipeline.TagRepository,
-                pipeline.ChecklistTemplateRepository, _featureFlagService),
-            new ChatAiDependencies(_aiIntentService, registry, _promptBuilder, catalog),
-            new ChatExecutionDependencies(pipeline.UserDates, _userStreakService, _payGate, _unitOfWork, _scopeFactory, counting,
-                _clarificationStore, _goalProgressReadSyncer, _gamificationService, mediator, _productAnalytics, _scheduleLogReader,
+            new ChatDataDependencies(pipeline.HabitRepository, pipeline.GoalRepository, pipeline.Users, pipeline.TagRepository, _featureFlagService),
+            new ChatAiDependencies(new OfferedToolsModel(_aiIntentService, registry), registry, catalog),
+            new ChatExecutionDependencies(pipeline.UserDates, _userStreakService, _payGate, _unitOfWork, _scopeFactory, counting, _gamificationService, mediator, _productAnalytics, _scheduleLogReader,
                 Substitute.For<IIssuedAiBlockStore>(), _pendingOperationStore),
-            _handlerLogger, Substitute.For<IAppConfigService>(), Orbit.Application.Tests.ModerationTestDouble.Clean());
+            _handlerLogger, Orbit.Application.Tests.ModerationTestDouble.Clean());
         var revisions = new PendingOperationRevisionService(_pendingOperationStore, previewer,
             new RevisePendingOperationRequestValidator(), registry);
         return new OneCallRun(pipeline, executor, handler, reached, held, commands, revisions);
@@ -211,7 +213,7 @@ public sealed partial class ChatWriteHoldHandlerTests
 
     [Theory]
     [MemberData(nameof(OneCallToolNames))]
-    public async Task Handle_EightySingleCallsOfOneKind_MakeOneWriteCallOnePreviewOnePendingOperationAndOneCommand(string tool)
+    public async Task Handle_EightySingleCallsOfOneKind_ShareOneApprovalThatSavesAllOfThem(string tool)
     {
         var kind = OneCallKinds[tool];
         var commands = new CommandLog();
@@ -226,12 +228,12 @@ public sealed partial class ChatWriteHoldHandlerTests
             .Select(index => new AiToolCall(tool, $"call_{index}", JsonSerializer.SerializeToElement(kind.Single(world, index)))).ToList();
         _aiIntentService.SendWithToolsAsync(Arg.Any<AiToolRequest>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(new AiResponse { ToolCalls = calls, ConversationContext = new() }));
-        var forwarded = new List<AiToolCallResult>();
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolCallResult>>(),
-                Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+        var forwarded = new List<AiToolOutput>();
+        _aiIntentService.ContinueAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolOutput>>(),
+            Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(call =>
             {
-                forwarded.AddRange(call.ArgAt<IReadOnlyList<AiToolCallResult>>(1));
+                forwarded.AddRange(call.ArgAt<IReadOnlyList<AiToolOutput>>(1));
                 return Result.Success(new AiResponse { TextMessage = "Review the changes." });
             });
 
@@ -239,13 +241,11 @@ public sealed partial class ChatWriteHoldHandlerTests
             ClientContext: new AgentClientContext(SupportsPendingOperationChanges: true)), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue(result.Error);
-        run.Reached.Should().ContainSingle("80 single calls make one write call").Which.OperationId.Should().Be(kind.Target);
-        run.Reached[0].Arguments.GetProperty(kind.Field).GetArrayLength().Should().Be(EightyRecords);
-        forwarded.Should().HaveCount(EightyRecords).And.OnlyContain(item => item.Success);
-        var pending = result.Value.PendingOperations.Should().ContainSingle("one preview").Subject;
-        PreviewedRecords(pending, kind.Field).Should().Be(EightyRecords, "the one preview holds the 80 records");
-        _dbContext.PendingAgentOperations.Where(item => item.ConsumedAtUtc == null).Should().ContainSingle("one pending operation");
-        _pendingOperationStore.GetExecution(_userId, pending.Id)!.OperationId.Should().Be(kind.Target);
+        run.Reached.Should().HaveCount(EightyRecords);
+        forwarded.Should().HaveCount(EightyRecords).And.OnlyContain(item => item.Error() == null);
+        var pending = result.Value.PendingOperations.Should().ContainSingle("one approval saves the 80 changes").Subject;
+        pending.Items.Should().HaveCount(EightyRecords);
+        AccountChangeSet.Read(_pendingOperationStore.GetExecution(_userId, pending.Id)!.Arguments).Should().HaveCount(EightyRecords);
         commands.Names.Should().NotContain(name => name.EndsWith("Command"), "nothing writes before approval");
 
         var execution = _pendingOperationStore.GetExecution(_userId, pending.Id)!;
@@ -255,21 +255,34 @@ public sealed partial class ChatWriteHoldHandlerTests
 
         approved.Operation.Status.Should().Be(AgentOperationStatus.Succeeded, approved.Operation.PolicyReason);
         var written = commands.Names.Where(name => name.EndsWith("Command")).ToList();
-        if (kind.Command is null)
-            written.Should().BeEmpty("the tool of this kind writes through its own unit of work, with no command");
-        else if (tool == "log_habit")
-            written.Should().Equal(nameof(Orbit.Application.Habits.Commands.BulkLogHabitsCommand),
-                nameof(Orbit.Application.Referrals.Commands.CheckReferralCompletionCommand));
-        else
-            written.Should().ContainSingle("one command after approval").Which.Should().Contain(kind.Command);
+        if (kind.Command is null) written.Should().BeEmpty("the tool of this kind writes through its own unit of work, with no command");
+        else written.Where(name => name == kind.Command).Should().ContainSingle("the calls of one tool join into one command");
     }
 
-    /// <summary>The records of a preview: its items, or the entries of the array field that the one item of the kind holds.</summary>
-    private static int PreviewedRecords(PendingAgentOperation pending, string field)
+    /// <summary>The tool for one habit has no array form, so one approval cannot run 80 of its calls. The person gets cards that each save.</summary>
+    [Fact]
+    public async Task Handle_EightyUpdatesOfOneHabitEach_GiveCardsThatEachSave()
     {
-        if (pending.Items!.Count > 1)
-            return pending.Items.Count;
-        var held = pending.Items.SelectMany(item => item.Fields).FirstOrDefault(change => change.Field == field);
-        return held?.ProposedValue is { ValueKind: JsonValueKind.Array } array ? array.GetArrayLength() : pending.Items.Count;
+        var commands = new CommandLog();
+        using var pipeline = NewLoggedPipeline(commands);
+        var run = BuildOneCallRun(commands, pipeline);
+        var world = new OneCallWorld(pipeline, _userId, Today);
+        world.AddHabits();
+        var calls = world.Habits.Select((habit, index) => Call("update_habit", $"call_{index}", new { habit_id = habit.Id, description = "Shared" })).ToArray();
+
+        var result = await RunTurnAsync(run, "Describe all of them", calls);
+
+        result.IsSuccess.Should().BeTrue(result.Error);
+        var cards = result.Value.PendingOperations!;
+        cards.Count.Should().BeInRange(2, 10);
+        cards.SelectMany(card => card.Items!).Select(item => item.EntityId).Should().BeEquivalentTo(world.Habits.Select(habit => (Guid?)habit.Id));
+        foreach (var card in cards)
+        {
+            var execution = _pendingOperationStore.GetExecution(_userId, card.Id)!;
+            var approved = await run.Executor.ExecuteAsync(new AgentExecuteOperationRequest(_userId, execution.OperationId, execution.Arguments,
+                execution.Surface, AgentAuthMethod.Jwt, ConfirmationToken: _pendingOperationStore.Confirm(_userId, card.Id)!.ConfirmationToken));
+            approved.Operation.Status.Should().Be(AgentOperationStatus.Succeeded, approved.Operation.PolicyReason);
+        }
+        world.Habits.Should().OnlyContain(habit => habit.Description == "Shared");
     }
 }

@@ -5,13 +5,11 @@ using MediatR;
 using System.Text.Json.Nodes;
 using System.Globalization;
 using Orbit.Application.Chat.Models;
-using Orbit.Application.Chat.Tools;
 using Orbit.Application.Common;
 using Orbit.Application.Habits.Services;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
-using Orbit.Domain.ValueObjects;
 
 namespace Orbit.Application.Chat.Tools.Implementations;
 
@@ -20,8 +18,6 @@ public class CreateHabitTool(IUserDateService userDateService, IMediator mediato
     private const string TitleProperty = "title";
 
     public string Name => "create_habit";
-
-    public int Order => 0;
 
     public string Description =>
         HabitModelInstructions.WriteIntent + " Use frequency_unit: OneTime for one-time tasks; null leaves recurrence unspecified and may require clarification. Create habits or dated tasks with tags, goals, checklists and children inline. Single dated events are one-time, even when a weekday is named. Put dates and times named or implied by the message or image in due_date and due_time as requested fields; default to today only without a date signal. Separate dated extras from recurring classes. Dated children inherit parent frequency without its weekdays; use OneTime for a one-time child. Preserve requested weekdays. Use checklist_items for steps done together and sub_habits for independent tracking. " + HabitModelInstructions.EventPreparation + " " + HabitModelInstructions.ScheduleShape;
@@ -116,7 +112,7 @@ public class CreateHabitTool(IUserDateService userDateService, IMediator mediato
         if ((await CheckArgumentsAsync(normalized, userId, ct)).IsFailure
             || !creation.Equals(BuildCreationIntent(normalized, userId, today)))
             return null;
-        return PreparedToolIntent.Create(creation, normalized) with
+        return new PreparedToolIntent(normalized)
         {
             ArgumentValidation = await CheckArgumentsAsync(args, userId, ct)
         };

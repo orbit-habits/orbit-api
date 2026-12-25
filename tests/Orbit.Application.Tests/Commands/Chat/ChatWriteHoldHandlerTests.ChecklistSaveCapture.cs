@@ -1,4 +1,3 @@
-using System.Text.Json;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using NSubstitute;
@@ -6,12 +5,14 @@ using Orbit.Application.Chat;
 using Orbit.Application.Common;
 using Orbit.Application.Habits.Commands;
 using Orbit.Application.Habits.Queries;
+using Orbit.Application.Tests.Chat;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Models;
 using Orbit.Domain.ValueObjects;
 using Orbit.Infrastructure.Persistence;
+using System.Text.Json;
 
 namespace Orbit.Application.Tests.Commands.Chat;
 
@@ -62,14 +63,14 @@ public sealed partial class ChatWriteHoldHandlerTests
 
         result.IsSuccess.Should().BeTrue(result.Error);
         result.Value.PendingOperations.Should().BeNullOrEmpty();
-        result.Value.Operations.Should().ContainSingle().Which.Status.Should().Be(AgentOperationStatus.Failed);
+        result.Value.Operations.Should().BeEmpty();
         result.Value.PolicyDenials.Should().BeNullOrEmpty();
-        result.Value.Operations.Single().PolicyReason.Should().Contain("preserve every stored item's text, order and checked state");
+        SentOutputs().Should().ContainSingle().Which.Error().Should().Contain("preserve every stored item's text, order and checked state");
         habit.ChecklistItems.Should().Equal(existing);
         _dbContext.PendingAgentOperations.Should().BeEmpty();
 
         var step = capturedCall.GetProperty("arguments").GetProperty("checklist_items")[existing.Length].GetProperty("text").GetString()!;
-        ScriptToolCall(JsonSerializer.Serialize(new { habit_id = habit.Id, item_to_add = step, orbit_write_complete = true }), "update_checklist");
+        ScriptToolCall(JsonSerializer.Serialize(new { habit_id = habit.Id, item_to_add = step }), "update_checklist");
         var held = await CreateHandler().Handle(new(_userId, "Quero adicionar o passo ao checklist.",
             ClientContext: new(SupportsParts: true, SupportsPendingOperationChanges: true)), default);
         held.IsSuccess.Should().BeTrue(held.Error);

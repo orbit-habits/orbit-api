@@ -264,6 +264,16 @@ public static class HabitScheduleService
         return dates;
     }
 
+    /// <summary>
+    /// The habit can get a record on <paramref name="target"/>: it is planned on that day, it was planned on that past day
+    /// even when a later record moved its due date, or a missed day makes it due today.
+    /// </summary>
+    public static bool AcceptsRecordOn(Habit habit, DateOnly target, DateOnly today, int weekStartDay, bool dueDateResolved) =>
+        habit.Schedule is not (HabitSchedule.Recurring or HabitSchedule.Flexible)
+        || IsHabitDueOnDate(habit, target, weekStartDay)
+        || (target < today && WasScheduledOnDate(habit, target, weekStartDay))
+        || (habit.Schedule != HabitSchedule.Flexible && target == today && HasMissedPastOccurrence(habit, today, weekStartDay, dueDateResolved));
+
     public static bool WasScheduledOnDate(Habit habit, DateOnly target, int weekStartDay)
     {
         var start = habit.ScheduledStartDate ?? habit.NextDueDate;

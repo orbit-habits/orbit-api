@@ -30,24 +30,14 @@
     <None Update="Fixtures/habit-turns.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/CompositionFailures/*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/Gamification/*.json" CopyToOutputDirectory="PreserveNewest" />
-    <None Update="Fixtures/TerminalReads/*.json.gz" CopyToOutputDirectory="PreserveNewest" />
-    <None Update="Fixtures/PendingRevisions/*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/GateSix/*.json" CopyToOutputDirectory="PreserveNewest" />
-    <None Update="Fixtures/GateEightAsk/*.json" CopyToOutputDirectory="PreserveNewest" />
-    <None Update="Fixtures/GateNineAsk/*.json" CopyToOutputDirectory="PreserveNewest" />
-    <None Update="Fixtures/GateEightRerunAsk/*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/GateSeven/*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/GateEight/*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/GateNineMedical/*.json" CopyToOutputDirectory="PreserveNewest" />
-    <None Update="Fixtures/HonestyReads/*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/RestartPlans/*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/BrainDumps/*.json" CopyToOutputDirectory="PreserveNewest" />
-    <None Update="Fixtures/StartingSteps/*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/ChecklistSaves/*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/ProactiveOffers/**/*.json" CopyToOutputDirectory="PreserveNewest" />
-    <None Update="Fixtures/GateTenPreviews/*.json" CopyToOutputDirectory="PreserveNewest" />
-    <None Update="Fixtures/ChoiceSettlement/*.json" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="../../evals/ai/*.json" Link="Fixtures/AiDates/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

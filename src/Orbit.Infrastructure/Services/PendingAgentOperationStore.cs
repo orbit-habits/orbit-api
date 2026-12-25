@@ -8,7 +8,6 @@ using Orbit.Application.Chat;
 using Orbit.Application.Common;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
-using Orbit.Domain.ValueObjects;
 using Orbit.Infrastructure.Configuration;
 using Orbit.Infrastructure.Persistence;
 
@@ -19,6 +18,7 @@ public class PendingAgentOperationStore(
     IOptions<AgentPlatformSettings> settings,
     IFeatureFlagService? flags = null) : IPendingAgentOperationStore
 {
+    private const int MostConversationPreviews = 30;
     private readonly AgentPlatformSettings _settings = settings.Value;
 
     public async Task<PendingAgentOperation> CreateAsync(
@@ -87,7 +87,7 @@ public class PendingAgentOperationStore(
         return Map(entity);
     }
 
-    public async Task<IReadOnlyList<PendingAgentOperationPreview>> GetLastConversationPreviewsAsync(
+    public async Task<IReadOnlyList<PendingAgentOperationPreview>> GetConversationPreviewsAsync(
         Guid userId, Guid conversationId, CancellationToken cancellationToken = default)
     {
         if (userId == Guid.Empty || conversationId == Guid.Empty) return [];
@@ -95,11 +95,9 @@ public class PendingAgentOperationStore(
             && item.ConversationId == conversationId && item.Surface == AgentExecutionSurface.Chat
             && item.ArgumentSchemaVersion == PendingAgentOperationState.CurrentArgumentSchemaVersion
             && item.PreviewFingerprint != null);
-        var latestAtUtc = await query.OrderByDescending(item => item.CreatedAtUtc)
-            .Select(item => (DateTime?)item.CreatedAtUtc).FirstOrDefaultAsync(cancellationToken);
-        if (latestAtUtc is null) return [];
-        var batch = await query.Where(item => item.CreatedAtUtc == latestAtUtc).OrderBy(item => item.Id)
-            .ToListAsync(cancellationToken);
+        var batch = await query.OrderByDescending(item => item.CreatedAtUtc).ThenByDescending(item => item.Id)
+            .Take(MostConversationPreviews).ToListAsync(cancellationToken);
+        batch.Reverse();
         var members = batch.Where(item => item.OperationId == AccountChangeSet.OperationName)
             .SelectMany(item => AccountChangeSet.Reservations(ParseArguments(item.ArgumentsJson)))
             .Select(item => item.PendingOperationId).ToHashSet();
@@ -206,71 +204,6 @@ public class PendingAgentOperationStore(
             PendingOperationActionKeys.GetRequired(item.OperationId, item.ArgumentsJson))).ToArray();
     }
 
-    public async Task<IReadOnlyList<PendingHabitCreation>> GetPendingHabitCreationsAsync(Guid userId, CancellationToken cancellationToken = default)
-    {
-        var checkedAtUtc = TimeProvider.System.GetUtcNow().UtcDateTime;
-        var proposals = await dbContext.PendingAgentOperations.AsNoTracking()
-            .Where(item => item.UserId == userId && item.ConsumedAtUtc == null && item.ConfirmedAtUtc == null
-                && item.ExpiresAtUtc > checkedAtUtc
-                && (item.OperationId == "create_habit" || item.OperationId == "bulk_create_habits" || item.OperationId == "create_sub_habit"))
-            .ToListAsync(cancellationToken);
-        var names = new List<PendingHabitCreation>();
-        foreach (var proposal in proposals)
-            names.AddRange(HabitCreations(ParseArguments(proposal.ArgumentsJson))
-                .Select(item => item with
-                {
-                    PendingOperationId = proposal.Id,
-                    ExpiresAtUtc = proposal.ExpiresAtUtc,
-                    ActionKey = PendingOperationActionKeys.GetRequired(proposal.OperationId, proposal.ArgumentsJson)
-                }));
-        return names;
-    }
-
-    public async Task<IReadOnlyList<Guid>?> FindHabitCreationReplacementAsync(Guid userId, string title, Guid? parentHabitId, CancellationToken cancellationToken = default)
-    {
-        var checkedAtUtc = TimeProvider.System.GetUtcNow().UtcDateTime;
-        var pending = await dbContext.PendingAgentOperations.AsNoTracking().Where(item => item.UserId == userId
-            && item.ConsumedAtUtc == null && item.ConfirmedAtUtc == null && item.ExpiresAtUtc > checkedAtUtc
-            && (item.OperationId == "create_habit" || item.OperationId == "bulk_create_habits" || item.OperationId == "create_sub_habit"))
-            .ToListAsync(cancellationToken);
-        var matching = new List<Guid>();
-        foreach (var item in pending)
-        {
-            var args = ParseArguments(item.ArgumentsJson);
-            if (args.ValueKind != JsonValueKind.Object)
-                continue;
-            if (HabitCreations(args).Any(item => item.ParentHabitId == parentHabitId
-                && HabitNameMatcher.TitleKey(item.Title) == HabitNameMatcher.TitleKey(title)))
-            {
-                if (HabitCreations(args).Count > 1)
-                    return null;
-                matching.Add(item.Id);
-            }
-        }
-        return matching;
-    }
-
-    private static IReadOnlyList<PendingHabitCreation> HabitCreations(JsonElement arguments)
-    {
-        if (arguments.ValueKind != JsonValueKind.Object)
-            return [];
-        var sharedParent = ReadParent(arguments);
-        var items = arguments.TryGetProperty("habits", out var habits) && habits.ValueKind == JsonValueKind.Array
-            ? habits.EnumerateArray().ToArray() : [arguments];
-        return items.Where(item => item.ValueKind == JsonValueKind.Object
-                && item.TryGetProperty("title", out var title) && title.ValueKind == JsonValueKind.String)
-            .Select(item => new PendingHabitCreation(item.GetProperty("title").GetString()!,
-                IsNewParent(item) ? null : item.TryGetProperty("parent_habit_id", out _) ? ReadParent(item) : sharedParent)).ToArray();
-    }
-
-    private static bool IsNewParent(JsonElement arguments) =>
-        arguments.TryGetProperty(HabitPlacementRecommendation.Argument, out var placement)
-        && placement.ValueKind == JsonValueKind.String && placement.GetString() == HabitPlacement.NewParent;
-
-    private static Guid? ReadParent(JsonElement arguments) =>
-        arguments.TryGetProperty("parent_habit_id", out var parent) && parent.ValueKind == JsonValueKind.String
-            && Guid.TryParse(parent.GetString(), out var id) ? id : null;
-
     public async Task<bool> IsAwaitingConfirmationAsync(Guid userId, Guid pendingOperationId, CancellationToken cancellationToken = default)
     {
         var checkedAtUtc = TimeProvider.System.GetUtcNow().UtcDateTime;
@@ -293,30 +226,6 @@ public class PendingAgentOperationStore(
             || entity.OperationFingerprint != expectedFingerprint
             || !entity.Revise(argumentsJson, operationFingerprint, previewFingerprint, checkedAtUtc, revisedPreviewJson,
                 revisedByPerson: revisedPreview is not null))
-            return false;
-
-        try
-        {
-            await SaveChangesWithConversationOutcomesAsync();
-            return true;
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            ResetFailedOutcomeChanges(entity);
-            return false;
-        }
-    }
-
-    public async Task<PendingAgentOperationRevision?> GetRevisionAsync(Guid userId, Guid pendingOperationId, CancellationToken cancellationToken = default) =>
-        (await dbContext.PendingAgentOperations.AsNoTracking()
-            .FirstOrDefaultAsync(item => item.Id == pendingOperationId && item.UserId == userId, cancellationToken))?.CurrentRevision();
-
-    public async Task<bool> RestoreAsync(Guid userId, Guid pendingOperationId, string expectedFingerprint, PendingAgentOperationRevision revision)
-    {
-        var entity = await dbContext.PendingAgentOperations.FirstOrDefaultAsync(item =>
-            item.Id == pendingOperationId && item.UserId == userId);
-        var checkedAtUtc = DateTime.UtcNow;
-        if (entity is null || entity.OperationFingerprint != expectedFingerprint || !entity.Restore(revision, checkedAtUtc))
             return false;
 
         try

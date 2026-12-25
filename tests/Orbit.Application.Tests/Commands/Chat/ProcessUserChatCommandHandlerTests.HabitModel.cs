@@ -36,9 +36,6 @@ public partial class ProcessUserChatCommandHandlerTests
         _payGate.CanCreateHabits(UserId, Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
         _appConfig.GetAsync(AppConfigKeys.MaxHabitDepth, AppConstants.MaxHabitDepth, Arg.Any<CancellationToken>())
             .Returns(AppConstants.MaxHabitDepth);
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolCallResult>>(),
-            Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new AiResponse { TextMessage = string.Empty }));
         var saved = new List<Habit>();
         await _habitRepo.AddAsync(Arg.Do<Habit>(saved.Add), Arg.Any<CancellationToken>());
         using var cache = new MemoryCache(new MemoryCacheOptions());
@@ -47,16 +44,17 @@ public partial class ProcessUserChatCommandHandlerTests
             new(_habitRepo, Substitute.For<IGenericRepository<GoogleCalendarSyncSuggestion>>(), _tagRepo, Substitute.For<IGenericRepository<Goal>>()),
             _payGate, _userDateService, _unitOfWork, cache, _appConfig, services.Goals, services.Gamification, NullLogger<BulkCreateHabitsCommandHandler>.Instance);
         var mediator = Substitute.For<IMediator>();
+        mediator.Send(Arg.Any<CheckChatCommandQuery>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
         mediator.Send(Arg.Any<BulkCreateHabitsCommand>(), Arg.Any<CancellationToken>())
             .Returns(call => bulkHandler.Handle(call.Arg<BulkCreateHabitsCommand>(), call.Arg<CancellationToken>()));
-        var single = RecoveryCreateHabitTool();
-        var handler = CreateHandler(single, new BulkCreateHabitsTool(mediator));
+        var bulk = new BulkCreateHabitsTool(mediator);
+        var handler = CreateHandler(bulk);
         var arguments = datedChild
             ? """{"title":"Classes","frequency_unit":"Day","frequency_quantity":1,"days":["Wednesday"],"sub_habits":[{"title":"Extra class","due_date":"2026-08-27"}]}"""
             : """{"title":"Classes","frequency_unit":"Week","frequency_quantity":1,"days":["Thursday"]}""";
-        var calls = new List<AiToolCall> { new(single.Name, "classes", ParseArguments(arguments)) };
+        var calls = new List<AiToolCall> { new(bulk.Name, "classes", ParseArguments($$"""{"habits":[{{arguments}}]}""")) };
         if (addSibling)
-            calls.Add(new(single.Name, "book", ParseArguments("""{"title":"Buy book","frequency_unit":"OneTime"}""")));
+            calls.Add(new(bulk.Name, "book", ParseArguments("""{"habits":[{"title":"Buy book","frequency_unit":"OneTime"}]}""")));
         SetupAiResponse(new AiResponse { ToolCalls = calls, ConversationContext = TestConversationContext });
 
         var response = await handler.Handle(new ProcessUserChatCommand(UserId,
@@ -93,19 +91,23 @@ public partial class ProcessUserChatCommandHandlerTests
         SetupUserAndPayGate();
         _unitOfWork.PassThroughTransactions<ToolResult>();
         _payGate.CanCreateHabits(UserId, 1, Arg.Any<CancellationToken>()).Returns(Result.Success());
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolCallResult>>(),
-            Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new AiResponse { TextMessage = string.Empty }));
+        _appConfig.GetAsync(AppConfigKeys.MaxHabitDepth, AppConstants.MaxHabitDepth, Arg.Any<CancellationToken>()).Returns(AppConstants.MaxHabitDepth);
         var saved = new List<Habit>();
         await _habitRepo.AddAsync(Arg.Do<Habit>(saved.Add), Arg.Any<CancellationToken>());
-        var single = RecoveryCreateHabitTool();
-        var handler = CreateHandler(single);
+        var bulk = new BulkCreateHabitsTool(HabitCommands);
+        var handler = CreateHandler(bulk);
         SetupAiResponse(new AiResponse
         {
-            ToolCalls = [new(single.Name, "run", JsonSerializer.SerializeToElement(new
+            ToolCalls = [new(bulk.Name, "run", JsonSerializer.SerializeToElement(new
             {
-                title = "Run", frequency_unit = unit, frequency_quantity = quantity,
-                is_flexible = flexible, due_date = "2026-10-23"
+                habits = new[]
+                {
+                    new
+                    {
+                        title = "Run", frequency_unit = unit, frequency_quantity = quantity,
+                        is_flexible = flexible, due_date = "2026-10-23"
+                    }
+                }
             }))],
             ConversationContext = TestConversationContext
         });
@@ -121,56 +123,26 @@ public partial class ProcessUserChatCommandHandlerTests
     [Theory]
     [InlineData(HabitProposalValidatorTests.PortugueseExamMessage)]
     [InlineData(HabitProposalValidatorTests.EnglishExamMessage)]
-    public async Task ExamFirstTurn_RejectsOpenEndedPreparationBeforeDispatch(string message)
+    public async Task ExamFirstTurn_EachCreateCallKeepsItsOwnDateAndTime(string message)
     {
         SetupUserAndPayGate();
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolCallResult>>(),
-            Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new AiResponse { TextMessage = string.Empty }));
-        var tool = RecoveryCreateHabitTool();
-        var handler = CreateHandler(tool);
-        SetupAiResponse(ToolResponse(tool.Name, "preparation",
-            """{"title":"Não tomar multivitamínico","frequency_unit":"Day","due_date":"2026-10-27"}"""));
-        var response = await handler.Handle(new ProcessUserChatCommand(UserId, message), default);
-        response.IsSuccess.Should().BeTrue();
-        await _operationExecutor.DidNotReceive().ExecuteAsync(Arg.Any<AgentExecuteOperationRequest>(), Arg.Any<CancellationToken>());
-    }
-
-    [Theory]
-    [InlineData(HabitProposalValidatorTests.PortugueseExamMessage)]
-    [InlineData(HabitProposalValidatorTests.EnglishExamMessage)]
-    public async Task ExamFirstTurn_MultipleCreateCallsDispatchOneBatch(string message)
-    {
-        SetupUserAndPayGate();
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolCallResult>>(),
-            Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new AiResponse { TextMessage = string.Empty }));
-        var mediator = Substitute.For<IMediator>();
-        mediator.Send(Arg.Any<BulkCreateHabitsCommand>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new BulkCreateResult([])));
-        var single = RecoveryCreateHabitTool();
-        var bulk = new BulkCreateHabitsTool(mediator);
-        var handler = CreateHandler(single, bulk);
+        var bulk = new BulkCreateHabitsTool(HabitCommands);
+        var handler = CreateHandler(bulk);
+        HoldReplayWrites(bulk);
+        static AiToolCall Exam(string id, string title, string date, string time) => new("bulk_create_habits", id,
+            JsonSerializer.SerializeToElement(new { habits = new[] { new { title, frequency_unit = "OneTime", due_date = date, due_time = time } } }));
         SetupAiResponse(new AiResponse
         {
-            ToolCalls =
-            [
-                new AiToolCall(single.Name, "first", JsonSerializer.SerializeToElement(new
-                {
-                    title = "Exame de colesterol", frequency_unit = "OneTime", due_date = "2026-10-26", due_time = "15:50"
-                })),
-                new AiToolCall(single.Name, "second", JsonSerializer.SerializeToElement(new
-                {
-                    title = "Outros exames de sangue", frequency_unit = "OneTime", due_date = "2026-10-30", due_time = "13:30"
-                }))
-            ],
+            ToolCalls = [Exam("first", "Exame de colesterol", "2026-10-26", "15:50"), Exam("second", "Outros exames de sangue", "2026-10-30", "13:30")],
             ConversationContext = TestConversationContext
         });
+
         var response = await handler.Handle(new ProcessUserChatCommand(UserId, message), default);
+
         response.IsSuccess.Should().BeTrue();
-        await _operationExecutor.Received(1).ExecuteAsync(Arg.Is<AgentExecuteOperationRequest>(request =>
-            request.OperationId == bulk.Name && request.Arguments.GetProperty("habits").GetArrayLength() == 2), Arg.Any<CancellationToken>());
-        await _operationExecutor.DidNotReceive().ExecuteAsync(Arg.Is<AgentExecuteOperationRequest>(request =>
-            request.OperationId == single.Name), Arg.Any<CancellationToken>());
+        string? Value(PendingOperationItem item, string field) => item.Fields.Single(value => value.Field == field).NewValue;
+        response.Value.PendingOperations!.SelectMany(preview => preview.Items!)
+            .Select(item => (item.EntityName, Value(item, "due_date"), Value(item, "due_time")))
+            .Should().Equal(("Exame de colesterol", "2026-10-26", "15:50"), ("Outros exames de sangue", "2026-10-30", "13:30"));
     }
 }

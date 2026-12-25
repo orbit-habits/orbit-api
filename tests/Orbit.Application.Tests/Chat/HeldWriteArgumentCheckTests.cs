@@ -10,6 +10,50 @@ namespace Orbit.Application.Tests.Chat;
 
 public sealed class HeldWriteArgumentCheckTests
 {
+    private const string ProductionAdaptationArguments = """
+        {"title":"Perspirex Strong - Semana 1 (Adaptação)","description":"Passe TODO DIA À NOITE, bem antes de ir dormir. As duas axilas devem estar 100% secas. Passe o roll-on 2 vezes pra cima e 2 vezes pra baixo na axila. Deixe secar uns segundos e vista a camisa. Acordou: Lave a axila com água e sabão no banho da manhã.","emoji":"🧴","frequency_unit":"Day","frequency_quantity":1,"due_date":"2026-09-08","end_date":"2026-09-14","due_time":"21:00"}
+        """;
+    private const string ProductionMaintenanceRejectedArguments = """
+        {"title":"Perspirex Strong - Semana 2 em diante (Manutenção)","description":"Passe apenas DOMINGO À NOITE e QUARTA À NOITE. Hora e jeito: à noite, axila 100% seca, 2 passadas pra cima e 2 pra baixo. Acordou: Lave a axila com água e sabão no banho da manhã.","emoji":"🧴","frequency_unit":"Week","frequency_quantity":1,"days":["Sunday","Wednesday"],"due_date":"2026-09-15"}
+        """;
+
+    [Fact]
+    public async Task HistoricalPayloads_CreateTwoHabitsWithTheirOriginalSchedules()
+    {
+        using var context = new HeldWriteTestContext();
+        context.Dates.GetUserTodayAsync(context.UserId, Arg.Any<CancellationToken>()).Returns(new DateOnly(2026, 9, 8));
+        var tool = context.Tool("create_habit");
+
+        foreach (var habit in new[] { ProductionAdaptationArguments, ProductionMaintenanceRejectedArguments })
+        {
+            var arguments = JsonSerializer.Deserialize<JsonElement>(habit);
+            (await ((IArgumentCheckTool)tool).CheckArgumentsAsync(arguments, context.UserId, default)).IsSuccess.Should().BeTrue();
+            (await tool.ExecuteAsync(arguments, context.UserId, default)).Success.Should().BeTrue();
+        }
+
+        var saved = context.Added.OfType<Habit>().ToArray();
+        saved.Should().HaveCount(2).And.OnlyContain(habit => habit.FrequencyUnit == Orbit.Domain.Enums.FrequencyUnit.Day && habit.FrequencyQuantity == 1);
+        saved[0].NextDueDate.Should().Be(new DateOnly(2026, 9, 8));
+        saved[0].EndDate.Should().Be(new DateOnly(2026, 9, 14));
+        saved[1].Days.Should().BeEquivalentTo([DayOfWeek.Sunday, DayOfWeek.Wednesday]);
+        saved[1].NextDueDate.Should().Be(new DateOnly(2026, 9, 16));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CalendarAutoSync_AcceptsBothValuesWithoutWriting(bool enabled)
+    {
+        using var context = new HeldWriteTestContext();
+        var tool = (IArgumentCheckTool)context.Tool("manage_calendar_sync");
+
+        (await tool.CheckArgumentsAsync(JsonSerializer.SerializeToElement(new { action = "set_auto_sync", enabled }), context.UserId, default)).IsSuccess.Should().BeTrue();
+
+        context.Commands.Should().BeEmpty();
+        context.Added.Should().BeEmpty();
+        await context.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+
     [Theory]
     [InlineData("skip_habit", false)]
     [InlineData("bulk_skip_habits", false)]

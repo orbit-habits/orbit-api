@@ -1,6 +1,6 @@
 # AI verification
 
-Local verification is offline. Fake completion clients and captured provider responses in `tests/Orbit.Application.Tests/Fixtures/` exercise the production request builder, the typed results, the composition and the held previews. These tests make no OpenAI request.
+Local verification is offline. Fake completion clients and captured provider responses in `tests/Orbit.Application.Tests/Fixtures/` exercise the production request builder, the typed results, the loop and the held previews. These tests make no OpenAI request.
 
 Run the Release build, the affected xUnit projects and the OpenAPI freshness check:
 
@@ -13,12 +13,6 @@ python3 .github/scripts/openapi_artifacts.py freshness
 ```
 
 The API controller tests belong to `Orbit.Infrastructure.Tests`. There is no separate API test project. Contract generation does not start a listening application server.
-
-## Guard tests
-
-A guard test scans the `src/` tree and lives in a `Guards` folder of its test project.
-
-- `tests/Orbit.Application.Tests/Guards/CardLabelTitleMatchGuardTests.cs` fails on a full-title match against text that can hold a shortened card label. Person text joins its allow list with a reason. Card text uses `CardLabel.Mentions`.
 
 ## Analyzer mutation check
 

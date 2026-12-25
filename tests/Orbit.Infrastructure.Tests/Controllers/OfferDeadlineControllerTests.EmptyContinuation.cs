@@ -27,7 +27,7 @@ public sealed partial class OfferDeadlineControllerTests
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(true, true)]
-    public async Task EquivalentGoalRequest_WhitespaceContinuationComposesToolResults(bool createGoal, bool cancelPreview)
+    public async Task EquivalentGoalRequest_WhitespaceContinuationAsksTheModelForItsAnswer(bool createGoal, bool cancelPreview)
     {
         await using var db = new OrbitDbContext(new DbContextOptionsBuilder<OrbitDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
@@ -63,7 +63,7 @@ public sealed partial class OfferDeadlineControllerTests
             card.Items.Should().ContainSingle(item => item.Id == goal.Id.ToString());
             reply.PendingOperations.Should().BeNullOrEmpty();
         }
-        reply.AiMessage.Should().BeNullOrEmpty();
+        reply.AiMessage.Should().StartWith("Here is your goal.");
         reply.Actions.Should().BeEmpty();
         reply.FollowUps.Should().BeNullOrEmpty();
         reply.MessageAllowanceConsumed.Should().BeTrue();
@@ -76,7 +76,8 @@ public sealed partial class OfferDeadlineControllerTests
             && message.Contains("MessageRoles={\"Assistant\":1}", StringComparison.Ordinal)
             && message.Contains(createGoal ? "EarlierToolNames=create_goal,query_goals" : "EarlierToolNames=query_goals",
                 StringComparison.Ordinal));
-        transport.Requests.Should().HaveCount(2);
+        transport.Requests.Should().HaveCount(3);
+        transport.Requests[2].Should().Contain("Write the answer to the person now.");
         db.Goals.Should().ContainSingle().Which.Id.Should().Be(goal.Id);
         await mediator.DidNotReceive().Send(Arg.Any<CreateGoalCommand>(), Arg.Any<CancellationToken>());
         await offers.DidNotReceiveWithAnyArgs().IssueAsync(default, default, default!, default);
@@ -91,7 +92,8 @@ public sealed partial class OfferDeadlineControllerTests
         {
             Requests.Add(await request.Content!.ReadAsStringAsync(cancellationToken));
             if (Requests.Count == 2) BeforeContinuation?.Invoke();
-            var response = ResponsesTestData.Response(" \t\n ");
+            var response = ResponsesTestData.Response(Requests.Count == 2 ? " \t\n " : createGoal && BeforeContinuation is null
+                ? "Here is your goal." : "Here is your goal.\n\n```orbit\n{\"block\":\"card\",\"id\":\"card1\"}\n```");
             if (Requests.Count == 1)
             {
                 response = ResponsesTestData.Response();

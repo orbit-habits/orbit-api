@@ -12,7 +12,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var drain = new ModerationContextDrain();
         _moderationContextDrain = drain;
         var scenario = owningTransaction
-            ? Moderation_ContextCancellation_PreservesOwningTransaction(false, "self-harm")
+            ? Moderation_ContextCancellation_PreservesOwningTransaction(false, "refusal")
             : Moderation_OverlapsContextAndGatesModel(true, false, true);
 
         try

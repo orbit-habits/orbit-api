@@ -7,9 +7,6 @@ internal sealed record HabitMonthModelPayload(DateOnly DateFrom, DateOnly DateTo
     IReadOnlyList<HabitMonthModelRow> Habits, int OmittedHabits)
 {
     private const int MaxRows = 40;
-    public string Instruction => "Only listed habits have model facts. Titles may be shortened. "
-        + "Do not infer facts about omitted habits or retry with narrower dates. "
-        + "The client calendar block contains the complete habits and daily data for this window.";
 
     public static HabitMonthModelPayload From(HabitMonthCard card)
     {

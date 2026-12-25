@@ -1,24 +1,12 @@
-using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using System.Text.Json;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
 
 namespace Orbit.Application.Chat.Tools.Implementations;
 
-/// <summary>
-/// A revision in a chat turn that removes every item of a preview. The preview ledger of the turn runs the discard: at
-/// once for a preview of this turn, and when the turn ends with its answer, or when a failed answer turn replays its
-/// checkpoint, for an earlier preview.
-/// </summary>
-public sealed record PendingPreviewDiscard(Guid PendingOperationId, string PreviewFingerprint)
-{
-    public const string Instruction = "The preview is discarded when your answer reaches the person. Say so in one short sentence.";
-}
-
 public sealed class RevisePendingChangesTool(IServiceProvider services) : IAiTool
 {
-    public const string CompletionArgumentDescription = "True for a complete pending-preview revision, on the first call; false when a question, read or fresh write still needs another tool call. A successful complete revision ends the turn with the revised preview; never repeat it to signal completion.";
-
     public string Name => "revise_pending_changes";
     public bool IsReadOnly => true;
     public string Description => "Correct an existing pending preview with only the requested field edits. Keep every unchanged field and item, including when adding an optional field. Only explicitly removed item IDs are removed. Set answer_question to true when the person also asks an opinion, clarification or other question, and answer in one short sentence without figures alongside this call. For a question without edits, pass empty items and omit remove_item_ids. For edits without a question, set answer_question to false and emit no prose. Set orbit_read_complete=true on the first revision call when it covers the entire correction and that argument is exposed. Set it to false only when another tool call is needed, such as a lookup or fresh write in the same request. After a successful revision, do not repeat the same edit to mark completion. This never applies account changes.";
@@ -47,13 +35,8 @@ public sealed class RevisePendingChangesTool(IServiceProvider services) : IAiToo
     public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
         ExecuteAsync(args, userId, ct, null);
 
-    /// <summary>
-    /// Revises a pending preview. A revision that removes every item discards the preview. With
-    /// <paramref name="holdDiscard"/>, the chat turn gets the discard and its preview ledger runs it, so a withdrawn turn
-    /// discards no earlier preview.
-    /// </summary>
-    public async Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct, AgentClientContext? clientContext,
-        bool holdDiscard = false)
+    /// <summary>Revises a pending preview. A revision that removes every item discards the preview.</summary>
+    public async Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct, AgentClientContext? clientContext)
     {
         if (!Guid.TryParse(JsonArgumentParser.GetOptionalString(args, "pending_operation_id"), out var id))
             return new(false, Error: "pending_operation_not_found");
@@ -86,8 +69,6 @@ public sealed class RevisePendingChangesTool(IServiceProvider services) : IAiToo
         var selected = offered.Where(item => !removed.Contains(item.ItemId)).Select(item =>
             new RevisedPendingOperationItem(item.ItemId, edits.TryGetValue(item.ItemId, out var change) ? change : null,
                 RemoveSuggestedFields: removedFields.GetValueOrDefault(item.ItemId))).ToArray();
-        if (holdDiscard && selected.Length == 0)
-            return new(true, Payload: new PendingPreviewDiscard(id, original.Value.PreviewFingerprint!));
         var revision = await services.GetRequiredService<PendingOperationRevisionService>().ReviseAsync(userId, id,
             new(original.Value.PreviewFingerprint!, selected, clientContext), ct);
         if (!revision.IsSuccess || revision.Preview is not { } preview) return new(false, Error: revision.Error ?? "invalid_revision");
@@ -104,11 +85,6 @@ public sealed class RevisePendingChangesTool(IServiceProvider services) : IAiToo
                 value.PreviewFingerprint, stored.ActionKey));
         }
     }
-
-    /// <summary>Runs a discard that a chat turn held. The preview must still be the one that the revision emptied.</summary>
-    public async Task<bool> DiscardAsync(Guid userId, PendingPreviewDiscard discard, AgentClientContext? clientContext, CancellationToken ct) =>
-        (await services.GetRequiredService<PendingOperationRevisionService>().ReviseAsync(userId, discard.PendingOperationId,
-            new(discard.PreviewFingerprint, [], clientContext), ct)).Cancelled;
 
     internal static bool IsInspection(JsonElement args) =>
         args.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array && items.GetArrayLength() == 0

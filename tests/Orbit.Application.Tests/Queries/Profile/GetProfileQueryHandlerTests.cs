@@ -1,7 +1,6 @@
 using FluentAssertions;
 using NSubstitute;
 using Orbit.Application.Common;
-using Orbit.Application.Chat;
 using Orbit.Application.Profile.Queries;
 using Orbit.Application.Tests.Common;
 using Orbit.Domain.Entities;
@@ -226,23 +225,6 @@ public class GetProfileQueryHandlerTests
             .Where(property => property.Name.Contains("key", StringComparison.OrdinalIgnoreCase))
             .Select(property => property.Name)
             .Should().Equal("activeApiKeyCount");
-    }
-
-    [Fact]
-    public async Task FreePlanAccountCard_ContainsNoBillingOrUpgradeFields()
-    {
-        _userRepo.GetByIdAsync(UserId, Arg.Any<CancellationToken>()).Returns(CreateFreeUser());
-        _payGate.GetAiMessageLimit(UserId, Arg.Any<CancellationToken>()).Returns(10);
-        StubFreezeRepoEmpty();
-
-        var result = await _handler.Handle(new GetProfileQuery(UserId), CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        var card = AccountRowsCardBuilder.Plan(result.Value);
-        card.Rows.Single(row => row.Key == "plan").Value.Should().Be("Free");
-        var json = JsonSerializer.Serialize(card, new JsonSerializerOptions(JsonSerializerDefaults.Web)).ToLowerInvariant();
-        json.Should().NotContain("price").And.NotContain("plans")
-            .And.NotContain("checkout").And.NotContain("portal").And.NotContain("upgrade");
     }
 
     [Fact]

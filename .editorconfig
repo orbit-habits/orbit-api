@@ -34,7 +34,7 @@ dotnet_diagnostic.ORBIT0008.severity = none
 [tests/Orbit.Application.Tests/Queries/Referrals/GetReferralDashboardQueryHandlerTests.cs]
 dotnet_diagnostic.ORBIT0008.severity = none
 
-[tests/Orbit.Infrastructure.Tests/AI/{AiCallerCancellationTests.cs,AiInputBudgetTests.Schemas.cs,AiInputBudgetTests.cs,AiIntentServiceStreamingTests.ServerConversations.cs,AiProviderQuotaTests.cs,ChatImageAllocationTests.cs,StrictChatToolSchemaTests.cs}]
+[tests/Orbit.Infrastructure.Tests/AI/{AiCallerCancellationTests.cs,AiInputBudgetTests.Schemas.cs,AiInputBudgetTests.cs,AiIntentServiceStreamingTests.ServerConversations.cs,AiProviderQuotaTests.cs,ChatImageAllocationTests.cs}]
 dotnet_diagnostic.ORBIT0008.severity = none
 
 [tests/Orbit.Infrastructure.Tests/Behaviors/IdempotencyBehaviorDbTests.cs]
@@ -58,17 +58,15 @@ dotnet_diagnostic.ORBIT0008.severity = none
 [tests/Orbit.Infrastructure.Tests/Middleware/McpPlanAccessTests.cs]
 dotnet_diagnostic.ORBIT0008.severity = none
 
-[tests/Orbit.Infrastructure.Tests/Persistence/{BlockAnswerWriteRetryTests.cs,BoundedHandlerRoundTripTests.cs,ChatModerationConcurrencyTests.cs,ConversationOfferSelectionTests.cs,CreateHabitToolPersistenceTests.cs,HabitScheduleSnapshotInvalidationTests.cs,HabitSearchSectionsTests.cs,OAuthPostgresCommitAcknowledgementTests.cs,OAuthTokenCancellationTests.cs,QueryRoundTripCountTests.cs,RecapHabitQueryTests.cs,UpdateHabitToolConcurrencyTests.cs}]
+[tests/Orbit.Infrastructure.Tests/Persistence/{BlockAnswerWriteRetryTests.cs,BoundedHandlerRoundTripTests.cs,ChatModerationConcurrencyTests.cs,ConversationOfferSelectionTests.cs,BulkCreateHabitsToolPersistenceTests.cs,HabitScheduleSnapshotInvalidationTests.cs,HabitSearchSectionsTests.cs,OAuthPostgresCommitAcknowledgementTests.cs,OAuthTokenCancellationTests.cs,QueryRoundTripCountTests.cs,RecapHabitQueryTests.cs,UpdateHabitToolConcurrencyTests.cs}]
 dotnet_diagnostic.ORBIT0008.severity = none
 
 [tests/Orbit.Infrastructure.Tests/RateLimiting/RequireBotProtectionFilterTests.cs]
 dotnet_diagnostic.ORBIT0008.severity = none
 
-[tests/Orbit.Infrastructure.Tests/Services/{AccountChangeSetRegressionTests.cs,AgentChatWriteHoldTests.ChangeList.cs,AgentChatWriteHoldTests.DateContext.cs,AgentChatWriteHoldTests.HabitSuggestions.cs,AgentChatWriteHoldTests.NoChanges.cs,AgentChatWriteHoldTests.Placement.cs,AgentChatWriteHoldTests.RequestTokenCeiling.cs,AgentChatWriteHoldTests.cs,AgentExecutionAndSanitizerTests.OperationAccess.cs,AgentExecutionAndSanitizerTests.cs,AgentOperationExecutorReadArgumentTests.cs,AiBehaviourPromptTests.cs,AiBlockAnswerRecoveryTests.cs,AiPickListPreviewTests.cs,AiSummaryServiceTests.PendingDay.cs,CalendarAutoSyncServiceTests.cs,ChangeSetPreparedIntentTests.cs,FirstTryPreviewTests.SameTitle.cs,G10CompositionGuidanceTests.cs,GamificationAccessParityTests.cs,GoogleAuthFirstLoginRaceTests.cs,PlanCommittedOutcomeTests.cs,PromptSectionTests.cs,ReminderDoneTests.cs,ReminderSchedulerCacheTests.cs,ReminderSchedulerServiceTests.InboxCompletion.cs,ReusedHabitPreviewTests.cs}]
+[tests/Orbit.Infrastructure.Tests/Services/{AccountChangeSetRegressionTests.cs,AgentChatWriteHoldTests.DateContext.cs,AgentChatWriteHoldTests.HabitSuggestions.cs,AgentChatWriteHoldTests.NoChanges.cs,AgentChatWriteHoldTests.Placement.cs,AgentChatWriteHoldTests.RequestTokenCeiling.cs,AgentChatWriteHoldTests.cs,AgentExecutionAndSanitizerTests.OperationAccess.cs,AgentExecutionAndSanitizerTests.cs,AgentOperationExecutorReadArgumentTests.cs,AiBehaviourPromptTests.cs,AiBlockAnswerRecoveryTests.cs,AiPickListPreviewTests.cs,AiSummaryServiceTests.PendingDay.cs,CalendarAutoSyncServiceTests.cs,ChangeSetPreparedIntentTests.cs,FirstTryPreviewTests.SameTitle.cs,GamificationAccessParityTests.cs,GoogleAuthFirstLoginRaceTests.cs,PlanCommittedOutcomeTests.cs,ReminderDoneTests.cs,ReminderSchedulerCacheTests.cs,ReminderSchedulerServiceTests.InboxCompletion.cs,ReusedHabitPreviewTests.cs}]
 dotnet_diagnostic.ORBIT0008.severity = none
 
 [tests/Orbit.Memory.Tests/ApiMemoryLoadTests.cs]
 dotnet_diagnostic.ORBIT0008.severity = none
 
-[tests/Shared/ChatRankingWorkload.cs]
-dotnet_diagnostic.ORBIT0008.severity = none

@@ -9,7 +9,6 @@ using Orbit.Application.Chat;
 using Orbit.Application.Chat.Commands;
 using Orbit.Application.Chat.Queries;
 using Orbit.Application.Chat.Tools;
-using Orbit.Application.Goals.Services;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
@@ -24,7 +23,7 @@ public sealed class ConversationOfferSelectionTests
     [PostgresTheory]
     [InlineData(false)]
     [InlineData(true)]
-    public Task SelectionResolvesAnExactKeyOutsideBoundedHistory(bool reissue) => PostgresTestDatabase.WithDatabase(async db =>
+    public Task SelectionResolvesAnExactKeyOfALongHistory(bool reissue) => PostgresTestDatabase.WithDatabase(async db =>
     {
         var encryption = ConversationOfferStoreTests.PlainEncryption();
         await using var stored = ConversationOfferStoreTests.EncryptedContext(db.Database.GetConnectionString(), encryption);
@@ -45,11 +44,8 @@ public sealed class ConversationOfferSelectionTests
         }).ToArray();
         foreach (var fact in facts) await store.IssueAsync(user.Id, conversation, fact, default);
         (await stored.ConversationOffers.CountAsync()).Should().Be(200);
-        var history = await store.IssuedAsync(user.Id, conversation, default);
-        history.Should().HaveCount(100);
-        var selected = facts.First(fact => history.All(issued => issued.Action.OfferKey != fact.Action.OfferKey));
+        var selected = facts[0];
         if (reissue) await store.IssueAsync(user.Id, conversation, selected, default);
-        (await store.IssuedAsync(user.Id, conversation, default)).Should().NotContain(fact => fact.Action.OfferKey == selected.Action.OfferKey);
         (await store.DismissedAsync(user.Id, conversation, default)).Should().BeEmpty();
 
         await using var fresh = ConversationOfferStoreTests.EncryptedContext(db.Database.GetConnectionString(), encryption);
@@ -80,8 +76,6 @@ public sealed class ConversationOfferSelectionTests
     {
         var dates = Substitute.For<IUserDateService>();
         dates.GetUserTodayAsync(userId, Arg.Any<CancellationToken>()).Returns(today);
-        var progress = Substitute.For<IGoalProgressReadSyncer>();
-        progress.ComputeFreshValuesAsync(userId, today, Arg.Any<CancellationToken>()).Returns(new Dictionary<Guid, int>());
         var work = Substitute.For<IUnitOfWork>();
         work.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task>>(), Arg.Any<CancellationToken>())
             .Returns(call => call.Arg<Func<CancellationToken, Task>>()(call.Arg<CancellationToken>()));
@@ -91,12 +85,11 @@ public sealed class ConversationOfferSelectionTests
         moderation.CheckTextAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(new ModerationResult(false, false, []));
         return new(
             new(new GenericRepository<Habit>(db), new GenericRepository<Goal>(db), new GenericRepository<User>(db),
-                new GenericRepository<Tag>(db), new GenericRepository<ChecklistTemplate>(db), Substitute.For<IFeatureFlagService>()),
-            new(intent, new AiToolRegistry([]), Substitute.For<ISystemPromptBuilder>(), Substitute.For<IAgentCatalogService>()),
+                new GenericRepository<Tag>(db), Substitute.For<IFeatureFlagService>()),
+            new(intent, new AiToolRegistry([]), Substitute.For<IAgentCatalogService>()),
             new(dates, Substitute.For<IUserStreakService>(), payGate, work, Substitute.For<IServiceScopeFactory>(),
-                Substitute.For<IAgentOperationExecutor>(), Substitute.For<IPendingClarificationStore>(), progress,
-                Substitute.For<IGamificationService>(), mediator, Substitute.For<IProductAnalytics>(),
+                Substitute.For<IAgentOperationExecutor>(), Substitute.For<IGamificationService>(), mediator, Substitute.For<IProductAnalytics>(),
                 Substitute.For<IHabitScheduleLogReader>(), Substitute.For<IIssuedAiBlockStore>(), Substitute.For<IPendingAgentOperationStore>()),
-            NullLogger<ProcessUserChatCommandHandler>.Instance, Substitute.For<IAppConfigService>(), moderation, offerStore: store);
+            NullLogger<ProcessUserChatCommandHandler>.Instance, moderation, offerStore: store);
     }
 }

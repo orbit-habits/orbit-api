@@ -35,8 +35,6 @@ public sealed record SameTitlePlace(int Place, int Total, string? ParentTitle)
 /// </summary>
 public sealed class SameTitlePlaces
 {
-    public static readonly SameTitlePlaces None = new(AccountHabits.Of([]));
-
     private readonly Dictionary<Guid, SameTitlePlace> _places = [];
     private readonly Dictionary<Guid, int> _listIndex = [];
 
@@ -57,7 +55,4 @@ public sealed class SameTitlePlaces
 
     /// <summary>The place of the habit, or null when no other habit of the account shares its title.</summary>
     public SameTitlePlace? Find(Guid habitId) => _places.GetValueOrDefault(habitId);
-
-    /// <summary>The index of the habit in the app list. A habit that the account does not hold comes last.</summary>
-    public int ListIndex(Guid habitId) => _listIndex.GetValueOrDefault(habitId, int.MaxValue);
 }

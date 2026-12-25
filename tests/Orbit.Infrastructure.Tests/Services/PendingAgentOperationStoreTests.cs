@@ -84,15 +84,17 @@ public partial class PendingAgentOperationStoreTests : IDisposable
     [InlineData("bulk_reschedule_habits", "rescheduleHabits")]
     [InlineData("bulk_log_habits", "logHabits")]
     [InlineData("bulk_skip_habits", "skipHabits")]
+    [InlineData("bulk_skip_habits", "skipHabits", """{"to_date":null}""")]
+    [InlineData("bulk_skip_habits", "rescheduleHabits", """{"to_date":"2026-12-28"}""")]
     [InlineData("bulk_create_habits", "createHabits")]
-    public void Create_ChatHeldBulkOperationPreservesItsActionKey(string operationId, string expectedKey)
+    public void Create_ChatHeldBulkOperationPreservesItsActionKey(string operationId, string expectedKey, string arguments = "{}")
     {
         var declared = _catalogService.GetCapabilityByChatTool(operationId)!;
         declared.RiskClass.Should().Be(AgentRiskClass.Low);
         declared.ConfirmationRequirement.Should().Be(AgentConfirmationRequirement.None);
         var held = declared with { ConfirmationRequirement = AgentConfirmationRequirement.FreshConfirmation };
 
-        var pending = _store.Create(_userId, held, operationId, "{}", operationId,
+        var pending = _store.Create(_userId, held, operationId, arguments, operationId,
             $"{operationId}:{Guid.NewGuid()}", AgentExecutionSurface.Chat);
 
         pending.ActionKey.Should().Be(expectedKey);
@@ -379,36 +381,6 @@ public partial class PendingAgentOperationStoreTests : IDisposable
     }
 
     /// <summary>
-    /// A chat turn that ends without its whole request puts back an earlier preview that it revised. The preview holds
-    /// its earlier arguments, preview and revision number again and still awaits approval.
-    /// </summary>
-    [Fact]
-    public void Restore_PutsBackTheStateFromBeforeARevisionAndKeepsItApprovable()
-    {
-        var capability = _catalogService.GetCapability(AgentCapabilityIds.HabitsBulkWrite)!;
-        const string earlierJson = "{\"filter\":{\"all\":true},\"updates\":{\"emoji\":\"A\"}}";
-        const string revisedJson = "{\"filter\":{\"all\":true},\"updates\":{\"emoji\":\"B\"}}";
-        const string earlierFingerprint = "9063D1F0" + "583E33C9" + "E430FA32" + "6FD839B1" + "E1935241" + "89F155A2" + "20704B0B" + "53E216EF";
-        const string revisedFingerprint = "FABA44F5" + "5F23667B" + "1A6D3101" + "E7B93594" + "1E1AD507" + "AEE132DA" + "D7A8167D" + "C9A346E5";
-        var pending = _store.Create(_userId, capability, "bulk_update_habits", earlierJson,
-            "Update habits", earlierFingerprint, AgentExecutionSurface.Chat);
-        _store.Revise(_userId, pending.Id, earlierFingerprint, earlierJson, earlierFingerprint, "earlier-preview").Should().BeTrue();
-        var earlier = _store.GetRevision(_userId, pending.Id)!;
-        _store.Revise(_userId, pending.Id, earlierFingerprint, revisedJson, revisedFingerprint, "revised-preview",
-            new PendingOperationChangePreview([], 1, PreviewFingerprint: "revised-preview")).Should().BeTrue();
-
-        _store.Restore(_userId, pending.Id, revisedFingerprint, earlier).Should().BeTrue();
-
-        _dbContext.ChangeTracker.Clear();
-        _store.GetRevision(_userId, pending.Id).Should().Be(earlier);
-        _store.IsAwaitingConfirmation(_userId, pending.Id).Should().BeTrue();
-        var execution = _store.GetExecution(_userId, pending.Id)!;
-        execution.Arguments.GetProperty("updates").GetProperty("emoji").GetString().Should().Be("A");
-        execution.PreviewFingerprint.Should().Be("earlier-preview");
-        _store.Confirm(_userId, pending.Id).Should().NotBeNull("the restored preview stays approvable");
-    }
-
-    /// <summary>
     /// The open operations of a person are the ones that a chat turn did not create: each one that awaits approval and
     /// each approved one that did not run yet. A cancelled, a run or an expired operation is not open.
     /// </summary>
@@ -441,27 +413,6 @@ public partial class PendingAgentOperationStoreTests : IDisposable
 
         open.Should().BeEquivalentTo([awaiting.Id, approved.Id]);
         (await _store.GetOpenIdsAsync(Guid.NewGuid())).Should().BeEmpty();
-    }
-
-    [Fact]
-    public void Restore_LeavesAPreviewThatMovedOnAsItIs()
-    {
-        var capability = _catalogService.GetCapability(AgentCapabilityIds.HabitsBulkWrite)!;
-        const string earlierJson = "{\"filter\":{\"all\":true},\"updates\":{\"emoji\":\"A\"}}";
-        const string revisedJson = "{\"filter\":{\"all\":true},\"updates\":{\"emoji\":\"B\"}}";
-        var earlierFingerprint = AgentOperationFingerprint.Compute("bulk_update_habits", earlierJson);
-        var revisedFingerprint = AgentOperationFingerprint.Compute("bulk_update_habits", revisedJson);
-        var pending = _store.Create(_userId, capability, "bulk_update_habits", earlierJson,
-            "Update habits", earlierFingerprint, AgentExecutionSurface.Chat);
-        var earlier = _store.GetRevision(_userId, pending.Id)!;
-        _store.Revise(_userId, pending.Id, earlierFingerprint, revisedJson, revisedFingerprint, "revised-preview").Should().BeTrue();
-
-        _store.Restore(_userId, pending.Id, earlierFingerprint, earlier).Should().BeFalse("the row no longer holds that fingerprint");
-        _store.Confirm(_userId, pending.Id).Should().NotBeNull();
-        _store.Restore(_userId, pending.Id, revisedFingerprint, earlier).Should().BeFalse("an approved preview keeps its arguments");
-
-        _dbContext.ChangeTracker.Clear();
-        _store.GetExecution(_userId, pending.Id)!.Arguments.GetProperty("updates").GetProperty("emoji").GetString().Should().Be("B");
     }
 
     [Fact]
@@ -557,27 +508,6 @@ public partial class PendingAgentOperationStoreTests : IDisposable
     }
 
     [Fact]
-    public void Placement_NewParentReservesTheRootIdentity()
-    {
-        var destination = Guid.NewGuid();
-        var capability = _catalogService.GetCapabilityByChatTool("bulk_create_habits")!
-            with
-        { ConfirmationRequirement = AgentConfirmationRequirement.FreshConfirmation };
-        var json = JsonSerializer.Serialize(new
-        {
-            parent_habit_id = destination,
-            habits = new[] { new { title = "Stretch", placement = "new_parent" } }
-        });
-        var pending = _store.Create(_userId, capability, "bulk_create_habits", json, "Create habit",
-            AgentOperationFingerprint.Compute("bulk_create_habits", json), AgentExecutionSurface.Chat);
-
-        _store.GetPendingHabitCreations(_userId).Should().ContainSingle().Which.ParentHabitId.Should().BeNull();
-        _store.FindHabitCreationReplacement(_userId, "Stretch", destination).Should().BeEmpty();
-        _store.GetExecution(_userId, pending.Id).Should().NotBeNull();
-        _store.FindHabitCreationReplacement(_userId, "Stretch", null).Should().Equal(pending.Id);
-    }
-
-    [Fact]
     public void Cancel_RejectsAnyLaterConfirmationOrExecution()
     {
         var capability = _catalogService.GetCapability(AgentCapabilityIds.HabitsBulkDelete)!;
@@ -590,66 +520,6 @@ public partial class PendingAgentOperationStoreTests : IDisposable
 
         _store.Confirm(_userId, pending.Id).Should().BeNull();
         _store.GetExecution(_userId, pending.Id).Should().BeNull();
-    }
-
-    [Fact]
-    public void RoundFour_SupersedeOneChild_PreservesTheMultiItemOperation()
-    {
-        var parentId = Guid.NewGuid();
-        var capability = _catalogService.GetCapabilityByChatTool("bulk_create_habits")!
-            with
-        { ConfirmationRequirement = AgentConfirmationRequirement.FreshConfirmation };
-        var json = JsonSerializer.Serialize(new
-        {
-            parent_habit_id = parentId,
-            habits = new[] { new { title = "Aquecimento" }, new { title = "Treino" }, new { title = "Alongamento" } }
-        });
-        var pending = _store.Create(_userId, capability, "bulk_create_habits", json, "Create children",
-            AgentOperationFingerprint.Compute("bulk_create_habits", json), AgentExecutionSurface.Chat);
-
-        _store.FindHabitCreationReplacement(_userId, "TREINO", parentId).Should().BeNull("the preview also creates other habits");
-
-        _dbContext.ChangeTracker.Clear();
-        var remaining = _store.GetExecution(_userId, pending.Id);
-        remaining.Should().NotBeNull();
-        remaining!.Arguments.GetProperty("habits").EnumerateArray().Select(item => item.GetProperty("title").GetString())
-            .Should().Equal("Aquecimento", "Treino", "Alongamento");
-        _store.GetPendingHabitCreations(_userId).Should().HaveCount(3);
-        _store.Confirm(_userId, pending.Id).Should().NotBeNull();
-    }
-
-    [Theory]
-    [InlineData("create_habit", "{\"title\":\"Meditação\"}")]
-    [InlineData("bulk_create_habits", "{\"habits\":[{\"title\":\"Meditação\"}]}")]
-    public void RoundFour_SupersedeSingleItem_FindsOnlyMatchingProposalAndChangesNothing(string operationId, string json)
-    {
-        var capability = _catalogService.GetCapabilityByChatTool(operationId)!
-            with
-        { ConfirmationRequirement = AgentConfirmationRequirement.FreshConfirmation };
-        var pending = _store.Create(_userId, capability, operationId, json, "Create",
-            AgentOperationFingerprint.Compute(operationId, json), AgentExecutionSurface.Chat);
-
-        _store.FindHabitCreationReplacement(Guid.NewGuid(), "MEDITACAO", null).Should().BeEmpty();
-        _store.FindHabitCreationReplacement(_userId, "MEDITACAO", Guid.NewGuid()).Should().BeEmpty();
-        _store.FindHabitCreationReplacement(_userId, "MEDITACAO", null).Should().Equal(pending.Id);
-
-        _dbContext.ChangeTracker.Clear();
-        _store.IsAwaitingConfirmation(_userId, pending.Id).Should().BeTrue("the caller cancels the preview, not the lookup");
-    }
-
-    [Theory]
-    [InlineData("📚", false)]
-    [InlineData(" 🏃 ", true)]
-    public void RoundFour_SupersedeEmojiOnlyTitle_FindsOnlyAProposalOfThatTitle(string title, bool found)
-    {
-        var capability = _catalogService.GetCapabilityByChatTool("create_habit")!
-            with
-        { ConfirmationRequirement = AgentConfirmationRequirement.FreshConfirmation };
-        const string json = "{\"title\":\"🏃\"}";
-        var pending = _store.Create(_userId, capability, "create_habit", json, "Create",
-            AgentOperationFingerprint.Compute("create_habit", json), AgentExecutionSurface.Chat);
-
-        _store.FindHabitCreationReplacement(_userId, title, null).Should().Equal(found ? new[] { pending.Id } : []);
     }
 
     [Fact]

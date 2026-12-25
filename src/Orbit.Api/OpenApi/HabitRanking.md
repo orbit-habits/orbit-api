@@ -11,7 +11,7 @@ Select an identity from [artifacts.json](artifacts.json), following [README.md](
 
 ## Query and window
 
-`get_habit_ranking` is a read-only chat tool. It does not call retrospective
+`get_habit_ranking` is a read-only tool. MCP exposes it. The model of the chat does not call it. It does not call retrospective
 narrative, streak recalculation, recap persistence, sharing or mutation commands.
 The registered capability is `habits.ranking.read`, requiring `read_habits`.
 The MCP tool has the same `get_habit_ranking` name and accepts a nested `query`
@@ -141,7 +141,7 @@ has the whole ranking after collecting pages from offset zero through that end.
 Empty results have total zero, offset zero, complete true and null cursor.
 
 For a client advertising `supportsParts: true` and including the exact
-`habitRanking` string in `partKinds`, the server emits:
+`habitRanking` string in `partKinds`, the block has this shape:
 
 ```json
 {
@@ -154,9 +154,6 @@ For a client advertising `supportsParts: true` and including the exact
 }
 ```
 
-The model directive is `[[orbit:ranking]]`. The server builds its payload from
-the successful query result. If either capability is missing, it supplies readable
-text containing the resolved window, record-count definition, rows and page
-position.
-A query-only ranking turn can return the same block or text if the model's
-follow-up narrative call fails. A failed block build returns readable retry text.
+Stored conversations and the refresh of a read hold this block. If either capability is
+missing, the server supplies readable text with the resolved window, the record-count
+definition, the rows and the page position.

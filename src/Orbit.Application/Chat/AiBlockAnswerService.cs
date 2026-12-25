@@ -1,10 +1,8 @@
-using System.Text.Json;
 using Microsoft.Extensions.Logging;
+using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using Orbit.Application.Chat.Commands;
 using Orbit.Application.Chat.Models;
-using Orbit.Application.Chat.Tools;
-using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Chat.Validators;
 using Orbit.Application.Common;
 using Orbit.Domain.Common;
@@ -17,9 +15,7 @@ namespace Orbit.Application.Chat;
 public sealed record PreparedAiBlockAnswer(
     string Message, ChatResponse? Response = null, CrisisLocales Crisis = CrisisLocales.None,
     DateTime? AnsweredAtUtc = null, DateOnly? ReservedAllowanceDate = null, bool IsReplay = false,
-    bool MessageAllowanceConsumed = false, ModerationResult? ModeratedInput = null, string? SafetyText = null,
-    AiChoiceSelection? ChoiceSelection = null, HabitSetupAnswerContext? HabitDraft = null,
-    string? DisplayMessage = null, IReadOnlyList<string>? AnswerWords = null);
+    bool MessageAllowanceConsumed = false, bool Refused = false, string? DisplayMessage = null);
 
 public sealed class AiBlockAnswerService(
     IIssuedAiBlockStore store,
@@ -35,20 +31,18 @@ public sealed class AiBlockAnswerService(
     IPendingOperationChangePreviewer? previewer = null,
     TimeSpan? claimLifetime = null,
     Action<PreparedAiBlockAnswer>? observePrepared = null,
-    Action<ConversationToolCall>? observeTool = null,
-    IPendingClarificationStore? clarifications = null,
-    AiToolRegistry? registry = null)
+    Action<ConversationToolCall>? observeTool = null)
 {
     public async Task<Result<ChatResponse>> ExecuteAsync(ProcessUserChatCommand request,
-        Func<PreparedAiBlockAnswer, Task<Result<ChatResponse>>> produceResponse, CancellationToken ct,
-        Func<string, CancellationToken, Task<Result<ModerationResult>>>? checkInput = null,
-        Func<string, CancellationToken, Task<Result<ModerationResult>>>? checkChoiceInput = null)
+        Func<PreparedAiBlockAnswer, Task<Result<ChatResponse>>> produceResponse,
+        Func<string, CancellationToken, Task<Result<ChatInputCheck>>> checkPickList,
+        Func<string, CancellationToken, Task<Result<ChatInputCheck>>> checkAnswer, CancellationToken ct)
     {
-        var preparation = await PrepareAsync(request, ct, checkInput, checkChoiceInput);
+        var preparation = await PrepareAsync(request, checkPickList, checkAnswer, ct);
         if (preparation.IsFailure)
             return preparation.PropagateError<ChatResponse>();
         var prepared = preparation.Value;
-        if (prepared.ModeratedInput is not null)
+        if (prepared.Refused)
             return await produceResponse(prepared);
         observePrepared?.Invoke(prepared);
         if (prepared.Response is { } storedResponse)
@@ -68,10 +62,7 @@ public sealed class AiBlockAnswerService(
                 completed = recovery is not null;
                 if (recovery is not null)
                     return Result.Success(recovery);
-                if (result.ErrorCode != ErrorCodes.AiEmptyResponse)
-                    return result;
-                var user = await users.GetByIdAsync(request.UserId, ct);
-                result = Result.Success(await ChatResponseNegotiation.RecoverEmptyAnswerAsync(request, ChatLocale.Resolve(request.ClientContext, user?.Language), null, ct));
+                return result;
             }
             using (ChatTurnTimer.Measure(ChatPhase.Save))
                 await unitOfWork.ExecuteInTransactionAsync(async token =>
@@ -161,9 +152,13 @@ public sealed class AiBlockAnswerService(
             throw new InvalidOperationException(refund.Error);
     }
 
-    public async Task<Result<PreparedAiBlockAnswer>> PrepareAsync(ProcessUserChatCommand request, CancellationToken ct,
-        Func<string, CancellationToken, Task<Result<ModerationResult>>>? checkInput = null,
-        Func<string, CancellationToken, Task<Result<ModerationResult>>>? checkChoiceInput = null)
+    /// <summary>
+    /// Claims the block for the answer. <paramref name="checkAnswer"/> checks an answer that the model reads, and
+    /// <paramref name="checkPickList"/> checks one that only prepares a preview. A crisis claims the block and costs no message.
+    /// </summary>
+    public async Task<Result<PreparedAiBlockAnswer>> PrepareAsync(ProcessUserChatCommand request,
+        Func<string, CancellationToken, Task<Result<ChatInputCheck>>> checkPickList,
+        Func<string, CancellationToken, Task<Result<ChatInputCheck>>> checkAnswer, CancellationToken ct)
     {
         var answer = request.BlockAnswer ?? throw new ArgumentException("Block answer is required.", nameof(request));
         var validation = await new AiBlockAnswerValidator().ValidateAsync(answer, ct);
@@ -185,24 +180,14 @@ public sealed class AiBlockAnswerService(
             var answerError = CheckAnswer(definition, answer);
             if (answerError is not null)
                 return answerError;
-            var draftContext = await ReadDraftAsync(request.UserId, definition, answer, ct);
-            if (draftContext.IsFailure)
-                return draftContext.PropagateError<PreparedAiBlockAnswer>();
-            var isChoice = definition.Form != AiBlockKinds.PickList;
             var message = BuildMessage(definition, answer);
-            var safetyText = SafetyText(definition, answer, message);
-            var crisis = await DetectCrisisTurnAsync(request.UserId, safetyText, ct);
-            var moderationCheck = isChoice ? checkChoiceInput ?? checkInput : checkInput;
-            if (crisis == CrisisLocales.None && moderationCheck is not null)
-            {
-                var inputCheck = await moderationCheck(safetyText, ct);
-                if (inputCheck.IsFailure)
-                    return inputCheck.PropagateError<PreparedAiBlockAnswer>();
-                if (inputCheck.Value.Flagged)
-                    return Result.Success(new PreparedAiBlockAnswer(message, ModeratedInput: inputCheck.Value, SafetyText: safetyText));
-            }
-            var observedDefinition = block.DefinitionJson;
-            return await ReserveAsync(request, new(definition, draftContext.Value, message, safetyText, crisis, observedDefinition), ct);
+            var check = definition.Form == AiBlockKinds.PickList ? checkPickList : checkAnswer;
+            var inputCheck = await check(SafetyText(definition, answer, message), ct);
+            if (inputCheck.IsFailure)
+                return inputCheck.PropagateError<PreparedAiBlockAnswer>();
+            if (inputCheck.Value.Refused)
+                return Result.Success(new PreparedAiBlockAnswer(message, Refused: true));
+            return await ReserveAsync(request, new(definition, message, inputCheck.Value.Crisis, block.DefinitionJson), ct);
         }
         catch (AnswerRejectedException exception)
         {
@@ -210,15 +195,13 @@ public sealed class AiBlockAnswerService(
         }
     }
 
-    private sealed record AnswerInput(AiBlockDefinition Definition, HabitSetupAnswerContext? DraftContext,
-        string Message, string SafetyText, CrisisLocales Crisis, string DefinitionJson);
+    private sealed record AnswerInput(AiBlockDefinition Definition, string Message, CrisisLocales Crisis, string DefinitionJson);
 
     private Task<Result<PreparedAiBlockAnswer>> ReserveAsync(ProcessUserChatCommand request, AnswerInput input, CancellationToken ct)
     {
         var answer = request.BlockAnswer!;
         var definition = input.Definition;
         var message = input.Message;
-        var safetyText = input.SafetyText;
         var crisis = input.Crisis;
         return unitOfWork.ExecuteInTransactionAsync(async token =>
         {
@@ -258,12 +241,10 @@ public sealed class AiBlockAnswerService(
                     IssuedAiBlock.SerializeAnswer(answer), reservedAllowanceDate,
                     response is null ? null : JsonSerializer.Serialize(response, ChatStreamEvent.SerializerOptions), token);
             return Result.Success(new PreparedAiBlockAnswer(message, response, crisis,
-                answeredAtUtc, reservedAllowanceDate, MessageAllowanceConsumed: messageAllowanceConsumed, SafetyText: safetyText,
-                ChoiceSelection: definition.DraftClarification is null
-                    ? AiChoiceSelection.FromValidatedAnswer(definition, answer) : null, HabitDraft: input.DraftContext,
+                answeredAtUtc, reservedAllowanceDate, MessageAllowanceConsumed: messageAllowanceConsumed,
                 DisplayMessage: definition.Form == AiBlockKinds.Question
                     ? AiQuestionAnswerText.Render(definition.Questions!, answer.Answers!, ChatLocale.Resolve(request.ClientContext, user?.Language))
-                    : null, AnswerWords: AnswerWords(definition, answer)));
+                    : null));
         }, ct);
     }
 
@@ -282,34 +263,19 @@ public sealed class AiBlockAnswerService(
         return block;
     }
 
-    private async Task<Result<HabitSetupAnswerContext?>> ReadDraftAsync(Guid userId,
-        AiBlockDefinition definition, AiBlockAnswer answer, CancellationToken ct)
-    {
-        if (definition.DraftClarification is not { } draft)
-            return Result.Success<HabitSetupAnswerContext?>(null);
-        var pending = clarifications is null ? null
-            : await clarifications.GetForResolutionAsync(draft.ClarificationId, userId, ct);
-        if (pending is null)
-            return Failure(ErrorCodes.AiBlockExpired).PropagateError<HabitSetupAnswerContext?>();
-        var context = HabitSetupAnswerContext.FromValidatedAnswer(pending, definition, answer);
-        return context is null
-            ? Failure(ErrorCodes.AiBlockInvalidSelection).PropagateError<HabitSetupAnswerContext?>()
-            : Result.Success<HabitSetupAnswerContext?>(context);
-    }
-
     private async Task<ChatResponse> BuildPickListResponseAsync(ProcessUserChatCommand request,
         AiBlockDefinition definition, AiBlockAnswer answer, User? user, CancellationToken token)
     {
         using var compositionPhase = ChatTurnTimer.Measure(ChatPhase.Composition);
         var chosen = definition.Items.Where(item => answer.SelectedIds.Contains(item.Id)).ToArray();
-        var arguments = AskTool.BuildBulkArguments(definition.Action!, chosen);
+        var arguments = JsonSerializer.SerializeToElement(new Dictionary<string, object>
+        {
+            [definition.Action == "create_habits" ? "habits" : "revised_items"] = chosen.Select(item => item.Arguments).ToArray()
+        });
         var flags = await featureFlags.GetEnabledKeysForUserAsync(request.UserId, token);
-        var change = new ProposedChange("block-preview", "bulk_" + definition.Action, arguments);
         PendingAgentOperation? pending;
         using (ChatTurnTimer.Measure(ChatPhase.ToolCall))
-            pending = flags.Contains(FeatureFlagKeys.AiChangePlan) && registry is not null
-                ? await CompilePickListAsync(request, change, chosen.Length, registry, token)
-                : await PreviewPickListAsync(request, change.Kind, change.Arguments, chosen.Length, token);
+            pending = await PreviewPickListAsync(request, "bulk_" + definition.Action, arguments, chosen.Length, token);
         if (pending is null)
             throw new AnswerRejectedException(Failure(ErrorCodes.AiBlockPreviewUnavailable));
         if (flags.Contains(FeatureFlagKeys.AiBlockFirst))
@@ -344,28 +310,6 @@ public sealed class AiBlockAnswerService(
                 ? null : preview.Operation.Status.ToString())));
         return preview.Operation.Status == AgentOperationStatus.PendingConfirmation
             && preview.PendingOperation?.Items?.Count == chosen ? preview.PendingOperation : null;
-    }
-
-    /// <summary>
-    /// The preview of a pickList answer on the <c>ai_change_plan</c> path: the chosen items as one change of the bulk
-    /// kind of the action, through the compile flow of the chat round. The executor call is the one of the old path.
-    /// </summary>
-    private async Task<PendingAgentOperation?> CompilePickListAsync(ProcessUserChatCommand request, ProposedChange change,
-        int chosen, AiToolRegistry registry, CancellationToken token)
-    {
-        var compiled = await new ChangeListCompiler(registry).CompileAsync(request.UserId, [change], new HashSet<Guid>(),
-            async (calls, ct) =>
-            {
-                var results = new List<ChangeResult>(calls.Count);
-                foreach (var call in calls)
-                    results.Add(await PreviewPickListAsync(request, call.Name, call.Args, chosen, ct) is { } preview
-                        ? new ChangeResult(call.Id, preview, null)
-                        : new ChangeResult(call.Id, null, new ChangeError(call.Id, string.Empty, ErrorCodes.AiBlockPreviewUnavailable,
-                            "The chosen items have no preview.")));
-                return results;
-            },
-            pendingOperations, token);
-        return compiled.IsSuccess && compiled.Previews is [var preview] ? preview : null;
     }
 
     private async Task<ChatResponse?> ReadReplayAsync(IssuedAiBlock? block, AiBlockAnswer answer, ProcessUserChatCommand request, CancellationToken ct)
@@ -427,27 +371,12 @@ public sealed class AiBlockAnswerService(
         string.Join("\n", definition.Questions!.Select(question =>
             question.Prompt + "\n" + string.Join(", ", QuestionWords(question, answer))));
 
-    private static string[] AnswerWords(AiBlockDefinition definition, AiBlockAnswer answer) =>
-        definition.Form == AiBlockKinds.Question
-            ? [.. definition.Questions!.SelectMany(question => QuestionWords(question, answer))]
-            : [.. definition.Options.Where(option => answer.SelectedIds.Contains(option.Id)).Select(option => option.Label),
-                answer.FreeText ?? string.Empty];
-
     private static IEnumerable<string> QuestionWords(AiQuestion question, AiBlockAnswer answer)
     {
         var value = answer.Answers!.Single(value => value.QuestionId == question.Id);
         var labels = question.Options?.Where(option => value.SelectedIds?.Contains(option.Id) == true)
             .Select(option => option.Label) ?? [];
         return labels.Append(value.FreeText ?? string.Empty);
-    }
-
-    private async Task<CrisisLocales> DetectCrisisTurnAsync(Guid userId, string message, CancellationToken ct)
-    {
-        var locales = CrisisSupportGuard.Detect(message);
-        if (locales == CrisisLocales.None)
-            return locales;
-        var enabledFlags = await featureFlags.GetEnabledKeysForUserAsync(userId, ct);
-        return CrisisSupportGuard.IsEnabled(locales, enabledFlags) ? locales : CrisisLocales.None;
     }
 
     public async Task CaptureAnsweredAsync(ProcessUserChatCommand request, CancellationToken ct)

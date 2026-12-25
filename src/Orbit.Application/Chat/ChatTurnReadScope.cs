@@ -36,10 +36,10 @@ public sealed class ChatTurnReadScope : IDisposable
     }
 
     public Task<IReadOnlyList<Habit>> ReadHabitsAsync(IGenericRepository<Habit> repository, DateOnly today,
-        bool includeChecklists, CancellationToken ct) => ReadHabitsAsync(async () =>
+        CancellationToken ct) => ReadHabitsAsync(async () =>
     {
         var candidates = await repository.ProjectAsync(habit => habit.UserId == UserId,
-            q => ChatHabitCandidate.Select(q, today, includeChecklists), ct);
+            q => ChatHabitCandidate.Select(q, today), ct);
         CompletedTodayIds = candidates.Where(candidate => candidate.CompletedToday).Select(candidate => candidate.Schedule.Id).ToHashSet();
         return candidates.OrderBy(candidate => candidate.Position).ThenBy(candidate => candidate.Schedule.Id)
             .Select(candidate => candidate.ToHabit(UserId)).ToArray();

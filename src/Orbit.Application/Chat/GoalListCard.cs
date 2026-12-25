@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text.RegularExpressions;
 using Orbit.Domain.Entities;
 using Orbit.Application.Goals.Services;
 
@@ -30,26 +29,6 @@ public record GoalListCardItem(
 
 public static partial class GoalListCardBuilder
 {
-    public const string PartsPromptInstruction = "After review_goals succeeds, or when the user asks to list goals, place [[orbit:goals]] on its own line where the goals block belongs. Never repeat its figures in text.";
-
-    public const string PromptInstruction = """
-        ## Goal list rendering (this client)
-        This app can display active goals and their projections. After review_goals succeeds, or when the user asks to list goals, write one short intro without repeating figures, then emit [[orbit:goals]] before optional follow-ups. Emit at most one directive. For other questions, answer normally.
-        """;
-
-    public static bool TryExtractDirective(string? message, out string stripped)
-    {
-        stripped = message ?? string.Empty;
-        if (string.IsNullOrEmpty(message))
-            return false;
-
-        if (!DirectiveRegex().IsMatch(message))
-            return false;
-
-        stripped = DirectiveRegex().Replace(message, string.Empty).Trim();
-        return true;
-    }
-
     public static GoalListCard Build(
         IReadOnlyList<Goal> activeGoals, DateOnly? userToday = null,
         int weekStartDay = 1, bool includeProjections = true, TimeZoneInfo? timeZone = null)
@@ -89,7 +68,4 @@ public static partial class GoalListCardBuilder
                 DaysToDeadline = null
             }).ToList()
         };
-
-    [GeneratedRegex(@"\[\[orbit:goals\]\]", RegexOptions.IgnoreCase)]
-    private static partial Regex DirectiveRegex();
 }

@@ -5,6 +5,7 @@ using Orbit.Application.Chat;
 using Orbit.Application.Chat.Commands;
 using Orbit.Application.Chat.Models;
 using Orbit.Application.Common;
+using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Models;
 
@@ -33,7 +34,7 @@ public partial class AiBlockAnswerServiceTests
     {
         var block = Questions();
         var answer = QuestionAnswer(block.Id);
-        var result = await Service.PrepareAsync(Request(block.Id, []) with { BlockAnswer = answer }, default);
+        var result = await Service.PrepareAsync(Request(block.Id, []) with { BlockAnswer = answer }, Clean, Clean, default);
         result.IsSuccess.Should().BeTrue();
         using var data = JsonDocument.Parse(result.Value.Message);
         var values = data.RootElement.GetProperty("answers");
@@ -50,7 +51,7 @@ public partial class AiBlockAnswerServiceTests
     public async Task QuestionAnswer_StoresReadableLinesForTheHistoryAndKeepsTheStructuredMessageForTheModel()
     {
         var block = Questions();
-        var result = await Service.PrepareAsync(Request(block.Id, []) with { BlockAnswer = QuestionAnswer(block.Id) }, default);
+        var result = await Service.PrepareAsync(Request(block.Id, []) with { BlockAnswer = QuestionAnswer(block.Id) }, Clean, Clean, default);
         result.IsSuccess.Should().BeTrue();
         result.Value.Message.Should().StartWith("{\"form\":\"question\"");
         result.Value.DisplayMessage.Should().Be("When?\nMorning\n\nEnergy?\n3\n\nDuration?\n0.3 hours\n\nReady?\nNo");
@@ -65,7 +66,7 @@ public partial class AiBlockAnswerServiceTests
         var block = Questions();
         var answer = QuestionAnswer(block.Id) with { Answers = [new("choice", ["a"]), new("scale", Number: 3), new("slider", Number: 0.3m), new("yes", Boolean: true)] };
         var request = Request(block.Id, []) with { BlockAnswer = answer, ClientContext = new(Locale: locale) };
-        var result = await Service.PrepareAsync(request, default);
+        var result = await Service.PrepareAsync(request, Clean, Clean, default);
         result.Value.DisplayMessage.Should().EndWith("Ready?\n" + expected);
     }
 
@@ -74,7 +75,7 @@ public partial class AiBlockAnswerServiceTests
     {
         var block = Questions();
         var answer = QuestionAnswer(block.Id) with { Answers = [new("choice", ["a"]), new("scale", Number: 3), new("slider", Number: 0.3m), new("yes", FreeText: "Maybe")] };
-        var result = await Service.PrepareAsync(Request(block.Id, []) with { BlockAnswer = answer }, default);
+        var result = await Service.PrepareAsync(Request(block.Id, []) with { BlockAnswer = answer }, Clean, Clean, default);
         result.Value.DisplayMessage.Should().EndWith("Ready?\nMaybe");
     }
 
@@ -120,7 +121,7 @@ public partial class AiBlockAnswerServiceTests
             case "null": values[0] = null!; break;
         }
         if (defect != "missing") answer = answer with { Answers = values };
-        var result = await Service.PrepareAsync(Request(block.Id, []) with { BlockAnswer = answer }, default);
+        var result = await Service.PrepareAsync(Request(block.Id, []) with { BlockAnswer = answer }, Clean, Clean, default);
         result.ErrorCode.Should().Be(ErrorCodes.AiBlockInvalidSelection);
         await _store.DidNotReceiveWithAnyArgs().MarkAnsweredAsync(default, default, default, default);
         await _quota.DidNotReceiveWithAnyArgs().TryConsumeAiMessage(default, default!, default);
@@ -145,7 +146,7 @@ public partial class AiBlockAnswerServiceTests
             .Returns(disabled ? [FeatureFlagKeys.AiAskBlocksDisabled] : partsDisabled ? [FeatureFlagKeys.AiPartsDisabled] : []);
         var request = Request(block.Id, []) with { BlockAnswer = answer, ClientContext = new(SupportsParts: true, PartKinds: supported ? ["question"] : ["choice"]) };
 
-        var result = await Service.PrepareAsync(request, default);
+        var result = await Service.PrepareAsync(request, Clean, Clean, default);
 
         result.IsSuccess.Should().BeTrue();
         result.Value.IsReplay.Should().BeTrue();
@@ -158,23 +159,29 @@ public partial class AiBlockAnswerServiceTests
         }
         await _quota.DidNotReceiveWithAnyArgs().TryConsumeAiMessage(default, default!, default);
         var changed = await Service.PrepareAsync(request with
-        { BlockAnswer = answer with { Answers = [new("choice", ["b"]), .. answer.Answers!.Skip(1)] } }, default);
+        { BlockAnswer = answer with { Answers = [new("choice", ["b"]), .. answer.Answers!.Skip(1)] } }, Clean, Clean, default);
         changed.ErrorCode.Should().Be(ErrorCodes.AiBlockAnswered);
     }
 
     [Theory]
     [InlineData("I want to hurt myself")]
     [InlineData("Quero me machucar")]
-    public async Task QuestionAnswer_CustomCrisisTextBypassesQuotaAndModeration(string text)
+    public async Task QuestionAnswer_CustomCrisisTextIsCheckedAndBypassesTheQuota(string text)
     {
         var block = Questions();
         var answer = QuestionAnswer(block.Id) with { Answers = [new("choice", FreeText: text), .. QuestionAnswer(block.Id).Answers!.Skip(1)] };
-        var checkedInput = false;
-        var result = await Service.PrepareAsync(Request(block.Id, []) with { BlockAnswer = answer }, default,
-            (_, _) => { checkedInput = true; throw new InvalidOperationException(); });
+        var checkedTexts = new List<string>();
+        Task<Result<ChatInputCheck>> Check(string checkedText, CancellationToken token)
+        {
+            checkedTexts.Add(checkedText);
+            return WordList(checkedText, token);
+        }
+
+        var result = await Service.PrepareAsync(Request(block.Id, []) with { BlockAnswer = answer }, Check, Check, default);
+
         result.IsSuccess.Should().BeTrue();
         result.Value.Crisis.Should().NotBe(CrisisLocales.None);
-        checkedInput.Should().BeFalse();
+        checkedTexts.Should().ContainSingle().Which.Should().Contain(text);
         await _quota.DidNotReceiveWithAnyArgs().TryConsumeAiMessage(default, default!, default);
     }
 }

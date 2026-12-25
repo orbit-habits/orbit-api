@@ -83,7 +83,7 @@ public sealed class ChatImageTurnHttpTests
         modelRequest.ImageData.Should().Equal(image);
         modelRequest.UserId.Should().Be(factory.UserId);
         factory.CompletedTerminalEvents.Should().ContainSingle().Which.Should().Contain("\"type\":\"final\"");
-        await factory.Previews.Received(1).GetLastConversationPreviewsAsync(factory.UserId, conversationId, Arg.Any<CancellationToken>());
+        await factory.Previews.Received(1).GetConversationPreviewsAsync(factory.UserId, conversationId, Arg.Any<CancellationToken>());
     }
 
     private static HttpRequestMessage AndroidStreamRequest(byte[] image, string encodedFileName, out Guid conversationId)
@@ -274,14 +274,12 @@ public sealed class ChatImageTurnHttpTests
             var scopes = Substitute.For<IServiceScopeFactory>();
             scopes.CreateScope().Returns(scope);
             return new ProcessUserChatCommandHandler(
-                new ChatDataDependencies(habits, goals, users, Substitute.For<IGenericRepository<Tag>>(),
-                    Substitute.For<IGenericRepository<ChecklistTemplate>>(), flags),
-                new ChatAiDependencies(model, new AiToolRegistry([]), Substitute.For<ISystemPromptBuilder>(), catalog),
+                new ChatDataDependencies(habits, goals, users, Substitute.For<IGenericRepository<Tag>>(), flags),
+                new ChatAiDependencies(model, new AiToolRegistry([]), catalog),
                 new ChatExecutionDependencies(dates, Substitute.For<IUserStreakService>(), payGate, work,
-                    scopes, operationPort, clarifications,
-                    progress, gamification, mediator, Substitute.For<IProductAnalytics>(),
+                    scopes, operationPort, gamification, mediator, Substitute.For<IProductAnalytics>(),
                     Substitute.For<IHabitScheduleLogReader>(), Substitute.For<IIssuedAiBlockStore>(), Previews),
-                Substitute.For<ILogger<ProcessUserChatCommandHandler>>(), config,
+                Substitute.For<ILogger<ProcessUserChatCommandHandler>>(),
                 ModerationTestDouble.Clean(), Substitute.For<IConversationTurnRecorder>());
         }
     }

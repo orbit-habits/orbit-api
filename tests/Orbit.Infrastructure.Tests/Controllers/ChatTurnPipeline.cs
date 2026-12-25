@@ -35,7 +35,6 @@ internal static class ChatTurnPipeline
             .AddSingleton(Substitute.For<IAgentOperationExecutor>())
             .AddSingleton(Substitute.For<IFeatureFlagService>())
             .AddSingleton(Substitute.For<IUserStreakService>())
-            .AddSingleton(Substitute.For<ISystemPromptBuilder>())
             .AddSingleton(Substitute.For<IPendingClarificationStore>())
             .AddSingleton(Substitute.For<IPendingAgentOperationStore>())
             .AddSingleton(Substitute.For<IHabitScheduleLogReader>())

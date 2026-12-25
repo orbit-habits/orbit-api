@@ -41,7 +41,6 @@
     <None Update="Fixtures/Chat/OfferDeadlineRequest.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/Memory/*.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../Orbit.Application.Tests/Fixtures/ProactiveOffers/offers-goal-gap-en-r2.json" Link="Fixtures/Chat/GoalRead.json" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="../Orbit.Application.Tests/Fixtures/TerminalReads/*.json.gz" Link="Fixtures/TerminalReads/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../Orbit.Application.Tests/Fixtures/BrainDumps/*.json" Link="Fixtures/BrainDumps/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
@@ -50,12 +49,11 @@
     <ProjectReference Include="..\..\src\Orbit.Application\Orbit.Application.csproj" />
     <ProjectReference Include="..\..\src\Orbit.Domain\Orbit.Domain.csproj" />
     <ProjectReference Include="..\..\src\Orbit.Api\Orbit.Api.csproj" />
-    <ProjectReference Include="..\..\bench\Orbit.ChangeListProbe\Orbit.ChangeListProbe.csproj" />
     <ProjectReference Include="..\..\bench\Orbit.RateLimitProof\Orbit.RateLimitProof.csproj" />
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Include="../Shared/ChatRankingWorkload.cs" Link="Common/ChatRankingWorkload.cs" />
+    <Compile Include="../Shared/ChatTurnWorkload.cs" Link="Common/ChatTurnWorkload.cs" />
     <Compile Include="../Shared/CommandRepository.cs" Link="Common/CommandRepository.cs" />
     <Compile Include="../Shared/SupportRateLimit.cs" Link="Common/SupportRateLimit.cs" />
     <Compile Include="../Shared/SameTitleDetailWriters.cs" Link="Common/SameTitleDetailWriters.cs" />

@@ -123,7 +123,7 @@
         "checklist_item",
         "new_parent"
       ],
-      "description": "Optional explicit placement choice for an addition to parent_habit_id. Omit to use the server recommendation. Preserve every other proposal field when switching."
+      "description": "Optional explicit placement choice for an addition to parent_habit_id. Omit it to make a sub-habit. Preserve every other proposal field when switching."
     },
     "reminder_enabled": {
       "type": "boolean"
@@ -387,7 +387,7 @@
               "checklist_item",
               "new_parent"
             ],
-            "description": "Optional explicit placement choice for an addition to parent_habit_id. Omit to use the server recommendation. Preserve every other proposal field when switching."
+            "description": "Optional explicit placement choice for an addition to parent_habit_id. Omit it to make a sub-habit. Preserve every other proposal field when switching."
           },
           "reminder_enabled": {
             "type": "boolean"
@@ -651,7 +651,7 @@
                     "checklist_item",
                     "new_parent"
                   ],
-                  "description": "Optional explicit placement choice for an addition to parent_habit_id. Omit to use the server recommendation. Preserve every other proposal field when switching."
+                  "description": "Optional explicit placement choice for an addition to parent_habit_id. Omit it to make a sub-habit. Preserve every other proposal field when switching."
                 },
                 "reminder_enabled": {
                   "type": "boolean"
@@ -915,7 +915,7 @@
                           "checklist_item",
                           "new_parent"
                         ],
-                        "description": "Optional explicit placement choice for an addition to parent_habit_id. Omit to use the server recommendation. Preserve every other proposal field when switching."
+                        "description": "Optional explicit placement choice for an addition to parent_habit_id. Omit it to make a sub-habit. Preserve every other proposal field when switching."
                       },
                       "reminder_enabled": {
                         "type": "boolean"
@@ -1179,7 +1179,7 @@
                                 "checklist_item",
                                 "new_parent"
                               ],
-                              "description": "Optional explicit placement choice for an addition to parent_habit_id. Omit to use the server recommendation. Preserve every other proposal field when switching."
+                              "description": "Optional explicit placement choice for an addition to parent_habit_id. Omit it to make a sub-habit. Preserve every other proposal field when switching."
                             },
                             "reminder_enabled": {
                               "type": "boolean"

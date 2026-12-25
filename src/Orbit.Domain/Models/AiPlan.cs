@@ -1,7 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Nodes;
-using Orbit.Domain.Common;
 
 namespace Orbit.Domain.Models;
 
@@ -25,12 +24,6 @@ public sealed record AiPlan(Guid Id, string Title, IReadOnlyList<AiPlanStep> Ste
             && step.Status is "pending" or "running" or "done" or "failed" or "skipped"
             && step.PendingOperationId != Guid.Empty)
         && Steps.Select(step => step.Id).Distinct(StringComparer.Ordinal).Count() == Steps.Count;
-
-    public static Result<AiPlan> Create(string title, IReadOnlyList<AiPlanStep> steps)
-    {
-        var plan = new AiPlan(Guid.NewGuid(), title, steps.ToArray());
-        return plan.IsValid() ? Result.Success(plan) : Result.Failure<AiPlan>("Plan is invalid.");
-    }
 
     public AiPlan Change(string stepId, string status, string? callId = null, Guid? pendingId = null)
     {

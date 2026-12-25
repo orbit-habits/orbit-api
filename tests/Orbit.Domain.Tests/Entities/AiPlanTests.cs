@@ -20,14 +20,4 @@ public class AiPlanTests
         var recorded = ConversationTurn.Create(Guid.NewGuid(), Guid.NewGuid(), "assistant", DateTime.UtcNow, null, null, "[]", response);
         recorded.IsSuccess.Should().Be(valid);
     }
-
-    [Theory]
-    [InlineData("query_habits", false)]
-    [InlineData("Read\nhabits", false)]
-    [InlineData("Read habits", true)]
-    public void PlanFactory_GuardsPersonFacingText(string text, bool valid)
-    {
-        AiPlan.Create("Your progress", [new("1", text, "pending", "query_habits", "execution"),
-            new("2", "Read goals", "pending", "query_goals", "execution")]).IsSuccess.Should().Be(valid);
-    }
 }

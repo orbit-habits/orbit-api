@@ -57,12 +57,7 @@ public sealed class AdaptivePlacementTests
         var boundItem = operation == "bulk_create_habits" ? bound.GetProperty("habits")[0] : bound;
         if (supported == true)
         {
-            var expected = pattern switch
-            {
-                "checklists" => HabitPlacement.ChecklistItem,
-                "flat" => HabitPlacement.NewParent,
-                _ => HabitPlacement.SubHabit
-            };
+            const string expected = HabitPlacement.SubHabit;
             item.Placement!.Selected.Should().Be(expected);
             item.Placement.Recommended.Should().Be(expected);
             item.Placement.Alternatives.Should().BeEquivalentTo(
@@ -155,12 +150,7 @@ public sealed class AdaptivePlacementTests
         var preview = (await previewer.PreviewAsync(context.UserId, operation, current, clientContext: new(SupportsPendingOperationPlacement: true))).Value!;
         preview.Should().NotBeNull();
         var originalPlacement = preview.Items!.Single().Placement!;
-        originalPlacement.Recommended.Should().Be(pattern switch
-        {
-            "checklists" => HabitPlacement.ChecklistItem,
-            "flat" => HabitPlacement.NewParent,
-            _ => HabitPlacement.SubHabit
-        });
+        originalPlacement.Recommended.Should().Be(HabitPlacement.SubHabit);
         originalPlacement.Reason.Keys.Should().BeEquivalentTo("en", "pt-BR");
         current = preview.ExecutionArguments ?? current;
         var pendingId = Guid.NewGuid();
@@ -199,40 +189,23 @@ public sealed class AdaptivePlacementTests
     }
 
     [Theory]
-    [InlineData("checklists", "sub_habit")]
-    [InlineData("children", "checklist_item")]
-    public void DestinationStructure_TakesPrecedenceOverAccountPattern(string pattern, string expected)
+    [InlineData("checklists", 0)]
+    [InlineData("children", 1)]
+    [InlineData("flat", 2)]
+    [InlineData("empty", 0)]
+    public void ANewItemWithAParent_GoesInsideItInEachKindOfAccount(string pattern, int children)
     {
         using var context = new HeldWriteTestContext();
         AddPattern(context, pattern);
-        if (expected == HabitPlacement.ChecklistItem) context.Habit.UpdateChecklist([new("Coffee", false)]);
-        else context.Records.Add(Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, context.UserId,
-            "Coffee", FrequencyUnit.Day, 1, context.Today, ParentHabitId: context.Habit.Id)).Value);
-        HabitPlacementRecommendation.For(context.Habit, context.Records.OfType<Habit>().ToArray())
-            .Recommended.Should().Be(expected);
-    }
+        context.Habit.UpdateChecklist([new("Coffee", false)]);
+        for (var index = 0; index < children; index++)
+            context.Records.Add(Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, context.UserId, $"Part {index}", FrequencyUnit.Day, 1, context.Today, ParentHabitId: context.Habit.Id)).Value);
 
-    [Fact]
-    public void Pattern_ReportsUnstructuredLeavesWithoutTreatingThemAsSeparateParents()
-    {
-        using var context = new HeldWriteTestContext();
-        AddPattern(context, "children");
-        var habits = context.Records.OfType<Habit>().Where(habit => habit.UserId == context.UserId).ToArray();
-        var pattern = HabitStructurePattern.From(habits);
-        pattern.SubHabits.Should().Be(3);
-        pattern.Neither.Should().Be(4);
-        pattern.SeparateParents.Should().Be(1);
-        HabitPlacementRecommendation.For(context.Habit, habits).Recommended.Should().Be(HabitPlacement.SubHabit);
-    }
+        var placement = HabitPlacementRecommendation.For(context.Habit, context.Records.OfType<Habit>().ToArray());
 
-    [Fact]
-    public void Pattern_MostlySeparateParentsTakesPrecedenceOverAnIsolatedChecklist()
-    {
-        using var context = new HeldWriteTestContext();
-        AddPattern(context, "flat");
-        context.Records.OfType<Habit>().First(habit => habit.Title == "Routine 0").UpdateChecklist([new("Step", false)]);
-        HabitPlacementRecommendation.For(context.Habit, context.Records.OfType<Habit>().Where(habit => habit.UserId == context.UserId).ToArray())
-            .Recommended.Should().Be(HabitPlacement.NewParent);
+        placement.Selected.Should().Be(HabitPlacement.SubHabit);
+        placement.Recommended.Should().Be(HabitPlacement.SubHabit);
+        placement.Reason["en"].Should().Be(children switch { 0 => "Sub-habits let you track each part of your routine.", 1 => "You already keep a sub-habit here.", _ => "You already keep 2 sub-habits here." });
     }
 
     [Fact]
@@ -268,18 +241,13 @@ public sealed class AdaptivePlacementTests
         context.ForeignHabit.ChecklistItems.Should().BeEmpty();
     }
 
-    [Fact]
-    public void PromptFacts_ContainCompleteDestinationAndExcludeOtherAccounts()
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    [InlineData(null)]
+    public void AppendValidator_RejectsEmptyText(string? text)
     {
-        using var context = new HeldWriteTestContext();
-        context.Habit.UpdateChecklist([new("Coffee", true)]);
-        var text = HabitPlacementContext.Build(context.Records.OfType<Habit>().Where(habit => habit.UserId == context.UserId).ToArray(), "Add Stretch to Read");
-        var json = JsonDocument.Parse(text[text.IndexOf('{')..]).RootElement;
-        json.GetProperty("pattern").GetProperty("Checklists").GetInt32().Should().Be(1);
-        var destination = json.GetProperty("destinations").EnumerateArray().Should().ContainSingle().Which;
-        destination.GetProperty("checklist_items")[0].GetProperty("text").GetString().Should().Be("Coffee");
-        destination.GetProperty("sub_habits").GetArrayLength().Should().Be(0);
-        text.Should().NotContain("Foreign");
+        new AppendChecklistItemCommandValidator().Validate(new AppendChecklistItemCommand(Guid.NewGuid(), Guid.NewGuid(), text!)).IsValid.Should().BeFalse();
     }
 
     private static void AddPattern(HeldWriteTestContext context, string pattern)

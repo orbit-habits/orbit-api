@@ -26,7 +26,7 @@ public sealed partial class FirstTryPreviewTests
     [Theory]
     [InlineData("en", "Skip", "Every 2 hours")]
     [InlineData("pt-BR", "Pular", "A cada 2 horas")]
-    public async Task ConversationRecordAndModelText_HoldTheLocalizedValuesOfToday(string locale, string skip, string reminder)
+    public async Task ConversationRecord_HoldsTheLocalizedValuesOfToday(string locale, string skip, string reminder)
     {
         var client = OfferClient(locale);
         var startedAt = DateTime.UtcNow;
@@ -42,9 +42,6 @@ public sealed partial class FirstTryPreviewTests
         _factory.Context.ChangeTracker.Clear();
         var stored = await _factory.Context.ConversationTurns.AsNoTracking().SingleAsync(row => row.Role == "assistant");
         DisplayedValues(stored.ToolResultsJson).Should().Equal(skip, reminder);
-        var history = await recorder.LoadHistoryAsync(_userId, _conversationId);
-        DisplayedValues(history.Value.Messages.Single(message => message.Role == "assistant").ModelContext!.Json)
-            .Should().Equal(skip, reminder);
         var outcomes = JsonSerializer.Deserialize<ConversationPreviewOutcome[]>(stored.PreviewOutcomesJson)!;
         outcomes.Should().HaveCount(2);
         outcomes.Select(outcome => outcome.Arguments.GetRawText()).Should().NotContain(text => text.Contains(skip) || text.Contains(reminder),
@@ -119,8 +116,8 @@ public sealed partial class FirstTryPreviewTests
             {
                 PreviewFingerprint = LegacyFingerprint + operationId
             };
-            var revision = _store.GetRevision(_userId, preview.Id)!;
-            _store.Revise(_userId, preview.Id, revision.OperationFingerprint, revision.ArgumentsJson, revision.OperationFingerprint,
+            var fingerprint = AgentOperationFingerprint.Compute(stored.OperationId, stored.Arguments.GetRawText());
+            _store.Revise(_userId, preview.Id, fingerprint, stored.Arguments.GetRawText(), fingerprint,
                 revised.PreviewFingerprint!, revised).Should().BeTrue();
             _store.Confirm(_userId, preview.Id).Should().NotBeNull();
             _store.RecordExecution(_userId, preview.Id, new AgentOperationResult(operationId, operationId, AgentRiskClass.Low,

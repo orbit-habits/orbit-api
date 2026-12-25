@@ -179,6 +179,7 @@ public sealed partial class PendingOperationChangePreviewer(
                 actualChangeCount = fields.Count;
                 AddProposedFields(fields, habit, effective, itemChanges,
                     operationId, arguments, isRevised, revisedItems);
+                AddPeriodOfCount(fields, habit.Id, habit.Title, HabitValues(effective));
             }
             else
             {
@@ -321,6 +322,13 @@ public sealed partial class PendingOperationChangePreviewer(
         if (target is null && new[] { HabitId, "goal_id", "tag_id" }.Any(field => arguments.TryGetProperty(field, out _)))
             return null;
         var built = AgentArgumentPreview.Build(operationId, arguments, target, EditableSchema(operationId));
+        if (operationId == "update_habit" && target is not null && built?.Items is [var item])
+        {
+            var fields = item.Fields.ToList();
+            AddPeriodOfCount(fields, target.EntityId, target.EntityName, target.CurrentValues);
+            if (fields.Count > item.Fields.Count)
+                built = BuildPreview(operationId, built.Changes.ToList(), [item with { Fields = fields }]);
+        }
         return await BindDependenciesAsync(userId, operationId, arguments, built, ct);
     }
 
@@ -483,7 +491,8 @@ public sealed partial class PendingOperationChangePreviewer(
             var habit = habits.FirstOrDefault();
             if (habit is null)
                 return null;
-            return TargetHabit(habit, readsTags);
+            var target = TargetHabit(habit, readsTags);
+            return NamesPlace(arguments) ? target with { CurrentValues = await WithPlaceAsync(target.CurrentValues, habit, cancellationToken) } : target;
         }
 
         if (TryReadId(arguments, "goal_id", out var goalId))
@@ -662,6 +671,33 @@ public sealed partial class PendingOperationChangePreviewer(
             field != "delete" && !(operationId == "bulk_skip_habits" && habit.Schedule is HabitSchedule.OneTime or HabitSchedule.General));
     }
 
+    /// <summary>
+    /// A new count needs its period to mean something: "3" is "3 times a week". A call can send the count alone, so the
+    /// row gets the period that the habit keeps. The old value equals the new value, so the row names no second change.
+    /// </summary>
+    private static void AddPeriodOfCount(List<PendingOperationChange> fields, Guid habitId, string title,
+        IReadOnlyDictionary<string, string?> values)
+    {
+        if (fields.TrueForAll(field => field.Field != FrequencyQuantityField)
+            || fields.Exists(field => field.Field == FrequencyUnitField)
+            || string.IsNullOrEmpty(values.GetValueOrDefault(FrequencyUnitField)))
+            return;
+        foreach (var name in (string[])[FrequencyUnitField, IsFlexible, "days"])
+        {
+            if (fields.Exists(field => field.Field == name))
+                continue;
+            var value = values.GetValueOrDefault(name) ?? string.Empty;
+            object typed = name switch
+            {
+                IsFlexible => value == "true",
+                "days" => value.Split(", ", StringSplitOptions.RemoveEmptyEntries),
+                _ => value
+            };
+            fields.Add(new PendingOperationChange(habitId, title, name, value, value,
+                name == IsFlexible ? JsonSchemaTypes.Boolean : "text", JsonSerializer.SerializeToElement(typed), IsEditable: false));
+        }
+    }
+
     private static void AddProposedFields(List<PendingOperationChange> fields, Habit habit,
         Habit effective, BulkHabitChanges changes, string operationId, JsonElement arguments,
         bool isRevised, JsonElement revisedItems)
@@ -798,8 +834,8 @@ public sealed partial class PendingOperationChangePreviewer(
             var name = habit.ValueKind == JsonValueKind.Object
                 && habit.TryGetProperty("title", out var title) ? title.ToString() : string.Empty;
             var fields = habit.ValueKind == JsonValueKind.Object ? CreationFields(habit, name) : [];
-            var (parentFingerprint, parentOptions) = AddCreationParent(arguments, habit, parents, name, fields, errors);
-            var (existing, reuseOptions) = AddCreationReuse(habit, parents, name, fields, errors);
+            var parentFingerprint = AddCreationParent(arguments, habit, parents, name, fields, errors);
+            var existing = AddCreationReuse(habit, parents, name, fields, errors);
             var reuseFingerprint = await BindCreationReuseAsync(userId, habit, existing, parents, fields, cancellationToken);
             if (reuseFingerprint is null) return null;
             parentFingerprint += reuseFingerprint;
@@ -816,8 +852,6 @@ public sealed partial class PendingOperationChangePreviewer(
                 existing?.Title ?? name, fields, AgentOperationFingerprint.Compute(BulkCreateHabits + parentFingerprint,
                     ProactiveProposal.StripMetadata(habit).GetRawText()),
                 RemovesData: false, ValidationErrors: errors.Count > 0 ? errors : null,
-                FieldOptions: parentOptions is null && reuseOptions is null ? null
-                    : new[] { parentOptions, reuseOptions }.OfType<PendingOperationFieldOptions>().ToArray(),
                 EntityEmoji: entityEmoji, HabitType: CreationHabitType(arguments, habit, command.Habits[index], existing, parents)));
         }
         return BuildPreview(BulkCreateHabits, items.SelectMany(item => item.Fields)
@@ -871,14 +905,12 @@ public sealed partial class PendingOperationChangePreviewer(
         var names = new HashSet<string>();
         foreach (var habit in CreationNodes(habits))
         {
-            ids.UnionWith(DependencyIds(habit, HabitId, HabitHeadingParents.ExistingCandidatesField));
+            ids.UnionWith(DependencyIds(habit, HabitId));
             var value = CreationParentValue(arguments, habit);
             if (value.ValueKind != JsonValueKind.String)
                 continue;
             if (Guid.TryParse(value.GetString(), out var id))
                 ids.Add(id);
-            else if (habit.TryGetProperty(HabitHeadingParents.CandidateIdsField, out _))
-                ids.UnionWith(DependencyIds(habit, HabitHeadingParents.CandidateIdsField));
             else
                 names.Add(value.GetString()!.ToLowerInvariant());
         }
@@ -899,58 +931,28 @@ public sealed partial class PendingOperationChangePreviewer(
         habit.ValueKind == JsonValueKind.Object && habit.TryGetProperty(ParentHabitId, out var parent)
             || arguments.TryGetProperty(ParentHabitId, out parent) ? parent : default;
 
-    private static (string Fingerprint, PendingOperationFieldOptions? Options) AddCreationParent(JsonElement arguments, JsonElement habit, IReadOnlyList<Habit> parents,
+    private static string AddCreationParent(JsonElement arguments, JsonElement habit, IReadOnlyList<Habit> parents,
         string name, List<PendingOperationChange> fields, List<PendingOperationValidationError> errors)
     {
-        var parentValue = CreationParentValue(arguments, habit);
-        var isParentId = parentValue.ValueKind == JsonValueKind.String && Guid.TryParse(parentValue.GetString(), out _);
-        var parent = isParentId && Guid.TryParse(parentValue.GetString(), out var id)
+        var value = CreationParentValue(arguments, habit);
+        var parent = value.ValueKind == JsonValueKind.String && Guid.TryParse(value.GetString(), out var id)
             ? parents.FirstOrDefault(candidate => candidate.Id == id) : null;
-        var parentFingerprint = parent is null ? string.Empty : FingerprintHabit(parent);
-        var unresolved = parentValue.ValueKind == JsonValueKind.String && !isParentId;
-        var candidateIds = habit.ValueKind == JsonValueKind.Object
-            ? DependencyIds(habit, HabitHeadingParents.CandidateIdsField) : [];
-        var candidates = unresolved ? HabitHeadingParents.Candidates(parentValue.GetString()!,
-            candidateIds.Count > 0 ? parents.Where(candidate => candidateIds.Contains(candidate.Id)).ToArray() : parents) : [];
-        var requiresChoice = unresolved && (candidateIds.Count > 0 || candidates.Count > 1);
-        fields.Add(new PendingOperationChange(parent?.Id ?? Guid.Empty, name, ParentHabitId, null,
-            parent?.Title ?? (requiresChoice ? parentValue.GetString() : "No parent"), "text",
-            parent is not null || requiresChoice ? parentValue.Clone() : JsonSerializer.SerializeToElement<string?>(null), true));
-        if (requiresChoice)
-            errors.Add(new PendingOperationValidationError(ParentHabitId, "parent_choice_required",
-                "Choose a parent habit or No parent."));
-        else if (unresolved || isParentId && parent is null)
+        fields.Add(new PendingOperationChange(parent?.Id ?? Guid.Empty, name, ParentHabitId, null, parent?.Title ?? "No parent", "text",
+            parent is not null ? value.Clone() : JsonSerializer.SerializeToElement<string?>(null), true));
+        if (value.ValueKind == JsonValueKind.String && parent is null)
             errors.Add(new PendingOperationValidationError(ParentHabitId, "parent_not_found", "Parent habit not found."));
-        if (!requiresChoice)
-            return (parentFingerprint, SuggestedParentOptions(habit, parent));
-        var options = candidates.OrderBy(candidate => candidate.Id)
-            .Select(candidate => new PendingOperationFieldOption(JsonSerializer.SerializeToElement(candidate.Id), candidate.Title))
-            .Append(new PendingOperationFieldOption(JsonSerializer.SerializeToElement<string?>(null), "No parent")).ToArray();
-        parentFingerprint = string.Join('|', candidates.OrderBy(candidate => candidate.Id).Select(FingerprintHabit));
-        return (parentFingerprint, new PendingOperationFieldOptions(ParentHabitId, true, options));
+        return parent is null ? string.Empty : FingerprintHabit(parent);
     }
 
-    private static PendingOperationFieldOptions? SuggestedParentOptions(JsonElement source, Habit? parent) =>
-        parent is not null && source.TryGetProperty(HabitHeadingParents.SuggestedParentField, out var suggested) && suggested.ValueKind == JsonValueKind.True
-            ? new(ParentHabitId, false, [new(JsonSerializer.SerializeToElement(parent.Id), parent.Title), new(JsonSerializer.SerializeToElement<string?>(null), "No parent")])
-            : null;
-
-    private static (Habit? Existing, PendingOperationFieldOptions? Options) AddCreationReuse(JsonElement source,
+    private static Habit? AddCreationReuse(JsonElement source,
         IReadOnlyList<Habit> known, string name, List<PendingOperationChange> fields, List<PendingOperationValidationError> errors)
     {
-        if (!source.TryGetProperty(HabitId, out var value)) return (null, null);
+        if (!source.TryGetProperty(HabitId, out var value)) return null;
         var field = fields.FindIndex(field => field.Field == HabitId);
-        if (Guid.TryParse(value.ToString(), out var id))
-        {
-            var existing = known.FirstOrDefault(habit => habit.Id == id);
-            if (existing is null) errors.Add(new(HabitId, "habit_not_found", "Habit not found."));
-            if (field >= 0) fields[field] = fields[field] with { NewValue = existing?.Title ?? name, IsEditable = false };
-            return (existing, null);
-        }
-        var ids = DependencyIds(source, HabitHeadingParents.ExistingCandidatesField);
-        var candidates = known.Where(habit => ids.Contains(habit.Id)).OrderBy(habit => habit.Id).ToArray();
-        errors.Add(new(HabitId, "habit_choice_required", "Choose an existing habit in the preview."));
-        return (null, new(HabitId, true, candidates.Select(habit => new PendingOperationFieldOption(JsonSerializer.SerializeToElement(habit.Id), habit.Title)).ToArray()));
+        var existing = Guid.TryParse(value.ToString(), out var id) ? known.FirstOrDefault(habit => habit.Id == id) : null;
+        if (existing is null) errors.Add(new(HabitId, "habit_not_found", "Habit not found."));
+        if (field >= 0) fields[field] = fields[field] with { NewValue = existing?.Title ?? name, IsEditable = false };
+        return existing;
     }
 
     private static PendingOperationChangePreview? BuildPreview(

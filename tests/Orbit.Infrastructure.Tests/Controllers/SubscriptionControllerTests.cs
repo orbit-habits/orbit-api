@@ -75,8 +75,8 @@ public partial class SubscriptionControllerTests
         application.GetType("Orbit.Application.Subscriptions.Commands.ClaimAdRewardCommandHandler").Should().BeNull();
         application.GetType("Orbit.Application.Subscriptions.AdRewardResponse").Should().BeNull();
         typeof(User).GetMethod("GrantAdReward").Should().BeNull();
-        new AgentCatalogService().HasEquivalentControllerAction("SubscriptionController.ClaimAdReward")
-            .Should().BeFalse();
+        Services.AgentCatalogServiceTests.ControllerActionsOf(new AgentCatalogService())
+            .Should().NotContain("SubscriptionController.ClaimAdReward");
     }
 
     [Theory]

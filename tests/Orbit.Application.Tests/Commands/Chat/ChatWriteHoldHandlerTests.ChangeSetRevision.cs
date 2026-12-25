@@ -31,8 +31,8 @@ public sealed partial class ChatWriteHoldHandlerTests
         var siblingBefore = StoredMemberArguments(original.Arguments, "update_habit");
         after.Single(member => member.OperationId == "update_habit").Arguments.GetRawText().Should().Be(siblingBefore);
         after.Single(member => member.OperationId == "update_habit").Arguments.GetProperty("description").GetString().Should().Be("Quiet time");
-        after.Single(member => member.OperationId == "create_sub_habit").Arguments.GetProperty("reminder_times")[0].GetInt32().Should().Be(10);
-        after.Single(member => member.OperationId == "create_sub_habit").Arguments.GetProperty("due_time").GetString().Should().Be("21:30");
+        after.Single(member => member.OperationId == "bulk_create_habits").Arguments.GetProperty("habits")[0].GetProperty("reminder_times")[0].GetInt32().Should().Be(10);
+        after.Single(member => member.OperationId == "bulk_create_habits").Arguments.GetProperty("habits")[0].GetProperty("due_time").GetString().Should().Be("21:30");
         await _habitRepo.DidNotReceive().AddAsync(Arg.Any<Habit>(), Arg.Any<CancellationToken>());
         var confirmation = _pendingOperationStore.Confirm(_userId, pending.Id)!;
         var applied = await _executor.ExecuteAsync(new(_userId, stored.OperationId, stored.Arguments,

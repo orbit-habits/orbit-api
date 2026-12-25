@@ -29,8 +29,8 @@ public class ConversationPlanTests
         var proposal = pending.Create(fixture.User.Id, new AgentCatalogService().GetCapabilityByChatTool("create_habit")!,
             "create_habit", arguments, "Read", fingerprint, AgentExecutionSurface.Chat, new(fixture.ConversationId, capture.CreatedAtUtc));
         pending.Revise(fixture.User.Id, proposal.Id, fingerprint, arguments, fingerprint, "preview").Should().BeTrue();
-        var plan = AiPlan.Create("Reading", [new("1", "Prepare a preview", "done", "create_habit", "execution", "write"),
-            new("2", "Save reading", "pending", "create_habit", "approval", "write", proposal.Id)]).Value;
+        var plan = new AiPlan(Guid.NewGuid(), "Reading", [new("1", "Prepare a preview", "done", "create_habit", "execution", "write"),
+            new("2", "Save reading", "pending", "create_habit", "approval", "write", proposal.Id)]);
         await fixture.Store.RecordAsync(capture with { ResponseJson = JsonSerializer.Serialize(new ChatResponse(null, [], Plan: plan), AiPlan.JsonOptions) });
         (await Reload()).Steps.Last().Status.Should().Be("pending");
         if (decision == "rejected")
@@ -43,7 +43,7 @@ public class ConversationPlanTests
             (await store.ChangeAsync(fixture.User.Id, proposal.Id, finalStatus))!.Steps.Last().Status.Should().Be(finalStatus);
         }
         var final = await Reload();
-        final.Id.Should().Be(plan.Id);
+        final.Title.Should().Be("Reading");
         final.Steps.Select(step => step.Status).Should().Equal("done", finalStatus);
         var row = await fixture.Db.ConversationTurns.AsNoTracking().SingleAsync(row => row.Role == "assistant");
         AiPlan.Read(row.ResponseJson).Should().BeEquivalentTo(final);
@@ -59,8 +59,8 @@ public class ConversationPlanTests
     public async Task Plan_RecordingOffDoesNotStoreContentOrUpdatePriorTurns()
     {
         using var fixture = new ConversationTurnRecorderTests.Fixture(enabled: false);
-        var plan = AiPlan.Create("Private plan", [new("1", "Read habits", "done", "query_habits", "execution"),
-            new("2", "Read goals", "done", "query_goals", "execution")]).Value;
+        var plan = new AiPlan(Guid.NewGuid(), "Private plan", [new("1", "Read habits", "done", "query_habits", "execution"),
+            new("2", "Read goals", "done", "query_goals", "execution")]);
         var capture = fixture.Capture() with { ResponseJson = JsonSerializer.Serialize(new ChatResponse(null, [], Plan: plan), AiPlan.JsonOptions) };
         (await fixture.Store.RecordAsync(capture)).Should().BeFalse();
         (await fixture.Db.ConversationTurns.CountAsync()).Should().Be(0);

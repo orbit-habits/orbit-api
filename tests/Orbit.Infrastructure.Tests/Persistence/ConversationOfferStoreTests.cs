@@ -153,15 +153,12 @@ public sealed class ConversationOfferStoreTests
         var store = new ConversationOfferStore(stored, encryption);
         await store.IssueAsync(user.Id, conversation, fact, default);
         await store.IssueAsync(user.Id, conversation, fact, default);
-        (await store.IssuedAsync(user.Id, conversation, default)).Should().ContainSingle()
-            .Which.Action.OfferKey.Should().Be(key);
         (await store.FindIssuedAsync(user.Id, conversation, key, default)).Should().Be(fact);
         (await store.FindIssuedAsync(other.Id, conversation, key, default)).Should().BeNull();
         (await store.FindIssuedAsync(user.Id, Guid.NewGuid(), key, default)).Should().BeNull();
         (await store.FindIssuedAsync(user.Id, conversation, "unknown", default)).Should().BeNull();
         await store.DismissAsync(user.Id, conversation, [key], default);
         await store.IssueAsync(user.Id, conversation, fact, default);
-        (await store.IssuedAsync(user.Id, conversation, default)).Should().BeEmpty();
         (await store.FindIssuedAsync(user.Id, conversation, key, default)).Should().BeNull();
         (await store.DismissedAsync(user.Id, conversation, default)).Should().ContainSingle().Which.Should().Be(key);
         (await store.DismissedAsync(other.Id, conversation, default)).Should().BeEmpty();

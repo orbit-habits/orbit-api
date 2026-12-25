@@ -42,8 +42,8 @@ public partial class ProcessUserChatCommandHandlerTests
             ToolCalls = [new AiToolCall(tool.Name, "emoji_call", JsonDocument.Parse("""{"emoji":"✅","infer_from_title":false}""").RootElement)],
             ConversationContext = TestConversationContext
         });
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
-                Arg.Any<IReadOnlyList<AiToolCallResult>>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+        _aiIntentService.ContinueAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolOutput>>(),
+            Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(new AiResponse { TextMessage = "Done." }));
 
         var result = await handler.Handle(new ProcessUserChatCommand(UserId, "Set all habit emojis"), CancellationToken.None);

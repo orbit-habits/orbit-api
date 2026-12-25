@@ -16,13 +16,6 @@ public record AccountRowsCard(
 
 public static class AccountRowsCardBuilder
 {
-    public const string ProfileDirective = "[[orbit:account:profile]]";
-    public const string PlanDirective = "[[orbit:account:plan]]";
-    public const string ReferralDirective = "[[orbit:account:referral]]";
-    public const string PartsPromptInstruction = "After get_profile, get_subscription_overview, or get_referral_overview succeeds, place the matching [[orbit:account:profile]], [[orbit:account:plan]], or [[orbit:account:referral]] directive on its own line where the account block belongs. Never repeat its figures in text. Never mention prices or upgrade actions.";
-
-    public const string PromptInstruction = "For successful get_profile, get_subscription_overview, or get_referral_overview, write one short line without repeating account figures. Then emit the matching [[orbit:account:profile]], [[orbit:account:plan]], or [[orbit:account:referral]] directive before optional follow-ups. Never mention prices or upgrade actions.";
-
     public static AccountRowsCard Profile(ProfileResponse profile) =>
         new("profile",
         [
@@ -34,18 +27,6 @@ public static class AccountRowsCardBuilder
             new("themePreference", profile.ThemePreference, "enum"),
             new("aiSummary", profile.AiSummaryEnabled.ToString().ToLowerInvariant(), "boolean")
         ]);
-
-    public static AccountRowsCard Plan(ProfileResponse profile) =>
-        new("plan",
-        [
-            new("plan", profile.Plan == "free" ? "Free" : "Pro", "enum"),
-            new("trialEnd", Iso(profile.TrialEndsAt), "date"),
-            new("planExpiry", Iso(profile.PlanExpiresAt), "date"),
-            new("interval", profile.SubscriptionInterval, "enum"),
-            new("source", profile.SubscriptionSource, "enum"),
-            new("lifetime", profile.IsLifetimePro.ToString().ToLowerInvariant(), "boolean"),
-            new("astraAllowance", $"{profile.AiMessagesUsed}/{profile.AiMessagesLimit}", "count")
-        ], AiMessagesPeriod: profile.AiMessagesPeriod, AiMessagesResetsAt: profile.AiMessagesResetsAt);
 
     public static AccountRowsCard Referral(ReferralDashboardResponse dashboard) =>
         new("referral",

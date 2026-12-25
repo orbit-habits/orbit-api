@@ -1,11 +1,8 @@
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.FeatureExplanations;
-using Orbit.Application.Chat.References;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Goals.Services;
-using Microsoft.Extensions.Options;
-using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
 using Orbit.Infrastructure.AI;
 using Orbit.Infrastructure.Configuration;
@@ -29,11 +26,6 @@ public static partial class ServiceCollectionExtensions
         builder.Services.AddScoped<BudgetedAiCompletionClient>();
         builder.Services.AddScoped<IAudioTranscriptionService, AudioTranscriptionService>();
         builder.Services.AddScoped<IAiIntentService, AiIntentService>();
-        builder.Services.AddScoped(sp => new ChatReferenceDependencies(
-            sp.GetRequiredService<IOptions<AiSettings>>().Value.ShortReferences,
-            sp.GetRequiredService<IGenericRepository<Notification>>(),
-            sp.GetRequiredService<IGenericRepository<ApiKey>>(),
-            sp.GetRequiredService<IGenericRepository<HabitSkipUndo>>()));
         builder.Services.AddScoped<IHabitEmojiInferenceService, AiHabitEmojiInferenceService>();
         builder.Services.AddScoped<ISummaryService, AiSummaryService>();
         builder.Services.AddScoped<IRescheduleSuggestionService, AiRescheduleSuggestionService>();
@@ -55,7 +47,6 @@ public static partial class ServiceCollectionExtensions
         builder.Services.AddScoped<IPendingClarificationStore, PendingClarificationStore>();
         builder.Services.AddScoped<IIssuedAiBlockStore, IssuedAiBlockStore>();
         builder.Services.AddScoped<IConversationOfferStore, ConversationOfferStore>();
-        builder.Services.AddScoped<IAiTool, AskTool>();
         builder.Services.AddScoped<IAiTool, RevisePendingChangesTool>();
         builder.Services.AddScoped<Orbit.Api.Controllers.AgentPendingStores>();
         builder.Services.AddScoped<IAgentStepUpService, AgentStepUpService>();
@@ -143,6 +134,7 @@ public static partial class ServiceCollectionExtensions
         builder.Services.AddScoped<IAiTool, GetHabitMetricsTool>();
         builder.Services.AddScoped<IAiTool, GetPeriodAnalyticsTool>();
         builder.Services.AddScoped<IAiTool, GetHabitHistoryTool>();
+        builder.Services.AddScoped<IAiTool, Orbit.Application.Chat.Loop.GetHistoryTool>();
         builder.Services.AddScoped<Orbit.Application.Chat.ReadBlockFactory>();
         builder.Services.AddScoped<IReadQueryTokenService, Orbit.Infrastructure.Services.ReadQueryTokenService>();
         builder.Services.AddScoped<IAiTool, DescribeFeatureTool>();
@@ -155,7 +147,6 @@ public static partial class ServiceCollectionExtensions
         builder.Services.AddScoped<IAiTool, GetReferralCodeTool>();
         builder.Services.AddScoped<IAiTool, ManageFeatureFlagsTool>();
         builder.Services.AddScoped<AiToolRegistry>();
-        builder.Services.AddSingleton<ISystemPromptBuilder, SystemPromptBuilder>();
         builder.Services.AddSingleton<IFeatureExplanationService, FeatureExplanationService>();
     }
 
@@ -212,7 +203,6 @@ public static partial class ServiceCollectionExtensions
             new Orbit.Application.Chat.Commands.ChatAiDependencies(
                 sp.GetRequiredService<IAiIntentService>(),
                 sp.GetRequiredService<AiToolRegistry>(),
-                sp.GetRequiredService<ISystemPromptBuilder>(),
                 sp.GetRequiredService<IAgentCatalogService>()));
         builder.Services.AddScoped<Orbit.Application.Chat.Commands.ChatDataDependencies>(sp =>
             new Orbit.Application.Chat.Commands.ChatDataDependencies(
@@ -220,7 +210,6 @@ public static partial class ServiceCollectionExtensions
                 sp.GetRequiredService<IGenericRepository<Orbit.Domain.Entities.Goal>>(),
                 sp.GetRequiredService<IGenericRepository<Orbit.Domain.Entities.User>>(),
                 sp.GetRequiredService<IGenericRepository<Orbit.Domain.Entities.Tag>>(),
-                sp.GetRequiredService<IGenericRepository<Orbit.Domain.Entities.ChecklistTemplate>>(),
                 sp.GetRequiredService<IFeatureFlagService>()));
         builder.Services.AddScoped<Orbit.Application.Chat.Commands.ChatExecutionDependencies>(sp =>
             new Orbit.Application.Chat.Commands.ChatExecutionDependencies(
@@ -230,8 +219,6 @@ public static partial class ServiceCollectionExtensions
                 sp.GetRequiredService<IUnitOfWork>(),
                 sp.GetRequiredService<IServiceScopeFactory>(),
                 sp.GetRequiredService<IAgentOperationExecutor>(),
-                sp.GetRequiredService<IPendingClarificationStore>(),
-                sp.GetRequiredService<IGoalProgressReadSyncer>(),
                 sp.GetRequiredService<IGamificationService>(),
                 sp.GetRequiredService<MediatR.IMediator>(),
                 sp.GetRequiredService<IProductAnalytics>(),

@@ -26,7 +26,6 @@ using Orbit.Application.Chat.Commands;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Chat.FeatureExplanations;
-using Orbit.Application.Common;
 using Orbit.Application.Goals.Services;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
@@ -37,34 +36,22 @@ namespace Orbit.Infrastructure.Tests.Controllers;
 
 public class ChatEmptySuccessTests
 {
-    public static TheoryData<bool, bool, string, string, bool, bool> EmptyReplies => new()
-    {
-        { false, false, "en", "[[orbit:ranking]]", false, false },
-        { true, false, "en", "[[orbit:ranking]]", false, false },
-        { false, true, "pt-BR", "[[orbit:ranking]]", false, false },
-        { true, true, "pt-BR", "[[orbit:ranking]]", false, false },
-        { false, true, "en", "# Ranking", false, false },
-        { true, true, "en", "# Ranking", false, false },
-        { false, false, "pt-BR", "You completed 99 habits.", true, false },
-        { true, false, "pt-BR", "You completed 99 habits.", true, false },
-        { false, false, "en", "[[orbit:ranking]]", false, true },
-        { true, false, "en", "[[orbit:ranking]]", false, true },
-        { false, true, "en", "[[orbit:ranking]]", false, true },
-        { true, true, "en", "[[orbit:ranking]]", false, true },
-        { false, false, "pt-BR", "[[orbit:ranking]]", false, true },
-        { true, false, "pt-BR", "[[orbit:ranking]]", false, true },
-        { false, true, "pt-BR", "[[orbit:ranking]]", false, true },
-        { true, true, "pt-BR", "[[orbit:ranking]]", false, true }
-    };
+    private const string OnlyAMissingCard = "```orbit\n{\"block\":\"card\",\"id\":\"gone\"}\n```";
 
     [Theory]
-    [MemberData(nameof(EmptyReplies))]
-    public async Task Endpoints_EmptyAfterCompositionOrGrounding_ReturnLocalizedAnswer(
-        bool stream, bool composition, string language, string text, bool enforceGrounding, bool successfulRead)
+    [InlineData(false, "en", false)]
+    [InlineData(false, "en", true)]
+    [InlineData(false, "pt-BR", false)]
+    [InlineData(false, "pt-BR", true)]
+    [InlineData(true, "en", false)]
+    [InlineData(true, "en", true)]
+    [InlineData(true, "pt-BR", false)]
+    [InlineData(true, "pt-BR", true)]
+    public async Task Endpoints_AnswerWithNothingToShow_ReturnLocalizedAnswer(bool stream, string language, bool successfulRead)
     {
         var logger = Substitute.For<ILogger<ProcessUserChatCommandHandler>>();
         var reads = new List<AgentExecuteOperationResponse>();
-        var (controller, body, services) = CreateController(text, composition, language, enforceGrounding, stream, logger, successfulRead, reads);
+        var (controller, body, services) = CreateController(language, stream, logger, successfulRead, reads);
         using var responseBody = body;
         using var pipeline = services;
         var client = JsonSerializer.Serialize(new AgentClientContext(SupportsParts: true, PartKinds: ["habitRanking"]));
@@ -96,7 +83,7 @@ public class ChatEmptySuccessTests
             .Should().ContainSingle(state => state.Any(pair => pair.Key == "RoundIndex")).Which;
         warning.Single(pair => pair.Key == "RoundIndex").Value.Should().Be(successfulRead ? 2 : 1);
         warning.Single(pair => pair.Key == "OutputKinds").Value.Should().NotBeNull();
-        warning.ToString().Should().NotContain(text);
+        warning.ToString().Should().NotContain("gone");
         if (successfulRead)
         {
             var read = reads.Should().ContainSingle().Which.Operation;
@@ -107,17 +94,15 @@ public class ChatEmptySuccessTests
         }
     }
 
-    private static (ChatController Controller, MemoryStream Body, ServiceProvider Services) CreateController(string text, bool composition,
-        string language, bool enforceGrounding, bool stream, ILogger<ProcessUserChatCommandHandler> logger,
-        bool successfulRead = false, List<AgentExecuteOperationResponse>? reads = null)
+    private static (ChatController Controller, MemoryStream Body, ServiceProvider Services) CreateController(string language, bool stream,
+        ILogger<ProcessUserChatCommandHandler> logger, bool successfulRead, List<AgentExecuteOperationResponse> reads)
     {
         var user = User.Create("Person", "empty@example.com").Value;
         user.SetLanguage(language);
         var users = Substitute.For<IGenericRepository<User>>();
         users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
         var flags = Substitute.For<IFeatureFlagService>();
-        flags.GetEnabledKeysForUserAsync(user.Id, Arg.Any<CancellationToken>())
-            .Returns(composition ? [FeatureFlagKeys.AiBlockFirst] : []);
+        flags.GetEnabledKeysForUserAsync(user.Id, Arg.Any<CancellationToken>()).Returns([]);
         var habits = Substitute.For<IGenericRepository<Habit>>();
         habits.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<Func<IQueryable<Habit>, IQueryable<Habit>>>(), Arg.Any<CancellationToken>())
             .Returns(Array.Empty<Habit>());
@@ -137,13 +122,11 @@ public class ChatEmptySuccessTests
         var responses = new ResponsesClient(new ApiKeyCredential("test-key"), new ResponsesClientOptions
         {
             Endpoint = new Uri("https://orbit.test/v1"),
-            Transport = new HttpClientPipelineTransport(new HttpClient(new ReplyHandler(text, stream && !composition && !enforceGrounding, successfulRead)))
+            Transport = new HttpClientPipelineTransport(new HttpClient(new ReplyHandler(stream, successfulRead)))
         });
         var usage = Substitute.For<IAiUsageRecorder>();
         var intent = new AiIntentService(AiBudgetTestDouble.Wrap(new AiCompletionClient(responses,
             NullLogger<AiCompletionClient>.Instance, usage)), usage, NullLogger<AiIntentService>.Instance);
-        var config = Substitute.For<IAppConfigService>();
-        config.GetAsync(AppConfigKeys.AiGroundingEnforce, false, Arg.Any<CancellationToken>()).Returns(enforceGrounding);
         var recorder = Substitute.For<IConversationTurnRecorder>();
         IAiTool[] tools = successfulRead ? [new DescribeFeatureTool(new FeatureExplanationService(), new AppSurfaceCatalog())] : [];
         var catalog = new AgentCatalogService(tools);
@@ -165,7 +148,7 @@ public class ChatEmptySuccessTests
         operationPort.ExecuteAsync(Arg.Any<AgentExecuteOperationRequest>(), Arg.Any<CancellationToken>()).Returns(async call =>
         {
             var result = await executor.ExecuteAsync(call.Arg<AgentExecuteOperationRequest>(), call.Arg<CancellationToken>());
-            reads?.Add(result);
+            reads.Add(result);
             return result;
         });
         var clarifications = Substitute.For<IPendingClarificationStore>();
@@ -177,14 +160,12 @@ public class ChatEmptySuccessTests
         var scopes = Substitute.For<IServiceScopeFactory>();
         scopes.CreateScope().Returns(scope);
         ProcessUserChatCommandHandler BuildHandler(IMediator mediator) => new(
-            new ChatDataDependencies(habits, goals, users, Substitute.For<IGenericRepository<Tag>>(),
-                Substitute.For<IGenericRepository<ChecklistTemplate>>(), flags),
-            new ChatAiDependencies(intent, new AiToolRegistry(tools), Substitute.For<ISystemPromptBuilder>(), catalog),
+            new ChatDataDependencies(habits, goals, users, Substitute.For<IGenericRepository<Tag>>(), flags),
+            new ChatAiDependencies(intent, new AiToolRegistry(tools), catalog),
             new ChatExecutionDependencies(dateService, Substitute.For<IUserStreakService>(), payGate, work,
-                scopes, operationPort, clarifications,
-                progress, Substitute.For<IGamificationService>(), mediator, Substitute.For<IProductAnalytics>(),
+                scopes, operationPort, Substitute.For<IGamificationService>(), mediator, Substitute.For<IProductAnalytics>(),
                 Substitute.For<IHabitScheduleLogReader>(), Substitute.For<IIssuedAiBlockStore>(), Substitute.For<IPendingAgentOperationStore>()),
-            logger, config, ModerationTestDouble.Clean(), recorder);
+            logger, ModerationTestDouble.Clean(), recorder);
         var services = RealMediator.Create(ports => ports.AddSingleton<IRequestHandler<ProcessUserChatCommand, Result<ChatResponse>>>(
             provider => BuildHandler(provider.GetRequiredService<IMediator>())));
         var body = new MemoryStream();
@@ -200,20 +181,20 @@ public class ChatEmptySuccessTests
         return (controller, body, services);
     }
 
-    private sealed class ReplyHandler(string text, bool stream, bool successfulRead) : HttpMessageHandler
+    private sealed class ReplyHandler(bool stream, bool successfulRead) : HttpMessageHandler
     {
         private int _requests;
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var initialRead = successfulRead && _requests++ == 0;
-            var response = ResponsesTestData.Response(initialRead ? null : text);
+            var response = ResponsesTestData.Response(initialRead ? null : OnlyAMissingCard);
             if (initialRead)
                 response.OutputItems.Add(ResponseItem.CreateFunctionCallItem("feature", "describe_feature",
                     BinaryData.FromString("{\"feature_key\":\"streaks\"}")));
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StringContent(stream ? ResponsesTestData.Stream(response, initialRead ? [] : [text])
+                Content = new StringContent(stream ? ResponsesTestData.Stream(response, initialRead ? [] : [OnlyAMissingCard])
                     : ModelReaderWriter.Write(response).ToString(), Encoding.UTF8,
                     stream ? "text/event-stream" : "application/json")
             });

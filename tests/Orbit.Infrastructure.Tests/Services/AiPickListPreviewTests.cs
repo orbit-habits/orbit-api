@@ -27,6 +27,9 @@ namespace Orbit.Infrastructure.Tests.Services;
 
 public class AiPickListPreviewTests
 {
+    private static Task<Result<ChatInputCheck>> Clean(string message, CancellationToken ct) =>
+        Task.FromResult(Result.Success(new ChatInputCheck(false)));
+
     [Theory]
     [InlineData("create_habits", false)]
     [InlineData("log_habits", false)]
@@ -53,28 +56,14 @@ public class AiPickListPreviewTests
         var create = new BulkCreateHabitsTool(mediator);
         var log = new BulkLogHabitsTool(mediator, repo, dates, planner);
         var skip = new BulkSkipHabitsTool(mediator, repo, dates, planner);
-        var ask = new AskTool(create, log, skip, dates);
-        var arguments = JsonSerializer.SerializeToElement(new
-        {
-            form = "pickList",
-            title = "Choose",
-            action,
-            items = habits.Select((habit, i) => new
-            {
-                id = i.ToString(),
-                label = habit.Title,
-                arguments = action == "create_habits" ? JsonSerializer.SerializeToElement(JsonSerializer.Serialize(new
-                { title = "New " + i, description = "Selected draft", due_time = "07:00", frequency_unit = "Day", frequency_quantity = 1 }))
-                    : JsonSerializer.SerializeToElement(new { habit_id = habit.Id, date = "2026-04-03" })
-            })
-        });
-        var issued = await ask.ExecuteAsync(arguments, user.Id, default);
-        issued.Success.Should().BeTrue();
-        var definition = (AiBlockDefinition)issued.Payload!;
+        var definition = new AiBlockDefinition("pickList", "Choose", [], [.. habits.Select((habit, i) => new AiBlockItem(i.ToString(), habit.Title,
+            action == "create_habits"
+                ? JsonSerializer.SerializeToElement(new { title = "New " + i, description = "Selected draft", due_time = "07:00", frequency_unit = "Day", frequency_quantity = 1 })
+                : JsonSerializer.SerializeToElement(new { habit_id = habit.Id, date = "2026-04-03" })))], MultiSelect: true, Action: action);
         var block = IssuedAiBlock.Create(user.Id, definition);
         var store = new IssuedAiBlockStore(db);
         await store.AddAsync(block, default);
-        var tools = new AiToolRegistry([create, log, skip, ask]);
+        var tools = new AiToolRegistry([create, log, skip]);
         var catalog = new AgentCatalogService(tools.GetAll());
         var existingFlags = await db.AppFeatureFlags.ToDictionaryAsync(flag => flag.Key);
         foreach (var key in catalog.GetCapabilities().SelectMany(capability => capability.FeatureFlagKeys ?? []).Distinct())
@@ -114,13 +103,13 @@ public class AiPickListPreviewTests
             Substitute.For<IProductAnalytics>(), Substitute.For<IFeatureFlagService>(), pending, Substitute.For<IUserDateService>());
         if (failPreviewFirst)
         {
-            var failed = await service.PrepareAsync(new(user.Id, "Habit 1, Habit 3", BlockAnswer: new(block.Id, ["3", "1"])), default);
+            var failed = await service.PrepareAsync(new(user.Id, "Habit 1, Habit 3", BlockAnswer: new(block.Id, ["3", "1"])), Clean, Clean, default);
             failed.ErrorCode.Should().Be(ErrorCodes.AiBlockPreviewUnavailable);
             (await store.GetAsync(block.Id, user.Id, default))!.AnsweredAtUtc.Should().BeNull();
             (await db.PendingAgentOperations.CountAsync()).Should().Be(0);
         }
         var answer = await service.PrepareAsync(new ProcessUserChatCommand(user.Id, "Habit 1, Habit 3",
-            BlockAnswer: new(block.Id, ["3", "1"])), default);
+            BlockAnswer: new(block.Id, ["3", "1"])), Clean, Clean, default);
         answer.IsSuccess.Should().BeTrue(JsonSerializer.Serialize(executionResponse));
         answer.Value.Response!.PendingOperations.Should().ContainSingle().Which.Items.Should().HaveCount(2);
         var saved = await db.PendingAgentOperations.AsNoTracking().SingleAsync();
@@ -130,7 +119,7 @@ public class AiPickListPreviewTests
         (await db.HabitLogs.CountAsync()).Should().Be(0);
         await quota.DidNotReceiveWithAnyArgs().TryConsumeAiMessage(default, default!, default);
         mediator.ReceivedCalls().Should().OnlyContain(call => call.GetArguments()[0] is CheckChatCommandQuery);
-        var identicalReplay = await service.PrepareAsync(new(user.Id, "Habit 1, Habit 3", BlockAnswer: new(block.Id, ["1", "3"])), default);
+        var identicalReplay = await service.PrepareAsync(new(user.Id, "Habit 1, Habit 3", BlockAnswer: new(block.Id, ["1", "3"])), Clean, Clean, default);
         identicalReplay.IsSuccess.Should().BeTrue();
         var originalJson = Orbit.Application.Chat.Models.ChatStreamEvent.Final(answer.Value.Response!).ToJson();
         var replayJson = Orbit.Application.Chat.Models.ChatStreamEvent.Final(identicalReplay.Value.Response!).ToJson();
@@ -139,10 +128,10 @@ public class AiPickListPreviewTests
         (await db.PendingAgentOperations.CountAsync()).Should().Be(1);
         await recordingExecutor.Received(failPreviewFirst ? 2 : 1).ExecuteAsync(Arg.Any<AgentExecuteOperationRequest>(), Arg.Any<CancellationToken>());
         pending.Confirm(user.Id, saved.Id).Should().NotBeNull();
-        var closedReplay = await service.PrepareAsync(new(user.Id, "Habit 1, Habit 3", BlockAnswer: new(block.Id, ["1", "3"])), default);
+        var closedReplay = await service.PrepareAsync(new(user.Id, "Habit 1, Habit 3", BlockAnswer: new(block.Id, ["1", "3"])), Clean, Clean, default);
         closedReplay.IsSuccess.Should().BeTrue();
         closedReplay.Value.Response!.PendingOperations.Should().BeEmpty();
-        var replay = await service.PrepareAsync(new ProcessUserChatCommand(user.Id, "Habit 1", BlockAnswer: new(block.Id, ["1"])), default);
+        var replay = await service.PrepareAsync(new ProcessUserChatCommand(user.Id, "Habit 1", BlockAnswer: new(block.Id, ["1"])), Clean, Clean, default);
         replay.ErrorCode.Should().Be(ErrorCodes.AiBlockAnswered);
         (await db.PendingAgentOperations.CountAsync()).Should().Be(1);
     }
@@ -168,7 +157,7 @@ public class AiPickListPreviewTests
         var service = new AiBlockAnswerService(store, new UnitOfWork(db, new DatabaseConnectionSettings()), quota,
             Substitute.For<IAgentOperationExecutor>(), new GenericRepository<User>(db), Substitute.For<IProductAnalytics>(),
             Substitute.For<IFeatureFlagService>(), Substitute.For<IPendingAgentOperationStore>(), Substitute.For<IUserDateService>());
-        (await service.PrepareAsync(new(user.Id, "Morning", BlockAnswer: new(block.Id, ["a"])), default)).ErrorCode.Should().Be(invalidated ? ErrorCodes.AiBlockInvalidated : ErrorCodes.AiBlockExpired);
+        (await service.PrepareAsync(new(user.Id, "Morning", BlockAnswer: new(block.Id, ["a"])), Clean, Clean, default)).ErrorCode.Should().Be(invalidated ? ErrorCodes.AiBlockInvalidated : ErrorCodes.AiBlockExpired);
         (await store.GetAsync(block.Id, user.Id, default))!.AnsweredAtUtc.Should().BeNull();
         await quota.DidNotReceiveWithAnyArgs().TryConsumeAiMessage(default, default!, default);
     }
@@ -190,7 +179,7 @@ public class AiPickListPreviewTests
         var service = new AiBlockAnswerService(store, work, quota, Substitute.For<IAgentOperationExecutor>(),
             new GenericRepository<User>(db), Substitute.For<IProductAnalytics>(), Substitute.For<IFeatureFlagService>(),
             Substitute.For<IPendingAgentOperationStore>(), Substitute.For<IUserDateService>());
-        (await service.PrepareAsync(new(user.Id, "Morning", BlockAnswer: new(block.Id, ["a"])), default)).ErrorCode.Should().Be(Result.PayGateErrorCode);
+        (await service.PrepareAsync(new(user.Id, "Morning", BlockAnswer: new(block.Id, ["a"])), Clean, Clean, default)).ErrorCode.Should().Be(Result.PayGateErrorCode);
         (await store.GetAsync(block.Id, user.Id, default))!.AnsweredAtUtc.Should().BeNull();
     }
 }

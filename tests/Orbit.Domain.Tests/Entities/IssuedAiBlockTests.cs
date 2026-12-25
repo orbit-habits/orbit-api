@@ -21,28 +21,6 @@ public class IssuedAiBlockTests
     }
 
     [Theory]
-    [InlineData("call")]
-    [InlineData("field")]
-    [InlineData("clarification")]
-    [InlineData("question")]
-    [InlineData("pickList")]
-    public void Create_RejectsIncompleteOrUnrelatedDraftBindings(string variant)
-    {
-        var binding = new AiDraftClarification(variant == "call" ? " " : "create-call",
-            variant == "field" ? " " : "frequency_unit", variant == "clarification" ? Guid.Empty : Guid.NewGuid());
-        var definition = Choice() with { DraftClarification = binding };
-        if (variant == "question")
-            definition = new("question", "", [], [], Questions: [new("unrelated", "yesNo", "Continue?")], DraftClarification: binding);
-        if (variant == "pickList")
-            definition = new("pickList", "Choose", [], [new("item", "Plant habit", JsonSerializer.SerializeToElement(new { title = "Plant habit" }))],
-                MultiSelect: true, Action: "create_habits", DraftClarification: binding);
-
-        Action create = () => IssuedAiBlock.Create(Guid.NewGuid(), definition);
-
-        create.Should().Throw<ArgumentException>().WithParameterName("definition");
-    }
-
-    [Theory]
     [InlineData(1)]
     [InlineData(5)]
     public void Create_RejectsChoiceCount(int count) =>
@@ -105,45 +83,5 @@ public class IssuedAiBlockTests
         block.MatchesAnswer(new(block.Id, ["0"], "After dinner")).Should().BeFalse();
         block.MatchesAnswer(new(block.Id, ["0", "1"], "Before dinner")).Should().BeFalse();
         block.MatchesAnswer(new(Guid.NewGuid(), ["0", "1"], "After dinner")).Should().BeFalse();
-    }
-
-    [Fact]
-    public void Create_KeepsOptionTargetIdsInTheStoredDefinitionAndDropsThemFromTheClientCopy()
-    {
-        var ids = new[] { Guid.NewGuid().ToString(), Guid.NewGuid().ToString() };
-        var definition = new AiBlockDefinition("choice", "Keep which?",
-            [new("first", "First", TargetIds: ids), new("rest", "The rest")], []);
-
-        var block = IssuedAiBlock.Create(Guid.NewGuid(), definition);
-
-        block.ReadDefinition().Options[0].TargetIds.Should().Equal(ids);
-        block.ReadDefinition().Options[1].TargetIds.Should().BeNull();
-        JsonSerializer.Serialize(block.ReadDefinition().Options[0].ForClient()).Should().NotContain("target_ids");
-        JsonSerializer.Serialize(block.ReadDefinition().Options[1]).Should().NotContain("target_ids");
-    }
-
-    [Theory]
-    [InlineData("empty")]
-    [InlineData("not-a-guid")]
-    [InlineData("empty-guid")]
-    [InlineData("duplicate")]
-    [InlineData("too-many")]
-    public void Create_RejectsMalformedOptionTargetIds(string variant)
-    {
-        var id = Guid.NewGuid().ToString();
-        IReadOnlyList<string> targets = variant switch
-        {
-            "empty" => [],
-            "not-a-guid" => ["first"],
-            "empty-guid" => [Guid.Empty.ToString()],
-            "duplicate" => [id, id.ToUpperInvariant()],
-            _ => Enumerable.Range(0, AiBlockOption.MaxTargetIds + 1).Select(_ => Guid.NewGuid().ToString()).ToArray()
-        };
-        var definition = new AiBlockDefinition("choice", "Keep which?",
-            [new("first", "First", TargetIds: targets), new("rest", "The rest")], []);
-
-        var create = () => IssuedAiBlock.Create(Guid.NewGuid(), definition);
-
-        create.Should().Throw<ArgumentException>().WithMessage("target_ids*");
     }
 }

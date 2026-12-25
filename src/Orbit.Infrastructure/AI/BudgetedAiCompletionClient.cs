@@ -74,7 +74,7 @@ public sealed class BudgetedAiCompletionClient(AiCompletionClient inner, IAiDail
     }
 
     public async Task<string?> CompleteTextAsync(string systemPrompt, string userPrompt, double temperature = 0.7,
-        int? maxOutputTokens = null, string purpose = "text", AiModelTier tier = AiModelTier.Primary,
+        int? maxOutputTokens = null, string purpose = "text", AiModelTier tier = AiModelTier.SubTask,
         CancellationToken cancellationToken = default)
     {
         using var completionCancellation = inner.CreateCompletionCancellation(cancellationToken);
@@ -86,7 +86,7 @@ public sealed class BudgetedAiCompletionClient(AiCompletionClient inner, IAiDail
     }
 
     public async Task<T?> CompleteJsonAsync<T>(string systemPrompt, string userPrompt, double temperature = 0.1,
-        int? maxOutputTokens = null, string purpose = "json", AiModelTier tier = AiModelTier.Primary,
+        int? maxOutputTokens = null, string purpose = "json", AiModelTier tier = AiModelTier.SubTask,
         Guid? userId = null, CancellationToken cancellationToken = default, bool requireComplete = false,
         bool stream = false, bool noReasoning = false)
     {

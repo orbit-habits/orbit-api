@@ -1,13 +1,13 @@
 #pragma warning disable OPENAI001
 
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Configuration;
 using System.ClientModel;
 using System.Diagnostics;
 using System.ClientModel.Primitives;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Configuration;
 using Orbit.Application.Common;
 using Microsoft.Extensions.Options;
 using OpenAI.Responses;
@@ -31,7 +31,7 @@ public sealed partial class AiCompletionClient
     internal TimeSpan StreamingCompletionTimeout { get; }
     private readonly string _primaryModel;
     private readonly string _subTaskModel;
-    private readonly ResponseReasoningEffortLevel _changePlanChatEffort;
+    private readonly ResponseReasoningEffortLevel _chatEffort;
     private static readonly ResponseReasoningEffortLevel NoReasoning = new("none");
     private readonly ILogger<AiCompletionClient> _logger;
     private readonly IAiUsageRecorder _usageRecorder;
@@ -95,7 +95,7 @@ public sealed partial class AiCompletionClient
         _evalStreamingResponsesClient = string.IsNullOrWhiteSpace(settings.EvalApiKey) ? _streamingResponsesClient
             : CreateClient(settings.NetworkTimeoutSeconds, apiKey: settings.EvalApiKey);
         _subTaskModel = ResolveSubTaskModel(settings.SubTaskModel, settings.Model);
-        _changePlanChatEffort = ResolveChatReasoningEffort(settings.ChatReasoningEffort);
+        _chatEffort = ResolveChatReasoningEffort(settings.ChatReasoningEffort);
     }
 
     internal static ResponseReasoningEffortLevel ResolveChatReasoningEffort(string? effort) =>
@@ -127,7 +127,7 @@ public sealed partial class AiCompletionClient
         string chatReasoningEffort = "low")
     {
         _timeProvider = timeProvider ?? TimeProvider.System;
-        _changePlanChatEffort = ResolveChatReasoningEffort(chatReasoningEffort);
+        _chatEffort = ResolveChatReasoningEffort(chatReasoningEffort);
         CompletionTimeout = completionTimeout ?? new AiSettings().CompletionTimeout;
         StreamingCompletionTimeout = completionTimeout ?? new AiSettings().StreamingCompletionTimeout;
         _responsesClient = responsesClient;
@@ -198,10 +198,10 @@ public sealed partial class AiCompletionClient
     }
 
     /// <summary>
-    /// Builds the provider options of one call. <paramref name="changePlanChat"/> marks the chat purpose on the
-    /// <c>ai_change_plan</c> path: it takes the configured chat effort and its own prompt cache key, so the old and the
-    /// new prefix never share one cache route. <paramref name="noReasoning"/> skips reasoning tokens for short schedule
-    /// classification calls. Every other call keeps low effort and the key <c>orbit:&lt;model&gt;</c>.
+    /// Builds the provider options of one call. <paramref name="chat"/> marks a call of the assistant: it takes the
+    /// configured chat effort and its own prompt cache key, because its prefix differs from each other prefix.
+    /// <paramref name="noReasoning"/> skips reasoning tokens for short schedule classification calls. Every other call
+    /// keeps low effort and the key <c>orbit:&lt;model&gt;</c>.
     /// WHY: https://developers.openai.com/api/docs/guides/latency-optimization
     /// </summary>
     internal CreateResponseOptions CreateOptions(
@@ -209,7 +209,7 @@ public sealed partial class AiCompletionClient
         double temperature = 0.1,
         int? maxOutputTokens = null,
         Guid? userId = null,
-        bool changePlanChat = false,
+        bool chat = false,
         bool noReasoning = false)
     {
         userId ??= AiCallContext.Current?.UserId;
@@ -231,7 +231,7 @@ public sealed partial class AiCompletionClient
         {
             options.ReasoningOptions = new ResponseReasoningOptions
             {
-                ReasoningEffortLevel = changePlanChat ? _changePlanChatEffort : ResponseReasoningEffortLevel.Low
+                ReasoningEffortLevel = chat ? _chatEffort : ResponseReasoningEffortLevel.Low
             };
             options.IncludedProperties.Add(IncludedResponseProperty.ReasoningEncryptedContent);
         }
@@ -239,7 +239,7 @@ public sealed partial class AiCompletionClient
         if (userId is { } id && id != Guid.Empty)
         {
             options.SafetyIdentifier = id.ToString("N");
-            options.PromptCacheKey = changePlanChat ? "orbit:" + model + ":plan" : "orbit:" + model;
+            options.PromptCacheKey = chat ? "orbit:" + model + ":chat" : "orbit:" + model;
         }
         return options;
     }
@@ -250,7 +250,7 @@ public sealed partial class AiCompletionClient
         double temperature = 0.7,
         int? maxOutputTokens = null,
         string purpose = "text",
-        AiModelTier tier = AiModelTier.Primary,
+        AiModelTier tier = AiModelTier.SubTask,
         CancellationToken cancellationToken = default)
     {
         using var completionCancellation = CreateCompletionCancellation(cancellationToken);
@@ -277,7 +277,7 @@ public sealed partial class AiCompletionClient
         double temperature = 0.1,
         int? maxOutputTokens = null,
         string purpose = "json",
-        AiModelTier tier = AiModelTier.Primary,
+        AiModelTier tier = AiModelTier.SubTask,
         Guid? userId = null,
         CancellationToken cancellationToken = default,
         bool requireComplete = false,

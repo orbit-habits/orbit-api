@@ -1,5 +1,3 @@
-using System.Globalization;
-using System.Text.Json;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat;
 using Orbit.Domain.Models;
@@ -39,7 +37,6 @@ public partial class AgentCatalogService
         });
 
         return tools
-            .Where(tool => tool is not IChatOnlyAiTool)
             .OrderBy(tool => tool.Name, StringComparer.OrdinalIgnoreCase)
             .Select(tool =>
             {

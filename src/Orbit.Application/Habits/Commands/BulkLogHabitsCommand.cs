@@ -178,20 +178,9 @@ public partial class BulkLogHabitsCommandHandler(
         if (IsLoggedOn(habit, targetDate))
             return new BulkLogItemResult(Index: index, Status: BulkItemStatus.Success, HabitId: habitId);
 
-        if (habit.Schedule is HabitSchedule.Recurring or HabitSchedule.Flexible
-            && !HabitScheduleService.IsHabitDueOnDate(habit, targetDate, weekStartDay))
-        {
-            var isOverdue = habit.Schedule != HabitSchedule.Flexible
-                && targetDate == today
-                && HabitScheduleService.HasMissedPastOccurrence(
-                    habit,
-                    today,
-                    weekStartDay,
-                    dueDateResolution.Contains(habit.Id));
-            if (!isOverdue)
-                return new BulkLogItemResult(Index: index, Status: BulkItemStatus.Failed, HabitId: habitId,
-                    Error: ErrorMessages.NotScheduledOnDate.Message, ErrorCode: ErrorMessages.NotScheduledOnDate.Code);
-        }
+        if (!HabitScheduleService.AcceptsRecordOn(habit, targetDate, today, weekStartDay, dueDateResolution.Contains(habit.Id)))
+            return new BulkLogItemResult(Index: index, Status: BulkItemStatus.Failed, HabitId: habitId,
+                Error: ErrorMessages.NotScheduledOnDate.Message, ErrorCode: ErrorMessages.NotScheduledOnDate.Code);
 
         var shouldAdvanceDueDate = targetDate >= today;
         var logResult = habit.Log(

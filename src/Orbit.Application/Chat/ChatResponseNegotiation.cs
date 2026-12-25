@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Orbit.Application.Chat.Commands;
+using Orbit.Application.Chat.Loop;
 using Orbit.Application.Chat.Models;
 using Orbit.Application.Common;
 using Orbit.Domain.Models;
@@ -57,22 +58,14 @@ internal static class ChatResponseNegotiation
         var downgraded = false;
         foreach (var part in response.Parts)
         {
-            if (part is not ChatBlockPart block)
+            if (client?.SupportsParts != true && part is ChatBlockPart field && WithCardField(response, field, client, flags) is { } filled)
             {
-                negotiated.Add(part);
+                (response, downgraded) = (filled, true);
                 continue;
             }
-            var value = Decode(block);
-            if (supportsParts && Supported(block.Kind, value, client, flags))
-                negotiated.Add(value is OneSmallStepCard step
-                    ? block with { Block = step.ForClient(client?.SupportsStartingStepContext == true) }
-                    : block);
-            else
-            {
-                downgraded = true;
-                var fallback = new ChatTextPart(Fallback(value, language, timeZone, userToday));
-                negotiated.Add(fallback);
-            }
+            var shown = part is ChatBlockPart block ? BlockForClient(block, client, flags) : part;
+            downgraded |= shown is null;
+            negotiated.Add(shown ?? new ChatTextPart(Fallback(Decode((ChatBlockPart)part), language, timeZone, userToday)));
         }
         var text = string.Join("\n\n", negotiated.OfType<ChatTextPart>().Select(part => part.Text));
         var followUps = client?.SupportsFollowUps == true && !flags.Contains(FeatureFlagKeys.AiFollowUpsDisabled);
@@ -85,13 +78,47 @@ internal static class ChatResponseNegotiation
         }, supportsParts, language);
     }
 
+    /// <summary>The block in the form that this app reads, or null when the app needs text in its place.</summary>
+    internal static ChatBlockPart? BlockForClient(ChatBlockPart block, AgentClientContext? client, IReadOnlyList<string> flags)
+    {
+        var value = Decode(block);
+        if (client?.SupportsParts != true || flags.Contains(FeatureFlagKeys.AiPartsDisabled) || !Supported(block.Kind, value, client, flags)) return null;
+        return block with
+        {
+            Block = value is OneSmallStepCard step ? step.ForClient(client.SupportsStartingStepContext == true)
+                : ProcessUserChatCommandHandler.ForClient(value!, client, flags)
+        };
+    }
+
+    /// <summary>
+    /// An app from before the parts reads each card in a field of its own. Returns null when this app does not read the card,
+    /// or when the field already holds another one, so the card comes as text.
+    /// </summary>
+    private static ChatResponse? WithCardField(ChatResponse response, ChatBlockPart part, AgentClientContext? client, IReadOnlyList<string> flags)
+    {
+        if (Decode(part) is not { } value || !Supported(part.Kind, value, client, flags)) return null;
+        return ProcessUserChatCommandHandler.ForClient(value, client, flags) switch
+        {
+            HabitListCard card when response.HabitList is null => response with { HabitList = card },
+            GoalListCard card when response.GoalList is null => response with { GoalList = card },
+            MetricsCard card when response.MetricsCard is null => response with { MetricsCard = card },
+            PeriodInsightCard card when response.PeriodInsight is null => response with { PeriodInsight = card },
+            DaySummaryCard card when response.DaySummary is null => response with { DaySummary = card },
+            StreakCard card when response.Streak is null => response with { Streak = card },
+            CalendarCard card when response.Calendar is null => response with { Calendar = card },
+            RecordListCard card => response with { RecordLists = [.. response.RecordLists ?? [], card] },
+            AccountRowsCard card when response.AccountRows is null => response with { AccountRows = card },
+            _ => null
+        };
+    }
+
     private static bool Supported(string kind, object? value, AgentClientContext? client, IReadOnlyList<string> flags) =>
-        value is not null && client?.PartKinds?.Contains(kind, StringComparer.Ordinal) == true
+        value is not null && (client?.SupportsParts != true || client.PartKinds?.Contains(kind, StringComparer.Ordinal) == true)
         && ProcessUserChatCommandHandler.ReadSubtypeEnabled(value, client, flags.Contains(FeatureFlagKeys.AiBlockFirst))
         && (kind switch
         {
             "choice" or "pickList" or "question" => !flags.Contains(FeatureFlagKeys.AiAskBlocksDisabled),
-            "oneSmallStep" => true,
+            "oneSmallStep" or ChartCard.BlockKind => true,
             "habitRanking" => !flags.Contains(FeatureFlagKeys.AiPeriodBlocksDisabled),
             _ => ProcessUserChatCommandHandler.ReadKindEnabled(kind, client, flags)
         });
@@ -106,6 +133,7 @@ internal static class ChatResponseNegotiation
             "metrics" => typeof(MetricsCard),
             "daySummary" => typeof(DaySummaryCard),
             "streak" => typeof(StreakCard),
+            "gamification" => typeof(GamificationCard),
             "calendar" => typeof(CalendarCard),
             "habitMonth" => typeof(HabitMonthCard),
             "habitSuggestions" => typeof(HabitSuggestionsCard),
@@ -119,6 +147,7 @@ internal static class ChatResponseNegotiation
             "choice" => typeof(AiChoiceBlock),
             "pickList" => typeof(AiPickListBlock),
             "question" => typeof(AiQuestionBlock),
+            ChartCard.BlockKind => typeof(ChartCard),
             _ => null
         };
         try
@@ -131,6 +160,10 @@ internal static class ChatResponseNegotiation
         }
     }
 
+    /// <summary>The words that stand for a block in an app that cannot show it, and in the conversation that the model reads later.</summary>
+    public static string Readable(ChatBlockPart part, string? language, string? timeZone, DateOnly? userToday) =>
+        Fallback(Decode(part), language, timeZone, userToday);
+
     private static string Fallback(object? value, string? language, string? timeZone, DateOnly? userToday)
     {
         var text = value switch
@@ -140,6 +173,7 @@ internal static class ChatResponseNegotiation
             OneSmallStepCard card => OneSmallStepCard.Readable(card),
             AiChoiceBlock block => block.Question,
             AiPickListBlock block => block.Title,
+            ChartCard chart => chart.Table(language),
             AiQuestionBlock block => string.Join("\n\n", new[] { block.Title, block.Intro }
                 .Where(text => !string.IsNullOrWhiteSpace(text)).Concat(block.Questions.Select(question =>
                     question.Prompt + (question.Options is { Count: > 0 } options

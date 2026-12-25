@@ -2,14 +2,12 @@ using System.Linq.Expressions;
 using System.Text.Json;
 using FluentAssertions;
 using NSubstitute;
-using Orbit.Application.Chat.Grounding;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
-using Orbit.Domain.Models;
 using Orbit.Domain.ValueObjects;
 using Orbit.Application.Common;
 using Orbit.Application.Tests.Chat.Tools;
@@ -339,11 +337,6 @@ public class QueryHabitsToolTests
             .Should().Contain("DONE TODAY");
         schedule.EntityName.Should().Contain(pending.Title);
         schedule.EntityName.Should().NotContain(completedEarlier.Title).And.NotContain(otherUser.Title);
-        var facts = TurnFactSet.FromToolResults([
-            new AiToolCallResult("query_habits", "schedule", schedule.Success,
-                schedule.EntityId, schedule.EntityName, schedule.Error, schedule.Payload)]);
-        GroundednessChecker.Check($"You have 2 habits: \"{done.Title}\" is done and \"{pending.Title}\" remains.",
-            facts, [done.Title, pending.Title]).Should().BeEmpty();
 
         var remaining = await Execute(JsonSerializer.Serialize(new { date = dateValue, is_completed = false }));
         remaining.EntityName.Should().Contain("Found 1 habit(s)").And.Contain(pending.Title);
@@ -606,15 +599,17 @@ public class QueryHabitsToolTests
         result.EntityName.Should().NotContain("Laundry");
     }
 
-    [Fact]
-    public async Task EmptyResult_ReturnsNoHabitsMessage()
+    [Theory]
+    [InlineData("""{"search": "nonexistent"}""", "No item has these words in its name.")]
+    [InlineData("{}", "No habits found")]
+    public async Task EmptyResult_SaysWhyThereIsNoItem(string arguments, string text)
     {
         SetupHabits();
 
-        var result = await Execute("""{"search": "nonexistent"}""");
+        var result = await Execute(arguments);
 
         result.Success.Should().BeTrue();
-        result.EntityName.Should().Contain("No habits found");
+        result.EntityName.Should().StartWith(text);
     }
 
     [Fact]

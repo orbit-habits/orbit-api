@@ -230,13 +230,6 @@ public record PendingAgentOperationExecution(
     public bool RequiresReproposal => ArgumentSchemaVersion != Orbit.Domain.Entities.PendingAgentOperationState.CurrentArgumentSchemaVersion;
 }
 
-/// <summary>
-/// The stored state of a pending operation that a revision replaces: its arguments, its fingerprints, the preview that
-/// the person saw and its revision number. A chat turn keeps it to put the operation back when the turn changes nothing.
-/// </summary>
-public sealed record PendingAgentOperationRevision(string ArgumentsJson, string OperationFingerprint,
-    string? PreviewFingerprint, string? RevisedPreviewJson, bool? PreviewRevised, int RevisionNumber);
-
 public record AgentStepUpChallenge(
     Guid ChallengeId,
     Guid PendingOperationId,
@@ -343,24 +336,6 @@ public record AgentClientContext(
     IReadOnlyList<string>? DismissedOfferKeys = null,
     string? SelectedOfferKey = null,
     bool? SupportsPendingOperationEntityDetail = null);
-
-public record AgentContextSnapshot(
-    string Plan,
-    string? Language,
-    string? TimeZone,
-    bool AiSummaryEnabled,
-    int WeekStartDay,
-    string? ThemePreference,
-    bool HasGoogleConnection,
-    bool GoogleCalendarAutoSyncEnabled,
-    string GoogleCalendarAutoSyncStatus,
-    IReadOnlyList<string>? FeatureFlags = null,
-    IReadOnlyList<string>? TagNames = null,
-    IReadOnlyList<string>? ChecklistTemplateNames = null,
-    IReadOnlyList<string>? RecentHabitTitles = null,
-    IReadOnlyList<string>? RecentGoalTitles = null,
-    AgentClientContext? ClientContext = null,
-    bool Uses24HourClock = true);
 
 public record AgentAuditEntry(
     Guid UserId,
@@ -565,6 +540,3 @@ public static class AgentScopes
         ReadSubscriptions
     ];
 }
-
-public sealed record PendingHabitCreation(string Title, Guid? ParentHabitId = null,
-    Guid? PendingOperationId = null, DateTime? ExpiresAtUtc = null, string? ActionKey = null);

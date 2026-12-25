@@ -21,21 +21,21 @@ public sealed class AgentTargetsTests
 
         var fields = AgentTargets.Collect(arguments);
 
-        fields.Select(field => (field.Resource.Name, field.Name, field.AtRoot)).Should().Equal(
-            ("habit", "habit_id", true),
-            ("habit", "habit_ids", false),
-            ("habit", "parent_habit_id", false),
-            ("tag", "tag_ids", false),
-            ("goal", "goal_id", false));
+        fields.Select(field => (field.Resource.Name, field.Name)).Should().Equal(
+            ("habit", "habit_id"),
+            ("habit", "habit_ids"),
+            ("habit", "parent_habit_id"),
+            ("tag", "tag_ids"),
+            ("goal", "goal_id"));
         fields.Should().NotContain(field => field.Value.ToString() == "inside-a-change");
     }
 
     [Fact]
-    public void Collect_ReadsEachObjectOfARootArrayAsNested()
+    public void Collect_ReadsEachObjectOfARootArray()
     {
         var arguments = JsonSerializer.SerializeToElement(new[] { new { key_id = "first" }, new { key_id = "second" } });
 
-        AgentTargets.Collect(arguments).Should().HaveCount(2).And.OnlyContain(field => field.Resource == AgentTargets.ApiKey && !field.AtRoot);
+        AgentTargets.Collect(arguments).Should().HaveCount(2).And.OnlyContain(field => field.Resource == AgentTargets.ApiKey);
     }
 
     [Fact]
@@ -44,8 +44,11 @@ public sealed class AgentTargetsTests
         var fields = AgentTargets.Resources.SelectMany(resource => resource.Fields).ToArray();
 
         fields.Should().OnlyHaveUniqueItems();
-        fields.Should().OnlyContain(field => AgentTargets.IsTargetField(field));
-        AgentTargets.IsTargetField("title").Should().BeFalse();
-        AgentTargets.IsTargetField("filter").Should().BeFalse("a container holds target fields and is not one");
+        fields.Should().AllSatisfy(field => IsCollected(field).Should().BeTrue(field));
+        IsCollected("title").Should().BeFalse();
+        IsCollected("filter").Should().BeFalse("a container holds target fields and is not one");
+
+        static bool IsCollected(string name) => AgentTargets.Collect(
+            JsonSerializer.SerializeToElement(new Dictionary<string, string> { [name] = "an id" })).Any(field => field.Name == name);
     }
 }

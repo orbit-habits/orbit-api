@@ -64,8 +64,10 @@ public class StatusCardBuilderTests
         var bad = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, userId, "Bad", FrequencyUnit.Day, 1, today,
             IsBadHabit: true, Position: 3)).Value;
         List<Habit> habits = [bad, overdue, child, due, done];
-        var rows = HabitListCardBuilder.Build(habits, today, HabitListCardBuilder.ScopeToday,
-            supportsDoneStatus).Items;
+        var rows = new List<HabitListCardItem>
+        {
+            Row(done, supportsDoneStatus ? "done" : "none"), Row(due, "today"), Row(child, "today", depth: 1), Row(overdue, "overdue"), Row(bad, "today")
+        };
         var metrics = RetrospectiveMetricsCalculator.Compute(habits, today, today, 0, 0);
 
         var card = StatusCardBuilder.BuildDay(today, metrics, 1, rows);
@@ -87,7 +89,7 @@ public class StatusCardBuilderTests
         var today = new DateOnly(2026, 9, 25);
         var habits = Enumerable.Range(0, 25).Select(index => Habit.Create(new HabitCreateParams(HabitSchedule.OneTime,
             Guid.NewGuid(), $"Habit {index}", null, null, today, Position: index)).Value).ToList();
-        var rows = HabitListCardBuilder.Build(habits, today, HabitListCardBuilder.ScopeToday).Items;
+        var rows = habits.Select(habit => Row(habit, "today")).ToList();
         var metrics = RetrospectiveMetricsCalculator.Compute(habits, today, today, 0, 0);
 
         var card = StatusCardBuilder.BuildDay(today, metrics, 0, rows);
@@ -281,4 +283,7 @@ public class StatusCardBuilderTests
             "achievement-7", "achievement-2", "achievement-0", "achievement-1", "achievement-3", "achievement-4");
         card.AchievementDiscs!.Count(item => item.EarnedAt.HasValue).Should().Be(2);
     }
+
+    private static HabitListCardItem Row(Habit habit, string status, int depth = 0) =>
+        new(habit.Id.ToString(), habit.Title, habit.Emoji, depth, habit.IsBadHabit, status);
 }

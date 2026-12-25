@@ -11,8 +11,7 @@ namespace Orbit.Application.Chat.Tools.Implementations;
 internal static class BulkHabitLogArguments
 {
     public static async Task<Result<JsonElement?>> ExpandAsync(JsonElement arguments,
-        IGenericRepository<Habit> habits, IUserDateService dates, Guid userId, CancellationToken ct,
-        IReadOnlyList<Habit>? loadedHabits = null)
+        IGenericRepository<Habit> habits, IUserDateService dates, Guid userId, CancellationToken ct)
     {
         if (arguments.TryGetProperty("revised_items", out _))
         {
@@ -46,9 +45,7 @@ internal static class BulkHabitLogArguments
         else
             selectedDates.Add(await dates.GetUserTodayAsync(userId, ct));
 
-        var selectedHabits = loadedHabits is null
-            ? await BulkHabitSelection.LoadAsync(habits, userId, filter!, ct)
-            : BulkHabitSelection.Select(loadedHabits, filter!);
+        var selectedHabits = await BulkHabitSelection.LoadAsync(habits, userId, filter!, ct);
         if (selectedHabits.Count == 0)
             return Result.Success<JsonElement?>(null);
         return Result.Success<JsonElement?>(JsonSerializer.SerializeToElement(new

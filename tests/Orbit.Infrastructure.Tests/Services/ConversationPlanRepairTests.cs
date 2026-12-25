@@ -39,7 +39,6 @@ public sealed class ConversationPlanRepairTests
             var result = await fixture.Store.LoadHistoryAsync(fixture.User.Id, fixture.ConversationId);
             result.IsSuccess.Should().BeTrue();
             result.Value.Messages.Select(message => message.Content).Should().Equal(stored.Select(row => row.Content));
-            result.Value.Messages.Select(message => message.ModelContext?.Json ?? message.Content).Should().Equal(stored.Select(ModelContent));
         }
         else
         {
@@ -55,7 +54,6 @@ public sealed class ConversationPlanRepairTests
         error.Text.Should().Be($"Failed to reconcile conversation plans for user {fixture.User.Id} and turns {stored[1].TurnId}");
         var assistant = await fixture.Db.ConversationTurns.AsNoTracking().SingleAsync(row => row.Role == "assistant");
         assistant.ResponseJson.Should().Be(stored[1].ResponseJson);
-        assistant.ModelContextJson.Should().Be(stored[1].ModelContextJson);
         failure.Enabled = false;
         var retry = await fixture.Store.GetLatestAsync(fixture.User.Id, fixture.ConversationId, null, 10);
         retry!.Turns.Single(turn => turn.Role == "assistant").Plan!.Steps.Last().Status.Should().Be("skipped");
@@ -87,8 +85,6 @@ public sealed class ConversationPlanRepairTests
             .ResponseJson.Should().Be(stored[1].ResponseJson);
     }
 
-    private static string ModelContent(ConversationTurn row) => row.Role == "assistant" ? row.ModelContextJson! : row.Content!;
-
     private static async Task<ConversationTurn[]> SeedRejectedPlanAsync(ConversationTurnRecorderTests.Fixture fixture)
     {
         var capture = fixture.Capture();
@@ -98,8 +94,8 @@ public sealed class ConversationPlanRepairTests
         var proposal = pending.Create(fixture.User.Id, new AgentCatalogService().GetCapabilityByChatTool("create_habit")!,
             "create_habit", arguments, "Reading", fingerprint, AgentExecutionSurface.Chat, new(fixture.ConversationId, capture.CreatedAtUtc));
         pending.Revise(fixture.User.Id, proposal.Id, fingerprint, arguments, fingerprint, "preview").Should().BeTrue();
-        var plan = AiPlan.Create("Reading", [new("1", "Prepare a preview", "done", "create_habit", "execution"),
-            new("2", "Save reading", "pending", "create_habit", "approval", PendingOperationId: proposal.Id)]).Value;
+        var plan = new AiPlan(Guid.NewGuid(), "Reading", [new("1", "Prepare a preview", "done", "create_habit", "execution"),
+            new("2", "Save reading", "pending", "create_habit", "approval", PendingOperationId: proposal.Id)]);
         (await fixture.Store.RecordAsync(capture with
         { ResponseJson = JsonSerializer.Serialize(new ChatResponse(null, [], Plan: plan), AiPlan.JsonOptions) })).Should().BeTrue();
         fixture.Flags.GetEnabledKeysForUserAsync(fixture.User.Id, Arg.Any<CancellationToken>(), Arg.Any<bool>()).Returns(Array.Empty<string>());
@@ -110,7 +106,7 @@ public sealed class ConversationPlanRepairTests
         fixture.Flags.ResolveForUserAsync(fixture.User.Id, Arg.Any<CancellationToken>()).Returns([new(FeatureFlagKeys.AiConversationRecording, true, null)]);
         var stored = await fixture.Db.ConversationTurns.AsNoTracking().OrderBy(row => row.TurnOrder).ToArrayAsync();
         AiPlan.Read(stored[1].ResponseJson)!.Steps.Last().Status.Should().Be("pending");
-        stored[1].ModelContextJson.Should().NotBeNull();
+        stored[1].ModelContextJson.Should().BeNull("nothing reads a second copy of the answer");
         return stored;
     }
 

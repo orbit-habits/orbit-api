@@ -1,14 +1,18 @@
 # AI question blocks
 
 A client receives the block only when it sends `supportsParts: true` and lists `question` in
-`clientContext.partKinds`. Both the ask-block and parts kill switches apply. Other clients receive `choice` or prose.
+`clientContext.partKinds`. Both the ask-block and parts kill switches apply. Other clients receive text with the question and its options.
 
-## Tool and response
+## Question and response
 
-The existing `ask` tool accepts `form: "question"`, one to ten `questions`, and
-optional `title`, `intro` and `progress: { current, total }`. Current is nonnegative,
-total is positive, and current cannot exceed total. Progress need not equal the
-question count. Titles have at most 120 characters and intros have at most 500.
+The model puts a `question` block in its answer. Each of its questions has a `prompt`, two to ten
+`options` and the optional `multiple`. The server makes `singleChoice` or `multipleChoice` questions
+from it, with `allowFreeText: true`, and ten questions at most. The model does not make the other types
+of the table. They stay valid for the blocks that are stored and for their answers.
+
+A block can have the optional `title`, `intro` and `progress: { current, total }`. Current is nonnegative,
+total is positive, and current cannot exceed total. Titles have at most 120 characters and intros have
+at most 500.
 
 Every question has a unique nonblank `id` (at most 80 characters), `type`, and
 nonblank `prompt` (at most 500 characters). Fields for other types are rejected.
@@ -45,8 +49,7 @@ with no heading contains one scale:
 ```
 
 `expiresAtUtc` is an absolute instant, 24 hours after issue. `title`, `intro` and
-`progress` are omitted when absent. An ask call ends the tool round and issues at most
-one interactive block. Asking never authorizes a write. Question text, including scale
+`progress` are omitted when absent. A question never authorizes a write. Question text, including scale
 labels and slider units, uses the person's language.
 
 ## Close without an answer

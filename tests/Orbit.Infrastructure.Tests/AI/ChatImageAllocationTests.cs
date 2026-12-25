@@ -83,8 +83,7 @@ public class ChatImageAllocationTests(Xunit.Abstractions.ITestOutputHelper outpu
         var current = first;
         for (var index = 0; index < 2; index++)
         {
-            current = await service.ContinueWithToolResultsAsync(current.Value.ConversationContext!,
-                [new("query_habits", "call", true, null, null, null)]);
+            current = await service.ContinueAsync(current.Value.ConversationContext!, [new("call", "{}")]);
             current.IsSuccess.Should().BeTrue(current.Error);
         }
         var laterAllocations = GC.GetTotalAllocatedBytes(precise: true) - before;

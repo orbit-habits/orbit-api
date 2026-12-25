@@ -13,6 +13,15 @@ public enum CrisisLocales
     Portuguese = 2
 }
 
+/// <summary>
+/// What the check of the input decided. <paramref name="Refused"/> stops the turn with a refusal. <paramref name="Crisis"/> gives
+/// the help lines in place of the turn, when moderation gave no answer and plain words decided.
+/// </summary>
+public sealed record ChatInputCheck(bool Refused, CrisisLocales Crisis = CrisisLocales.None)
+{
+    public bool Stops => Refused || Crisis != CrisisLocales.None;
+}
+
 public static class CrisisSupportGuard
 {
     public const string EnglishResource = "Call or text 988 (Suicide and Crisis Lifeline)";
@@ -62,6 +71,9 @@ public static class CrisisSupportGuard
 
     public static string FallbackMessage(CrisisLocales locales) =>
         locales == CrisisLocales.Portuguese ? PortugueseSupport : EnglishSupport;
+
+    /// <summary>If the text names a help line of one of the two countries.</summary>
+    public static bool NamesHelp(string? text) => text is not null && (text.Contains("CVV", StringComparison.Ordinal) || text.Contains("988", StringComparison.Ordinal));
 
     public static string EnsureResources(string? reply, CrisisLocales locales, IReadOnlyList<ChatHistoryMessage>? history)
     {

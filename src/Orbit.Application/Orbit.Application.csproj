@@ -6,6 +6,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Chat\Content\FeatureExplanations\*.md" />
+    <EmbeddedResource Include="Chat\Loop\tools.json" />
   </ItemGroup>
 
   <ItemGroup>

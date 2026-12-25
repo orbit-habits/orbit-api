@@ -16,7 +16,6 @@ using NSubstitute;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Commands;
 using Orbit.Application.Chat.Tools;
-using Orbit.Application.Goals.Services;
 using Orbit.Application.Common;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
@@ -73,14 +72,13 @@ public class ChatModerationConcurrencyTests
             .Returns(call => call.Arg<Func<CancellationToken, Task>>()(call.Arg<CancellationToken>()));
         var handler = new ProcessUserChatCommandHandler(
             new(new GenericRepository<Habit>(requestDb), new GenericRepository<Goal>(requestDb), new GenericRepository<User>(requestDb),
-                new GenericRepository<Tag>(requestDb), new GenericRepository<ChecklistTemplate>(requestDb), flags),
-            new(intent, new AiToolRegistry([]), Substitute.For<ISystemPromptBuilder>(), Substitute.For<IAgentCatalogService>()),
+                new GenericRepository<Tag>(requestDb), flags),
+            new(intent, new AiToolRegistry([]), Substitute.For<IAgentCatalogService>()),
             new(dates, Substitute.For<IUserStreakService>(), quota, work, services.GetRequiredService<IServiceScopeFactory>(),
-                Substitute.For<IAgentOperationExecutor>(), Substitute.For<IPendingClarificationStore>(),
-                Substitute.For<IGoalProgressReadSyncer>(), Substitute.For<IGamificationService>(), Substitute.For<IMediator>(),
+                Substitute.For<IAgentOperationExecutor>(), Substitute.For<IGamificationService>(), Substitute.For<IMediator>(),
                 Substitute.For<IProductAnalytics>(), Substitute.For<IHabitScheduleLogReader>(),
                 Substitute.For<IIssuedAiBlockStore>(), Substitute.For<IPendingAgentOperationStore>()),
-            NullLogger<ProcessUserChatCommandHandler>.Instance, Substitute.For<IAppConfigService>(), moderation);
+            NullLogger<ProcessUserChatCommandHandler>.Instance, moderation);
         pending.Enabled = true;
 
         var turn = handler.Handle(new(user.Id, "Hello"), default);
@@ -89,7 +87,7 @@ public class ChatModerationConcurrencyTests
             await pending.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
             pending.Release.TrySetResult();
             await transport.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            await pending.HabitsRead.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await pending.TagsRead.Task.WaitAsync(TimeSpan.FromSeconds(10));
             intent.ReceivedCalls().Should().BeEmpty();
         }
         finally
@@ -111,7 +109,7 @@ public class ChatModerationConcurrencyTests
         public DbContext? FlagContext { get; private set; }
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public TaskCompletionSource HabitsRead { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource TagsRead { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
             CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
@@ -122,8 +120,8 @@ public class ChatModerationConcurrencyTests
                 Started.TrySetResult();
                 await Release.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
             }
-            if (Enabled && command.CommandText.Contains("FROM \"Habits\"", StringComparison.Ordinal))
-                HabitsRead.TrySetResult();
+            if (Enabled && command.CommandText.Contains("FROM \"Tags\"", StringComparison.Ordinal))
+                TagsRead.TrySetResult();
             return result;
         }
     }

@@ -19,9 +19,6 @@ public partial class BulkCreateHabitsTool
         foreach (var item in items.OfType<JsonObject>())
         {
             item.Remove("preview_item_id");
-            item.Remove(HabitHeadingParents.CandidateIdsField);
-            item.Remove(HabitHeadingParents.SuggestedParentField);
-            item.Remove(HabitHeadingParents.ExistingCandidatesField);
             if (item.ContainsKey("habit_id"))
             {
                 var (_, error) = OptionalToolArguments.ResolveClears(JsonSerializer.SerializeToElement(item),

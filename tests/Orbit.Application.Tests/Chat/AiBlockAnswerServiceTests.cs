@@ -21,7 +21,6 @@ public partial class AiBlockAnswerServiceTests
     private readonly IGenericRepository<User> _users = Substitute.For<IGenericRepository<User>>();
     private readonly IProductAnalytics _analytics = Substitute.For<IProductAnalytics>();
     private readonly IFeatureFlagService _featureFlags = Substitute.For<IFeatureFlagService>();
-    private readonly IPendingClarificationStore _clarifications = Substitute.For<IPendingClarificationStore>();
     private readonly IUserDateService _dates = Substitute.For<IUserDateService>();
     private static readonly Guid UserId = Guid.NewGuid();
 
@@ -47,18 +46,23 @@ public partial class AiBlockAnswerServiceTests
             });
         var block = Choice();
         var checks = 0;
-        var result = await Service.PrepareAsync(Request(block.Id, ["a"]), default, (_, _) =>
+        var result = await Service.PrepareAsync(Request(block.Id, ["a"]), (_, _) =>
         {
             checks++;
             _work.HasActiveTransaction.Should().BeFalse();
-            return Task.FromResult(Result.Success(new ModerationResult(false, false, [])));
-        });
+            return Task.FromResult(Result.Success(new ChatInputCheck(false)));
+        }, (_, _) =>
+        {
+            checks++;
+            _work.HasActiveTransaction.Should().BeFalse();
+            return Task.FromResult(Result.Success(new ChatInputCheck(false)));
+        }, default);
         result.IsSuccess.Should().BeTrue();
         checks.Should().Be(1);
     }
 
     private AiBlockAnswerService Service => new(_store, _work, _quota, _executor, _users, _analytics, _featureFlags,
-        Substitute.For<IPendingAgentOperationStore>(), _dates, clarifications: _clarifications);
+        Substitute.For<IPendingAgentOperationStore>(), _dates);
     private IssuedAiBlock Choice(bool multi = false, bool free = false)
     {
         var block = IssuedAiBlock.Create(UserId, new("choice", "Which time?", [new("a", "Morning"), new("b", "Evening")], [], multi, free));
@@ -67,34 +71,6 @@ public partial class AiBlockAnswerServiceTests
     }
     private static ProcessUserChatCommand Request(Guid id, string[] ids, string? text = null) => new(UserId, "Selection",
         BlockAnswer: new AiBlockAnswer(id, ids, text));
-
-    [Theory]
-    [InlineData("missing", ErrorCodes.AiBlockExpired)]
-    [InlineData("wrong-tool", ErrorCodes.AiBlockInvalidSelection)]
-    [InlineData("wrong-field", ErrorCodes.AiBlockInvalidSelection)]
-    [InlineData("malformed", ErrorCodes.AiBlockInvalidSelection)]
-    [InlineData("non-object", ErrorCodes.AiBlockInvalidSelection)]
-    public async Task BoundDraft_UnavailableOrInconsistentDraftCannotClaimOrCharge(string variant, string error)
-    {
-        var clarificationId = Guid.NewGuid();
-        var block = IssuedAiBlock.Create(UserId, new("choice", "How often?",
-            [new("day", "Daily"), new("week", "Weekly")], [],
-            DraftClarification: new("create-call", "frequency_unit", clarificationId)));
-        _store.GetAsync(block.Id, UserId, Arg.Any<CancellationToken>()).Returns(block);
-        if (variant != "missing")
-            _clarifications.GetForResolutionAsync(clarificationId, UserId, Arg.Any<CancellationToken>()).Returns(
-                new PendingClarificationData(variant == "wrong-tool" ? "delete_habit" : "create_habit",
-                    variant == "malformed" ? "{" : variant == "non-object" ? "[]" : "{\"title\":\"Plant habit\"}",
-                    variant == "wrong-field" ? "due_time" : "frequency_unit", [], DateTime.UtcNow.AddMinutes(30)));
-
-        var result = await Service.PrepareAsync(Request(block.Id, ["day"]), default);
-
-        result.ErrorCode.Should().Be(error);
-        await _clarifications.Received(1).GetForResolutionAsync(clarificationId, UserId, Arg.Any<CancellationToken>());
-        await _store.DidNotReceiveWithAnyArgs().MarkAnsweredAsync(default, default, default, default);
-        await _quota.DidNotReceiveWithAnyArgs().TryConsumeAiMessage(default, default!, default);
-        await _executor.DidNotReceiveWithAnyArgs().ExecuteAsync(default!, default);
-    }
 
     [Theory]
     [InlineData("en", true, "Today")]
@@ -114,7 +90,7 @@ public partial class AiBlockAnswerServiceTests
                 new DaySummaryCard(day, 2, 0, 0, 0, 4, DateTo: day))]), ChatStreamEvent.SerializerOptions));
 
         var result = await Service.PrepareAsync(Request(block.Id, ["a"]) with
-        { ClientContext = new(SupportsParts: true, PartKinds: [], Locale: language) }, default);
+        { ClientContext = new(SupportsParts: true, PartKinds: [], Locale: language) }, Clean, Clean, default);
 
         result.IsSuccess.Should().BeTrue();
         result.Value.Response!.AiMessage.Should().Be(label + (language == "pt-BR"
@@ -135,10 +111,11 @@ public partial class AiBlockAnswerServiceTests
             JsonSerializer.Serialize(new ChatResponse(null, [], Parts: [new ChatBlockPart("habitList", new HabitListCard("all", []))]),
                 ChatStreamEvent.SerializerOptions));
         var result = await Service.PrepareAsync(Request(block.Id, ["a"]) with
-        { ClientContext = new(SupportsParts: supportsParts, PartKinds: ["unknown"], SupportsHabitListCard: true) }, default);
+        { ClientContext = new(SupportsParts: supportsParts, PartKinds: ["unknown"], SupportsHabitListCard: true) }, Clean, Clean, default);
         result.IsSuccess.Should().BeTrue();
         result.Value.Response!.Parts?.OfType<ChatBlockPart>().Should().BeEmpty();
-        result.Value.Response.AiMessage.Should().NotBeNullOrWhiteSpace();
+        if (supportsParts) result.Value.Response.AiMessage.Should().NotBeNullOrWhiteSpace();
+        else result.Value.Response.HabitList.Should().NotBeNull("an app with no parts reads the card in its own field");
     }
 
     [Theory]
@@ -153,7 +130,7 @@ public partial class AiBlockAnswerServiceTests
         var block = Choice(multi: kind == "none");
         var ids = kind switch { "unknown" => new[] { "x" }, "many" => ["a", "b"], "none" => [], "duplicate" => ["a", "a"], _ => ["a"] };
         var text = kind == "text" ? "Other" : kind == "long" ? new string('x', 501) : null;
-        var result = await Service.PrepareAsync(Request(block.Id, ids, text), default);
+        var result = await Service.PrepareAsync(Request(block.Id, ids, text), Clean, Clean, default);
         result.ErrorCode.Should().Be(code);
         await _store.DidNotReceiveWithAnyArgs().MarkAnsweredAsync(default, default, default, default);
         await _quota.DidNotReceiveWithAnyArgs().TryConsumeAiMessage(default, default!, default);
@@ -163,7 +140,16 @@ public partial class AiBlockAnswerServiceTests
     [Fact]
     public async Task ForeignOrMissingBlock_IsNotFound()
     {
-        (await Service.PrepareAsync(Request(Guid.NewGuid(), ["a"]), default)).ErrorCode.Should().Be(ErrorCodes.AiBlockNotFound);
+        (await Service.PrepareAsync(Request(Guid.NewGuid(), ["a"]), Clean, Clean, default)).ErrorCode.Should().Be(ErrorCodes.AiBlockNotFound);
+        await _store.DidNotReceiveWithAnyArgs().MarkAnsweredAsync(default, default, default, default);
+    }
+
+    [Fact]
+    public async Task AlreadyAnswered_IsConflict()
+    {
+        var block = Choice();
+        block.MarkAnswered(block.CreatedAtUtc);
+        (await Service.PrepareAsync(Request(block.Id, ["a"]), Clean, Clean, default)).ErrorCode.Should().Be(ErrorCodes.AiBlockAnswered);
         await _store.DidNotReceiveWithAnyArgs().MarkAnsweredAsync(default, default, default, default);
     }
 
@@ -172,7 +158,7 @@ public partial class AiBlockAnswerServiceTests
     {
         var block = Choice();
         _quota.TryConsumeAiMessage(UserId, _work, Arg.Any<CancellationToken>()).Returns(Result.PayGateFailure("Daily limit"));
-        var result = await Service.PrepareAsync(Request(block.Id, ["a"]), default);
+        var result = await Service.PrepareAsync(Request(block.Id, ["a"]), Clean, Clean, default);
         result.ErrorCode.Should().Be(Result.PayGateErrorCode);
         result.Error.Should().Be("Daily limit");
         await _store.Received(1).MarkAnsweredAsync(block.Id, UserId, Arg.Any<DateTime>(), Arg.Any<CancellationToken>());
@@ -184,7 +170,7 @@ public partial class AiBlockAnswerServiceTests
     public async Task Choice_UsesQuestionStoredLabelsAndFreeTextAndChargesOnce()
     {
         var block = Choice(free: true);
-        var result = await Service.PrepareAsync(Request(block.Id, ["b"], "After dinner"), default);
+        var result = await Service.PrepareAsync(Request(block.Id, ["b"], "After dinner"), Clean, Clean, default);
         result.IsSuccess.Should().BeTrue();
         result.Value.Message.Should().Be("Which time?\nEvening, After dinner");
         result.Value.Response.Should().BeNull();
@@ -196,7 +182,7 @@ public partial class AiBlockAnswerServiceTests
     public async Task MultipleChoice_AcceptsTypedTextWithNoCheckedOptionAndChargesOnce()
     {
         var block = Choice(multi: true, free: true);
-        var result = await Service.PrepareAsync(Request(block.Id, [], "After lunch"), default);
+        var result = await Service.PrepareAsync(Request(block.Id, [], "After lunch"), Clean, Clean, default);
         result.IsSuccess.Should().BeTrue();
         result.Value.Message.Should().Be("Which time?\nAfter lunch");
         await _quota.Received(1).TryConsumeAiMessage(UserId, _work, Arg.Any<CancellationToken>());
@@ -208,7 +194,7 @@ public partial class AiBlockAnswerServiceTests
     public async Task MultipleChoice_WithNoCheckedOptionAndNoTypedTextIsRefused(string? text)
     {
         var block = Choice(multi: true, free: true);
-        var result = await Service.PrepareAsync(Request(block.Id, [], text), default);
+        var result = await Service.PrepareAsync(Request(block.Id, [], text), Clean, Clean, default);
         result.ErrorCode.Should().Be("ASTRA_BLOCK_EMPTY_SELECTION");
         await _store.DidNotReceiveWithAnyArgs().MarkAnsweredAsync(default, default, default, default);
     }
@@ -246,7 +232,7 @@ public partial class AiBlockAnswerServiceTests
             _ => [FeatureFlagKeys.AiBlockFirst]
         });
         var result = await Service.PrepareAsync(Request(block.Id, ["3", "1"]) with
-        { ClientContext = new(SupportsParts: mode != "legacy") }, default);
+        { ClientContext = new(SupportsParts: mode != "legacy") }, Clean, Clean, default);
         result.IsSuccess.Should().BeTrue();
         result.Value.Response!.PendingOperations.Should().ContainSingle().Which.Should().Be(pending);
         if (mode == "parts")
@@ -276,7 +262,7 @@ public partial class AiBlockAnswerServiceTests
         var claims = 0;
         _store.MarkAnsweredAsync(block.Id, UserId, Arg.Any<DateTime>(), Arg.Any<CancellationToken>())
             .Returns(_ => Interlocked.Increment(ref claims) == 1);
-        var results = await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => Task.Run(() => Service.PrepareAsync(Request(block.Id, ["a"]), default))));
+        var results = await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => Task.Run(() => Service.PrepareAsync(Request(block.Id, ["a"]), Clean, Clean, default))));
         results.Should().ContainSingle(result => result.IsSuccess);
         results.Should().ContainSingle(result => result.ErrorCode == ErrorCodes.AiBlockAnswered);
         await _quota.Received(1).TryConsumeAiMessage(UserId, _work, Arg.Any<CancellationToken>());
@@ -292,7 +278,7 @@ public partial class AiBlockAnswerServiceTests
             .Returns(_ => Interlocked.Increment(ref claims) == 1);
 
         var results = await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => Task.Run(() =>
-            Service.PrepareAsync(Request(block.Id, [], "I want to hurt myself"), default))));
+            Service.PrepareAsync(Request(block.Id, [], "I want to hurt myself"), WordList, WordList, default))));
 
         results.Should().ContainSingle(result => result.IsSuccess).Which.Value.Crisis.Should().Be(CrisisLocales.English);
         results.Should().ContainSingle(result => result.ErrorCode == ErrorCodes.AiBlockAnswered);
@@ -306,12 +292,46 @@ public partial class AiBlockAnswerServiceTests
     {
         var block = Choice(free: allowFreeText);
 
-        var result = await Service.PrepareAsync(Request(block.Id, [selectedId], "I want to hurt myself"), default);
+        var result = await Service.PrepareAsync(Request(block.Id, [selectedId], "I want to hurt myself"), WordList, WordList, default);
 
         result.ErrorCode.Should().Be(code);
         await _store.DidNotReceiveWithAnyArgs().MarkAnsweredAsync(default, default, default, default);
         await _quota.DidNotReceiveWithAnyArgs().TryConsumeAiMessage(default, default!, default);
     }
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Replay_WaitingOperationWithoutRefresh_KeepsTheStoredOperation(bool throws)
+    {
+        var block = Choice();
+        var answer = new AiBlockAnswer(block.Id, ["a"]);
+        var pending = new PendingAgentOperation(Guid.NewGuid(), "habits", "Habits", "Preview",
+            AgentRiskClass.Low, AgentConfirmationRequirement.FreshConfirmation, block.ExpiresAtUtc,
+            Items: [new("a", null, "Walk", [], "fingerprint")]);
+        block.MarkAnswered(block.CreatedAtUtc);
+        typeof(IssuedAiBlock).GetProperty(nameof(block.AnswerJson))!.SetValue(block, IssuedAiBlock.SerializeAnswer(answer));
+        typeof(IssuedAiBlock).GetProperty(nameof(block.ResponseJson))!.SetValue(block,
+            JsonSerializer.Serialize(new ChatResponse("Nothing has been saved.", [], PendingOperations: [pending]), ChatStreamEvent.SerializerOptions));
+        var operations = Substitute.For<IPendingAgentOperationStore>();
+        operations.IsAwaitingConfirmationAsync(UserId, pending.Id, Arg.Any<CancellationToken>()).Returns(true);
+        operations.GetExecutionAsync(UserId, pending.Id, Arg.Any<CancellationToken>()).Returns(new PendingAgentOperationExecution(pending.Id,
+            "habits", "bulk_create_habits", JsonSerializer.SerializeToElement(new { habits = new[] { new { title = "Walk" } } }),
+            AgentExecutionSurface.Chat, AgentConfirmationRequirement.FreshConfirmation));
+        var previewer = Substitute.For<IPendingOperationChangePreviewer>();
+        previewer.PreviewAsync(UserId, "bulk_create_habits", Arg.Any<JsonElement>(), Arg.Any<CancellationToken>())
+            .Returns(_ => throws ? Task.FromException<Result<PendingOperationChangePreview?>>(new InvalidOperationException("preview failed"))
+                : Task.FromResult(Result.Success<PendingOperationChangePreview?>(null)));
+        var service = new AiBlockAnswerService(_store, _work, _quota, _executor, _users, _analytics,
+            _featureFlags, operations, _dates, previewer: previewer);
+
+        var result = await service.PrepareAsync(Request(block.Id, ["a"]), Clean, Clean, default);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value.Response!.PendingOperations.Should().ContainSingle().Which.Should().BeEquivalentTo(pending);
+        await _quota.DidNotReceiveWithAnyArgs().TryConsumeAiMessage(default, default!, default);
+        await _executor.DidNotReceiveWithAnyArgs().ExecuteAsync(default!, default);
+    }
+
     [Fact]
     public async Task StaleLegacyAnswer_IsNeverReleasedOrRefunded()
     {
@@ -320,7 +340,7 @@ public partial class AiBlockAnswerServiceTests
         var service = new AiBlockAnswerService(_store, _work, _quota, _executor, _users, _analytics,
             _featureFlags, Substitute.For<IPendingAgentOperationStore>(), _dates, claimLifetime: TimeSpan.Zero);
 
-        var result = await service.PrepareAsync(Request(block.Id, ["a"]), default);
+        var result = await service.PrepareAsync(Request(block.Id, ["a"]), Clean, Clean, default);
 
         result.ErrorCode.Should().Be(ErrorCodes.AiBlockAnswered);
         await _store.DidNotReceiveWithAnyArgs().ReleaseAnswerAsync(default, default, default, default);
@@ -348,9 +368,16 @@ public partial class AiBlockAnswerServiceTests
         var service = new AiBlockAnswerService(_store, _work, _quota, _executor, _users, _analytics,
             _featureFlags, Substitute.For<IPendingAgentOperationStore>(), _dates, claimLifetime: TimeSpan.Zero);
 
-        var result = await service.PrepareAsync(Request(block.Id, ["a"]), default);
+        var result = await service.PrepareAsync(Request(block.Id, ["a"]), Clean, Clean, default);
 
         result.IsSuccess.Should().Be(released);
         await _quota.Received(released ? 1 : 0).RefundAiMessage(UserId, reservedDate, _work, Arg.Any<CancellationToken>());
     }
+
+
+    private static Task<Result<ChatInputCheck>> Clean(string text, CancellationToken cancellationToken) =>
+        Task.FromResult(Result.Success(new ChatInputCheck(false)));
+
+    private static Task<Result<ChatInputCheck>> WordList(string text, CancellationToken cancellationToken) =>
+        Task.FromResult(Result.Success(new ChatInputCheck(false, CrisisSupportGuard.Detect(text))));
 }

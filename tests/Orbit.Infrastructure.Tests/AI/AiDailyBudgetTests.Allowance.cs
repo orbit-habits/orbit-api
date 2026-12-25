@@ -1,7 +1,6 @@
 using System.IO.Compression;
 using System.Text.Json;
 using FluentAssertions;
-using Orbit.Application.Chat;
 using Orbit.Application.Common;
 using Orbit.Infrastructure.AI;
 
@@ -18,9 +17,9 @@ public partial class AiDailyBudgetTests
     {
         using var fixture = new BudgetFixture(pro, useLocalEstimator: true);
         var peak = await CapturedPeakAsync(fixture, image);
-        var messages = pro ? 250 : 5;
-        const int callsPerMessage = 8;
-        const long microDollarsPerMessage = 20_000;
+        var messages = pro ? 100 : 5;
+        const int callsPerMessage = 2;
+        var microDollarsPerMessage = pro ? 4_900L : 15_000L;
         var spendLimit = pro ? AppConfigKeys.DefaultProAiMicroDollarsPerWeek : AppConfigKeys.DefaultFreeAiMicroDollarsPerDay;
         var callsLimit = pro ? AppConfigKeys.DefaultProAiCallsPerWeek : AppConfigKeys.DefaultFreeAiCallsPerDay;
         output.WriteLine($"Pro={pro}, image={image}: peak captured reservation={peak.Reservation}, calls/message={callsPerMessage}, settled cost/message={microDollarsPerMessage}, allowance cost={messages * microDollarsPerMessage}, spend cap={spendLimit}, call cap={callsLimit}");
@@ -44,24 +43,76 @@ public partial class AiDailyBudgetTests
             read.AiBudgetCalls.Sum(call => call.ChargedMicroDollars).Should().Be(messages * microDollarsPerMessage);
         }
         dispatched.Should().Be(messages * callsPerMessage);
-        (messages * microDollarsPerMessage + 20_000).Should().BeLessThanOrEqualTo(spendLimit,
-            "the measured heavy allowance must leave room for another peak reservation");
-        peak.Reservation.Should().BeLessThanOrEqualTo(20_000);
+        (messages * microDollarsPerMessage).Should().BeLessThan(spendLimit, "a person who uses the whole allowance must not meet the spend limit");
         (messages * callsPerMessage).Should().BeLessThan(callsLimit);
     }
 
     [Theory]
-    [InlineData(false, 150_000L)]
-    [InlineData(true, 6_000_000L)]
-    public void SafetySpendCaps_MatchMeasuredSizing(bool pro, long expectedLimit)
+    [InlineData(false, 80_000L)]
+    [InlineData(true, 500_000L)]
+    public void SpendLimits_StayFarBelowThePriceOfThePlan(bool pro, long expectedLimit)
     {
         var spendLimit = pro ? AppConfigKeys.DefaultProAiMicroDollarsPerWeek : AppConfigKeys.DefaultFreeAiMicroDollarsPerDay;
         spendLimit.Should().Be(expectedLimit);
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RepeatedHeavyCalls_StopAtTheSpendLimit(bool pro)
+    {
+        using var fixture = new BudgetFixture(pro, useLocalEstimator: true);
+        var peak = await CapturedPeakAsync(fixture, image: true);
+        var spendLimit = pro ? AppConfigKeys.DefaultProAiMicroDollarsPerWeek : AppConfigKeys.DefaultFreeAiMicroDollarsPerDay;
+        var callsLimit = pro ? AppConfigKeys.DefaultProAiCallsPerWeek : AppConfigKeys.DefaultFreeAiCallsPerDay;
+        const long charge = 20_000 / 8;
+        var dispatched = 0;
+        async Task CompleteAsync() => await fixture.Client.RunAsync(fixture.User.Id, _ =>
+        {
+            dispatched++;
+            AiCallContext.Current!.ReportCost(charge);
+            return Task.FromResult(true);
+        }, default, peak.Request);
+
+        while (dispatched * charge < spendLimit)
+            await CompleteAsync();
+
+        var blocked = () => CompleteAsync();
+        await blocked.Should().ThrowAsync<AiBudgetExceededException>();
+        dispatched.Should().BeLessThan(callsLimit);
+        using var read = fixture.Database.CreateContext();
+        read.AiBudgetCalls.Count().Should().Be(dispatched);
+        read.AiBudgetCalls.Sum(call => call.ChargedMicroDollars).Should().Be(dispatched * charge);
+        (dispatched * charge - spendLimit).Should().BeInRange(0, charge);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExhaustedMeasuredSpend_RefusesNextCapturedReservationBeforeDispatch(bool pro)
+    {
+        using var fixture = new BudgetFixture(pro, useLocalEstimator: true);
+        var peak = await CapturedPeakAsync(fixture, image: true);
+        var spendLimit = pro ? AppConfigKeys.DefaultProAiMicroDollarsPerWeek : AppConfigKeys.DefaultFreeAiMicroDollarsPerDay;
+        var reservation = await fixture.Budget.ReserveAsync(fixture.User.Id, peak.Reservation, default);
+        await fixture.Budget.SettleAsync(reservation, spendLimit, default);
+        var dispatched = 0;
+        var blocked = () => fixture.Client.RunAsync(fixture.User.Id, _ =>
+        {
+            dispatched++;
+            return Task.FromResult(true);
+        }, default, peak.Request);
+
+        await blocked.Should().ThrowAsync<AiBudgetExceededException>();
+
+        dispatched.Should().Be(0);
+        using var read = fixture.Database.CreateContext();
+        read.AiBudgetCalls.Should().ContainSingle().Which.ChargedMicroDollars.Should().Be(spendLimit);
+    }
+
+    [Theory]
     [InlineData(false, 110)]
-    [InlineData(true, 5_500)]
+    [InlineData(true, 2_200)]
     public async Task CallCap_RefusesNextCallWhileSpendRemains(bool pro, int callsLimit)
     {
         using var fixture = new BudgetFixture(pro, useLocalEstimator: true);
@@ -84,8 +135,7 @@ public partial class AiDailyBudgetTests
         read.AiBudgetCalls.Count().Should().Be(callsLimit);
         read.AiBudgetCalls.Should().OnlyContain(call => call.IsSettled && call.ChargedMicroDollars == 1);
         var spendLimit = pro ? AppConfigKeys.DefaultProAiMicroDollarsPerWeek : AppConfigKeys.DefaultFreeAiMicroDollarsPerDay;
-        (callsLimit + peak.Reservation).Should().BeLessThan(spendLimit);
-        callsLimit.Should().Be((pro ? 250 : 5) * (1 + 2 * ChatTurnLimits.MaxToolIterations) * 2);
+        callsLimit.Should().BeLessThan((int)spendLimit);
     }
 
     private static async Task<(string Request, long Reservation)> CapturedPeakAsync(BudgetFixture fixture, bool image)

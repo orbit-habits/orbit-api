@@ -17,10 +17,10 @@ public partial class ProcessUserChatCommandHandlerTests
     [InlineData("en", "unsubscribe_push")]
     [InlineData("pt-BR", "subscribe_push")]
     [InlineData("pt-BR", "unsubscribe_push")]
-    public async Task PushPreviewReplay_ReadOnlyApprovalSurvivesChatComposition(string locale, string action)
+    public async Task PushPreviewReplay_ApprovalWithNoEditableFieldComesWithTheAnswer(string locale, string action)
     {
         SetupUserAndPayGate();
-        EnableComposition();
+        EnableParts();
         _mediator.Send(Arg.Any<CheckChatCommandQuery>(), Arg.Any<CancellationToken>()).Returns(Result.Success());
         var tool = new UpdateNotificationsTool(_mediator);
         var handler = CreateHandler(tool);
@@ -32,9 +32,9 @@ public partial class ProcessUserChatCommandHandlerTests
             endpoint = "https://fcm.googleapis.com/fcm/send/device",
             p256dh = "device-key",
             auth = "device-auth",
-            release_other_account = true,
-            orbit_write_complete = true
+            release_other_account = true
         })));
+        AnswerAfterTools("Review the preview.");
 
         var result = await handler.Handle(new(UserId, "Prepare the requested preview.",
             ClientContext: new(SupportsParts: true, SupportsPendingOperationChanges: true, Locale: locale)), default);
@@ -46,8 +46,7 @@ public partial class ProcessUserChatCommandHandlerTests
             .And.OnlyContain(field => !field.IsEditable);
         preview.ConfirmationRequirement.Should().Be(AgentConfirmationRequirement.FreshConfirmation);
         preview.PreviewFingerprint.Should().NotBeNullOrWhiteSpace();
-        result.Value.AiMessage.Should().BeNullOrEmpty();
-        result.Value.Parts.Should().BeEmpty();
+        result.Value.AiMessage.Should().Be("Review the preview.");
         result.Value.FollowUps.Should().BeNullOrEmpty();
         await _mediator.DidNotReceive().Send(Arg.Any<SubscribePushCommand>(), Arg.Any<CancellationToken>());
         await _mediator.DidNotReceive().Send(Arg.Any<UnsubscribePushCommand>(), Arg.Any<CancellationToken>());

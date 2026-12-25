@@ -8,6 +8,7 @@ using Orbit.Application.Chat.Models;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Application.Common;
 using Orbit.Application.Subscriptions.Queries;
+using Orbit.Application.Tests.Chat;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
@@ -35,7 +36,7 @@ public partial class ProcessUserChatCommandHandlerTests
             if (subscription == "play") user.SetPlaySubscription("play_token", expiresAtUtc);
         }
         SetupUserAndPayGate(user);
-        EnableComposition();
+        EnableParts();
         var billing = Substitute.For<IBillingService>();
         billing.GetSubscriptionDetailsAsync("sub_old", Arg.Any<CancellationToken>())
             .Returns((BillingSubscriptionDetails?)null);
@@ -50,7 +51,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var handler = CreateHandler(tool);
         UseProductionReadExecutor(tool);
         SetupAiResponse(ToolResponse(tool.Name, "plan", """{"include_plans":false}"""));
-        ContinueWithReadDirective("[[orbit:read:plan]]");
+        AnswerAfterTools(FirstCard);
 
         var result = await handler.Handle(new(UserId,
             language == "en" ? "Show my subscription" : "Mostre minha assinatura",
@@ -59,12 +60,12 @@ public partial class ProcessUserChatCommandHandlerTests
         result.IsSuccess.Should().BeTrue();
         var operation = result.Value.Operations.Should().ContainSingle().Subject;
         operation.Status.Should().Be(AgentOperationStatus.Succeeded);
-        var payload = operation.Payload.Should().BeOfType<SubscriptionOverviewPayload>().Subject;
-        payload.Status.Should().NotBeNull();
-        payload.Billing.Should().BeNull();
+        var read = SentOutput().Json().GetProperty("result");
+        read.GetProperty("status").ValueKind.Should().Be(JsonValueKind.Object);
+        (read.TryGetProperty("billing", out var details) && details.ValueKind != JsonValueKind.Null).Should().BeFalse();
         result.Value.Parts.Should().ContainSingle().Which.Should().BeOfType<ChatBlockPart>()
             .Which.Kind.Should().Be("accountRows");
-        result.Value.AiMessage.Should().BeNullOrEmpty();
+        result.Value.AiMessage.Should().Contain(language == "en" ? "Plan:" : "Plano:");
         if (subscription != "missing") billing.ReceivedCalls().Should().BeEmpty();
 
         var stored = JsonSerializer.Deserialize<ChatResponse>(JsonSerializer.Serialize(result.Value,

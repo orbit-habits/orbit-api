@@ -41,8 +41,8 @@ public partial class ProcessUserChatCommandHandlerTests
                 new("query_goals", "two", ParseArguments("{\"limit\":2}"))],
             ConversationContext = TestConversationContext
         });
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolCallResult>>(),
-                Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+        _aiIntentService.ContinueAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolOutput>>(),
+            Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(new AiResponse { TextMessage = "Done" }));
         ConversationTurnCapture? capture = null;
         _conversationRecorder.RecordAsync(Arg.Do<ConversationTurnCapture>(turn => capture = turn)).Returns(true);
@@ -70,9 +70,9 @@ public partial class ProcessUserChatCommandHandlerTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Handle_EvalTrace_RecordsOriginalBulkCallsOnceWhenCoalescedIntoOnePreview(bool stream)
+    public async Task Handle_EvalTrace_RecordsEachCallThatJoinsInOnePreview(bool stream)
     {
-        SetupResolutionAccount();
+        var habit = SetupPortugueseAccount()[0].Id;
         _featureFlagService.GetEnabledKeysForUserAsync(UserId, Arg.Any<CancellationToken>())
             .Returns(new[] { FeatureFlagKeys.AiEvalTrace });
         var tool = new BulkLogHabitsTool(_mediator, _habitRepo, _userDateService,
@@ -80,21 +80,20 @@ public partial class ProcessUserChatCommandHandlerTests
         var handler = CreateHandler(tool);
         var held = HoldReplayWrites(tool);
         var modelCalls = Enumerable.Range(1, 6).Select(day => new AiToolCall(tool.Name, "log" + day,
-            JsonSerializer.SerializeToElement(new { habit_ids = new[] { "água" }, date = $"2026-04-0{day}" }))).ToArray();
+            JsonSerializer.SerializeToElement(new { habit_ids = new[] { habit }, date = $"2026-04-0{day}" }))).ToArray();
         SetupAiResponse(new AiResponse { ToolCalls = modelCalls, ConversationContext = TestConversationContext });
-        ReplyToReplay("Revise os registros.");
+        AnswerAfterTools("Revise os registros.");
 
         var result = await handler.Handle(new ProcessUserChatCommand(UserId, "Registre água.", EvalTraceRequested: true,
             StreamSink: stream ? _ => Task.CompletedTask : null), default);
 
         result.IsSuccess.Should().BeTrue();
-        held.Should().ContainSingle();
-        result.Value.PendingOperations.Should().ContainSingle();
+        held.Should().HaveCount(6);
+        result.Value.PendingOperations.Should().NotBeEmpty();
         var calls = result.Value.EvalTrace!.ToolCalls;
         calls.Select(call => call.Id).Should().Equal(modelCalls.Select(call => call.Id));
         calls.Select(call => call.Name).Should().OnlyContain(name => name == tool.Name);
         calls.Select(call => call.Arguments.GetRawText()).Should().Equal(modelCalls.Select(call => call.Args.GetRawText()));
-        calls[0].Status.Should().Be("PendingConfirmation");
-        calls.Skip(1).Should().OnlyContain(call => call.Status == "Succeeded");
+        calls.Should().OnlyContain(call => call.Status == "PendingConfirmation");
     }
 }

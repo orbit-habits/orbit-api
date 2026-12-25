@@ -11,7 +11,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
 using OpenAI.Responses;
-using Orbit.Application.Chat;
 using Orbit.Application.Common;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
@@ -66,7 +65,7 @@ public partial class AiIntentServiceStreamingTests
     [InlineData("truncated", true)]
     [InlineData("failed", false)]
     [InlineData("failed", true)]
-    public async Task ContinueWithToolResultsAsync_EmptyRoundLogsOnlyProtocolMetadata(string kind, bool stream)
+    public async Task ContinueAsync_EmptyRoundLogsOnlyProtocolMetadata(string kind, bool stream)
     {
         var toolName = kind is "empty_text" or "whitespace_text" ? "revise_pending_changes" : "query_habits";
         var firstResponse = ResponsesTestData.Response();
@@ -111,13 +110,15 @@ public partial class AiIntentServiceStreamingTests
         var first = await service.SendWithToolsAsync(new AiToolRequest("private user message", "private system instructions",
             [new { name = toolName }]), stream ? sink.Handle : null);
         first.IsSuccess.Should().BeTrue();
-        var second = await service.ContinueWithToolResultsAsync(first.Value.ConversationContext!,
-            [new(toolName, "call_1", true, null, "private habit title", null),
-                new("private tool name", "call_2", false, null, null, "private tool failure")], stream ? sink.Handle : null);
+        var second = await service.ContinueAsync(first.Value.ConversationContext!, [new("call_1", """{"result":"private habit title"}"""),
+                new("call_2", "{}")],
+            streamSink: stream ? sink.Handle : null);
 
-        second.IsSuccess.Should().Be(kind == "truncated");
-        if (kind != "truncated")
-            second.ErrorCode.Should().Be(kind == "failed" ? ErrorCodes.AiUnavailable : ErrorCodes.AiEmptyResponse);
+        second.IsSuccess.Should().Be(kind != "failed");
+        if (kind == "failed")
+            second.ErrorCode.Should().Be(ErrorCodes.AiUnavailable);
+        else
+            string.IsNullOrWhiteSpace(second.Value.TextMessage).Should().BeTrue();
         logger.WarningEventIds.Count(id => id == 14).Should().Be(kind == "truncated" ? 2 : 1);
         var metadata = logger.WarningProperties.First(item => item.EventId == 14).Properties;
         metadata["RoundIndex"].Should().Be(2);
@@ -139,87 +140,6 @@ public partial class AiIntentServiceStreamingTests
         options.InputItems.OfType<ReasoningResponseItem>().Should().Contain(item => item.EncryptedContent == "private encrypted state");
         options.InputItems.OfType<MessageResponseItem>().Should().Contain(item => item.Role == MessageRole.System
             && item.Content.Any(part => part.Text == "private system instructions"));
-    }
-
-    [Fact]
-    public async Task SendWithToolsAsync_AllChatToolsHaveStrictWireDeclarations()
-    {
-        var registry = new Orbit.Application.Chat.Tools.AiToolRegistry(StrictChatToolSchemaTests.AllTools());
-        var tools = registry.GetAll().Select(tool => (object)new
-        {
-            name = tool.Name,
-            description = tool.Description,
-            parameters = tool.GetParameterSchema()
-        }).ToList();
-        var handler = new SequenceSseHandler(ResponsesTestData.Text("Done"));
-        var (service, _) = BuildService(handler);
-        var result = await service.SendWithToolsAsync(new AiToolRequest("Review my tools", "system", tools));
-        result.IsSuccess.Should().BeTrue();
-        using var request = JsonDocument.Parse(handler.RequestBodies.Single());
-        var wireTools = request.RootElement.GetProperty("tools");
-        wireTools.EnumerateArray().Select(tool => tool.GetProperty("name").GetString())
-            .Should().BeEquivalentTo(registry.GetAll().Select(tool => tool.Name));
-        foreach (var tool in wireTools.EnumerateArray())
-        {
-            tool.GetProperty("strict").GetBoolean().Should().BeTrue();
-            StrictChatToolSchemaTests.AssertStrict(tool.GetProperty("parameters"));
-        }
-        var capturePath = Environment.GetEnvironmentVariable("ORBIT_STRICT_TOOLS_CAPTURE_PATH");
-        if (!string.IsNullOrWhiteSpace(capturePath))
-            await File.WriteAllTextAsync(capturePath, wireTools.GetRawText());
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ContinueWithToolResultsAsync_KeepsCatalogAndAppendsTypedAskConstraints(bool streaming)
-    {
-        var tools = StrictChatToolSchemaTests.AllTools();
-        var ask = tools.Single(tool => tool.Name == "ask").Should()
-            .BeOfType<Orbit.Application.Chat.Tools.Implementations.AskTool>().Subject;
-        var query = tools.Single(tool => tool.Name == "query_habits");
-        object Declaration(bool hasRead) => new { name = ask.Name, description = ask.Description, parameters = ask.GetParameterSchema(hasRead) };
-        var read = ResponsesTestData.Response();
-        read.OutputItems.Add(ResponseItem.CreateFunctionCallItem("read", query.Name, BinaryData.FromString("{}")));
-        var reply = ResponsesTestData.Response("Ready.");
-        string Body(ResponseResult response) => streaming ? ResponsesTestData.Stream(response) : ModelReaderWriter.Write(response).ToString();
-        var handler = new SequenceSseHandler(Body(read), Body(reply), Body(reply));
-        var (service, sink) = BuildService(handler);
-        var streamSink = streaming ? sink.Handle : (Func<AiStreamEvent, Task>?)null;
-        var first = await service.SendWithToolsAsync(new AiToolRequest("Continue.", "system",
-            [Declaration(true), new { name = query.Name, description = query.Description, parameters = query.GetParameterSchema() }]), streamSink);
-        first.IsSuccess.Should().BeTrue(first.Error);
-        first.Value.ConversationContext!.ToolDeclarationUpdates = [Declaration(true), new { name = "unadvertised_tool" }];
-
-        var next = await service.ContinueWithToolResultsAsync(first.Value.ConversationContext,
-            [new(query.Name, "read", true, null, null, null)], streamSink);
-
-        next.IsSuccess.Should().BeTrue(next.Error);
-        next.Value.ConversationContext!.ToolDeclarationUpdates = [Declaration(true)];
-        var last = await service.ContinueWithToolResultsAsync(next.Value.ConversationContext, [], streamSink);
-        last.IsSuccess.Should().BeTrue(last.Error);
-        handler.RequestBodies.Should().HaveCount(3);
-        for (var index = 0; index < 3; index++)
-        {
-            using var document = JsonDocument.Parse(handler.RequestBodies[index]);
-            var declarations = document.RootElement.GetProperty("tools").EnumerateArray().ToArray();
-            declarations.Select(tool => tool.GetProperty("name").GetString()).Should().Equal("ask", "query_habits");
-            if (index == 0) continue;
-            document.RootElement.GetProperty("input").GetRawText().Should().Contain("Apply these ask constraints for this round");
-            document.RootElement.GetProperty("input").EnumerateArray()
-                .Count(item => item.GetRawText().Contains("Apply these ask constraints for this round", StringComparison.Ordinal))
-                .Should().Be(1);
-            using var initial = JsonDocument.Parse(handler.RequestBodies[0]);
-            document.RootElement.GetProperty("tools").GetRawText().Should().Be(initial.RootElement.GetProperty("tools").GetRawText());
-            var declaration = declarations[0];
-            declaration.GetProperty("strict").GetBoolean().Should().BeTrue();
-            StrictChatToolSchemaTests.AssertStrict(declaration.GetProperty("parameters"));
-            var forms = ToolSchemaExpansion.Expand(declaration.GetProperty("parameters"))
-                .GetProperty("properties").GetProperty("input").GetProperty("anyOf");
-            foreach (var form in forms.EnumerateArray())
-                form.GetProperty("properties").GetProperty("missing_input").GetProperty("enum").EnumerateArray()
-                    .Select(value => value.GetString()).Should().BeEquivalentTo("habit_setup", "preference", "check_in", "record_selection", "bulk_selection");
-        }
     }
 
     [Fact]
@@ -289,8 +209,25 @@ public partial class AiIntentServiceStreamingTests
         sink.Events.Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData("{\"title\":\"Read")]
+    [InlineData("")]
+    [InlineData("[]")]
+    public async Task SendWithToolsAsync_ArgumentsThatAreNoObject_ReachTheCallerThatAsksTheModelAgain(string arguments)
+    {
+        var (service, sink) = BuildService(new SseHandler(ToolStream("create_habit", arguments)));
+
+        var result = await service.SendWithToolsAsync(new AiToolRequest("create it", "system", []), streamSink: sink.Handle);
+
+        result.IsSuccess.Should().BeTrue(result.Error);
+        var call = result.Value.ToolCalls!.Single();
+        call.Id.Should().Be("call_1");
+        call.Args.ValueKind.Should().Be(JsonValueKind.String);
+        call.Args.GetString().Should().Be(arguments);
+    }
+
     [Fact]
-    public async Task SendWithToolsAsync_ContentBeforeToolCalls_EmitsResetAfterDeltas()
+    public async Task SendWithToolsAsync_ContentBeforeToolCalls_KeepsTheWords()
     {
         var body = ToolStream("query_goals", "{}", "Checking that for you");
         var (service, sink) = BuildService(new SseHandler(body));
@@ -300,9 +237,7 @@ public partial class AiIntentServiceStreamingTests
         result.IsSuccess.Should().BeTrue();
         result.Value.HasToolCalls.Should().BeTrue();
         result.Value.TextMessage.Should().Be("Checking that for you");
-        sink.Events.Should().HaveCount(2);
-        sink.Events[0].Kind.Should().Be(AiStreamEventKind.Delta);
-        sink.Events[^1].Kind.Should().Be(AiStreamEventKind.Reset);
+        sink.Events.Should().ContainSingle().Which.Should().Be(AiStreamEvent.Delta("Checking that for you"));
     }
 
     [Theory]
@@ -310,13 +245,13 @@ public partial class AiIntentServiceStreamingTests
     [InlineData(true, "Here is your habit ranking.")]
     [InlineData(false, "Aqui está o ranking dos seus hábitos.")]
     [InlineData(true, "Aqui está o ranking dos seus hábitos.")]
-    public async Task ToolRounds_PreserveFramingAndTerminalReadArgument(bool streaming, string sentence)
+    public async Task ToolRounds_PreserveFraming(bool streaming, string sentence)
     {
         var text = sentence;
         var firstResponse = ResponsesTestData.Response(text);
-        firstResponse.OutputItems.Add(ResponseItem.CreateFunctionCallItem("call_1", "get_habit_ranking", BinaryData.FromString("{\"orbit_read_complete\":true}")));
+        firstResponse.OutputItems.Add(ResponseItem.CreateFunctionCallItem("call_1", "get_habit_ranking", BinaryData.FromString("{}")));
         var nextResponse = ResponsesTestData.Response(text);
-        nextResponse.OutputItems.Add(ResponseItem.CreateFunctionCallItem("call_2", "get_habit_ranking", BinaryData.FromString("{\"orbit_read_complete\":true}")));
+        nextResponse.OutputItems.Add(ResponseItem.CreateFunctionCallItem("call_2", "get_habit_ranking", BinaryData.FromString("{}")));
         string Body(ResponseResult response) => streaming
             ? ResponsesTestData.Stream(response, text)
             : ModelReaderWriter.Write(response).ToString();
@@ -329,23 +264,20 @@ public partial class AiIntentServiceStreamingTests
 
         first.IsSuccess.Should().BeTrue();
         first.Value.TextMessage.Should().Be(text);
-        TerminalReadDirective.IsComplete(first.Value).Should().BeTrue();
         first.Value.ToolCalls.Should().ContainSingle().Which.Id.Should().Be("call_1");
         first.Value.ConversationContext.Should().NotBeNull();
         handler.RequestBodies.Should().ContainSingle();
 
-        var next = await service.ContinueWithToolResultsAsync(first.Value.ConversationContext!,
-            [new AiToolCallResult("get_habit_ranking", "call_1", true, null, null, null)], streamSink);
+        var next = await service.ContinueAsync(first.Value.ConversationContext!, [new("call_1", "{}")],
+            streamSink: streamSink);
 
         next.IsSuccess.Should().BeTrue();
         next.Value.TextMessage.Should().Be(text);
-        TerminalReadDirective.IsComplete(next.Value).Should().BeTrue();
         next.Value.ToolCalls.Should().ContainSingle().Which.Id.Should().Be("call_2");
         next.Value.ConversationContext.Should().NotBeNull();
         handler.RequestBodies.Should().HaveCount(2);
         if (streaming)
-            sink.Events.Select(item => item.Kind).Should().Equal(AiStreamEventKind.Delta, AiStreamEventKind.Reset,
-                AiStreamEventKind.Delta, AiStreamEventKind.Reset);
+            sink.Events.Select(item => item.Kind).Should().Equal(AiStreamEventKind.Delta, AiStreamEventKind.Delta);
         else
             sink.Events.Should().BeEmpty();
     }
@@ -456,7 +388,7 @@ public partial class AiIntentServiceStreamingTests
     }
 
     [Fact]
-    public async Task ContinueWithToolResultsAsync_TwoRounds_RecordTwoCallsForSameUser()
+    public async Task ContinueAsync_TwoRounds_RecordTwoCallsForSameUser()
     {
         var userId = Guid.NewGuid();
         var usageRecorder = Substitute.For<IAiUsageRecorder>();
@@ -469,9 +401,7 @@ public partial class AiIntentServiceStreamingTests
             new AiToolRequest("create it", "system", [new { name = "create_habit" }], userId)
             { Telemetry = new AiTurnTelemetry("chat-trace", "trial") },
             streamSink: sink.Handle);
-        var second = await service.ContinueWithToolResultsAsync(
-            first.Value.ConversationContext!,
-            [new AiToolCallResult("create_habit", "call_1", true, null, null, null)],
+        var second = await service.ContinueAsync(first.Value.ConversationContext!, [new("call_1", "{}")],
             streamSink: sink.Handle);
 
         second.IsSuccess.Should().BeTrue();
@@ -486,50 +416,6 @@ public partial class AiIntentServiceStreamingTests
         calls[1].ToolNames.Should().BeEmpty();
         first.Value.ConversationContext!.Telemetry.RoundCount.Should().Be(2);
         first.Value.ConversationContext.Telemetry.ToolCallCount.Should().Be(1);
-    }
-
-    [Fact]
-    public async Task ContinueWithToolResultsAsync_OversizedPayload_SendsBoundedItemsAndTotals()
-    {
-        var handler = new SequenceSseHandler(
-            ToolStream("list_tags", "{}"),
-            TextStream("Use a narrower filter", "Use a narrower filter"));
-        var (service, sink) = BuildService(handler);
-        var first = await service.SendWithToolsAsync(
-            new AiToolRequest("list tags", "system", [], Guid.NewGuid()),
-            streamSink: sink.Handle);
-        var oversizedPayload = Enumerable.Range(0, 2_000)
-            .Select(index => new { id = Guid.NewGuid(), name = $"tag-{index:D4}-{new string('x', 20)}" })
-            .ToList();
-
-        var second = await service.ContinueWithToolResultsAsync(
-            first.Value.ConversationContext!,
-            [new AiToolCallResult("list_tags", "call_1", true, null, null, null, oversizedPayload)],
-            streamSink: sink.Handle);
-
-        second.IsSuccess.Should().BeTrue();
-        handler.RequestBodies.Should().HaveCount(2);
-        using var requestDocument = JsonDocument.Parse(handler.RequestBodies[1]);
-        var toolMessage = requestDocument.RootElement
-            .GetProperty("input")
-            .EnumerateArray()
-            .Single(message => message.GetProperty("type").GetString() == "function_call_output");
-        var toolContent = toolMessage.GetProperty("output").GetString();
-        toolContent.Should().NotBeNull();
-        toolContent!.Length.Should().BeLessThan(AppConstants.MaxAiToolPayloadJsonLength);
-        using var toolDocument = JsonDocument.Parse(toolContent);
-        var payload = toolDocument.RootElement.GetProperty("payload");
-        payload.TryGetProperty("dropped", out _).Should().BeFalse();
-        payload.GetProperty("truncated").GetBoolean().Should().BeTrue();
-        var items = payload.GetProperty("data");
-        items.GetArrayLength().Should().BeInRange(1, 1999);
-        items[0].GetProperty("name").GetString().Should().Be(oversizedPayload[0].name);
-        var collection = payload.GetProperty("collections")[0];
-        collection.GetProperty("total").GetInt32().Should().Be(2000);
-        collection.GetProperty("returned").GetInt32().Should().Be(items.GetArrayLength());
-        collection.GetProperty("has_more").GetBoolean().Should().BeTrue();
-        payload.GetProperty("original_length").GetInt32().Should().BeGreaterThan(AppConstants.MaxAiToolPayloadJsonLength);
-        toolContent.Should().NotContain("tag-1999");
     }
 
     [Fact]
@@ -645,7 +531,7 @@ public partial class AiIntentServiceStreamingTests
 
         handler.LastRequestBody.Should().Contain(userId.ToString("N"));
         using var requestDocument = JsonDocument.Parse(handler.LastRequestBody!);
-        requestDocument.RootElement.GetProperty("prompt_cache_key").GetString().Should().Be("orbit:gpt-6-luna");
+        requestDocument.RootElement.GetProperty("prompt_cache_key").GetString().Should().Be("orbit:gpt-6-luna:chat");
         requestDocument.RootElement.GetProperty("safety_identifier").GetString().Should().Be(userId.ToString("N"));
         requestDocument.RootElement.TryGetProperty("user", out _).Should().BeFalse();
     }
@@ -689,7 +575,7 @@ public partial class AiIntentServiceStreamingTests
             using var document = JsonDocument.Parse(handler.LastRequestBody!);
             keys.Add(document.RootElement.GetProperty("prompt_cache_key").GetString());
         }
-        keys[0].Should().Be("orbit:gpt-6-luna");
+        keys[0].Should().Be("orbit:gpt-6-luna:chat");
         keys[1].Should().Be(keys[0]);
         keys[2].Should().Be(keys[0]);
     }
@@ -697,7 +583,7 @@ public partial class AiIntentServiceStreamingTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ContinueWithToolResultsAsync_PreservesReasoningEveryCallAndCallIds(bool streaming)
+    public async Task ContinueAsync_PreservesReasoningEveryCallAndCallIds(bool streaming)
     {
         var firstResponse = ResponsesTestData.Response(inputTokens: 11, outputTokens: 7, cachedTokens: 3);
         var reasoning = ResponseItem.CreateReasoningItem(Array.Empty<ReasoningSummaryPart>());
@@ -724,9 +610,9 @@ public partial class AiIntentServiceStreamingTests
         var first = await service.SendWithToolsAsync(new AiToolRequest("look up my habits and goals", "system", [declaration], userId), sink);
         first.IsSuccess.Should().BeTrue();
         first.Value.ToolCalls!.Select(call => call.Id).Should().Equal("call_1", "call_2");
-        var second = await service.ContinueWithToolResultsAsync(first.Value.ConversationContext!,
-            [new AiToolCallResult("query_habits", "call_1", true, null, null, null),
-             new AiToolCallResult("query_goals", "call_2", true, null, null, null)], sink);
+        var second = await service.ContinueAsync(first.Value.ConversationContext!, [new("call_1", "{}"),
+             new("call_2", "{}")],
+            streamSink: sink);
 
         second.IsSuccess.Should().BeTrue();
         foreach (var body in handler.RequestBodies)
@@ -739,7 +625,7 @@ public partial class AiIntentServiceStreamingTests
         var root = document.RootElement;
         root.GetProperty("reasoning").GetProperty("effort").GetString().Should().Be("low");
         root.TryGetProperty("temperature", out _).Should().BeFalse();
-        root.GetProperty("prompt_cache_key").GetString().Should().Be("orbit:gpt-6-luna");
+        root.GetProperty("prompt_cache_key").GetString().Should().Be("orbit:gpt-6-luna:chat");
         root.GetProperty("safety_identifier").GetString().Should().Be(userId.ToString("N"));
         root.TryGetProperty("user", out _).Should().BeFalse();
         root.GetProperty("tools")[0].GetProperty("name").GetString().Should().Be("query_habits");
@@ -749,6 +635,28 @@ public partial class AiIntentServiceStreamingTests
         items.Where(item => item.GetProperty("type").GetString() == "function_call_output")
             .Select(item => item.GetProperty("call_id").GetString()).Should().Equal("call_1", "call_2");
         items.Count(item => item.GetProperty("type").GetString() == "function_call").Should().Be(2);
+    }
+
+    [Theory]
+    [InlineData(10, true)]
+    [InlineData(40, false)]
+    public async Task SendWithToolsAsync_WordsThatStillArrive_KeepALongStreamOpenUntilItsLimit(int secondsForEachWord, bool ends)
+    {
+        string[] words = ["One ", "two ", "three ", "four ", "five ", "six ", "seven ", "eight ", "nine."];
+        var clock = new CompletionTestClock();
+        var usage = Substitute.For<IAiUsageRecorder>();
+        var client = new AiCompletionClient(BuildResponsesClient(new SseHandler(TextStream(string.Concat(words), words))),
+            NullLogger<AiCompletionClient>.Instance, usage, timeProvider: clock);
+        var service = new AiIntentService(AiBudgetTestDouble.Wrap(client), usage, NullLogger<AiIntentService>.Instance);
+
+        var send = () => service.SendWithToolsAsync(new AiToolRequest("user", "system", []), _ =>
+        {
+            clock.Advance(TimeSpan.FromSeconds(secondsForEachWord));
+            return Task.CompletedTask;
+        });
+
+        if (ends) (await send()).Value.TextMessage.Should().Be("One two three four five six seven eight nine.");
+        else await send.Should().ThrowAsync<OperationCanceledException>("360 seconds are more than one stream can take");
     }
 
     [Theory]
@@ -779,7 +687,7 @@ public partial class AiIntentServiceStreamingTests
 
         tokens.Should().OnlyContain(token => !token.IsCancellationRequested);
         client.CompletionTimeout.Should().Be(TimeSpan.FromSeconds(185));
-        client.StreamingCompletionTimeout.Should().Be(TimeSpan.FromSeconds(75));
+        client.StreamingCompletionTimeout.Should().Be(TimeSpan.FromMinutes(3));
     }
 
     [Theory]
@@ -801,7 +709,7 @@ public partial class AiIntentServiceStreamingTests
         result.IsSuccess.Should().BeTrue();
         using var document = JsonDocument.Parse(handler.RequestBodies.Single());
         document.RootElement.GetProperty("tools")[0].GetProperty("name").GetString().Should().Be("query_habits");
-        document.RootElement.GetProperty("model").GetString().Should().Be("gpt-6-luna");
+        document.RootElement.GetProperty("model").GetString().Should().Be("gpt-6.1-terra");
         document.RootElement.GetProperty("reasoning").GetProperty("effort").GetString().Should().Be("low");
         document.RootElement.TryGetProperty("temperature", out _).Should().BeFalse();
     }
@@ -809,7 +717,7 @@ public partial class AiIntentServiceStreamingTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ContinueWithToolResultsAsync_LegacyModel_OmitsReasoningAndKeepsTools(bool streaming)
+    public async Task ContinueAsync_LegacyModel_OmitsReasoningAndKeepsTools(bool streaming)
     {
         var firstResponse = ResponsesTestData.Response();
         firstResponse.OutputItems.Add(ResponseItem.CreateFunctionCallItem("call_1", "query_habits", BinaryData.FromString("{}")));
@@ -825,8 +733,8 @@ public partial class AiIntentServiceStreamingTests
 
         var first = await service.SendWithToolsAsync(new AiToolRequest("look up my habits", "system", [declaration]), sink);
         first.IsSuccess.Should().BeTrue();
-        var second = await service.ContinueWithToolResultsAsync(first.Value.ConversationContext!,
-            [new AiToolCallResult("query_habits", "call_1", true, null, null, null)], sink);
+        var second = await service.ContinueAsync(first.Value.ConversationContext!, [new("call_1", "{}")],
+            streamSink: sink);
 
         second.IsSuccess.Should().BeTrue();
         foreach (var body in handler.RequestBodies)

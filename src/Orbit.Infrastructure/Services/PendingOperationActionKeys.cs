@@ -14,7 +14,7 @@ public static class PendingOperationActionKeys
             "bulk_update_habits" => "updateHabits",
             "bulk_reschedule_habits" => "rescheduleHabits",
             "bulk_log_habits" => "logHabits",
-            "bulk_skip_habits" => "skipHabits",
+            "bulk_skip_habits" => HasDay(argumentsJson, "to_date") ? "rescheduleHabits" : "skipHabits",
             "bulk_create_habits" => "createHabits",
             "bulk_delete_habits" => "deleteHabits",
             "restore_habits" => "restoreHabits",
@@ -105,14 +105,18 @@ public static class PendingOperationActionKeys
         };
     }
 
-    private static bool HasList(string argumentsJson, string property)
+    private static bool HasList(string argumentsJson, string property) => HasValue(argumentsJson, property, JsonValueKind.Array);
+
+    private static bool HasDay(string argumentsJson, string property) => HasValue(argumentsJson, property, JsonValueKind.String);
+
+    private static bool HasValue(string argumentsJson, string property, JsonValueKind kind)
     {
         try
         {
             using var document = JsonDocument.Parse(argumentsJson);
             return document.RootElement.ValueKind == JsonValueKind.Object &&
                 document.RootElement.TryGetProperty(property, out var value) &&
-                value.ValueKind == JsonValueKind.Array;
+                value.ValueKind == kind;
         }
         catch (JsonException)
         {

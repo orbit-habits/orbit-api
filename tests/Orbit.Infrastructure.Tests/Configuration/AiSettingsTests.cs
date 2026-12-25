@@ -12,9 +12,9 @@ public class AiSettingsTests
     {
         var settings = new AiSettings();
 
-        settings.NetworkTimeoutSeconds.Should().Be(15);
+        settings.NetworkTimeoutSeconds.Should().Be(60);
         settings.MaxRetries.Should().Be(2);
-        settings.Model.Should().Be("gpt-6-luna");
+        settings.Model.Should().Be("gpt-6.1-terra");
         settings.BaseUrl.Should().Be("https://api.openai.com/v1");
     }
 
@@ -27,14 +27,14 @@ public class AiSettingsTests
     }
 
     [Fact]
-    public void Defaults_AllowBufferedReasoningWithoutExtendingStreamingNetworkTimeout()
+    public void Defaults_AllowAModelThatThinksForAMinuteBeforeItsFirstWord()
     {
         var settings = new AiSettings();
 
-        settings.NetworkTimeoutSeconds.Should().Be(15);
+        settings.NetworkTimeoutSeconds.Should().Be(60);
         settings.BufferedNetworkTimeoutSeconds.Should().Be(90);
         settings.CompletionTimeout.Should().Be(TimeSpan.FromSeconds(185));
-        settings.StreamingCompletionTimeout.Should().Be(TimeSpan.FromSeconds(75));
+        settings.StreamingCompletionTimeout.Should().Be(TimeSpan.FromMinutes(3));
     }
 
     [Theory]
@@ -63,7 +63,7 @@ public class AiSettingsTests
 
         var production = Regex.Match(terraform, @"(?ms)^  production_api_values\s*=\s*\{(?<values>.*?)^  \}");
         production.Success.Should().BeTrue();
-        production.Groups["values"].Value.Should().MatchRegex("(?m)^\\s*AI__Model\\s*=\\s*\"gpt-6-luna\"\\s*$");
+        production.Groups["values"].Value.Should().MatchRegex("(?m)^\\s*AI__Model\\s*=\\s*\"gpt-6\\.1-terra\"\\s*$");
         production.Groups["values"].Value.Should().MatchRegex("(?m)^\\s*AI__SubTaskModel\\s*=\\s*\"gpt-6-luna\"\\s*$");
 
         var staging = Regex.Match(terraform, @"(?ms)^  staging_api_values\s*=\s*merge\(local\.production_api_values,\s*\{(?<overrides>.*?)^  \}\)");
@@ -139,7 +139,7 @@ public class AiSettingsTests
         using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllText(
             Path.Combine(directory!.FullName, "src", "Orbit.Api", "appsettings.json")));
         var ai = document.RootElement.GetProperty("AI");
-        ai.GetProperty("Model").GetString().Should().Be("gpt-6-luna");
+        ai.GetProperty("Model").GetString().Should().Be("gpt-6.1-terra");
         ai.GetProperty("SubTaskModel").GetString().Should().Be("gpt-6-luna");
         var defaults = new AiSettings();
         var pricing = ai.GetProperty("Pricing");
@@ -166,7 +166,7 @@ public class AiSettingsTests
 
         var lifetime = ChatTurnLimits.BlockAnswerTimeout(completion, transaction);
 
-        lifetime.Should().Be((1 + 2 * ChatTurnLimits.MaxToolIterations) * (completion + transaction));
+        lifetime.Should().Be(11 * (completion + transaction));
         lifetime.Should().BeGreaterThan(TimeSpan.FromSeconds(135));
     }
 

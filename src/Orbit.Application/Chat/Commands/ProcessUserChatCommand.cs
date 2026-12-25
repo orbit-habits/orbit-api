@@ -1,20 +1,18 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.DependencyInjection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using MediatR;
-using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Caching.Memory;
 using Orbit.Application.Chat.Models;
-using Orbit.Application.Chat.Grounding;
-using Orbit.Application.Chat.References;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Common;
-using Orbit.Application.Goals.Services;
 using Orbit.Application.Habits.Services;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Orbit.Application.Chat.Commands;
 
@@ -36,14 +34,7 @@ public record ProcessUserChatCommand(
     Guid? TurnId = null) : IRequest<Result<ChatResponse>>
 {
     [JsonIgnore]
-    public AiOfferFact? SelectedOffer { get; init; }
-
-    [JsonIgnore]
     public PendingOperationConversation? PendingOperationConversation { get; init; }
-
-    /// <summary>The free text and the selected labels of a card answer. The server reads them from the issued block.</summary>
-    [JsonIgnore]
-    public IReadOnlyList<string>? AnswerWords { get; init; }
 }
 
 public record ChatResponse(
@@ -69,11 +60,7 @@ public record ChatResponse(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ChatFollowUp>? FollowUpContext = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? MessageAllowanceConsumed = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? ConversationId = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AiPlan? Plan = null)
-{
-    [JsonIgnore]
-    public TurnFactSet GroundingFacts { get; init; } = TurnFactSet.Empty;
-}
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AiPlan? Plan = null);
 
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]
 [JsonDerivedType(typeof(ChatTextPart), "text")]
@@ -83,28 +70,6 @@ public abstract record ChatResponsePart;
 public sealed record ChatTextPart(string Text) : ChatResponsePart;
 
 public sealed record ChatBlockPart(string Kind, object Block) : ChatResponsePart;
-
-public record ResponseCards(
-    string? AiMessage,
-    HabitListCard? HabitList = null,
-    GoalListCard? GoalList = null,
-    MetricsCard? MetricsCard = null,
-    PeriodInsightCard? PeriodInsight = null,
-    DaySummaryCard? DaySummary = null,
-    StreakCard? Streak = null,
-    CalendarCard? Calendar = null,
-    IReadOnlyList<RecordListCard>? RecordLists = null,
-    AccountRowsCard? AccountRows = null,
-    IReadOnlyList<ChatResponsePart>? Parts = null,
-    HabitRankingCard? HabitRanking = null)
-{
-    public bool ServerComposedText { get; init; }
-
-    public bool HasAnyCard => HabitList is not null || GoalList is not null
-        || MetricsCard is not null || PeriodInsight is not null || DaySummary is not null
-        || Streak is not null || Calendar is not null || RecordLists is { Count: > 0 }
-        || AccountRows is not null || HabitRanking is not null || Parts?.OfType<ChatBlockPart>().Any() == true;
-}
 
 public record ActionResult(
     string Type,
@@ -126,7 +91,6 @@ public enum ActionStatus { Success, Failed, Suggestion, NeedsClarification }
 public record ChatAiDependencies(
     IAiIntentService IntentService,
     AiToolRegistry ToolRegistry,
-    ISystemPromptBuilder PromptBuilder,
     IAgentCatalogService CatalogService);
 
 /// <summary>
@@ -137,7 +101,6 @@ public record ChatDataDependencies(
     IGenericRepository<Goal> GoalRepository,
     IGenericRepository<User> UserRepository,
     IGenericRepository<Tag> TagRepository,
-    IGenericRepository<ChecklistTemplate> ChecklistTemplateRepository,
     IFeatureFlagService FeatureFlagService);
 
 /// <summary>
@@ -150,8 +113,6 @@ public record ChatExecutionDependencies(
     IUnitOfWork UnitOfWork,
     IServiceScopeFactory ServiceScopeFactory,
     IAgentOperationExecutor OperationExecutor,
-    IPendingClarificationStore PendingClarificationStore,
-    IGoalProgressReadSyncer GoalProgressReadSyncer,
     IGamificationService GamificationService,
     IMediator Mediator,
     IProductAnalytics ProductAnalytics,
@@ -166,36 +127,17 @@ public partial class ProcessUserChatCommandHandler(
     ChatAiDependencies ai,
     ChatExecutionDependencies execution,
     ILogger<ProcessUserChatCommandHandler> logger,
-    IAppConfigService appConfig,
     IContentModerationService moderation,
-    IConversationTurnRecorder? conversationRecorder = null, ReadBlockFactory? readBlocks = null,
+    IConversationTurnRecorder? conversationRecorder = null,
     TimeProvider? timeProvider = null, IConversationOfferStore? offerStore = null,
-    ChatReferenceDependencies? references = null, IFailedTurnRecorder? failedTurns = null) : IRequestHandler<ProcessUserChatCommand, Result<ChatResponse>>
+    IFailedTurnRecorder? failedTurns = null, IMemoryCache? cache = null) : IRequestHandler<ProcessUserChatCommand, Result<ChatResponse>>
 {
-    private static class PartKinds
-    {
-        public const string HabitList = "habitList";
-        public const string GoalList = "goalList";
-        public const string Metrics = "metrics";
-        public const string PeriodInsight = "periodInsight";
-        public const string HabitRanking = HabitRankingCardBuilder.Kind;
-        public const string DaySummary = "daySummary";
-        public const string Streak = "streak";
-        public const string Calendar = "calendar";
-        public const string RecordList = "recordList";
-        public const string AccountRows = "accountRows";
-    }
-
-    private const string DescribeFeatureToolName = "describe_feature";
-
-    private const int MaxSupportMessageLength = 5000;
 
     public async Task<Result<ChatResponse>> Handle(
         ProcessUserChatCommand request,
         CancellationToken cancellationToken)
     {
         using var timer = ChatTurnTimer.Begin(timeProvider ?? TimeProvider.System);
-        using var referenceTurn = BeginReferenceTurn(request);
         using var reads = new ChatTurnReadScope(request.UserId,
             await data.UserRepository.GetByIdAsync(request.UserId, cancellationToken));
         ChatEvalTraceCollector? evalTrace = null;
@@ -203,7 +145,8 @@ public partial class ProcessUserChatCommandHandler(
         request = request with
         {
             PendingOperationConversation = request.ClientContext?.ConversationId is { } id && id != Guid.Empty
-                ? new PendingOperationConversation(id, recording.CreatedAtUtc) : null
+                ? new PendingOperationConversation(id, recording.CreatedAtUtc) : null,
+            StreamSink = request.StreamSink is { } sink ? OneAtATime(sink) : null
         };
         Result<ChatResponse>? response = null;
         try
@@ -217,21 +160,14 @@ public partial class ProcessUserChatCommandHandler(
             request = await LoadOfferDismissalsAsync(request, cancellationToken);
             var offeredTurn = await PrepareSelectedOfferAsync(request, cancellationToken);
             response = offeredTurn.IsFailure ? offeredTurn.PropagateError<ChatResponse>()
-                : await HandleCoreAsync(offeredTurn.Value, recording, evalTrace, cancellationToken);
+                : await AnswerAsync(offeredTurn.Value, recording, evalTrace, cancellationToken);
             if (response.IsSuccess)
             {
-                if (recording.DeleteClarificationRefund is { } date && recording.MessageAllowanceConsumed)
-                {
-                    var refund = await execution.PayGateService.RefundAiMessage(request.UserId, date, execution.UnitOfWork, CancellationToken.None);
-                    if (refund.IsSuccess)
-                        recording.MessageAllowanceConsumed = false;
-                }
                 var negotiated = ChatResponseNegotiation.ForAllowance(response.Value, request.ClientContext,
                     recording.MessageAllowanceConsumed);
                 response = Result.Success(negotiated with
                 {
-                    ConversationId = recording.ServerEnabled && recording.Enabled ? recording.ConversationId : null,
-                    Plan = recording.Plan
+                    ConversationId = recording.ServerEnabled && recording.Enabled ? recording.ConversationId : null
                 });
             }
         }
@@ -278,6 +214,48 @@ public partial class ProcessUserChatCommandHandler(
         return flags;
     }
 
+    /// <summary>
+    /// The model reads a message with a sign of danger. When no answer comes, for any reason, the person still gets the help line,
+    /// and it costs no message.
+    /// </summary>
+    private async Task<Result<ChatResponse>> AnswerAsync(ProcessUserChatCommand request, ChatTurnState recording,
+        ChatEvalTraceCollector? evalTrace, CancellationToken cancellationToken)
+    {
+        Result<ChatResponse> result;
+        try
+        {
+            result = await HandleCoreAsync(request, recording, evalTrace, cancellationToken);
+        }
+        catch (Exception exception) when (recording.DangerSign && exception is not ConversationErasedException)
+        {
+            logger.LogError(exception, "A turn with a sign of danger failed for {UserId}, and the person gets the help line", request.UserId);
+            result = Result.Failure<ChatResponse>(ErrorMessages.AiUnavailable);
+        }
+        if (!recording.DangerSign) return result;
+        var user = ChatTurnReadScope.For(request.UserId)?.User;
+        var locales = recording.DangerWords != CrisisLocales.None ? recording.DangerWords
+            : LocaleHelper.IsPortuguese(ChatLocale.Resolve(request.ClientContext, user?.Language)) ? CrisisLocales.Portuguese : CrisisLocales.English;
+        if (result.IsFailure)
+        {
+            recording.MessageAllowanceConsumed = false;
+            return await HandleCrisisTurnAsync(request, locales);
+        }
+        if (CrisisSupportGuard.NamesHelp(result.Value.AiMessage)) CaptureHelpShown(locales, "model");
+        return result;
+    }
+
+    /// <summary>Tools that read at the same time report their steps to one response, and a response takes one write at a time.</summary>
+    private static Func<ChatStreamEvent, Task> OneAtATime(Func<ChatStreamEvent, Task> sink)
+    {
+        var place = new SemaphoreSlim(1, 1);
+        return async item =>
+        {
+            await place.WaitAsync();
+            try { await sink(item); }
+            finally { place.Release(); }
+        };
+    }
+
     private async Task<Result<ChatResponse>> HandleCoreAsync(ProcessUserChatCommand request,
         ChatTurnState recording, ChatEvalTraceCollector? evalTrace, CancellationToken cancellationToken)
     {
@@ -295,74 +273,62 @@ public partial class ProcessUserChatCommandHandler(
                 prepared =>
                 {
                     recording.UserContent = prepared.DisplayMessage ?? prepared.Message;
-                    recording.ChoiceSelection = prepared.ChoiceSelection;
-                    recording.HabitDraft = prepared.HabitDraft;
                     recording.Enabled = !prepared.IsReplay;
                     recording.MessageAllowanceConsumed = prepared.MessageAllowanceConsumed;
-                }, recording.ToolCalls.Add, execution.PendingClarificationStore, ai.ToolRegistry);
+                }, recording.ToolCalls.Add);
             return await answerService.ExecuteAsync(request, prepared =>
             {
-                if (prepared.ModeratedInput is { } flaggedInput)
+                if (prepared.Refused)
                 {
                     recording.Enabled = false;
-                    return HandleModeratedTurnAsync(request, flaggedInput, cancellationToken);
+                    return RefuseModeratedTurnAsync(request, cancellationToken);
                 }
                 return prepared.Crisis != CrisisLocales.None
                     ? HandleCrisisTurnAsync(request with { Message = prepared.Message }, prepared.Crisis, captureMessage: true)
-                    : HandleTurnAsync(request with { Message = prepared.Message, AnswerWords = prepared.AnswerWords }, recording, evalTrace, cancellationToken,
-                        prepared.AnsweredAtUtc, choiceContext, prepared.SafetyText);
-            }, cancellationToken, (safetyText, token) => ModerateInputAsync(request, token, safetyText, moderationFlags), async (safetyText, token) =>
+                    : HandleTurnAsync(request with { Message = prepared.Message }, recording, evalTrace, cancellationToken,
+                        prepared.AnsweredAtUtc, choiceContext);
+            }, (safetyText, token) => CheckInputAsync(request, recording, token, safetyText, moderationFlags), async (safetyText, token) =>
             {
-                var loaded = await LoadModeratedContextAsync(request, token, safetyText, moderationFlags);
+                var loaded = await LoadModeratedContextAsync(request, recording, token, safetyText, moderationFlags);
                 choiceContext = loaded.Context;
                 return loaded.Check;
-            });
+            }, cancellationToken);
         }
-        var crisis = CrisisSupportGuard.Detect(request.Message);
-        if (crisis != CrisisLocales.None)
+        var (inputCheck, context) = await LoadModeratedContextAsync(request, recording, cancellationToken);
+        if (inputCheck.IsFailure) return inputCheck.PropagateError<ChatResponse>();
+        if (inputCheck.Value.Crisis != CrisisLocales.None)
         {
             var enabledFlags = await ResolveTurnFeatureFlagsAsync(request.UserId, cancellationToken);
-            if (CrisisSupportGuard.IsEnabled(crisis, enabledFlags))
-            {
-                var preparedConversation = await PrepareConversationAsync(request, recording, cancellationToken, enabledFlags);
-                if (preparedConversation.IsFailure) return preparedConversation.PropagateError<ChatResponse>();
-                request = preparedConversation.Value;
-                recording.Enabled = enabledFlags.Contains(FeatureFlagKeys.AiConversationRecording);
-                return await HandleCrisisTurnAsync(request, crisis, captureMessage: true);
-            }
+            var preparedConversation = await PrepareConversationAsync(request, recording, cancellationToken, enabledFlags);
+            if (preparedConversation.IsFailure) return preparedConversation.PropagateError<ChatResponse>();
+            recording.Enabled = enabledFlags.Contains(FeatureFlagKeys.AiConversationRecording);
+            return await HandleCrisisTurnAsync(preparedConversation.Value, inputCheck.Value.Crisis, captureMessage: true);
         }
-        var (inputCheck, context) = await LoadModeratedContextAsync(request, cancellationToken);
-        if (inputCheck.IsFailure)
-            return inputCheck.PropagateError<ChatResponse>();
-        if (inputCheck.Value.Flagged)
-            return await HandleModeratedTurnAsync(request, inputCheck.Value, cancellationToken);
+        if (inputCheck.Value.Refused) return await RefuseModeratedTurnAsync(request, cancellationToken);
         await execution.UnitOfWork.ExecuteInTransactionAsync(async token =>
         {
             await AiBlockLock.AcquireAsync(execution.UnitOfWork, request.UserId, token);
             await execution.BlockStore.InvalidateOpenAsync(request.UserId, token);
         }, cancellationToken);
         return await HandleTurnAsync(request, recording, evalTrace, cancellationToken, loadedContext: context);
-
     }
 
-    private async Task<(Result<ModerationResult> Check, ChatContext? Context)> LoadModeratedContextAsync(
-        ProcessUserChatCommand request, CancellationToken cancellationToken, string? safetyText = null, IReadOnlyList<string>? enabledFlags = null)
+    private async Task<(Result<ChatInputCheck> Check, ChatContext? Context)> LoadModeratedContextAsync(
+        ProcessUserChatCommand request, ChatTurnState recording, CancellationToken cancellationToken, string? safetyText = null, IReadOnlyList<string>? enabledFlags = null)
     {
         using var contextCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var moderationTask = ModerateInputAsync(request, cancellationToken, safetyText, enabledFlags);
+        var moderationTask = CheckInputAsync(request, recording, cancellationToken, safetyText, enabledFlags);
         if (moderationTask.IsCompleted)
         {
             var completedCheck = await moderationTask;
-            if (completedCheck.IsFailure)
-                return (completedCheck, null);
-            if (completedCheck.Value.Flagged)
+            if (completedCheck.IsFailure || completedCheck.Value.Stops)
                 return (completedCheck, null);
         }
         var contextTask = execution.UnitOfWork.HasActiveTransaction
             ? execution.UnitOfWork.ExecuteInSavepointAsync(
                 token => LoadChatContextAsync(request, token), contextCancellation.Token)
             : LoadChatContextAsync(request, contextCancellation.Token);
-        Result<ModerationResult> inputCheck;
+        Result<ChatInputCheck> inputCheck;
         try
         {
             inputCheck = await moderationTask;
@@ -372,14 +338,14 @@ public partial class ProcessUserChatCommandHandler(
             await CancelContextAsync();
             throw;
         }
-        if (inputCheck.IsFailure || inputCheck.Value.Flagged)
+        if (inputCheck.IsFailure || inputCheck.Value.Stops)
         {
             await CancelContextAsync();
             return (inputCheck, null);
         }
         var contextResult = await contextTask;
         if (contextResult.IsFailure)
-            return (contextResult.PropagateError<ModerationResult>(), null);
+            return (contextResult.PropagateError<ChatInputCheck>(), null);
         return (inputCheck, contextResult.Value);
 
         async Task CancelContextAsync()
@@ -396,29 +362,43 @@ public partial class ProcessUserChatCommandHandler(
         }
     }
 
-    private async Task<Result<ModerationResult>> ModerateInputAsync(ProcessUserChatCommand request, CancellationToken cancellationToken,
-        string? safetyText = null, IReadOnlyList<string>? enabledFlags = null)
+    /// <summary>
+    /// Checks the new message and the earlier ones, each on its own, so an earlier message of danger does not mark the new one.
+    /// It is the one check for a message and for the answer to a block. The service cannot tell an everyday phrase ("sem me matar")
+    /// from danger. So a sign of self-harm does not end the turn: the model gets the sign, reads the message and decides. When the
+    /// service gives no answer, plain words of danger still get the help line.
+    /// </summary>
+    private async Task<Result<ChatInputCheck>> CheckInputAsync(ProcessUserChatCommand request, ChatTurnState recording,
+        CancellationToken cancellationToken, string? answerText = null, IReadOnlyList<string>? enabledFlags = null)
     {
         using var phase = ChatTurnTimer.Measure(ChatPhase.Moderation);
-        var input = safetyText is null
-            ? JsonSerializer.Serialize(new { request.Message, request.History, request.BlockAnswer })
-            : JsonSerializer.Serialize(new { Message = safetyText, request.History });
-        var check = enabledFlags is null ? await moderation.CheckTextAsync(input, cancellationToken)
-            : await moderation.CheckTextAsync(input, enabledFlags, cancellationToken);
-        if (check.Unavailable)
-            return Result.Failure<ModerationResult>(ErrorMessages.AiUnavailable);
-        return Result.Success(check);
+        var message = answerText ?? request.Message;
+        var checks = await Task.WhenAll(CheckAsync(ModerationText.Of([message])),
+            CheckAsync(ModerationText.Of((request.History ?? []).Select(entry => entry.Content))));
+        var words = CrisisSupportGuard.Detect(message);
+        if (checks.Any(check => check.Unavailable))
+            return words != CrisisLocales.None
+                && CrisisSupportGuard.IsEnabled(words, enabledFlags ?? await ResolveTurnFeatureFlagsAsync(request.UserId, cancellationToken))
+                    ? Result.Success(new ChatInputCheck(false, words)) : Result.Failure<ChatInputCheck>(ErrorMessages.AiUnavailable);
+        recording.DangerWords = words;
+        recording.DangerSign = checks[0].Flagged && checks[0].Categories.Any(IsSelfHarm);
+        return Result.Success(new ChatInputCheck(checks.Any(IsRefused)));
+
+        Task<ModerationResult> CheckAsync(string text) => text.Length == 0 ? Task.FromResult(new ModerationResult(false, false, []))
+            : enabledFlags is null ? moderation.CheckTextAsync(text, cancellationToken) : moderation.CheckTextAsync(text, enabledFlags, cancellationToken);
     }
 
-    private async Task<Result<ChatResponse>> HandleModeratedTurnAsync(
-        ProcessUserChatCommand request, ModerationResult check, CancellationToken cancellationToken)
+    private static bool IsSelfHarm(string category) => category.StartsWith("self-harm", StringComparison.Ordinal);
+
+    /// <summary>The service adds "violence" to a message of self-harm. Each other category refuses the message.</summary>
+    private static bool IsRefused(ModerationResult check) => check.Flagged && !(check.Categories.Any(IsSelfHarm)
+        && check.Categories.All(category => IsSelfHarm(category) || category.StartsWith("violence", StringComparison.Ordinal)));
+
+    private async Task<Result<ChatResponse>> RefuseModeratedTurnAsync(ProcessUserChatCommand request, CancellationToken cancellationToken)
     {
         var user = await data.UserRepository.GetByIdAsync(request.UserId, cancellationToken);
-        var isPortuguese = LocaleHelper.IsPortuguese(ChatLocale.Resolve(request.ClientContext, user?.Language));
-        if (check.Categories.Any(category => category is "self-harm" or "self-harm/intent" or "self-harm/instructions"))
-            return await HandleCrisisTurnAsync(request,
-                isPortuguese ? CrisisLocales.Portuguese : CrisisLocales.English, captureMessage: true);
-        var message = ErrorCopy.Resolve(ErrorCodes.ContentModerationRefused, isPortuguese);
+        var message = ErrorCopy.Resolve(ErrorCodes.ContentModerationRefused,
+            LocaleHelper.IsPortuguese(ChatLocale.Resolve(request.ClientContext, user?.Language)));
         if (request.ClientContext?.SupportsMessageAllowance != true)
             return Result.Failure<ChatResponse>(message, ErrorCodes.ContentModerationRefused);
         if (request.StreamSink is not null)
@@ -440,11 +420,10 @@ public partial class ProcessUserChatCommandHandler(
 
     private async Task<Result<ChatResponse>> HandleTurnAsync(ProcessUserChatCommand request, ChatTurnState recording,
         ChatEvalTraceCollector? evalTrace, CancellationToken cancellationToken,
-        DateTime? answeredAtUtc = null, ChatContext? loadedContext = null, string? safetyText = null)
+        DateTime? answeredAtUtc = null, ChatContext? loadedContext = null)
     {
         using var answerDeadline = StartBlockAnswerDeadline(cancellationToken, answeredAtUtc);
         cancellationToken = answerDeadline?.Token ?? cancellationToken;
-        var totalStopwatch = System.Diagnostics.Stopwatch.StartNew();
         LogProcessingChatMessage(logger);
 
         var contextResult = loadedContext is null
@@ -462,19 +441,14 @@ public partial class ProcessUserChatCommandHandler(
         var telemetry = new AiTurnTelemetry(request.CorrelationId, plan);
         try
         {
-            var result = await HandleLoadedTurnAsync(request, context, recording, evalTrace, telemetry, totalStopwatch,
-                answeredAtUtc, cancellationToken, safetyText);
-            if (result.IsFailure && result.ErrorCode == ErrorCodes.AiEmptyResponse)
-            {
-                logger.LogWarning("Empty AI completion at round {RoundIndex} for {UserId} {CorrelationId}",
-                    telemetry.RoundCount, request.UserId, request.CorrelationId);
-                return request.BlockAnswer is not null ? result
-                    : Result.Success(await ChatResponseNegotiation.RecoverEmptyAnswerAsync(request, context.Language, null, cancellationToken));
-            }
+            request = ApplyClientKillFlags(request, context.EnabledFeatureFlags);
+            CaptureFollowUpSentEvent(request, context.User);
+            var result = await RunChargedAsync(request, recording,
+                () => RunLoopAsync(request, context, recording, evalTrace, telemetry, answeredAtUtc, cancellationToken), cancellationToken);
             if (result.IsSuccess)
             {
                 var readable = ChatResponseNegotiation.ForPendingPreview(result.Value,
-                    ApplyClientKillFlags(request, context.EnabledFeatureFlags).ClientContext?.SupportsParts == true,
+                    request.ClientContext?.SupportsParts == true,
                     context.Language);
                 if (!ReferenceEquals(readable, result.Value))
                 {
@@ -506,6 +480,48 @@ public partial class ProcessUserChatCommandHandler(
         }
     }
 
+    /// <summary>
+    /// Takes one message of the allowance for the turn, and gives it back when the turn ends with no answer. The block answer
+    /// service takes the message of a block answer, because its claim owns the refund.
+    /// </summary>
+    private async Task<Result<ChatResponse>> RunChargedAsync(ProcessUserChatCommand request, ChatTurnState recording,
+        Func<Task<Result<ChatResponse>>> run, CancellationToken cancellationToken)
+    {
+        if (request.BlockAnswer is not null) return await run();
+        var charge = await execution.PayGateService.TryConsumeAiMessage(request.UserId, execution.UnitOfWork, cancellationToken);
+        if (charge.IsFailure) return charge.PropagateError<ChatResponse>();
+        recording.MessageAllowanceConsumed = true;
+        var answered = false;
+        DateOnly? chargedDate = null;
+        try
+        {
+            chargedDate = (await data.UserRepository.GetByIdAsync(request.UserId, cancellationToken))?.AiMessagesLocalDate;
+            var result = await run();
+            answered = result.IsSuccess;
+            return result;
+        }
+        finally
+        {
+            if (!answered) await RefundAsync(request.UserId, chargedDate, recording);
+        }
+    }
+
+    private async Task RefundAsync(Guid userId, DateOnly? chargedDate, ChatTurnState recording)
+    {
+        try
+        {
+            execution.UnitOfWork.ResetTracking();
+            var date = chargedDate ?? await execution.UserDateService.GetUserTodayAsync(userId, CancellationToken.None);
+            var refund = await execution.PayGateService.RefundAiMessage(userId, date, execution.UnitOfWork, CancellationToken.None);
+            if (refund.IsSuccess) recording.MessageAllowanceConsumed = false;
+            else logger.LogWarning("The message of a failed AI turn was not refunded for {UserId}: {ErrorCode}", userId, refund.ErrorCode);
+        }
+        catch (Exception exception)
+        {
+            logger.LogWarning(exception, "The message of a failed AI turn was not refunded for {UserId}", userId);
+        }
+    }
+
     private static bool HasDisplayableAnswer(ChatResponse response) =>
         !string.IsNullOrWhiteSpace(response.AiMessage)
         || response.Parts?.Any(part => part is ChatBlockPart || part is ChatTextPart text && !string.IsNullOrWhiteSpace(text.Text)) == true
@@ -515,169 +531,6 @@ public partial class ProcessUserChatCommandHandler(
         || response.HabitList is not null || response.GoalList is not null || response.MetricsCard is not null
         || response.PeriodInsight is not null || response.DaySummary is not null || response.Streak is not null
         || response.Calendar is not null || response.RecordLists is { Count: > 0 } || response.AccountRows is not null;
-
-    private async Task<Result<ChatResponse>> HandleLoadedTurnAsync(
-        ProcessUserChatCommand request, ChatContext context, ChatTurnState recording, ChatEvalTraceCollector? evalTrace, AiTurnTelemetry telemetry,
-        System.Diagnostics.Stopwatch totalStopwatch, DateTime? answeredAtUtc, CancellationToken cancellationToken, string? safetyText)
-    {
-        var detectedCrisisLocales = CrisisSupportGuard.Detect(safetyText ?? request.Message);
-        var crisisTurn = CrisisSupportGuard.IsEnabled(detectedCrisisLocales, context.EnabledFeatureFlags);
-        if (crisisTurn)
-            return await HandleCrisisTurnAsync(request, detectedCrisisLocales);
-
-        request = ApplyClientKillFlags(request, context.EnabledFeatureFlags);
-        CaptureFollowUpSentEvent(request, context.User);
-        SeedReferences(context);
-
-        var userLanguage = context.Language;
-        GroundingTurn groundingTurn;
-        using (ChatTurnTimer.Measure(ChatPhase.ContextLoad))
-            groundingTurn = await LoadGroundingTurnAsync(context, cancellationToken);
-        var composition = UsesComposition(request, context);
-        var bufferedStream = new List<ChatStreamEvent>();
-        Func<ChatStreamEvent, Task>? bufferedSink = request.StreamSink is null ? null : item =>
-        {
-            bufferedStream.Add(item);
-            return Task.CompletedTask;
-        };
-        var aiStreamFilter = BuildAiStreamFilter(groundingTurn.Enforce || composition ? null : bufferedSink);
-        Func<AiStreamEvent, Task>? aiStreamSink = aiStreamFilter is null
-            ? null
-            : aiStreamFilter.HandleAsync;
-
-        var faqMatch = context.Policy.MatchFaq(request);
-        var cachedFaqAnswer = await GetGroundedCachedFaqAnswerAsync(faqMatch, groundingTurn, request, composition);
-        if (cachedFaqAnswer is not null)
-            return Result.Success(ComposeCachedFaq(cachedFaqAnswer, request, composition));
-
-        if (await context.Policy.RouteMessageAsync(this, request, context, cancellationToken) is { } routeReply)
-            return routeReply;
-
-        var aiStopwatch = System.Diagnostics.Stopwatch.StartNew();
-        var response = await RequestInitialAiResponseAsync(request, context, aiStreamSink, telemetry, recording, cancellationToken);
-        aiStopwatch.Stop();
-        LogAiIntentServiceCompleted(logger, aiStopwatch.ElapsedMilliseconds);
-
-        if (await context.Policy.RecoverExplicitHeadingsAsync(this, request, context, response, null, cancellationToken) is { } recoveredHeadings)
-            return recoveredHeadings;
-
-        if (response.IsFailure)
-            return response.PropagateError<ChatResponse>();
-
-        recording.UsedModel = true;
-        var executionResults = NewTurnAccumulator(request, context, recording, evalTrace, answeredAtUtc);
-        return await executionResults.Previews.SettleOnExitAsync(AnswerWithToolsAsync, request.UserId,
-            execution.PendingOperationStore, execution.UnitOfWork);
-
-        async Task<Result<ChatResponse>> AnswerWithToolsAsync()
-        {
-            SeedAnsweredChoice(recording.ChoiceSelection, context.UserHabits, request.UserId, executionResults);
-            SeedSelectedOffer(request, context.UserHabits, executionResults);
-            await context.Policy.SeedProposedNamesAsync(this, request, executionResults, cancellationToken);
-            var actionsStopwatch = System.Diagnostics.Stopwatch.StartNew();
-            var toolLoopResult = await RunToolCallLoopAsync(
-                response.Value,
-                request,
-                context,
-                executionResults,
-                userLanguage,
-                aiStreamSink,
-                cancellationToken);
-            await CombinePendingChangesAsync(request, executionResults, cancellationToken);
-            await FinishPlanAsync(request, executionResults);
-            cancellationToken.ThrowIfCancellationRequested();
-            var recoveredPreviewOnly = toolLoopResult.ProviderError is not null && !HasSucceededWrite(executionResults);
-            toolLoopResult = await RecoverOutcomeContinuationAsync(request, executionResults, toolLoopResult, userLanguage, cancellationToken);
-            var aiResponse = toolLoopResult.FinalResponse;
-            var iterations = toolLoopResult.Iterations;
-            if (MustFailToolTurn(request, toolLoopResult))
-                return await CompleteFailedToolTurnAsync(request, context, executionResults, toolLoopResult, cancellationToken);
-            if (toolLoopResult.HadToolFailure)
-                await EndFailedTurnAsync(request.UserId, executionResults, userLanguage);
-            if (aiStreamFilter is not null)
-                await aiStreamFilter.FlushAsync();
-            if (executionResults.PendingOperations.Count == 0 && request.StreamSink is { } streamSink
-                && !HasOnlySupportedPeriodReads(request, context, executionResults)
-                && !ShouldComposeReadFallbacks(request, context, executionResults))
-                foreach (var item in bufferedStream) await streamSink(item);
-            actionsStopwatch.Stop();
-            LogToolExecutionCompleted(logger, actionsStopwatch.ElapsedMilliseconds, iterations, executionResults.ActionResults.Count);
-
-            LogSavingChanges(logger);
-            var saveStopwatch = System.Diagnostics.Stopwatch.StartNew();
-            if (!recoveredPreviewOnly)
-                await PersistExecutionResultsAsync(request.UserId, executionResults.ActionResults, cancellationToken);
-            saveStopwatch.Stop();
-            LogChangesSaved(logger, saveStopwatch.ElapsedMilliseconds);
-
-            if (IsEmptyTokenBudgetResponse(toolLoopResult.TokenBudgetExceeded, aiResponse.TextMessage))
-                return Result.Failure<ChatResponse>(ErrorMessages.AiUnavailable);
-
-            await executionResults.Previews.CommitAsync(cancellationToken);
-            var (cards, followUps, facts) = await ComposeFinalReplyAsync(request, context, executionResults,
-                toolLoopResult, aiResponse, groundingTurn, cancellationToken);
-            recording.DeleteClarificationRefund = DeleteRefundDate(executionResults, context);
-            var aiMessage = cards.AiMessage;
-
-            if (GetShareableFaqAnswer(faqMatch, aiMessage, executionResults, cards) is { } faqToCache)
-            {
-                ChatFaqCache.StoreAnswer(faqToCache.Key, faqToCache.Locale, faqToCache.Answer);
-            }
-
-            CaptureResponseCardEvents(request, context, cards);
-
-            CaptureChangePreviewEvents(request, context.User, executionResults.PendingOperations);
-            CaptureFollowUpsEmittedEvent(request, context.User, followUps);
-
-            totalStopwatch.Stop();
-            LogTotalRequestProcessingTime(logger, totalStopwatch.ElapsedMilliseconds);
-            LogContextLoadingTime(logger, context.ContextLoadMilliseconds);
-            LogAiServiceTime(logger, aiStopwatch.ElapsedMilliseconds);
-            LogToolExecutionTime(logger, actionsStopwatch.ElapsedMilliseconds, iterations);
-            LogSaveChangesTime(logger, saveStopwatch.ElapsedMilliseconds);
-
-            return Result.Success(new ChatResponse(
-                aiMessage,
-                executionResults.ActionResults,
-                executionResults.OperationResults,
-                executionResults.PendingOperations,
-                executionResults.PolicyDenials,
-                request.CorrelationId,
-                executionResults.RelatedSurfaces.Count > 0 ? executionResults.RelatedSurfaces : null,
-                cards.HabitList,
-                cards.GoalList,
-                cards.MetricsCard,
-                cards.PeriodInsight,
-                cards.DaySummary,
-                cards.Streak,
-                cards.Calendar,
-                cards.RecordLists,
-                cards.AccountRows,
-                followUps,
-                cards.Parts,
-                FollowUpContext: BuildFollowUpContext(request, context, executionResults, followUps))
-            { GroundingFacts = facts });
-        }
-    }
-
-    /// <summary>The tool accumulator of a turn. The policy of the turn reads the intent of the message.</summary>
-    private static ToolExecutionAccumulator NewTurnAccumulator(ProcessUserChatCommand request, ChatContext context,
-        ChatTurnState recording, ChatEvalTraceCollector? evalTrace, DateTime? answeredAtUtc)
-    {
-        var intent = context.Policy.ReadIntent(request, context);
-        return new ToolExecutionAccumulator(recording.OpenPreviewIds)
-        {
-            AnsweredAtUtc = answeredAtUtc,
-            Recording = recording,
-            EvalTrace = evalTrace,
-            Habits = context.ActiveHabits,
-            AllHabits = context.UserHabits,
-            Policy = context.Policy,
-            IsTaggingIntent = intent.IsTaggingIntent,
-            RequiresExistingParent = intent.RequiresExistingParent,
-            ParentHeadings = intent.ParentHeadings
-        };
-    }
 
     private void CaptureMessageAnalytics(Guid userId, string? plan, AiTurnTelemetry telemetry)
     {
@@ -717,19 +570,6 @@ public partial class ProcessUserChatCommandHandler(
             }
         };
     }
-
-    private static bool CanEmitFollowUps(
-        ProcessUserChatCommand request,
-        ToolLoopResult toolLoopResult,
-        ToolExecutionAccumulator results,
-        AiResponse aiResponse) =>
-        request.ClientContext?.SupportsFollowUps == true
-        && !aiResponse.IsTruncated
-        && !toolLoopResult.TokenBudgetExceeded
-        && !toolLoopResult.HadToolFailure
-        && results.AskBlock is null
-        && results.PendingOperations.Count == 0
-        && !results.ActionResults.Any(action => action.Status == ActionStatus.NeedsClarification);
 
     private void CaptureFollowUpSentEvent(ProcessUserChatCommand request, User? user)
     {
@@ -790,27 +630,6 @@ public partial class ProcessUserChatCommandHandler(
         }
     }
 
-    private static string? TryGetCachedFaqAnswer((string Key, string Locale)? match) =>
-        match is { } faq && ChatFaqCache.TryGetAnswer(faq.Key, faq.Locale, out var answer)
-            ? answer
-            : null;
-
-    private static bool IsEmptyTokenBudgetResponse(bool exceeded, string? text) =>
-        exceeded && string.IsNullOrWhiteSpace(text);
-
-    private static (string Key, string Locale, string Answer)? GetShareableFaqAnswer(
-        (string Key, string Locale)? match,
-        string? aiMessage,
-        ToolExecutionAccumulator executionResults,
-        ResponseCards cards)
-    {
-        if (match is null || string.IsNullOrWhiteSpace(aiMessage)
-            || !IsShareableFaqTurn(executionResults, cards))
-            return null;
-
-        return (match.Value.Key, match.Value.Locale, aiMessage);
-    }
-
     private async Task<Result<ChatResponse>> HandleCrisisTurnAsync(
         ProcessUserChatCommand request,
         CrisisLocales locales,
@@ -840,113 +659,23 @@ public partial class ProcessUserChatCommandHandler(
         if (finalText.Contains(CrisisSupportGuard.EnglishResource, StringComparison.Ordinal)
             || finalText.Contains(CrisisSupportGuard.PortugueseResource, StringComparison.Ordinal))
         {
-            AnalyticsCapture.SafeCaptureAggregateEvent(
-                execution.ProductAnalytics,
-                logger,
-                "ai_crisis_resources_shown",
-                new Dictionary<string, object>
-                {
-                    ["count"] = 1,
-                    ["locale"] = CrisisSupportGuard.LocaleLabel(locales),
-                    ["delivery_path"] = deliveryPath
-                });
+            CaptureHelpShown(locales, deliveryPath);
         }
 
         return finalText;
     }
 
-    private static string AppendTruncationNotice(string? text, string? language)
-    {
-        var notice = ErrorCopy.Resolve("chat.answer.truncated", LocaleHelper.IsPortuguese(language));
-        return string.IsNullOrWhiteSpace(text) ? notice : $"{text}\n\n{notice}";
-    }
-
-    /// <summary>
-    /// A FAQ answer is safe to cache and share across users only when the turn raised no pending
-    /// confirmation and every tool it ran (if any) was a successful describe_feature (a static,
-    /// user-data-free lookup). Any write or user-specific read makes the answer unshareable.
-    /// </summary>
-    internal static bool IsShareableFaqTurn(
-        ToolExecutionAccumulator results,
-        ResponseCards? cards = null) =>
-        (cards is null || !cards.HasAnyCard)
-        && results.AskBlock is null
-        && results.PendingOperations.Count == 0
-        && results.CalledToolNames.All(name => name == DescribeFeatureToolName)
-        && results.OperationResults.All(operation => operation.Status == AgentOperationStatus.Succeeded);
+    private void CaptureHelpShown(CrisisLocales locales, string deliveryPath) =>
+        AnalyticsCapture.SafeCaptureAggregateEvent(execution.ProductAnalytics, logger, "ai_crisis_resources_shown", new Dictionary<string, object>
+        {
+            ["count"] = 1,
+            ["locale"] = CrisisSupportGuard.LocaleLabel(locales),
+            ["delivery_path"] = deliveryPath
+        });
 
     [LoggerMessage(EventId = 1, Level = LogLevel.Debug, Message = "Processing AI turn")]
     private static partial void LogProcessingChatMessage(ILogger logger);
 
-    [LoggerMessage(EventId = 2, Level = LogLevel.Debug, Message = "Context loaded in {ElapsedMs}ms (Habits: {HabitCount})")]
-    private static partial void LogContextLoaded(ILogger logger, long elapsedMs, int habitCount);
-
-    [LoggerMessage(EventId = 3, Level = LogLevel.Debug, Message = "Calling AI intent service with {ToolCount} tools...")]
-    private static partial void LogCallingAiIntentService(ILogger logger, int toolCount);
-
-    [LoggerMessage(EventId = 4, Level = LogLevel.Debug, Message = "AI intent service completed in {ElapsedMs}ms")]
-    private static partial void LogAiIntentServiceCompleted(ILogger logger, long elapsedMs);
-
-    [LoggerMessage(EventId = 5, Level = LogLevel.Debug, Message = "Tool-calling iteration {Iteration}, {CallCount} calls")]
-    private static partial void LogToolCallingIteration(ILogger logger, int iteration, int callCount);
-
-    [LoggerMessage(EventId = 10, Level = LogLevel.Warning, Message = "ContinueWithToolResultsAsync failed: {Error}")]
-    private static partial void LogContinueWithToolResultsFailed(ILogger logger, string? error);
-
-    [LoggerMessage(EventId = 11, Level = LogLevel.Debug, Message = "Tool execution completed in {ElapsedMs}ms ({Iterations} iterations, {ActionCount} actions)")]
-    private static partial void LogToolExecutionCompleted(ILogger logger, long elapsedMs, int iterations, int actionCount);
-
-    [LoggerMessage(EventId = 12, Level = LogLevel.Debug, Message = "Changes saved in {ElapsedMs}ms")]
-    private static partial void LogChangesSaved(ILogger logger, long elapsedMs);
-
-    [LoggerMessage(EventId = 14, Level = LogLevel.Debug, Message = "TOTAL request processing time: {ElapsedMs}ms")]
-    private static partial void LogTotalRequestProcessingTime(ILogger logger, long elapsedMs);
-
-    [LoggerMessage(EventId = 15, Level = LogLevel.Debug, Message = "   Context loading: {DbMs}ms")]
-    private static partial void LogContextLoadingTime(ILogger logger, long dbMs);
-
-    [LoggerMessage(EventId = 16, Level = LogLevel.Debug, Message = "   AI service: {AiMs}ms")]
-    private static partial void LogAiServiceTime(ILogger logger, long aiMs);
-
-    [LoggerMessage(EventId = 17, Level = LogLevel.Debug, Message = "   Tool execution: {ActionsMs}ms ({Iterations} iterations)")]
-    private static partial void LogToolExecutionTime(ILogger logger, long actionsMs, int iterations);
-
-    [LoggerMessage(EventId = 18, Level = LogLevel.Debug, Message = "   Save changes: {SaveMs}ms")]
-    private static partial void LogSaveChangesTime(ILogger logger, long saveMs);
-
     [LoggerMessage(EventId = 19, Level = LogLevel.Debug, Message = "Fetching context from database...")]
     private static partial void LogFetchingContext(ILogger logger);
-
-    [LoggerMessage(EventId = 20, Level = LogLevel.Debug, Message = "Saving changes to database...")]
-    private static partial void LogSavingChanges(ILogger logger);
-
-    [LoggerMessage(EventId = 24, Level = LogLevel.Debug, Message = "Tool {Name} requested clarification (operationId={OperationId}, missing={MissingKey})")]
-    private static partial void LogClarificationRequested(ILogger logger, string name, Guid operationId, string missingKey);
-
-    [LoggerMessage(EventId = 25, Level = LogLevel.Warning, Message = "Tool {Name} emitted a clarification payload on a Failed/Denied result and it was dropped: {Reason}")]
-    private static partial void LogClarificationDroppedOnFailedTool(ILogger logger, string name, string? reason);
-
-    [LoggerMessage(EventId = 26, Level = LogLevel.Warning, Message = "Tool {Name} requested clarification with oversized partial args ({Length} chars): dropped without stashing")]
-    private static partial void LogClarificationArgsTooLarge(ILogger logger, string name, int length);
-
-    [LoggerMessage(EventId = 27, Level = LogLevel.Warning, Message = "Prompt habit index truncated. OriginalEntryCount={OriginalEntryCount} RetainedEntryCount={RetainedEntryCount} MaxEntries={MaxEntries}")]
-    private static partial void LogPromptHabitIndexTruncated(
-        ILogger logger,
-        int originalEntryCount,
-        int retainedEntryCount,
-        int maxEntries);
-
-    [LoggerMessage(EventId = 28, Level = LogLevel.Warning, Message = "AI request token ceiling reached. TotalReportedTokens={TotalReportedTokens} BudgetTokens={BudgetTokens} MaxTokens={MaxTokens} ToolIterations={ToolIterations}")]
-    private static partial void LogAiRequestTokenCeilingReached(
-        ILogger logger,
-        long totalReportedTokens,
-        long budgetTokens,
-        int maxTokens,
-        int toolIterations);
-
-    [LoggerMessage(EventId = 30, Level = LogLevel.Warning, Message = "Metrics card computation failed")]
-    private static partial void LogMetricsCardBuildThrew(ILogger logger, Exception ex);
-
-    [LoggerMessage(EventId = 31, Level = LogLevel.Warning, Message = "Response card build failed")]
-    private static partial void LogResponseCardBuildThrew(ILogger logger, Exception ex);
 }

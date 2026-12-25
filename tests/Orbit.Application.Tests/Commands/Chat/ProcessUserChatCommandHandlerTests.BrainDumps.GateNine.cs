@@ -1,18 +1,16 @@
 using System.Linq.Expressions;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using FluentAssertions;
 using NSubstitute;
 using Orbit.Application.Chat.Commands;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Models;
-using Orbit.Application.Chat.Queries;
+using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Models;
 using Orbit.Domain.Common;
-using Orbit.Domain.Interfaces;
 
 namespace Orbit.Application.Tests.Commands.Chat;
 
@@ -25,16 +23,14 @@ public partial class ProcessUserChatCommandHandlerTests
     [InlineData("reuse-en-r2", "en")]
     [InlineData("reuse-en-r3", "en")]
     [InlineData("reuse-pt-BR-r2", "pt-BR")]
-    [InlineData("reuse-en-r1", "en", "WATER")]
-    [InlineData("reuse-pt-BR-r2", "pt-BR", "Beber Água")]
-    public async Task BrainDump_GateNineCaptureKeepsIdentityAndEffectiveStartDate(string name, string language, string? storedTitle = null)
+    public async Task BrainDump_GateNineCaptureKeepsIdentityAndEffectiveStartDate(string name, string language)
     {
         SetupUserAndPayGate();
-        EnableComposition();
+        EnableParts();
         var today = new DateOnly(2026, 10, 29);
         _userDateService.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(today);
         var existing = Habit.Create(new(HabitSchedule.Recurring, UserId,
-            storedTitle ?? (language == "en" ? "Water" : "Beber água"), FrequencyUnit.Day, 1, today)).Value;
+            language == "en" ? "Water" : "Beber água", FrequencyUnit.Day, 1, today)).Value;
         _habitRepo.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(), Arg.Any<CancellationToken>())
             .Returns(call => new[] { existing }.Where(call.Arg<Expression<Func<Habit, bool>>>().Compile()).ToArray());
         _habitRepo.FindAsync(Arg.Any<Expression<Func<Habit, bool>>>(),
@@ -50,9 +46,10 @@ public partial class ProcessUserChatCommandHandlerTests
         var reads = calls.Where(call => call.Name != bulk.Name).ToArray();
         var write = new AiResponse { ToolCalls = calls.Where(call => call.Name == bulk.Name).ToArray(), ConversationContext = new() };
         SetupAiResponse(reads.Length == 0 ? write : new AiResponse { ToolCalls = reads, ConversationContext = new() });
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolCallResult>>(),
-                Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(Orbit.Domain.Common.Result.Success(write));
+        _aiIntentService.ContinueAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolOutput>>(),
+            Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Success(reads.Length == 0 ? new AiResponse { TextMessage = "Review the items." } : write),
+                Result.Success(new AiResponse { TextMessage = "Review the items." }));
 
         var result = await handler.Handle(new(UserId, fixture.RootElement.GetProperty("message").GetString()!,
             ClientContext: new(SupportsParts: true, SupportsPendingOperationChanges: true,
@@ -78,10 +75,39 @@ public partial class ProcessUserChatCommandHandlerTests
             reused.Fields.Single(field => field.Field == "habit_id").ProposedValue!.Value.GetGuid().Should().Be(existing.Id);
             reused.Fields.Single(field => field.Field == "title").NewValue.Should().Be(existing.Title);
         }
-        result.Value.Parts.Should().BeEmpty();
-        result.Value.AiMessage.Should().BeNullOrEmpty();
+        result.Value.AiMessage.Should().Be("Review the items.");
         var replay = JsonSerializer.Deserialize<ChatResponse>(JsonSerializer.Serialize(result.Value,
             ChatStreamEvent.SerializerOptions), ChatStreamEvent.SerializerOptions)!;
         ChatStreamEvent.Final(replay).ToJson().Should().Be(ChatStreamEvent.Final(result.Value).ToJson());
+    }
+
+    private static AiToolCall[] BrainDumpCalls(JsonDocument fixture) => fixture.RootElement.GetProperty("toolCalls")
+        .EnumerateArray().Select((call, index) => new AiToolCall(call.GetProperty("name").GetString()!,
+            "capture-" + index, call.GetProperty("arguments").Clone())).ToArray();
+
+    private List<AgentExecuteOperationRequest> HoldBrainDumpWithReads(IAiTool bulk, params IAiTool[] reads)
+    {
+        var blocks = UseProductionReadExecutor(reads);
+        var executors = reads.ToDictionary(tool => tool.Name,
+            tool => Orbit.Application.Tests.Chat.ReadBlockScopeTests.CreateExecutor(tool, blocks));
+        var previewer = new PendingOperationChangePreviewer(_habitRepo, _goalRepo, _tagRepo,
+            _userDateService, new AiToolRegistry([bulk]));
+        var held = new List<AgentExecuteOperationRequest>();
+        _operationExecutor.ExecuteAsync(Arg.Any<AgentExecuteOperationRequest>(), Arg.Any<CancellationToken>()).Returns(async call =>
+        {
+            var request = call.Arg<AgentExecuteOperationRequest>();
+            var ct = call.Arg<CancellationToken>();
+            if (request.OperationId != bulk.Name)
+                return await executors[request.OperationId].ExecuteAsync(request, ct);
+            held.Add(request);
+            var preview = (await previewer.PreviewAsync(UserId, request.OperationId, request.Arguments, ct)).Value!;
+            var pending = new PendingAgentOperation(Guid.NewGuid(), bulk.Name, bulk.Name, bulk.Name,
+                AgentRiskClass.Low, AgentConfirmationRequirement.FreshConfirmation, DateTime.UtcNow.AddMinutes(10),
+                Changes: preview.Changes, ChangeTargetCount: preview.ChangeTargetCount, Items: preview.Items,
+                PreviewFingerprint: preview.PreviewFingerprint);
+            return new AgentExecuteOperationResponse(new(bulk.Name, bulk.Name, AgentRiskClass.Low,
+                AgentConfirmationRequirement.FreshConfirmation, AgentOperationStatus.PendingConfirmation), PendingOperation: pending);
+        });
+        return held;
     }
 }

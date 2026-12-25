@@ -1,7 +1,6 @@
 using Orbit.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
 using Orbit.Domain.Models;
-using Orbit.Domain.ValueObjects;
 
 namespace Orbit.Application.Chat;
 
@@ -10,21 +9,19 @@ public sealed record ChatHabitCandidate(
     string Title,
     int? Position,
     DateTime UpdatedAtUtc,
-    IReadOnlyList<ChecklistItem>? ChecklistItems,
     bool CompletedToday,
     string? Emoji,
     bool MovedOccurrenceResolved = false)
 {
     public const string QueryTag = "ai-habit-candidates";
 
-    public static IQueryable<ChatHabitCandidate> Select(IQueryable<Habit> query, DateOnly today, bool includeChecklists) =>
+    public static IQueryable<ChatHabitCandidate> Select(IQueryable<Habit> query, DateOnly today) =>
         query.TagWith(QueryTag).Select(habit => new ChatHabitCandidate(
             new HabitScheduleSnapshot(habit.Id, habit.ParentHabitId, habit.FrequencyUnit, habit.FrequencyQuantity,
                 habit.IntervalWeeks, habit.NextDueDate, habit.ScheduledStartDate, habit.OriginalDayOfMonth,
                 habit.EndDate, habit.CreatedAtUtc, habit.DeletedAtUtc, habit.IsDeleted, habit.IsBadHabit,
                 habit.IsCompleted, habit.Days.ToList(), habit.Schedule, habit.StartDate, habit.MonthDays, habit.MovedOccurrenceDate),
             habit.Title, habit.Position, habit.UpdatedAtUtc,
-            includeChecklists && !habit.IsCompleted ? habit.ChecklistItems : null,
             habit.Logs.Any(log => !log.IsDeleted && log.Date == today && log.Value > 0 && !log.IsSlip), habit.Emoji,
             habit.MovedOccurrenceDate != null
                 && habit.Logs.Any(log => !log.IsDeleted && log.Date == habit.MovedOccurrenceDate && log.Value >= 0)));
@@ -35,15 +32,7 @@ public sealed record ChatHabitCandidate(
         habit.LoadScheduleCandidateFieldsForRead(Title, null, Position, [], Emoji);
         if (MovedOccurrenceResolved && Schedule.MovedOccurrenceDate is { } moved)
             habit.LoadScheduleLogsForRead([HabitLog.FromSummaryRead(habit.Id, moved, 1)]);
-        habit.UpdateChecklist(ChecklistItems ?? []);
         habit.UpdatedAtUtc = UpdatedAtUtc;
         return habit;
     }
-}
-
-public sealed record ChatHabitTags(Guid HabitId, IReadOnlyList<Tag> Tags)
-{
-    public static IQueryable<ChatHabitTags> Select(IQueryable<Habit> query) => query
-        .Where(habit => habit.Tags.Any())
-        .Select(habit => new ChatHabitTags(habit.Id, habit.Tags.ToList()));
 }

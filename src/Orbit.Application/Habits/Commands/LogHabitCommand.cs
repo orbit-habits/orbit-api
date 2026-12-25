@@ -148,6 +148,7 @@ public partial class LogHabitCommandHandler(
             q => q.Include(h => h.Logs), ct);
         var byId = loaded.ToDictionary(h => h.Id);
         var needsSchedule = new List<(Habit Habit, DateOnly Target)>(request.Items.Count);
+        var refusals = new List<(Habit Habit, Result Reason)>();
         foreach (var item in request.Items)
         {
             if (!byId.TryGetValue(item.HabitId, out var habit))
@@ -155,12 +156,12 @@ public partial class LogHabitCommandHandler(
             var target = item.Date ?? today;
             var precheck = CheckLoadedHabitBeforeSchedule(habit, target, today, toggleExisting: false, out var alreadyResolved);
             if (precheck.IsFailure)
-                return precheck;
-            if (!alreadyResolved)
+                refusals.Add((habit, precheck));
+            else if (!alreadyResolved)
                 needsSchedule.Add((habit, target));
         }
         if (needsSchedule.Count == 0)
-            return Result.Success();
+            return Refusal();
         var weekStart = await dates.GetUserWeekStartDayAsync(request.UserId, ct);
         var resolution = await HabitDueDateResolutionLoader.LoadAsync(request.UserId, logs,
             needsSchedule.Select(entry => entry.Habit).DistinctBy(h => h.Id),
@@ -169,9 +170,14 @@ public partial class LogHabitCommandHandler(
         {
             var schedule = CheckLoadedHabitSchedule(habit, target, today, weekStart, resolution.Contains(habit.Id));
             if (schedule.IsFailure)
-                return schedule;
+                refusals.Add((habit, schedule));
         }
-        return Result.Success();
+        return Refusal();
+
+        /** Each habit that cannot get the record, with its reason, so the caller can leave out exactly those. */
+        Result Refusal() => refusals.Count == 0 ? Result.Success()
+            : request.Items.Count == 1 ? refusals[0].Reason
+            : Result.Failure(string.Join(" ", refusals.Select(refusal => $"{refusal.Habit.Title}: {refusal.Reason.Error}")), refusals[0].Reason.ErrorCode ?? "invalid_arguments");
     }
 
     private static Result CheckLoadedHabitBeforeSchedule(Habit habit, DateOnly target, DateOnly today,
@@ -218,19 +224,8 @@ public partial class LogHabitCommandHandler(
         int weekStartDay,
         bool dueDateResolved)
     {
-        if (habit.Schedule is HabitSchedule.Recurring or HabitSchedule.Flexible
-            && !HabitScheduleService.IsHabitDueOnDate(habit, targetDate, weekStartDay))
-        {
-            var isOverdue = habit.Schedule != HabitSchedule.Flexible
-                && targetDate == today
-                && HabitScheduleService.HasMissedPastOccurrence(
-                    habit,
-                    today,
-                    weekStartDay,
-                    dueDateResolved);
-            if (!isOverdue)
-                return Result.Failure(ErrorMessages.NotScheduledOnDate);
-        }
+        if (!HabitScheduleService.AcceptsRecordOn(habit, targetDate, today, weekStartDay, dueDateResolved))
+            return Result.Failure(ErrorMessages.NotScheduledOnDate);
 
         return Result.Success();
     }

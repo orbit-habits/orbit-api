@@ -1,6 +1,5 @@
 {
   "chat": [
-    "ask",
     "assign_tags",
     "bulk_create_habits",
     "bulk_delete_habits",
@@ -30,6 +29,7 @@
     "get_habit_metrics",
     "get_habit_month",
     "get_habit_ranking",
+    "get_history",
     "get_notifications",
     "get_notion_tasks",
     "get_period_analytics",

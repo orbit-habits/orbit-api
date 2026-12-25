@@ -94,7 +94,7 @@ public class AiOutputTokenLimitTests
         var service = new AiIntentService(AiBudgetTestDouble.Wrap(client), usage, NullLogger<AiIntentService>.Instance);
         var first = await service.SendWithToolsAsync(new("Select", "system", [], Guid.NewGuid()) { Purpose = "offer_selection" });
         first.IsSuccess.Should().BeTrue(first.Error);
-        var second = await service.ContinueWithToolResultsAsync(first.Value.ConversationContext!, []);
+        var second = await service.ContinueAsync(first.Value.ConversationContext!, []);
 
         second.IsSuccess.Should().BeTrue(second.Error);
         handler.Limits.Should().Equal(1024, 1024);

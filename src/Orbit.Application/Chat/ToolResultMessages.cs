@@ -11,10 +11,10 @@ internal static class ToolResultMessages
     private const string Prefix = "chat.toolResult.";
 
     internal static ActionResult WithToolResultMessage(this ActionResult action, AiToolCall call,
-        object? payload = null, string? key = null, ToolResultMessageParams? parameters = null)
+        object? payload = null)
     {
-        var message = key is null ? Describe(action, call, payload) : (key, parameters ?? new());
-        return action with { MessageKey = Prefix + message.Item1, Params = message.Item2 };
+        var (key, parameters) = Describe(action, call, payload);
+        return action with { MessageKey = Prefix + key, Params = parameters };
     }
 
     private static (string, ToolResultMessageParams) Describe(ActionResult action, AiToolCall call, object? payload)

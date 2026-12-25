@@ -76,11 +76,10 @@ public sealed partial class AgentToolCorrectionTests : IDisposable
     }
 
     [Fact]
-    public async Task RejectionEvidencePrecedesPolicyReservationsAndAllWritesAndStaysOffTheWire()
+    public async Task RejectionPrecedesPolicyReservationsAndAllWritesAndStaysOffTheWire()
     {
         var response = await _executor.ExecuteAsync(Request(RejectedArguments));
 
-        response.Should().BeOfType<RejectedBeforeDispatchResponse>();
         response.Operation.Status.Should().Be(AgentOperationStatus.Failed);
         _saved.Should().BeEmpty();
         _db.PendingAgentOperations.Should().BeEmpty();
@@ -93,7 +92,7 @@ public sealed partial class AgentToolCorrectionTests : IDisposable
     [Fact]
     public async Task CorrectedCallUsesTheOrdinaryApprovalBindingAndCannotConsumeItTwice()
     {
-        (await _executor.ExecuteAsync(Request(RejectedArguments))).Should().BeOfType<RejectedBeforeDispatchResponse>();
+        (await _executor.ExecuteAsync(Request(RejectedArguments))).Operation.Status.Should().Be(AgentOperationStatus.Failed);
         var proposal = await _executor.ExecuteAsync(Request(CorrectedArguments));
 
         proposal.Operation.Status.Should().Be(AgentOperationStatus.PendingConfirmation);
@@ -119,7 +118,7 @@ public sealed partial class AgentToolCorrectionTests : IDisposable
     [Fact]
     public async Task CorrectedProposalRetainsTheRevisionOwnersApprovalInvalidation()
     {
-        (await _executor.ExecuteAsync(Request(RejectedArguments))).Should().BeOfType<RejectedBeforeDispatchResponse>();
+        (await _executor.ExecuteAsync(Request(RejectedArguments))).Operation.Status.Should().Be(AgentOperationStatus.Failed);
         var proposal = await _executor.ExecuteAsync(Request(CorrectedArguments));
         var pending = proposal.PendingOperation!;
         var original = _store.GetExecution(_userId, pending.Id)!;
@@ -150,7 +149,7 @@ public sealed partial class AgentToolCorrectionTests : IDisposable
     }
 
     [Fact]
-    public async Task OwnershipDenialIsNeverARecoverableShapeRejection()
+    public async Task OwnershipDenialComesBeforeTheShapeRejection()
     {
         _ownership.GetDenialReasonAsync(Arg.Any<string>(), Arg.Any<Guid>(), Arg.Any<JsonElement>(), Arg.Any<CancellationToken>())
             .Returns("target_not_owned");
@@ -165,7 +164,7 @@ public sealed partial class AgentToolCorrectionTests : IDisposable
     }
 
     [Fact]
-    public async Task McpRejectionCannotMintAnInProcessChatCorrection()
+    public async Task McpRejectionSavesNothing()
     {
         var result = await _executor.ExecuteAsync(Request(RejectedArguments) with { Surface = AgentExecutionSurface.Mcp });
 
@@ -175,7 +174,7 @@ public sealed partial class AgentToolCorrectionTests : IDisposable
     }
 
     [Fact]
-    public async Task MissingIntentInformationCannotProduceARejectionCertificate()
+    public async Task ApprovedCallWithAValueThatCannotBeReadSavesNothing()
     {
         var result = await _executor.ExecuteAsync(Request("""{"title":"Read","frequency_unit":"Day","due_time":"tomorrow night"}"""));
 

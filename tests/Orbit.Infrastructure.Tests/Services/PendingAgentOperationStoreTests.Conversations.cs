@@ -47,7 +47,7 @@ public partial class PendingAgentOperationStoreTests
         var preview = new ConversationPreviewOutcome(pending.Id, "approved", JsonSerializer.SerializeToElement(new { title = "Read" }), state.RevisionNumber);
         var turn = ConversationTurn.Create(fixture.User.Id, Guid.NewGuid(), "assistant", DateTime.UtcNow,
             null, "Review", "[]", conversationId: fixture.ConversationId, turnOrder: 1,
-            previewOutcomesJson: JsonSerializer.Serialize(new[] { preview }), modelContextJson: "{}").Value;
+            previewOutcomesJson: JsonSerializer.Serialize(new[] { preview })).Value;
         db.ConversationTurns.Add(turn);
         db.SaveChanges();
         db.ChangeTracker.Clear();
@@ -113,7 +113,7 @@ public partial class PendingAgentOperationStoreTests
         await _dbContext.SaveChangesAsync();
         _dbContext.ChangeTracker.Clear();
 
-        var preview = (await _store.GetLastConversationPreviewsAsync(_userId, conversation.Id)).Should().ContainSingle().Which;
+        var preview = (await _store.GetConversationPreviewsAsync(_userId, conversation.Id)).Should().ContainSingle().Which;
         preview.Outcome.Should().Be(expected);
         preview.Revision.Should().Be(state.RevisionNumber);
         preview.CurrentArguments.GetProperty("due_date").GetString().Should().Be("2026-12-31");
@@ -123,11 +123,11 @@ public partial class PendingAgentOperationStoreTests
     }
 
     [Fact]
-    public async Task LastConversationBatch_ExcludesOlderOtherUserOtherConversationAndUnboundOperations()
+    public async Task ConversationPreviews_ListEveryShownChangeFromTheOldestAndNoChangeOfAnotherUserOrConversation()
     {
         var nowAtUtc = DateTime.UtcNow;
         var id = Guid.NewGuid();
-        ConversationProposal(new(id, nowAtUtc.AddMinutes(-3)), "Older");
+        var older = ConversationProposal(new(id, nowAtUtc.AddMinutes(-3)), "Older");
         var batch = new PendingOperationConversation(id, nowAtUtc.AddMinutes(-2));
         var first = ConversationProposal(batch, "Reservation");
         var second = ConversationProposal(batch, "Travel");
@@ -136,11 +136,12 @@ public partial class PendingAgentOperationStoreTests
         ConversationProposal(new(id, nowAtUtc), "Not shown", bind: false);
         _dbContext.ChangeTracker.Clear();
 
-        var previews = await _store.GetLastConversationPreviewsAsync(_userId, id);
-        previews.Select(item => item.Proposal.Id).Should().BeEquivalentTo([first.Id, second.Id]);
-        (await _store.GetLastConversationPreviewsAsync(_userId, Guid.NewGuid())).Should().BeEmpty();
-        (await _store.GetLastConversationPreviewsAsync(_userId, Guid.Empty)).Should().BeEmpty();
-        (await _store.GetLastConversationPreviewsAsync(Guid.Empty, id)).Should().BeEmpty();
+        var previews = await _store.GetConversationPreviewsAsync(_userId, id);
+        previews.Select(item => item.Proposal.Id).Should().BeEquivalentTo([older.Id, first.Id, second.Id]);
+        previews[0].Proposal.Id.Should().Be(older.Id);
+        (await _store.GetConversationPreviewsAsync(_userId, Guid.NewGuid())).Should().BeEmpty();
+        (await _store.GetConversationPreviewsAsync(_userId, Guid.Empty)).Should().BeEmpty();
+        (await _store.GetConversationPreviewsAsync(Guid.Empty, id)).Should().BeEmpty();
     }
 
     /// <summary>
@@ -161,7 +162,7 @@ public partial class PendingAgentOperationStoreTests
 
         _store.GetExecution(_userId, withdrawn.Id).Should().BeNull("a withdrawn row never runs");
         _store.Withdraw(_userId, withdrawn.Id, state.OperationFingerprint).Should().BeFalse("the row is already closed");
-        (await _store.GetLastConversationPreviewsAsync(_userId, id)).Select(item => item.Proposal.Id).Should().Equal(shown.Id);
+        (await _store.GetConversationPreviewsAsync(_userId, id)).Select(item => item.Proposal.Id).Should().Equal(shown.Id);
     }
 
     /// <summary>
@@ -190,7 +191,7 @@ public partial class PendingAgentOperationStoreTests
 
         _store.GetExecution(_userId, created.Id).Should().BeNull("the change set withdraws the write that it reserves");
         _store.IsAwaitingConfirmation(_userId, shown.Id).Should().BeTrue("a released member stays open");
-        (await _store.GetLastConversationPreviewsAsync(_userId, id)).Select(item => item.Proposal.Id).Should().Equal(shown.Id);
+        (await _store.GetConversationPreviewsAsync(_userId, id)).Select(item => item.Proposal.Id).Should().Equal(shown.Id);
         _store.Confirm(_userId, shown.Id).Should().NotBeNull("no change set holds the released member");
     }
 
@@ -261,7 +262,7 @@ public partial class PendingAgentOperationStoreTests
             AccountChangeSet.OperationName, arguments.GetRawText(), "Review changes", fingerprint, AgentExecutionSurface.Chat, batch);
         _store.Revise(_userId, combined.Id, fingerprint, arguments.GetRawText(), fingerprint, "combined-preview").Should().BeTrue();
 
-        var shown = (await _store.GetLastConversationPreviewsAsync(_userId, batch.Id)).Should().ContainSingle().Which;
+        var shown = (await _store.GetConversationPreviewsAsync(_userId, batch.Id)).Should().ContainSingle().Which;
         var storedChangeSet = await _dbContext.PendingAgentOperations.AsNoTracking().SingleAsync(item => item.Summary == "Review changes");
         shown.Proposal.Id.Should().Be(storedChangeSet.Id);
         shown.CurrentArguments.GetRawText().Should().ContainAll("Reservation", "Travel", "2026-12-31", "20:30");

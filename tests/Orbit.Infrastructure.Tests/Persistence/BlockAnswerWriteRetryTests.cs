@@ -15,8 +15,6 @@ using Orbit.Application.Chat.Commands;
 using Orbit.Application.Chat.Models;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.Chat.Tools.Implementations;
-using Orbit.Application.Common;
-using Orbit.Application.Goals.Services;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
@@ -48,8 +46,8 @@ public class BlockAnswerWriteRetryTests
         var work = new UnitOfWork(db, new DatabaseConnectionSettings());
         var executor = Substitute.For<IAgentOperationExecutor>();
         var tool = Substitute.For<IAiTool>();
-        tool.Name.Returns("create_habit");
-        tool.GetParameterSchema().Returns(((IAiTool)RuntimeHelpers.GetUninitializedObject(typeof(CreateHabitTool))).GetParameterSchema());
+        tool.Name.Returns("bulk_create_habits");
+        tool.GetParameterSchema().Returns(((IAiTool)RuntimeHelpers.GetUninitializedObject(typeof(BulkCreateHabitsTool))).GetParameterSchema());
         tool.ExecuteAsync(Arg.Any<JsonElement>(), user.Id, Arg.Any<CancellationToken>()).Returns(async call =>
         {
             var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, user.Id, "Walk", FrequencyUnit.Day, 1,
@@ -61,11 +59,11 @@ public class BlockAnswerWriteRetryTests
         executor.ExecuteAsync(Arg.Any<AgentExecuteOperationRequest>(), Arg.Any<CancellationToken>()).Returns(async call =>
         {
             var result = await tool.ExecuteAsync(call.Arg<AgentExecuteOperationRequest>().Arguments, user.Id, call.Arg<CancellationToken>());
-            return new AgentExecuteOperationResponse(new("create_habit", "create_habit", AgentRiskClass.Low,
+            return new AgentExecuteOperationResponse(new("bulk_create_habits", "bulk_create_habits", AgentRiskClass.Low,
                 AgentConfirmationRequirement.None, AgentOperationStatus.Succeeded, TargetId: result.EntityId, TargetName: result.EntityName));
         });
         var catalog = Substitute.For<IAgentCatalogService>();
-        catalog.GetCapabilityByChatTool("create_habit").Returns(new AgentCapability("create_habit", "Create", "Create", "habits", "habits:write",
+        catalog.GetCapabilityByChatTool("bulk_create_habits").Returns(new AgentCapability("bulk_create_habits", "Create", "Create", "habits", "habits:write",
             AgentRiskClass.Low, true, false, AgentConfirmationRequirement.None));
         var dates = Substitute.For<IUserDateService>();
         dates.GetUserTodayAsync(user.Id, Arg.Any<CancellationToken>()).Returns(new DateOnly(2026, 4, 3));
@@ -76,21 +74,20 @@ public class BlockAnswerWriteRetryTests
             .Returns(_ =>
             {
                 failure.Enabled = true;
-                return Result.Success(new AiResponse { ToolCalls = [new AiToolCall("create_habit", "write", JsonSerializer.SerializeToElement(new { title = "Walk" }))] });
+                return Result.Success(new AiResponse { ToolCalls = [new AiToolCall("bulk_create_habits", "write", JsonSerializer.SerializeToElement(new { habits = new[] { new { title = "Walk" } } }))], ConversationContext = new() });
             });
-        ai.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolCallResult>>(),
-            Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>()).Returns(Result.Failure<AiResponse>(ErrorMessages.AiUnavailable));
+        ai.ContinueAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolOutput>>(),
+            Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>()).Returns(Result.Success(new AiResponse { TextMessage = "Saved." }));
         var flags = Substitute.For<IFeatureFlagService>();
         var analytics = Substitute.For<IProductAnalytics>();
         var pending = Substitute.For<IPendingAgentOperationStore>();
         var handler = new ProcessUserChatCommandHandler(
             new(new GenericRepository<Habit>(db), new GenericRepository<Goal>(db), new GenericRepository<User>(db),
-                new GenericRepository<Tag>(db), new GenericRepository<ChecklistTemplate>(db), flags),
-            new(ai, new AiToolRegistry([tool]), Substitute.For<ISystemPromptBuilder>(), catalog),
-            new(dates, Substitute.For<IUserStreakService>(), quota, work, Substitute.For<IServiceScopeFactory>(), executor,
-                Substitute.For<IPendingClarificationStore>(), Substitute.For<IGoalProgressReadSyncer>(), Substitute.For<IGamificationService>(),
+                new GenericRepository<Tag>(db), flags),
+            new(ai, new AiToolRegistry([tool]), catalog),
+            new(dates, Substitute.For<IUserStreakService>(), quota, work, Substitute.For<IServiceScopeFactory>(), executor, Substitute.For<IGamificationService>(),
                 Substitute.For<IMediator>(), analytics, Substitute.For<IHabitScheduleLogReader>(), new IssuedAiBlockStore(db), pending),
-            NullLogger<ProcessUserChatCommandHandler>.Instance, Substitute.For<IAppConfigService>(), Orbit.Infrastructure.Tests.ModerationTestDouble.Clean());
+            NullLogger<ProcessUserChatCommandHandler>.Instance, Orbit.Infrastructure.Tests.ModerationTestDouble.Clean());
         var request = new ProcessUserChatCommand(user.Id, "Evening", BlockAnswer: new(block.Id, ["b"]));
 
         var first = await handler.Handle(request, default);

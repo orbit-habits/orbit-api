@@ -18,11 +18,8 @@ public sealed partial class AgentToolCorrectionTests
         (await tool.CheckArgumentsAsync(Parse(original), _userId, default)).IsFailure.Should().BeTrue();
 
         var response = await _executor.ExecuteAsync(Request(original));
-        var proposal = response is RejectedBeforeDispatchResponse evidence
-            ? await _executor.ExecuteAsync(evidence.Request with { Arguments = evidence.Intent.ExecutionArguments })
-            : response;
         AgentExecuteOperationResponse? executed = null;
-        if (proposal.PendingOperation is { } pending)
+        if (response.PendingOperation is { } pending)
         {
             var stored = _store.GetExecution(_userId, pending.Id)!;
             var approval = _store.Confirm(_userId, pending.Id)!;
@@ -46,12 +43,11 @@ public sealed partial class AgentToolCorrectionTests
         const string original = """{"title":"Read","frequency_unit":"Day","days":["Monday"],"interval_weeks":2,"due_time":"21:17:00"}""";
         var request = Request(original) with { CorrelationId = "schedule-control", IncludeChangePreview = true };
         var response = await _executor.ExecuteAsync(request);
-        var evidence = response.Should().BeOfType<RejectedBeforeDispatchResponse>().Subject;
-        evidence.Request.Should().Be(request);
+        response.Operation.Status.Should().Be(AgentOperationStatus.Failed);
         _db.PendingAgentOperations.Should().BeEmpty();
         _saved.Should().BeEmpty();
 
-        var proposal = await _executor.ExecuteAsync(evidence.Request with { Arguments = evidence.Intent.ExecutionArguments });
+        var proposal = await _executor.ExecuteAsync(request with { Arguments = Parse(original.Replace("21:17:00", "21:17", StringComparison.Ordinal)) });
 
         proposal.Operation.Status.Should().Be(AgentOperationStatus.PendingConfirmation);
         var pending = proposal.PendingOperation!;

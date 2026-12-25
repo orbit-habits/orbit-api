@@ -19,21 +19,6 @@ public interface IAgentCatalogService
     AgentOperation? GetOperation(string operationId);
     AgentCapability? GetCapabilityByChatTool(string toolName);
     AgentCapability? GetCapabilityByMcpTool(string toolName);
-    bool HasEquivalentControllerAction(string actionKey);
-
-    /// <summary>
-    /// Builds the request-invariant supplement (agent policy + product-surface snapshot). Shared
-    /// across every user and request, so it belongs in the cacheable prefix before any dynamic content.
-    /// </summary>
-    string BuildStaticSupplement();
-
-    /// <summary>
-    /// Builds the per-request supplement (safe user context + untrusted client hints) from the
-    /// caller's snapshot. Emitted after all static content so it never poisons the cacheable prefix.
-    /// </summary>
-    string BuildDynamicSupplement(AgentContextSnapshot snapshot);
-
-    string BuildClientHints(AgentClientContext? client);
 }
 
 public interface IAgentPolicyEvaluator
@@ -57,24 +42,19 @@ public interface IPendingAgentOperationStore
         AgentExecutionSurface surface,
         PendingOperationConversation? conversation = null);
 
-    Task<IReadOnlyList<PendingAgentOperationPreview>> GetLastConversationPreviewsAsync(
+    /// <summary>The changes that the person saw in this conversation, from the oldest to the newest, each with its outcome.</summary>
+    Task<IReadOnlyList<PendingAgentOperationPreview>> GetConversationPreviewsAsync(
         Guid userId, Guid conversationId, CancellationToken cancellationToken = default);
 
     Task<PendingAgentOperationConfirmation?> ConfirmAsync(Guid userId, Guid pendingOperationId);
     Task<PendingAgentOperationExecution?> GetExecutionAsync(Guid userId, Guid pendingOperationId, CancellationToken cancellationToken = default);
     Task<bool> IsAwaitingConfirmationAsync(Guid userId, Guid pendingOperationId, CancellationToken cancellationToken = default);
-    Task<IReadOnlyList<PendingHabitCreation>> GetPendingHabitCreationsAsync(Guid userId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<PendingAgentOperationExecution>> GetAwaitingAsync(Guid userId, CancellationToken cancellationToken = default);
     /// <summary>
     /// The operations that did not run, were not cancelled and did not expire: each one that awaits approval and each
     /// one that the person approved.
     /// </summary>
     Task<IReadOnlyList<Guid>> GetOpenIdsAsync(Guid userId, CancellationToken cancellationToken = default);
-    /// <summary>
-    /// The awaiting creation previews of the habit that a new preview replaces, or null when one of them also creates
-    /// other habits. Nothing changes until the caller cancels them.
-    /// </summary>
-    Task<IReadOnlyList<Guid>?> FindHabitCreationReplacementAsync(Guid userId, string title, Guid? parentHabitId, CancellationToken cancellationToken = default);
     /// <summary>
     /// Binds new arguments and a new preview fingerprint. Pass <paramref name="revisedPreview"/> only for a revision or
     /// a refresh that the person asked for: it keeps the preview that the person approves and marks the preview revised.
@@ -83,19 +63,13 @@ public interface IPendingAgentOperationStore
     Task<bool> ReviseAsync(Guid userId, Guid pendingOperationId, string expectedFingerprint,
         string argumentsJson, string operationFingerprint, string previewFingerprint,
         PendingOperationChangePreview? revisedPreview = null);
-    Task<PendingAgentOperationRevision?> GetRevisionAsync(Guid userId, Guid pendingOperationId, CancellationToken cancellationToken = default);
-    /// <summary>
-    /// Puts back the state from before a revision while the operation still holds <paramref name="expectedFingerprint"/>
-    /// and awaits approval.
-    /// </summary>
-    Task<bool> RestoreAsync(Guid userId, Guid pendingOperationId, string expectedFingerprint, PendingAgentOperationRevision revision);
     Task<bool> CancelAsync(Guid userId, Guid pendingOperationId, string expectedFingerprint);
     Task<IReadOnlyDictionary<Guid, PendingAgentOperationExecution>> GetExecutionsAsync(
         Guid userId, IReadOnlyCollection<Guid> pendingOperationIds, CancellationToken cancellationToken = default);
     Task<bool> CancelAllAsync(Guid userId, IReadOnlyList<(Guid PendingOperationId, string ExpectedFingerprint)> operations);
     /// <summary>
     /// Cancels a preview that its own chat turn withdrew before the person saw it, and detaches it from its
-    /// conversation, so <see cref="GetLastConversationPreviewsAsync"/> never lists it. A change set withdraws each member
+    /// conversation, so <see cref="GetConversationPreviewsAsync"/> never lists it. A change set withdraws each member
     /// that it still reserves the same way, except each one in <paramref name="releasedMemberIds"/>, which stays open.
     /// </summary>
     Task<bool> WithdrawAsync(Guid userId, Guid pendingOperationId, string expectedFingerprint,
@@ -113,20 +87,6 @@ public interface IPendingAgentOperationStore
 
 public interface IPendingClarificationStore
 {
-    /// <summary>
-    /// Stashes the partial arguments of a tool call that needs a clarification, with the client context of the chat
-    /// turn that the resolve binds with.
-    /// </summary>
-    Task<Guid> CreateAsync(
-        Guid userId,
-        string toolName,
-        string partialArgumentsJson,
-        string missingArgumentKey,
-        string question,
-        string quickActionsJson,
-        CancellationToken cancellationToken = default,
-        AgentClientContext? clientContext = null);
-
     Task<PendingClarificationData?> GetForResolutionAsync(
         Guid operationId,
         Guid userId,

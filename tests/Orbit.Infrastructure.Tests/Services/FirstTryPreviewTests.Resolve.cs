@@ -1,3 +1,4 @@
+using Orbit.Domain.Entities;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.Mvc;
@@ -9,15 +10,25 @@ namespace Orbit.Infrastructure.Tests.Services;
 
 public sealed partial class FirstTryPreviewTests
 {
+    /// <summary>A question that a chat turn stored before it asked for one missing value.</summary>
+    private async Task<Guid> StashAsync(Guid userId, string tool, string arguments, string missing, string question, string actions, AgentClientContext? client = null)
+    {
+        var stash = PendingClarification.Create(userId, tool, arguments, missing, question, actions, DateTime.UtcNow.AddMinutes(30),
+            client is null ? null : JsonSerializer.Serialize(client));
+        _factory.Context.PendingClarifications.Add(stash);
+        await _factory.Context.SaveChangesAsync();
+        return stash.Id;
+    }
+
     [Fact]
     public async Task ResolveOfStashedOfferArguments_BindsWithTheStashedContextAndApproves()
     {
         var parent = AddHabit("Morning routine");
-        var stash = await _clarifications.CreateAsync(_userId, "create_habit",
+        var stash = await StashAsync(_userId, "create_habit",
             JsonSerializer.Serialize(new { title = "Stretch habit", parent_habit_id = parent.Id, suggested_fields = new { emoji = "🧘" } }),
             "frequency_unit", "How often?",
             JsonSerializer.Serialize(new[] { new QuickAction("daily", """{"frequency_unit":"Day","frequency_quantity":1}""") }),
-            clientContext: OfferClient());
+            client: OfferClient());
 
         var resolved = await _controller.ResolveClarification(stash,
             new ResolveClarificationRequest("""{"frequency_unit":"Day","frequency_quantity":1}"""), default);

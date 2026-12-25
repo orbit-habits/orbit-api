@@ -47,9 +47,9 @@ public sealed partial class ChatWriteHoldHandlerTests
         };
         if (explicitCadence) arguments["due_time"] = "21:30";
         ScriptToolCall(arguments.ToJsonString());
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
-                Arg.Any<IReadOnlyList<AiToolCallResult>>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Success(new AiResponse()));
+        _aiIntentService.ContinueAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolOutput>>(),
+            Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Success(new AiResponse { TextMessage = ModelAnswer }));
         var message = (language, explicitCadence) switch
         {
             ("pt-BR", true) => "Toda noite às 21h30: ler 20 minutos, alongar por 10 minutos e apagar as luzes às 23h, como uma rotina da noite",
@@ -81,8 +81,8 @@ public sealed partial class ChatWriteHoldHandlerTests
         fields.Should().Contain(field => field.Field == "sub_habits" && field.ProposedValue!.Value.GetArrayLength() == 3);
         fields.Should().Contain(field => field.Field == "frequency_quantity" && field.IsEditable);
         pending.Items.Should().OnlyContain(item => item.ValidationErrors == null || item.ValidationErrors.Count == 0);
-        result.Value.AiMessage.Should().BeNullOrEmpty();
-        result.Value.Parts.Should().BeEmpty();
+        result.Value.AiMessage.Should().Be(ModelAnswer);
+        result.Value.Parts.Should().Equal(new ChatTextPart(ModelAnswer));
         result.Value.Actions.Should().BeEmpty();
         _pendingOperationStore.GetAwaiting(_userId).Should().ContainSingle();
         await _habitRepo.DidNotReceive().AddAsync(Arg.Any<Habit>(), Arg.Any<CancellationToken>());
@@ -121,4 +121,7 @@ public sealed partial class ChatWriteHoldHandlerTests
             .And.Contain(habit => habit.Title == lightsOut && habit.DueTime == new TimeOnly(23, 0));
         _pendingOperationStore.GetExecution(_userId, pending.Id).Should().BeNull();
     }
+
+    private static JsonElement RoutineArguments(JsonElement arguments) =>
+        arguments.TryGetProperty("habits", out var habits) ? habits[0] : arguments;
 }

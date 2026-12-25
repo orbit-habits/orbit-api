@@ -35,7 +35,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var earlierWater = PlacedHabit("Water", 1, morning.Id);
         var walk = PlacedHabit("Walk", 3, morning.Id);
 
-        var (result, _) = await RunSelectionTurnAsync("Delete the two Water habits and Walk.", ReadEachHabit(), language,
+        var (result, _) = await RunWriteRoundsAsync("Delete the two Water habits and Walk.", ReadEachHabit(), language,
             [morning, laterWater, earlierWater, walk], [DeleteCall([laterWater, earlierWater, walk])]);
 
         result.IsSuccess.Should().BeTrue(result.Error);
@@ -44,54 +44,6 @@ public partial class ProcessUserChatCommandHandlerTests
         names[laterWater.Id].Should().Be(later);
         names[earlierWater.Id].Should().Be(earlier);
         names[walk.Id].Should().Be("Walk");
-    }
-
-    /// <summary>
-    /// The read returns the three records in the positions 3, 1 and 2. A card whose options name the records keeps
-    /// the order of its options, and a card that the server completes lists the records in the app list order.
-    /// </summary>
-    [Theory]
-    [InlineData("en", "{0} of 3", true)]
-    [InlineData("pt-BR", "{0}º de 3", true)]
-    [InlineData("en", "{0} of 3", false)]
-    [InlineData("pt-BR", "{0}º de 3", false)]
-    public async Task SameTitleDetail_CardPlaceIsThePlaceInTheAppListWhenTheReadOrderDiffers(string language, string place,
-        bool optionsNameRecords)
-    {
-        var portuguese = language == "pt-BR";
-        string Place(int index) => string.Format(System.Globalization.CultureInfo.InvariantCulture, place, index);
-        object Card(Habit[] children) => new
-        {
-            missing_input = "record_selection",
-            form = "choice",
-            allowFreeText = false,
-            question = portuguese ? "Qual Water - 710ml devo excluir?" : "Which Water - 710ml should I delete?",
-            options = optionsNameRecords
-                ? children.Select(child => new { id = child.Id.ToString(), label = "Water - 710ml" }).ToArray()
-                : new object[]
-                {
-                    new { id = "first", label = portuguese ? "O primeiro" : "The first" },
-                    new { id = "last", label = portuguese ? "O último" : "The last" }
-                }
-        };
-
-        var run = await RunSelectionCardAsync(language, ["habitList", "choice", "question"],
-            new SelectionCardTurn("Water 710ml", portuguese ? "Exclua um Water - 710ml" : "Delete a Water - 710ml",
-                Children: 3, Positions: [3, 1, 2]), Card);
-
-        run.Result.IsSuccess.Should().BeTrue(run.Result.Error);
-        var options = run.Issued.Should().ContainSingle().Which.ReadDefinition().Options
-            .Select(option => (option.Id, option.Description));
-        if (optionsNameRecords)
-            options.Should().Equal(
-                (run.Children[0].Id.ToString(), Place(3)),
-                (run.Children[1].Id.ToString(), Place(1)),
-                (run.Children[2].Id.ToString(), Place(2)));
-        else
-            options.Should().Equal(
-                (run.Children[1].Id.ToString(), Place(1)),
-                (run.Children[2].Id.ToString(), Place(2)),
-                (run.Children[0].Id.ToString(), Place(3)));
     }
 
     [Theory]
@@ -105,14 +57,14 @@ public partial class ProcessUserChatCommandHandlerTests
         var morning = PlacedHabit("Morning", 1);
         var first = PlacedHabit("Water", 1, morning.Id);
         var reused = PlacedHabit("Water", 2, morning.Id);
-        SetupSelectionHabits(morning, first, reused);
+        SetupHabits(morning, first, reused);
         var query = new QueryHabitsTool(_habitRepo, _userRepo, _userDateService, _scheduleLogReader);
         var create = new BulkCreateHabitsTool(_mediator);
         var handler = CreateHandler(query, create);
-        HoldSelectionReplayWrites(query, create);
+        HoldWrites(query, create);
         SetupAiResponse(new AiResponse { ConversationContext = TestConversationContext, ToolCalls = [ReadEachHabit()] });
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
-                Arg.Any<IReadOnlyList<AiToolCallResult>>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+        _aiIntentService.ContinueAsync(Arg.Any<AiConversationContext>(), Arg.Any<IReadOnlyList<AiToolOutput>>(),
+            Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(new AiResponse
             {
                 ConversationContext = TestConversationContext,
@@ -149,7 +101,7 @@ public partial class ProcessUserChatCommandHandlerTests
     [InlineData("pt-BR", true)]
     [InlineData("en", false)]
     [InlineData("pt-BR", false)]
-    public async Task SameTitleDetail_RecordModelTextAndGroundingHoldThePlainTitleAndNoTextLine(string language, bool withFlag)
+    public async Task SameTitleDetail_RecordAndModelTextHoldThePlainTitleAndNoTextLine(string language, bool withFlag)
     {
         var user = User.Create("Reader", "reader@example.test").Value;
         user.SetLanguage(language);
@@ -160,17 +112,16 @@ public partial class ProcessUserChatCommandHandlerTests
         var morning = PlacedHabit("Morning", 1);
         var first = PlacedHabit("Water", 1, morning.Id);
         var second = PlacedHabit("Water", 2, morning.Id);
-        SetupSelectionHabits(morning, first, second);
+        SetupHabits(morning, first, second);
         var query = new QueryHabitsTool(_habitRepo, _userRepo, _userDateService, _scheduleLogReader);
         var delete = new BulkDeleteHabitsTool(_mediator, _habitRepo);
         var update = new UpdateHabitTool(_habitRepo, _userDateService, _mediator);
         var handler = CreateHandler(query, delete, update);
-        HoldSelectionReplayWrites(query, delete, update);
+        HoldWrites(query, delete, update);
         SetupAiResponse(new AiResponse { ConversationContext = TestConversationContext, ToolCalls = [ReadEachHabit()] });
-        var modelInputs = new List<IReadOnlyList<AiToolCallResult>>();
-        _aiIntentService.ContinueWithToolResultsAsync(Arg.Any<AiConversationContext>(),
-                Arg.Do<IReadOnlyList<AiToolCallResult>>(results => modelInputs.Add([.. results])),
-                Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
+        var modelInputs = new List<IReadOnlyList<AiToolOutput>>();
+        _aiIntentService.ContinueAsync(Arg.Any<AiConversationContext>(), Arg.Do<IReadOnlyList<AiToolOutput>>(results => modelInputs.Add([.. results])),
+            Arg.Any<string?>(), Arg.Any<bool>(), Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>())
             .Returns(Result.Success(new AiResponse
             {
                 ConversationContext = TestConversationContext,
@@ -206,7 +157,5 @@ public partial class ProcessUserChatCommandHandlerTests
             stored.Should().NotContain("Morning, ", "no stored form and no model input holds the detail")
                 .And.NotContain("\\u2192").And.NotContain("→").And.NotContainEquivalentOf("entityDetail");
         recorded.ResponseJson.Should().Contain("\"entityName\":\"Water\"");
-        result.Value.GroundingFacts.Facts.Should().NotContain(fact => fact.Value.Contains("MORNING, ", StringComparison.OrdinalIgnoreCase));
-        result.Value.GroundingFacts.Facts.Should().Contain(fact => fact.Value.Equals("WATER", StringComparison.OrdinalIgnoreCase));
     }
 }

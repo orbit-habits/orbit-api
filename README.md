@@ -13,7 +13,7 @@ The API uses Clean Architecture and CQRS. The server is the source of truth for 
 | CQRS | MediatR 14 |
 | Validation | FluentValidation 12 |
 | Auth | JWT Bearer, email verification codes, Google OAuth |
-| AI | OpenAI .NET SDK 2.15.0 (Responses API), model `gpt-6-luna` at low reasoning |
+| AI | OpenAI .NET SDK 2.15.0 (Responses API), model `gpt-6.1-terra` at low reasoning, and `gpt-6-luna` for the small tasks |
 | Email | Amazon SES |
 | Push | Firebase Admin SDK (FCM) and Lib.Net.Http.WebPush (VAPID) |
 | Payments | Stripe.net 52 (web) and Google Play Billing (Android) |
@@ -48,7 +48,7 @@ dotnet test
 - [TESTING.md](TESTING.md): the offline AI checks, the cost estimate rule and the evaluation key rules.
 - [infra/README.md](infra/README.md): the infrastructure, the release and the operation runbooks.
 - [src/Orbit.Api/OpenApi/README.md](src/Orbit.Api/OpenApi/README.md): the published OpenAPI documents and the wire contracts.
-- [src/Orbit.Api/OpenApi/AnswerComposition.md](src/Orbit.Api/OpenApi/AnswerComposition.md): the AI answer composition contract.
+- [src/Orbit.Api/OpenApi/AnswerComposition.md](src/Orbit.Api/OpenApi/AnswerComposition.md): the contract of an AI answer.
 - [src/Orbit.Api/OpenApi/HabitRanking.md](src/Orbit.Api/OpenApi/HabitRanking.md): the habit ranking contract for clients.
 - [src/Orbit.Api/OpenApi/ServerConversations.md](src/Orbit.Api/OpenApi/ServerConversations.md): the AI conversation storage, retention, export and account erasure rules.
 

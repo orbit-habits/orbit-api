@@ -62,13 +62,13 @@ public class AiUsageSummaryServiceGenerationTests
         var harness = new Harness();
         await harness.SeedUsersAsync(
             UserWithMessages(5, hasProAccess: false),
-            UserWithMessages(250, hasProAccess: true));
+            UserWithMessages(100, hasProAccess: true));
 
         await harness.Service.SummarizeYesterdayAsync(CancellationToken.None);
 
         harness.SingleSummaryLine().Should().Contain(
-            "free_cap_hits=1; pro_cap_hits=1; mean_messages_per_active_user=127.50; " +
-            "p95_messages_per_active_user=250");
+            "free_cap_hits=1; pro_cap_hits=1; mean_messages_per_active_user=52.50; " +
+            "p95_messages_per_active_user=100");
     }
 
     [Fact]
@@ -156,7 +156,7 @@ public class AiUsageSummaryServiceGenerationTests
         {
             var appConfig = AppConfig;
             appConfig.GetAsync(AppConfigKeys.FreeAiMessagesPerDay, 5, Arg.Any<CancellationToken>()).Returns(5);
-            appConfig.GetAsync(AppConfigKeys.ProAiMessagesPerWeek, 250, Arg.Any<CancellationToken>()).Returns(250);
+            appConfig.GetAsync(AppConfigKeys.ProAiMessagesPerWeek, 100, Arg.Any<CancellationToken>()).Returns(100);
             _provider = new ServiceCollection()
                 .AddDbContext<OrbitDbContext>(options => options.UseInMemoryDatabase(_databaseName))
                 .AddSingleton(appConfig)

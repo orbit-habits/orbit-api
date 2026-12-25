@@ -2,16 +2,16 @@ namespace Orbit.Domain.Models;
 
 public record ChatHistoryMessage(string Role, string Content)
 {
+    /// <summary>The place of the message in its stored conversation, from 1. Zero when the app sent the message itself.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool ServerOwned { get; init; }
+    public int Order { get; init; }
+    /// <summary>What the server told the model right before this message.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? News { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public byte[]? ImageData { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public string? ImageMimeType { get; init; }
-    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    public RecordedModelContext? ModelContext { get; init; }
-    [System.Text.Json.Serialization.JsonIgnore]
-    public RecordedAsk? Ask { get; init; }
 
     public const string UserRole = "user";
     public const string AssistantRole = "assistant";

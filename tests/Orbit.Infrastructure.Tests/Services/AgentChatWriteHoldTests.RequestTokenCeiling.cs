@@ -70,7 +70,12 @@ public partial class AgentChatWriteHoldTests
         var result = await ReplayTemplateEditAsync(forceCeiling: true, toolCallAtCeiling);
 
         result.Response.IsSuccess.Should().BeTrue("the write preview was already staged before the ceiling");
-        result.Transport.Bodies.Count.Should().Be(3);
+        result.Transport.Bodies.Count.Should().Be(toolCallAtCeiling ? 4 : 3);
+        if (toolCallAtCeiling)
+        {
+            using var last = JsonDocument.Parse(result.Transport.Bodies[3]);
+            last.RootElement.GetProperty("tool_choice").GetString().Should().Be("none", "the model must answer when the tokens of the message are used");
+        }
         AssertTemplatePreview(result.Response.Value, result.Template);
     }
 
@@ -87,7 +92,7 @@ public partial class AgentChatWriteHoldTests
             .Single(item => item.TryGetProperty("type", out var type) && type.GetString() == "function_call_output"
                 && item.GetProperty("call_id").GetString() == "target");
         using var payload = JsonDocument.Parse(lookup.GetProperty("output").GetString()!);
-        payload.RootElement.GetProperty("payload").EnumerateArray().Single().GetProperty("items")
+        payload.RootElement.GetProperty("result").EnumerateArray().Single().GetProperty("items")
             .EnumerateArray().Select(item => item.GetString()).Should().Equal(result.Template.Items);
         AssertTemplatePreview(result.Response.Value, result.Template);
     }
@@ -169,14 +174,14 @@ public partial class AgentChatWriteHoldTests
         using var readServices = new ServiceCollection().AddSingleton<IAgentOperationExecutor>(executor)
             .AddSingleton<IPendingClarificationStore>(Substitute.For<IPendingClarificationStore>()).BuildServiceProvider();
         var handler = new ProcessUserChatCommandHandler(
-            new(habitRepo, goalRepo, new GenericRepository<User>(_dbContext), tagRepo, templateRepo, Substitute.For<IFeatureFlagService>()),
-            new(intent, registry, new SystemPromptBuilder(), new AgentCatalogService(tools)),
+            new(habitRepo, goalRepo, new GenericRepository<User>(_dbContext), tagRepo, Substitute.For<IFeatureFlagService>()),
+            new(intent, registry, new AgentCatalogService(tools)),
             new(dates, Substitute.For<IUserStreakService>(), quota, work, readServices.GetRequiredService<IServiceScopeFactory>(),
-                executor, Substitute.For<IPendingClarificationStore>(), progress,
+                executor,
                 Substitute.For<IGamificationService>(), mediator, Substitute.For<IProductAnalytics>(),
                 Substitute.For<IHabitScheduleLogReader>(), Substitute.For<IIssuedAiBlockStore>(), _pendingOperationStore,
                 PendingOperationPreviewer: previewer),
-            NullLogger<ProcessUserChatCommandHandler>.Instance, Substitute.For<IAppConfigService>(), ModerationTestDouble.Clean());
+            NullLogger<ProcessUserChatCommandHandler>.Instance, ModerationTestDouble.Clean());
 
         var response = await handler.Handle(new(_userId,
             "Add a step called 'Step 11 of template 11' to my checklist template 'Synthetic template 11 routine'",
@@ -227,7 +232,7 @@ public partial class AgentChatWriteHoldTests
                     template_id = template.Id,
                     items = template.Items.Append("Step 11 of template 11")
                 })));
-            else if (toolCallAtCeiling)
+            else if (toolCallAtCeiling && Bodies.Count == finalRound)
                 response.OutputItems.Add(ResponseItem.CreateFunctionCallItem("unexecuted", "get_checklist_templates", BinaryData.FromString("{}")));
             else if (forceCeiling)
             {

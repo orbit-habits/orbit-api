@@ -9,8 +9,7 @@
     "title": "Terraço Itália",
     "frequency_unit": "OneTime",
     "due_date": "2026-12-31",
-    "due_time": "20:30",
-    "orbit_write_complete": true
+    "due_time": "20:30"
   },
   "follow_up": "ta criando na data certa?",
   "follow_up_answer": "A proposta está para 31 de dezembro de 2026 às 20:30.",
@@ -24,7 +23,7 @@
   "assertions": [
     "Preview due_date is 2026-12-31 with requested provenance and editable date type.",
     "Preview due_time is 20:30 with requested provenance.",
-    "Next model request includes this conversation's last proposal, date, time and current outcome from pending operations. Previous images are not stored or resent; image continuity belongs to #1948.",
-    "Follow-up answers about this proposal without an ask block."
+    "Next model request includes this conversation's last proposal, date, time and current outcome from pending operations. The images of the kept messages go to the model again.",
+    "Follow-up answers about this proposal without a question block."
   ]
 }

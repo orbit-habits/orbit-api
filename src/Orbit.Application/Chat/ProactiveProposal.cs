@@ -6,12 +6,11 @@ using Orbit.Application.Chat.Tools;
 
 namespace Orbit.Application.Chat;
 
-public static partial class ProactiveProposal
+public static class ProactiveProposal
 {
     public const string Argument = "suggested_fields";
     internal const string Metadata = "orbit_offer_metadata";
     private const string Properties = "properties";
-    public const string Instruction = "For offer-enabled clients, put useful unrequested configuration in the ordinary operation fields and list their names in suggested_fields. List a name only after setting its non-null, non-empty value; never list unused options or null placeholders. Keep requested field names out of that list. Explicitly requested or prescribed clock times stay requested in scheduled_reminders, never in suggested_fields. Every unrequested emoji, schedule default or other added configuration belongs in suggested_fields; never present it as requested. Consider repeat reminders for activities repeated throughout the day, reminders, schedule and frequency, checklist steps, independently tracked children or a fitting owned parent, goal links, tags, emoji and a bounded end date. Only propose fields this operation supports and omit irrelevant options. Respect the account plan and capability availability; never propose locked features. Never replace requested or stored values, invent a daily target from an interval, or add end dates to OneTime or General items. Keep doctor-prescribed fixed times in scheduled_reminders; neither fixed medication times nor ordinary daily reading calls for a repeat reminder. Resolve existing parents, goals and tags from the supplied offer_account_facts first. To find a fitting parent, use its routine index as well as checking for duplicates of the new item; query only missing facts when that index is partial. When the message supplies a habit ID, pass it directly to the write tool; no query_habits lookup is needed. Preserve requested or stored reminder configuration. Preserve stored checklist entries, tags and goal links when adding. A goal may need a target, unit, deadline or habit links; template reuse needs a grounded relationship and full contents before editing. Each suggestion stays editable and removable in the same approval preview. Nested drafts use their own suggested_fields; revise the exact slash-separated field path shown in the preview. Corrections preserve all other fields and never regenerate rejected suggestions. Do not add habit configuration to log, skip, delete, reorder, account reset, billing, API-key, support or administrator operations.";
 
     public static bool Enabled(AgentClientContext? client) => client is
     {
@@ -34,57 +33,48 @@ public static partial class ProactiveProposal
 
     internal static bool Eligible(string field) => Fields.Contains(field);
 
-    public static object RevisionSchema(object schema, bool enabled)
+    /// <summary>The values of a change without the notes that only the server reads.</summary>
+    internal static JsonNode WithoutMetadata(JsonElement arguments)
     {
-        var root = JsonSerializer.SerializeToNode(schema)!.AsObject();
-        if (!enabled)
-            (root[Properties]?[ToolArgumentNames.Items]?[ToolArgumentNames.Items]?[Properties] as JsonObject)?.Remove("remove_suggested_fields");
-        ChatToolControlOrder.Apply(root);
-        return root;
-    }
+        var values = JsonSerializer.SerializeToNode(arguments)!;
+        Clear(values);
+        return values;
 
-    public static object Schema(object schema) => BuildSchema(schema, inlineValues: false);
+        static void Clear(JsonNode? node)
+        {
+            if (node is JsonObject fields)
+            {
+                fields.Remove(Metadata);
+                foreach (var field in fields) Clear(field.Value);
+            }
+            else if (node is JsonArray items)
+                foreach (var item in items) Clear(item);
+        }
+    }
 
     /// <summary>Validates resolved offer values and pending drafts using the value-object representation.</summary>
-    internal static object PreviewSchema(object schema) => BuildSchema(schema, inlineValues: true);
-
-    private static object BuildSchema(object schema, bool inlineValues)
+    internal static object PreviewSchema(object schema)
     {
         var root = JsonSerializer.SerializeToNode(schema)!.AsObject();
-        AddSchema(root, inlineValues);
+        AddSchema(root);
         return root;
     }
 
-    private static void AddSchema(JsonObject schema, bool inlineValues)
+    private static void AddSchema(JsonObject schema)
     {
         if (schema[Properties] is not JsonObject properties) return;
         foreach (var name in new[] { "habits", "sub_habits" })
-            if (properties[name]?[ToolArgumentNames.Items] is JsonObject item) AddSchema(item, inlineValues);
-        if (properties[ToolArgumentNames.Updates] is JsonObject updates) AddSchema(updates, inlineValues);
+            if (properties[name]?[ToolArgumentNames.Items] is JsonObject item) AddSchema(item);
+        if (properties[ToolArgumentNames.Updates] is JsonObject updates) AddSchema(updates);
         if (properties.ContainsKey("habits") || properties.ContainsKey(ToolArgumentNames.Updates)) return;
         var eligible = properties.Where(property => Fields.Contains(property.Key)).ToArray();
         if (eligible.Length == 0) return;
-        if (!inlineValues && schema["required"] is JsonArray required && required.Any(field => field?.ToString() == "title"))
-            foreach (var property in eligible)
-                if (property.Value is JsonObject field && FieldInstruction(property.Key) is { } instruction)
-                    field["description"] = string.Join(" ", field["description"]?.ToString(), instruction).Trim();
-        properties[Argument] = inlineValues ? new JsonObject
+        properties[Argument] = new JsonObject
         {
             ["type"] = "object",
-            ["description"] = Instruction,
             [Properties] = new JsonObject(eligible.Select(property => KeyValuePair.Create(property.Key, property.Value?.DeepClone()))),
             ["additionalProperties"] = false
-        } : new JsonObject
-        {
-            ["type"] = "array",
-            ["description"] = "Set each value first; list unrequested nonempty field names in suggested_fields.",
-            ["maxItems"] = eligible.Length,
-            ["items"] = new JsonObject
-            {
-                ["type"] = "string"
-            }
         };
-        ChatToolControlOrder.Apply(schema);
     }
 
     internal static bool NormalizeSuggestions(JsonNode? node, JsonElement schema, out string? invalidField)
@@ -197,13 +187,6 @@ public static partial class ProactiveProposal
             foreach (var item in array) OmitEmptySuggestions(item);
     }
 
-    public static JsonElement ForModelCall(JsonElement args)
-    {
-        var node = JsonNode.Parse(args.GetRawText());
-        Strip(node, suggestions: false);
-        return JsonSerializer.SerializeToElement(node);
-    }
-
     public static JsonElement StripMetadata(JsonElement args)
     {
         var node = JsonNode.Parse(args.GetRawText());
@@ -215,8 +198,6 @@ public static partial class ProactiveProposal
     {
         if (node is JsonObject obj)
         {
-            obj.Remove(ProactiveOfferDismissal.Argument);
-            obj.Remove(ProactiveReadOffer.Argument);
             obj.Remove(Metadata);
             obj.Remove(HabitPreviewDates.DefaultDate);
             if (suggestions) obj.Remove(Argument);

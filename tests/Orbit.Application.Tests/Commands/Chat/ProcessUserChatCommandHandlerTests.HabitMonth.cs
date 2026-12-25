@@ -3,6 +3,7 @@ using System.Linq.Expressions;
 using System.Text.Json;
 using FluentAssertions;
 using NSubstitute;
+using Orbit.Application.Tests.Chat;
 using Orbit.Application.Calendar.Queries;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Commands;
@@ -27,13 +28,13 @@ public partial class ProcessUserChatCommandHandlerTests
     [InlineData("Mostre meu mês", "pt-BR", true)]
     [InlineData("Como foi meu mês dia a dia?", "pt-BR", true)]
     [InlineData("Show my habit calendar for this month", "en", true, true)]
-    public async Task HabitMonth_ProductionReadProducesNegotiatedGridAndOneSentence(string message, string language,
+    public async Task HabitMonth_ProductionReadProducesNegotiatedGrid(string message, string language,
         bool composition, bool longTitles = false)
     {
         var user = User.Create("Alex", "alex@test.com").Value;
         user.SetLanguage("pt-BR");
         SetupUserAndPayGate(user);
-        if (composition) EnableComposition();
+        if (composition) EnableParts();
         var today = new DateOnly(2026, 10, 26);
         var start = new DateOnly(2026, 10, 1);
         var end = new DateOnly(2026, 10, 31);
@@ -65,7 +66,7 @@ public partial class ProcessUserChatCommandHandlerTests
         var handler = CreateHandler(tool);
         UseProductionReadExecutor(tool);
         SetupAiResponse(ToolResponse(tool.Name, "month", JsonSerializer.Serialize(new { window = "month", language })));
-        ContinueWithReadDirective("There are 99 events. Some actions are unavailable.");
+        AnswerAfterTools(FirstCard);
         var client = new AgentClientContext(SupportsParts: true, PartKinds: ["habitMonth"]);
 
         var result = await handler.Handle(new(UserId, message, ClientContext: client), default);
@@ -86,47 +87,35 @@ public partial class ProcessUserChatCommandHandlerTests
         month.Calendar.Logs.Values.Sum(logs => logs.Count).Should().Be(402);
         month.Calendar.Habits[0].ScheduledDates.Should().HaveCount(31);
         month.Calendar.Habits[0].Children.Single().Children.Single().Id.Should().Be(grandchild.Id);
-        var sent = _aiIntentService.ReceivedCalls()
-            .Single(call => call.GetMethodInfo().Name == nameof(_aiIntentService.ContinueWithToolResultsAsync))
-            .GetArguments()[1].Should().BeAssignableTo<IReadOnlyList<AiToolCallResult>>().Subject.Single();
-        sent.ReadDirective.Should().Be("[[orbit:read:month]]");
-        var payload = JsonSerializer.Serialize(sent.Payload, ChatStreamEvent.SerializerOptions);
+        var sent = SentOutput();
+        var model = sent.Json().GetProperty("result");
+        var payload = model.GetRawText();
         var full = JsonSerializer.Serialize(month.Calendar, ChatStreamEvent.SerializerOptions);
         Console.WriteLine($"Habit month model payload: {payload.Length}; complete calendar: {full.Length}");
         payload.Length.Should().BeLessThan(AppConstants.MaxAiToolPayloadJsonLength);
-        using var model = JsonDocument.Parse(payload);
-        model.RootElement.GetProperty("dateFrom").GetString().Should().Be("2026-10-01");
-        model.RootElement.GetProperty("dateTo").GetString().Should().Be("2026-10-31");
-        var summaries = model.RootElement.GetProperty("habits").EnumerateArray().ToArray();
-        (summaries.Length + model.RootElement.GetProperty("omittedHabits").GetInt32()).Should().Be(40);
+        model.GetProperty("dateFrom").GetString().Should().Be("2026-10-01");
+        model.GetProperty("dateTo").GetString().Should().Be("2026-10-31");
+        var summaries = model.GetProperty("habits").EnumerateArray().ToArray();
+        (summaries.Length + model.GetProperty("omittedHabits").GetInt32()).Should().Be(40);
         if (longTitles)
         {
-            model.RootElement.GetProperty("omittedHabits").GetInt32().Should().BePositive();
+            model.GetProperty("omittedHabits").GetInt32().Should().BePositive();
             month.Calendar.Habits.Should().OnlyContain(habit => habit.Title.Length == AppConstants.MaxHabitTitleLength);
         }
         else summaries.Should().HaveCount(40);
-        var daily = summaries.Single(row => row.GetProperty("id").GetGuid() == habits[0].Id);
+        var daily = summaries.Single(row => habits[0].Title.StartsWith(row.GetProperty("title").GetString()!, StringComparison.Ordinal));
         daily.GetProperty("scheduled").GetInt32().Should().Be(31);
         daily.GetProperty("completed").GetInt32().Should().Be(10);
         daily.GetProperty("skipped").GetInt32().Should().Be(0);
         daily.GetProperty("missed").GetInt32().Should().Be(15);
-        var flexible = summaries.Single(row => row.GetProperty("id").GetGuid() == child.Id);
+        var flexible = summaries.Single(row => child.Title.StartsWith(row.GetProperty("title").GetString()!, StringComparison.Ordinal));
         flexible.GetProperty("skipped").GetInt32().Should().Be(2);
-        var bad = summaries.Single(row => row.GetProperty("id").GetGuid() == grandchild.Id);
+        var bad = summaries.Single(row => grandchild.Title.StartsWith(row.GetProperty("title").GetString()!, StringComparison.Ordinal));
         bad.GetProperty("completed").GetInt32().Should().Be(0);
         bad.GetProperty("missed").GetInt32().Should().Be(0);
         bad.GetProperty("slips").GetInt32().Should().Be(10);
-        if (composition)
-        {
-            response.Parts!.OfType<ChatTextPart>().Should().BeEmpty();
-            response.AiMessage.Should().BeNullOrEmpty();
-        }
-        else
-        {
-            response.Parts!.OfType<ChatTextPart>().Should().ContainSingle().Which.Text
-                .Should().Be(language == "pt-BR" ? "Aqui está seu calendário de hábitos." : "Here is your habit calendar.");
-            response.AiMessage.Should().NotMatchRegex("[0-9]").And.NotContain("unavailable");
-        }
+        response.Parts!.OfType<ChatTextPart>().Should().BeEmpty();
+        response.AiMessage.Should().Contain(grandchild.Title);
         response.Calendar.Should().BeNull();
         month.Read!.QueryFamily.Should().Be("get_habit_month");
         await _mediator.DidNotReceive().Send(Arg.Any<GetCalendarEventsQuery>(), Arg.Any<CancellationToken>());
