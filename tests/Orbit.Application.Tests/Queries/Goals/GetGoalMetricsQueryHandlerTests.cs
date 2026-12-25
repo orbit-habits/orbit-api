@@ -141,4 +141,23 @@ public class GetGoalMetricsQueryHandlerTests
         goal.CurrentValue.Should().Be(3);
         goal.Status.Should().Be(GoalStatus.Active);
     }
+
+    [Fact]
+    public async Task Handle_GoalMadeInTheEvening_CountsItsDaysFromTheLocalDay()
+    {
+        var today = new DateOnly(2026, 3, 25);
+        var goal = Goal.Create(UserId, "Read", 100, "pages").Value;
+        typeof(Goal).GetProperty(nameof(Goal.CreatedAtUtc))!.SetValue(goal, new DateTime(2026, 3, 21, 1, 0, 0, DateTimeKind.Utc));
+        goal.UpdateProgress(50).IsSuccess.Should().BeTrue();
+        ArrangeGoal(goal);
+        _userDateService.GetUserTodayAsync(UserId, Arg.Any<CancellationToken>()).Returns(today);
+        _userDateService.GetUserTimeZoneAsync(UserId, Arg.Any<CancellationToken>())
+            .Returns(TimeZoneInfo.FindSystemTimeZoneById("America/Sao_Paulo"));
+        _goalProgressReadSyncer.ComputeFreshValuesAsync(UserId, today, Arg.Any<CancellationToken>())
+            .Returns(new Dictionary<Guid, int>());
+
+        var result = await _handler.Handle(new GetGoalMetricsQuery(UserId, GoalId), CancellationToken.None);
+
+        result.Value.VelocityPerDay.Should().Be(10);
+    }
 }

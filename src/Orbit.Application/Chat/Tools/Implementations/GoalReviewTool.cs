@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Orbit.Application.Common;
 using Orbit.Application.Chat;
 using Orbit.Application.Goals.Services;
+using Orbit.Application.Habits.Services;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
@@ -26,12 +27,13 @@ public class GoalReviewTool(
     {
         var userToday = JsonArgumentParser.ParseDateOnly(args, "as_of") ?? await userDateService.GetUserTodayAsync(userId, ct);
         var weekStartDay = await userDateService.GetUserWeekStartDayAsync(userId, ct);
+        var timeZone = await userDateService.GetUserTimeZoneAsync(userId, ct);
         var freshValues = await goalProgressReadSyncer.ComputeFreshValuesAsync(userId, userToday, ct);
-        var streakWindowStart = userToday.AddDays(-AppConstants.MaxStreakLookbackDays);
+        var logCutoff = HabitMetricsCalculator.GetStreakLogCutoff(userToday);
 
         var goals = await goalRepository.FindAsync(
             g => g.UserId == userId && g.Status == GoalStatus.Active,
-            q => q.Include(g => g.ProgressLogs).Include(g => g.Habits).ThenInclude(h => h.Logs.Where(l => l.Date >= streakWindowStart)),
+            q => q.Include(g => g.ProgressLogs).Include(g => g.Habits).ThenInclude(h => h.Logs.Where(l => l.Date >= logCutoff)),
             ct);
 
         if (goals.Count == 0)
@@ -43,7 +45,7 @@ public class GoalReviewTool(
             if (freshValues.TryGetValue(goal.Id, out var freshValue))
                 GoalProgressSyncService.ApplyReadValue(goal, freshValue);
 
-            var m = GoalMetricsCalculator.Calculate(goal, userToday, weekStartDay);
+            var m = GoalMetricsCalculator.Calculate(goal, userToday, weekStartDay, timeZone);
             sb.AppendLine(CultureInfo.InvariantCulture, $"Goal: \"{goal.Title}\" | {goal.CurrentValue}/{goal.TargetValue} {goal.Unit} ({m.ProgressPercentage}%)");
             sb.AppendLine(CultureInfo.InvariantCulture, $"  Status: {m.TrackingStatus} | Velocity: {m.VelocityPerDay} {goal.Unit}/day");
             if (m.ProjectedCompletionDate.HasValue)
@@ -55,7 +57,7 @@ public class GoalReviewTool(
         }
 
         return new ToolResult(true, EntityName: sb.ToString(),
-            Payload: GoalListCardBuilder.Build(goals.ToList(), userToday, weekStartDay) with
+            Payload: GoalListCardBuilder.Build(goals.ToList(), userToday, weekStartDay, timeZone: timeZone) with
             {
                 SourceRevision = ReadRevision.Hash(goals.OrderBy(g => g.Id).Select(g => new
                 {

@@ -353,7 +353,8 @@ db.ProactiveItems.Where(i => ids.Contains(i.UserId)
                 GoalProgressSyncService.ApplyReadValue(goal, count);
             else GoalProgressSyncService.ApplyReadValue(goal, today, user.WeekStartDay);
             if (goal.CurrentValue >= goal.TargetValue) continue;
-            var metrics = GoalMetricsCalculator.Calculate(goal, today, user.WeekStartDay);
+            var metrics = GoalMetricsCalculator.Calculate(goal, today, user.WeekStartDay,
+                TimeZoneHelper.FindTimeZone(user.TimeZone, userId: user.Id));
             if (metrics.TrackingStatus is "behind" or "at_risk")
                 yield return new(ProactiveTrigger.GoalBehind, [], GoalId: goal.Id, GoalTitle: goal.Title,
                     TrackingStatus: metrics.TrackingStatus);

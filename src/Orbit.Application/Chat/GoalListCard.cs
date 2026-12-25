@@ -52,30 +52,28 @@ public static partial class GoalListCardBuilder
 
     public static GoalListCard Build(
         IReadOnlyList<Goal> activeGoals, DateOnly? userToday = null,
-        int weekStartDay = 1, bool includeProjections = true)
+        int weekStartDay = 1, bool includeProjections = true, TimeZoneInfo? timeZone = null)
     {
         var items = activeGoals
             .OrderBy(goal => goal.Position)
-            .Select(goal => BuildItem(goal, userToday, weekStartDay, includeProjections))
+            .Select(goal => BuildItem(goal, userToday, weekStartDay, includeProjections, timeZone))
             .ToList();
         return new GoalListCard(items);
     }
 
     private static GoalListCardItem BuildItem(
-        Goal goal, DateOnly? userToday, int weekStartDay, bool includeProjections)
+        Goal goal, DateOnly? userToday, int weekStartDay, bool includeProjections, TimeZoneInfo? timeZone)
     {
         var metrics = includeProjections && userToday.HasValue && goal.Deadline.HasValue
             && goal.Habits.Count > 0
-            ? GoalMetricsCalculator.Calculate(goal, userToday.Value, weekStartDay)
+            ? GoalMetricsCalculator.Calculate(goal, userToday.Value, weekStartDay, timeZone)
             : null;
         return new GoalListCardItem(
             goal.Id.ToString(), goal.Title, goal.CurrentValue, goal.TargetValue, goal.Unit,
             goal.Deadline?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             metrics?.TrackingStatus,
-            metrics?.VelocityPerDay > 0 ? metrics.ProgressPercentage : null,
-            metrics?.VelocityPerDay > 0
-                ? metrics.ProjectedCompletionDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
-                : null,
+            goal.CurrentValue > 0 ? metrics?.ProgressPercentage : null,
+            metrics?.ProjectedCompletionDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             metrics?.DaysToDeadline, goal.Status.ToString(),
             goal.Habits.Select(h => new Orbit.Application.Goals.Queries.LinkedHabitDto(h.Id, h.Title)).ToList());
     }

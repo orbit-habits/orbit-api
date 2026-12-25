@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Orbit.Application.Common;
 using Orbit.Application.Goals.Services;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Models;
@@ -61,7 +62,8 @@ public partial class ProcessUserChatCommandHandler
             foreach (var goal in goals)
                 if (freshValues.TryGetValue(goal.Id, out var fresh))
                     GoalProgressSyncService.ApplyReadValue(goal, fresh);
-            return GoalListCardBuilder.Build(goals, context.UserToday, context.User?.WeekStartDay ?? 1, includeProjections);
+            return GoalListCardBuilder.Build(goals, context.UserToday, context.User?.WeekStartDay ?? 1, includeProjections,
+                TimeZoneHelper.FindTimeZone(context.User?.TimeZone));
         }
         var response = await ExecuteImplicitReadAsync(request, "query_goals",
             System.Text.Json.JsonSerializer.SerializeToElement(new { status = "Active", as_of = context.UserToday.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) }), ct);
