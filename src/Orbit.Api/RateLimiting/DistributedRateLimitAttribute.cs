@@ -99,9 +99,7 @@ public sealed partial class DistributedRateLimitFilter(
             var retryAfterSeconds = Math.Max(
                 1,
                 (int)Math.Ceiling((decision.WindowEndsAtUtc - DateTime.UtcNow).TotalSeconds));
-            context.HttpContext.Response.Headers.RetryAfter = Math.Max(
-                1,
-                retryAfterSeconds).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            context.HttpContext.Response.Headers.RetryAfter = retryAfterSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
             context.HttpContext.Response.Headers[Orbit.Api.Extensions.HttpContextExtensions.RequestIdHeaderName] = context.HttpContext.GetRequestId();
             LogRateLimitRejected(
                 logger,
