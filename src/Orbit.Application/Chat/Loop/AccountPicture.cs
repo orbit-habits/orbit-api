@@ -18,9 +18,11 @@ internal static class AccountPicture
     public const int Days = 28;
     private const int NextDays = 21;
     private const int DoneDays = 7;
+    private const int WeekDays = 7;
     private const int MostDone = 80;
     private const int FarthestNextDay = 366;
     private const int NearDays = 180;
+    private const string Overdue = "overdue";
     private static readonly CultureInfo Text = CultureInfo.InvariantCulture;
 
     /// <summary>What is true only at this minute. It goes after the conversation, so the account text above it stays the same.</summary>
@@ -37,7 +39,9 @@ internal static class AccountPicture
         var shown = account.Habits.Where(habit => !habit.IsCompleted
             || habit.Logs.Any(log => !log.IsDeleted && log.Value > 0 && log.Date > account.Today.AddDays(-DoneDays))).ToArray();
         var children = shown.ToLookup(habit => habit.ParentHabitId);
-        var items = HabitAppListOrder.Level(shown.Where(habit => habit.ParentHabitId is null || shown.All(other => other.Id != habit.ParentHabitId)))
+        var roots = HabitAppListOrder.Level(shown.Where(habit => habit.ParentHabitId is null || shown.All(other => other.Id != habit.ParentHabitId))).ToArray();
+        var alone = roots.Where(habit => IsOpenTask(habit) && !children[habit.Id].Any()).ToHashSet();
+        var items = roots.Except(alone)
             .Select(habit => string.Join('\n', Tree(habit, children, 0, account, records, ids))).ToList();
         if (shown.Length == 0) items.Add("No item yet.");
         var finished = account.Habits.Except(shown).Select(habit => (Habit: habit, Date: habit.Logs.Where(log => !log.IsDeleted && log.Value > 0).Select(log => (DateOnly?)log.Date).Max()))
@@ -48,16 +52,18 @@ internal static class AccountPicture
         if (account.Habits.Count - shown.Length > Math.Min(finished.Length, MostDone))
             items.Add($"Not listed: {account.Habits.Count - shown.Length - Math.Min(finished.Length, MostDone)} older completed items. query_habits with is_completed true finds them.");
         var all = shown.Where(habit => !habit.IsBadHabit && habit.Schedule == HabitSchedule.Recurring).SelectMany(habit => records[habit.Id]).Where(day => day.Planned).ToArray();
+        if (Totals(shown, records, account.Today) is { } totals) items.Add(totals);
         if (all.Length > 0)
-            items.Add($"All repeating habits together, sub-habits included and one-time tasks left out: {HabitRecords.Count(all)}; {Weekdays(all, weekStart)}; {Weeks(all, account.Today, weekStart)}.{Loose(shown, records, all)}");
+            items.Add($"All repeating habits together on their planned days, flexible habits and one-time tasks left out: {HabitRecords.Count(all)}; {Weekdays(all, weekStart)}; {Weeks(all, account.Today, weekStart)}");
         return
         [
             new($"# The account on {Date(account.Today)}", [$"Time zone: {account.User?.TimeZone ?? "UTC"}. Language of the app: {account.Language}.", Person(account)]),
             new("## Calendar", Calendar(account.Today, weekStart)),
-            new($"## Items, in the order of the app. An indented line is a sub-habit. An emoji before a name is the icon of the item and no part of its name. A date with no year is the one nearest to today. A line names everything that its item has: with no reminder, note or tag in the line, the item has none. The record of an item is its own, so the record of an item with sub-habits does not say that they were done. The counts cover the {Days} whole days from {Date(from)} to yesterday, as done/planned. The counts of the weeks start with the week of {Date(HabitRecords.WeekStart(from, weekStart))}. Today is not over, so it is only in the state of the item.", items),
+            new("## Open one-time tasks by date. A line with \"see the items\" has its full line in the items below", Tasks(shown, alone, account, ids)),
+            new($"## Items, in the order of the app. An open task that stands alone is only in the list above, and query_habits gives its place between these items. An indented line is a sub-habit. An emoji before a name is the icon and no part of the name. A date with no year is the one nearest to today. With no reminder, note or tag in its line, an item has none. The word last names the last day done. The record of an item is its own, so the record of an item with sub-habits does not say that they were done. The counts cover the {Days} whole days from {Date(from)} to yesterday, as done/planned. The counts of the weeks start with the week of {Date(HabitRecords.WeekStart(from, weekStart))}. Today is not over, so it is only in the state of the item.", items),
             new("## Goals", account.Goals.Count == 0 ? ["No goal yet."] : [.. account.Goals.Select(goal => Goal(goal, account.Today, account.Zone, ids))]),
             new("## Tags", ["Tags: " + (account.Tags.Count == 0 ? "none" : string.Join(", ", account.Tags.Select(tag => $"[{ids.Of(tag.Id)}] {Line(tag.Name, 60)}")))]),
-            new($"## The next {NextDays} days", Ahead(shown, account.Today, weekStart, account.Day.OverdueIds))
+            new($"## The next {NextDays} days. The number of items includes tasks and habits with no time", Ahead(shown, account.Today, weekStart, account.Day.OverdueIds))
         ];
     }
 
@@ -104,14 +110,17 @@ internal static class AccountPicture
         return every + (habit.IntervalWeeks is > 1 ? $", every {habit.IntervalWeeks} weeks" : string.Empty) + until;
     }
 
-    /// <summary>The records that the planned days do not hold, so that a total of the work of the person leaves nothing out.</summary>
-    private static string Loose(Habit[] shown, ILookup<Guid, HabitDay> records, HabitDay[] planned)
+    /// <summary>How much the person did in all, so that no total comes from the head of the model. It is empty for an account with no repeating habit.</summary>
+    private static string? Totals(Habit[] shown, ILookup<Guid, HabitDay> records, DateOnly today)
     {
-        var loose = shown.Where(habit => !habit.IsBadHabit && habit.Schedule is HabitSchedule.Recurring or HabitSchedule.Flexible)
-            .Sum(habit => records[habit.Id].Count(day => day.Done && !day.Planned));
-        return loose == 0 ? string.Empty
-            : $" With {loose} more records of flexible habits and of days with no plan, the person did {planned.Count(day => day.Done) + loose} in all.";
+        var habits = shown.Where(habit => Repeats(habit) && !habit.IsBadHabit).ToArray();
+        if (habits.Length == 0) return null;
+        var done = habits.SelectMany(habit => records[habit.Id]).Where(day => day.Done).ToArray();
+        return $"Done records of all repeating habits, flexible habits and sub-habits included, bad habits and tasks left out: {done.Length} in the {Days} days before today, "
+            + $"{done.Count(day => day.Date >= today.AddDays(-WeekDays))} in the {WeekDays} days before today";
     }
+
+    private static bool Repeats(Habit habit) => habit.Schedule is HabitSchedule.Recurring or HabitSchedule.Flexible;
 
     private static string Person(AccountRecords account)
     {
@@ -135,17 +144,19 @@ internal static class AccountPicture
         .SelectMany(child => Tree(child, children, depth + 1, account, records, ids))
         .Prepend(new string(' ', depth * 2) + Item(habit, account, [.. records[habit.Id]], ids));
 
-    private static string Item(Habit habit, AccountRecords account, HabitDay[] days, ShortIds ids)
+    /// <param name="when">The words for the date and the time of a task whose group already names its date.</param>
+    private static string Item(Habit habit, AccountRecords account, HabitDay[] days, ShortIds ids, string? when = null)
     {
         var parts = new List<string> { $"[{ids.Of(habit.Id)}] {(habit.Emoji is { Length: > 0 } ? habit.Emoji + " " : string.Empty)}{Line(habit.Title, 200)}" };
-        parts.Add((habit.IsBadHabit ? "bad habit, " : string.Empty) + Schedule(habit, account.Today) + Time(habit));
-        if (State(habit, account) is { } state) parts.Add(state);
+        if (when is null) parts.Add((habit.IsBadHabit ? "bad habit, " : string.Empty) + Schedule(habit, account.Today) + Time(habit));
+        else if (when.Length > 0) parts.Add(when);
+        if (State(habit, account) is { } state && (when is null || state != Overdue)) parts.Add(state);
         if (Reminder(habit) is { } reminder) parts.Add(reminder);
         if (habit.Tags.Count > 0) parts.Add("tags " + string.Join(", ", habit.Tags.OrderBy(tag => tag.Name, StringComparer.Ordinal).Select(tag => Line(tag.Name, 60))));
         if (!string.IsNullOrWhiteSpace(habit.Description)) parts.Add("note: " + Line(habit.Description, 200));
         if (habit.ChecklistItems.Count > 0)
             parts.Add("checklist: " + string.Join("; ", habit.ChecklistItems.Take(30).Select(item => (item.IsChecked ? "[x] " : "[ ] ") + Line(item.Text, 100))));
-        if (habit.Schedule is HabitSchedule.Recurring or HabitSchedule.Flexible) parts.Add(Record(habit, account, days));
+        if (Repeats(habit)) parts.Add(Record(habit, account, days));
         return string.Join(" | ", parts);
     }
 
@@ -159,7 +170,7 @@ internal static class AccountPicture
             ? done == account.Today ? "done today" : "done on " + Near(done, account.Today) : "done";
         if (account.Day.DoneTodayIds.Contains(habit.Id)) return habit.IsBadHabit ? "slip today" : "done today";
         if (account.Day.SkippedIds.Contains(habit.Id)) return "skipped today";
-        if (account.Day.OverdueIds.Contains(habit.Id)) return habit.Schedule == HabitSchedule.OneTime ? "overdue" : $"missed since {OpenDay(habit, account)}{Next(habit, account)}";
+        if (account.Day.OverdueIds.Contains(habit.Id)) return habit.Schedule == HabitSchedule.OneTime ? Overdue : $"missed since {OpenDay(habit, account)}{Next(habit, account)}";
         if (account.Day.TodayIds.Contains(habit.Id) && !habit.IsBadHabit) return habit.Schedule == HabitSchedule.OneTime && habit.NextDueDate == account.Today ? null : "to do today";
         return habit.Schedule == HabitSchedule.Recurring && !habit.IsBadHabit ? "next on " + OpenDay(habit, account) : null;
     }
@@ -177,14 +188,28 @@ internal static class AccountPicture
         return null;
     }
 
+    /// <summary>The reminders of an item. A repeating habit with none says so, because its line is long and a missing part is easy to read as unknown.</summary>
     private static string? Reminder(Habit habit)
     {
         if (habit.RepeatIntervalMinutes is { } minutes) return $"reminder each {minutes} minutes";
-        if (!habit.ReminderEnabled) return null;
-        var times = habit.RelativeReminders.Select(reminder => reminder.MinutesBefore is { } before ? $"{before} min before" : $"{When(reminder.When)} {reminder.Time?.ToString("HH:mm", Text)}")
+        var times = habit.ReminderEnabled ? ReminderTimes(habit) : [];
+        if (times.Length > 0) return "reminder " + string.Join(", ", times);
+        return Repeats(habit) && !habit.IsBadHabit ? "no reminder" : null;
+    }
+
+    private static string[] ReminderTimes(Habit habit)
+    {
+        var times = habit.RelativeReminders.Select(reminder => reminder.MinutesBefore is { } before ? Before(habit, before) : $"{When(reminder.When)} {reminder.Time?.ToString("HH:mm", Text)}")
             .Concat(habit.ScheduledReminders.Select(reminder => $"{When(reminder.When)} {reminder.Time.ToString("HH:mm", Text)}")).ToArray();
-        if (times.Length == 0 && habit.DueTime is not null) times = [.. habit.ReminderTimes.Select(before => $"{before} min before")];
-        return times.Length == 0 ? null : "reminder " + string.Join(", ", times);
+        return times.Length == 0 && habit.DueTime is not null ? [.. habit.ReminderTimes.Select(before => Before(habit, before))] : times;
+    }
+
+    /// <summary>The clock time of a reminder, so that the time of the item does not read as the time of its reminder.</summary>
+    private static string Before(Habit habit, int minutes)
+    {
+        if (habit.DueTime is not { } time) return $"{minutes} min before";
+        var clock = time.AddMinutes(-minutes, out var days).ToString("HH:mm", Text);
+        return clock + (days == 0 ? string.Empty : days == -1 ? " the day before" : $" {-days} days before") + $" ({minutes} min before)";
     }
 
     private static string When(ScheduledReminderWhen? when) => when == ScheduledReminderWhen.DayBefore ? "the day before at" : "the same day at";
@@ -197,7 +222,7 @@ internal static class AccountPicture
         var plan = HabitRecords.Plan(habit, days, account.Today.AddDays(-Days), account.Today.AddDays(-1), account.Zone, weekStart);
         if (days.Length == 0) return made + (habit.IsBadHabit ? "0 slips" : plan.Asked > 0 ? HabitRecords.Count(days, plan) + ", never done" : "no record");
         if (habit.IsBadHabit) return $"{made}{days.Length} days with a slip: {Weekdays(days, weekStart)}; {Weeks(days, account.Today, weekStart)}";
-        var last = days.LastOrDefault(day => day.Done) is { } done ? "last done " + ShortDate(done.Date) : "never done";
+        var last = days.LastOrDefault(day => day.Done) is { } done ? "last " + ShortDate(done.Date) : "never done";
         return $"{made}{HabitRecords.Count(days, plan)}: {Weekdays(days, weekStart)}; {Weeks(days, account.Today, weekStart)}; {last}";
     }
 
@@ -225,14 +250,41 @@ internal static class AccountPicture
         return planned == 0 ? all.Count(day => day.Done).ToString(Text) : $"{all.Count(day => day.Planned && day.Done)}/{planned}";
     }
 
+    private static bool IsOpenTask(Habit habit) => !habit.IsCompleted && !habit.IsBadHabit && habit.Schedule is HabitSchedule.OneTime or HabitSchedule.General;
+
+    /// <summary>Every open one-time task in the order of time. Each task has its own line, so a change of one task tells only that task.</summary>
+    private static List<string> Tasks(Habit[] shown, HashSet<Habit> alone, AccountRecords account, ShortIds ids)
+    {
+        var today = account.Today;
+        var tasks = HabitAppListOrder.Level(shown.Where(IsOpenTask)).OrderBy(habit => habit.DueTime ?? habit.DueEndTime ?? TimeOnly.MaxValue).ToArray();
+        var days = tasks.Where(habit => habit.Schedule == HabitSchedule.OneTime).OrderBy(habit => habit.NextDueDate).ToLookup(habit => habit.NextDueDate);
+        var lines = new List<string>
+        {
+            $"all open tasks: {tasks.Length}",
+            Group("overdue, the oldest first", days.Where(day => day.Key < today).SelectMany(day => day), habit => Near(habit.NextDueDate, today) + Time(habit)),
+            Group("today " + ShortDate(today), days[today]),
+            Group("tomorrow " + ShortDate(today.AddDays(1)), days[today.AddDays(1)])
+        };
+        lines.AddRange(days.Where(day => day.Key > today.AddDays(1)).Select(day => Group(Near(day.Key, today), day)));
+        lines.Add(Group("no date", tasks.Where(habit => habit.Schedule == HabitSchedule.General)));
+        return lines;
+
+        string Group(string name, IEnumerable<Habit> group, Func<Habit, string>? when = null)
+        {
+            var rows = group.Select(habit => "\n  " + Row(habit, (when ?? Time)(habit).Trim())).ToArray();
+            return $"{name}: {rows.Length}{string.Concat(rows)}";
+        }
+
+        string Row(Habit habit, string when) => alone.Contains(habit) ? Item(habit, account, [], ids, when)
+            : $"[{ids.Of(habit.Id)}] {Line(habit.Title, 60)}{(when.Length == 0 ? string.Empty : " | " + when)} | see the items";
+    }
+
     private static string Dated(IEnumerable<Habit> habits) =>
         string.Join(", ", habits.Select(habit => $"{Line(habit.Title, 60)} ({HabitScheduleService.DisplayDueDate(habit).ToString("MM-dd", Text)})"));
 
     private static List<string> Ahead(Habit[] habits, DateOnly today, int weekStart, IReadOnlySet<Guid> overdue)
     {
         var lines = new List<string>();
-        var late = habits.Where(habit => !habit.IsCompleted && habit.Schedule == HabitSchedule.OneTime && habit.NextDueDate < today).OrderBy(habit => habit.NextDueDate).ToArray();
-        if (late.Length > 0) lines.Add($"overdue tasks: {late.Length}: " + Dated(late));
         var missed = habits.Where(habit => habit.Schedule == HabitSchedule.Recurring && overdue.Contains(habit.Id)).OrderBy(habit => HabitScheduleService.DisplayDueDate(habit)).ToArray();
         if (missed.Length > 0) lines.Add($"repeating habits with a missed day: {missed.Length}: " + Dated(missed));
         var days = Enumerable.Range(0, NextDays).Select(index => today.AddDays(index)).Select(date => (Date: date, Due: habits.Where(habit =>
@@ -244,17 +296,18 @@ internal static class AccountPicture
         // WHY: days that hold the same habits share one line, so a working week does not repeat its words. https://developers.openai.com/api/docs/guides/prompt-caching
         foreach (var same in days.Select(day => (day.Date, Habits: Timed(day.Due.Except(always).Where(habit => HasTime(habit) && habit.Schedule == HabitSchedule.Recurring))))
             .Where(day => day.Habits.Length > 0).GroupBy(day => day.Habits, StringComparer.Ordinal))
-            lines.Add($"{string.Join(", ", same.Select(day => ShortDate(day.Date)))} repeat: {same.Key}");
-        foreach (var (date, due) in days)
-        {
-            var timed = due.Where(habit => habit.Schedule == HabitSchedule.OneTime && HasTime(habit)).ToArray();
-            var tasks = due.Where(habit => habit.Schedule == HabitSchedule.OneTime && !HasTime(habit)).Select(habit => Line(habit.Title, 60)).ToArray();
-            if (timed.Length > 0) lines.Add($"{ShortDate(date)} tasks with a time: {Timed(timed)}");
-            if (tasks.Length > 0) lines.Add($"{ShortDate(date)} tasks with no time: {tasks.Length}: {string.Join(", ", tasks)}");
-        }
+            lines.Add($"{Dates([.. same.Select(day => day.Date)], weekStart)} repeat: {same.Key}");
         lines.AddRange(days.Chunk(7).Select(week =>
-            $"number of items on each day from {ShortDate(week[0].Date)}, the habits with no time included: " + string.Join(", ", week.Select(day => $"{day.Date.DayOfWeek.ToString()[..3]} {day.Due.Length}"))));
+            $"items on each day from {ShortDate(week[0].Date)}: " + string.Join(", ", week.Select(day => $"{day.Date.DayOfWeek.ToString()[..3]} {day.Due.Length}"))));
         return lines;
+    }
+
+    /// <summary>The weekdays, when the dates are all the days of these weekdays in the period, or else each date.</summary>
+    private static string Dates(DateOnly[] dates, int weekStart)
+    {
+        var weekdays = dates.Select(date => date.DayOfWeek).Distinct().OrderBy(day => ((int)day - weekStart + 7) % 7).ToArray();
+        return dates.Length == weekdays.Length * NextDays / WeekDays
+            ? "every " + string.Join(' ', weekdays.Select(day => day.ToString()[..3])) : string.Join(", ", dates.Select(ShortDate));
     }
 
     private static bool HasTime(Habit habit) => habit.DueTime is not null || habit.DueEndTime is not null;

@@ -68,7 +68,7 @@ internal static class AccountText
     private static string Together(string? changes, IReadOnlyList<PreparedChange> prepared, IReadOnlyList<string> notes)
     {
         string? list = prepared.Count == 0 ? null
-            : "The changes that you prepared earlier in this conversation, with their outcome now, from the oldest to the newest:\n" + string.Join("\n", Shorten(prepared));
+            : "Your earlier changes in this conversation, the oldest first, with their outcome now:\n" + string.Join("\n", Shorten(prepared));
         return string.Join("\n\n", new[] { changes, list }.Concat(notes).Where(text => !string.IsNullOrEmpty(text)));
     }
 
@@ -87,7 +87,10 @@ internal static class AccountText
     public static string Join(IEnumerable<AccountSection> sections) => string.Join("\n\n",
         sections.Select(section => section.Title + "\n" + string.Join("\n", section.Blocks)));
 
-    /// <summary>The changes in words, empty when nothing changed, or null when a list of changes cannot say it, such as a new order.</summary>
+    /// <summary>
+    /// The changes in words. <see cref="LoopInstructions"/> says one time how to read them, so the news of each message holds only what is new.
+    /// It is empty when nothing changed, or null when a list of changes cannot say it, such as a new order.
+    /// </summary>
     internal static string? Changes(IReadOnlyList<AccountSection> before, IReadOnlyList<AccountSection> now)
     {
         if (!before.Select(section => section.Title).SequenceEqual(now.Select(section => section.Title), StringComparer.Ordinal)) return null;
@@ -106,22 +109,27 @@ internal static class AccountText
             foreach (var block in changed) output.Append('\n').Append(older.TryGetValue(Name(block), out var was) ? NewLines(was, block) : block);
         }
         return output.Length == 0 ? string.Empty
-            : "# What changed in the account\nA line here replaces the older line with the same ID or the same first words. An item shows only its sub-habits that changed: the others stay as they were." + output;
+            : "# What changed in the account" + output;
     }
 
-    /// <summary>The first line of an item and each line under it that is new or different. An item that lost a line or has a new order comes whole.</summary>
+    /// <summary>The first line of a block, each line under it that is new or different, and the names of the lines that are gone. A block with a new order or with two equal lines comes whole.</summary>
     private static string NewLines(string was, string block)
     {
-        string[] old = was.Split('\n'), lines = block.Split('\n'), names = [.. lines.Select(line => Name(line.TrimStart()))];
-        string[] oldNames = [.. old.Select(line => Name(line.TrimStart()))];
-        return names.Distinct().Count() == names.Length && names.Intersect(oldNames).SequenceEqual(oldNames)
-            ? string.Join('\n', lines.Where((line, place) => place == 0 || !old.Contains(line))) : block;
+        string[] old = was.Split('\n'), lines = block.Split('\n'), oldNames = [.. old.Select(LineName)], names = [.. lines.Select(LineName)];
+        var keepsPlaces = names.Distinct().Count() == names.Length && oldNames.Distinct().Count() == old.Length && names.Intersect(oldNames).SequenceEqual(oldNames.Intersect(names));
+        var shown = keepsPlaces ? lines.Where((line, place) => place == 0 || !old.Contains(line)) : lines;
+        var gone = old.Where((_, place) => !names.Contains(oldNames[place])).Select(line => line.TrimStart()).Select(line => line.StartsWith('[') ? Title(line) : line).ToArray();
+        return string.Join('\n', shown) + (gone.Length == 0 ? string.Empty : "\n  No longer under it: " + string.Join("; ", gone));
     }
+
+    /// <summary>What names a line of a block: its first line has the name of the block, and a line under it has its ID or all its words.</summary>
+    private static string LineName(string line, int place) => place == 0 || line.TrimStart().StartsWith('[') ? Name(line.TrimStart()) : line;
 
     /// <summary>What names a block: the ID of its item, or the words before the first colon.</summary>
     private static string Name(string block) => block.StartsWith('[') && block.IndexOf(']', StringComparison.Ordinal) is > 0 and var end
         ? block[..(end + 1)] : block.Split(':', 2)[0];
 
-    /// <summary>The name of a block that is gone, with the words that a person knows it by.</summary>
-    private static string Title(string block) => block.StartsWith('[') ? AccountPicture.Line(block.Split(['|', '\n'], 2)[0], NameCharacters) : Name(block);
+    /// <summary>The name of a block that is gone, with the words that a person knows it by. A block with a list also names what was in it.</summary>
+    private static string Title(string block) => block.StartsWith('[') ? AccountPicture.Line(block.Split(['|', '\n'], 2)[0], NameCharacters)
+        : block.Split('\n') is [_, _, ..] lines ? $"{Name(block)} ({string.Join("; ", lines.Skip(1).Select(line => Title(line.TrimStart())))})" : Name(block);
 }

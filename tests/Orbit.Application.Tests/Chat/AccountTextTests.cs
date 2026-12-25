@@ -51,7 +51,18 @@ public class AccountTextTests
 
         Say(3, With(head, read + " | done today", dishes, "  [00000203] Tea")).News.Should()
             .EndWith($"## Items\n{head}\n{read} | done today\n  [00000203] Tea\n\nNow.").And.NotContain("Dishes");
-        Say(5, With(head, read, "  [00000203] Tea")).News.Should().Contain($"## Items\n{head}\n{read}\n  [00000203] Tea\n", "a routine that lost a line comes whole");
+        Say(5, With(head, read, "  [00000203] Tea")).News.Should().Contain($"## Items\n{head}\n{read}\n  No longer under it: [00000202] Dishes\n");
+    }
+
+    [Fact]
+    public void AChangeInALongList_TellsOnlyThatChange()
+    {
+        string[] Day(string head, params string[] tasks) => [.. _items, string.Join("\n  ", tasks.Prepend(head))];
+        Say(1, Day("today: 3", "[00000301] Rent | note: Due", "[00000302] Bank", "[00000303] Shop"));
+
+        Say(3, Day("today: 2", "[00000302] Bank", "[00000303] Shop")).News.Should().Be("# What changed in the account\n\n## Items\ntoday: 2\n  No longer under it: [00000301] Rent\n\nNow.");
+        Say(5, Day("today: 2", "[00000303] Shop", "[00000302] Bank")).News.Should().Contain("today: 2\n  [00000303] Shop\n  [00000302] Bank", "a new order comes whole");
+        Say(7, _items).News.Should().Contain("No longer here: today ([00000303] Shop; [00000302] Bank)");
     }
 
     [Fact]
