@@ -21,15 +21,7 @@ public class CreateHabitCommandValidator : AbstractValidator<CreateHabitCommand>
 
         SharedHabitRules.AddChecklistItemRules(RuleFor(x => x.Options != null ? x.Options.ChecklistItems : null));
 
-        RuleFor(x => x.FrequencyQuantity)
-            .GreaterThan(0)
-            .WithFieldCopy(ValidationCopyKeys.FrequencyPositive)
-            .When(x => x.FrequencyQuantity is not null);
-
-        RuleFor(x => x.FrequencyQuantity)
-            .NotNull()
-            .WithCopy(ValidationErrorCodes.FrequencyQuantityRequired)
-            .When(x => x.FrequencyUnit is not null);
+        SharedHabitRules.AddFrequencyQuantityRules(this, x => x.FrequencyQuantity, x => x.FrequencyUnit);
 
         SharedHabitRules.AddIntervalWeeksRules(RuleFor(x => x.IntervalWeeks));
         RuleFor(x => x.SubHabits)

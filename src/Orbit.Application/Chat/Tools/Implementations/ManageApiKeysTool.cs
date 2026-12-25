@@ -6,12 +6,12 @@ using Orbit.Application.ApiKeys.Commands;
 namespace Orbit.Application.Chat.Tools.Implementations;
 
 [ExternalEffectTool]
-public class ManageApiKeysTool(IMediator mediator) : IPreparedIntentTool
+public class ManageApiKeysTool(IMediator mediator) : PreparedIntentAiTool
 {
-    public string Name => "manage_api_keys";
-    public string Description => "Create or revoke scoped API keys.";
+    public override string Name => "manage_api_keys";
+    public override string Description => "Create or revoke scoped API keys.";
 
-    public object GetResultSchema() => new
+    public override object GetResultSchema() => new
     {
         type = JsonSchemaTypes.Object,
         properties = new
@@ -20,7 +20,7 @@ public class ManageApiKeysTool(IMediator mediator) : IPreparedIntentTool
         }
     };
 
-    public object GetParameterSchema() => new
+    public override object GetParameterSchema() => new
     {
         type = JsonSchemaTypes.Object,
         properties = new
@@ -46,20 +46,7 @@ public class ManageApiKeysTool(IMediator mediator) : IPreparedIntentTool
         required = new[] { "action" }
     };
 
-    public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ExecuteCoreAsync(args, userId, ct, checkOnly: false);
-
-    public Task<Orbit.Domain.Common.Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ChatToolArgumentCheck.CheckAsync(this, args, () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
-
-    public Task<PreparedToolIntent?> PrepareIntentAsync(JsonElement args, Guid userId, CancellationToken ct)
-    {
-        args = OptionalToolArguments.OmitOptionalNulls(args, GetParameterSchema());
-        return ChatToolArgumentCheck.PrepareAsync(this, args,
-            () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
-    }
-
-    private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
+    protected override async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
         var action = JsonArgumentParser.GetOptionalString(args, "action");
         if (string.IsNullOrWhiteSpace(action))

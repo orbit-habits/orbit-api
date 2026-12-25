@@ -3,7 +3,6 @@ using MediatR;
 using Orbit.Application.Chat.Tools;
 using Orbit.Application.ChecklistTemplates.Commands;
 using Orbit.Application.ChecklistTemplates.Queries;
-using Orbit.Domain.Common;
 
 namespace Orbit.Application.Chat.Tools.Implementations;
 
@@ -39,12 +38,12 @@ public class GetChecklistTemplatesTool(IMediator mediator) : IAiTool
     }
 }
 
-public class CreateChecklistTemplateTool(IMediator mediator) : IAiTool, IArgumentCheckTool, ITransactionalAiTool
+public class CreateChecklistTemplateTool(IMediator mediator) : CheckedAiTool, ITransactionalAiTool
 {
-    public string Name => "create_checklist_template";
-    public string Description => "Create a reusable checklist template, or many in one call with templates.";
+    public override string Name => "create_checklist_template";
+    public override string Description => "Create a reusable checklist template, or many in one call with templates.";
 
-    public object GetParameterSchema() => new
+    public override object GetParameterSchema() => new
     {
         type = JsonSchemaTypes.Object,
         properties = new
@@ -69,13 +68,7 @@ public class CreateChecklistTemplateTool(IMediator mediator) : IAiTool, IArgumen
         required = Array.Empty<string>()
     };
 
-    public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ExecuteCoreAsync(args, userId, ct, checkOnly: false);
-
-    public Task<Orbit.Domain.Common.Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ChatToolArgumentCheck.CheckAsync(this, args, () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
-
-    private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
+    protected override async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
         if (ChecklistTemplateBulkArguments.IsBulk(args))
             return await ChecklistTemplateBulkArguments.RunAsync(mediator, args, userId, ["name", "items"],
@@ -97,12 +90,12 @@ public class CreateChecklistTemplateTool(IMediator mediator) : IAiTool, IArgumen
     }
 }
 
-public class UpdateChecklistTemplateTool(IMediator mediator) : IAiTool, IArgumentCheckTool, ITransactionalAiTool
+public class UpdateChecklistTemplateTool(IMediator mediator) : CheckedAiTool, ITransactionalAiTool
 {
-    public string Name => "update_checklist_template";
-    public string Description => "Update a reusable checklist template's name, items, or both. Omitted fields stay unchanged. Many templates change in one call with templates.";
+    public override string Name => "update_checklist_template";
+    public override string Description => "Update a reusable checklist template's name, items, or both. Omitted fields stay unchanged. Many templates change in one call with templates.";
 
-    public object GetParameterSchema() => new
+    public override object GetParameterSchema() => new
     {
         type = JsonSchemaTypes.Object,
         properties = new
@@ -125,13 +118,7 @@ public class UpdateChecklistTemplateTool(IMediator mediator) : IAiTool, IArgumen
         required = Array.Empty<string>()
     };
 
-    public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ExecuteCoreAsync(args, userId, ct, checkOnly: false);
-
-    public Task<Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ChatToolArgumentCheck.CheckAsync(this, args, () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
-
-    private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
+    protected override async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
         if (ChecklistTemplateBulkArguments.IsBulk(args))
             return await ChecklistTemplateBulkArguments.RunAsync(mediator, args, userId, ["template_id", "name", "items"],
@@ -161,12 +148,12 @@ public class UpdateChecklistTemplateTool(IMediator mediator) : IAiTool, IArgumen
     }
 }
 
-public class DeleteChecklistTemplateTool(IMediator mediator) : IAiTool, IArgumentCheckTool, ITransactionalAiTool
+public class DeleteChecklistTemplateTool(IMediator mediator) : CheckedAiTool, ITransactionalAiTool
 {
-    public string Name => "delete_checklist_template";
-    public string Description => "Delete a checklist template by ID, or many in one call with templates.";
+    public override string Name => "delete_checklist_template";
+    public override string Description => "Delete a checklist template by ID, or many in one call with templates.";
 
-    public object GetParameterSchema() => new
+    public override object GetParameterSchema() => new
     {
         type = JsonSchemaTypes.Object,
         properties = new
@@ -182,13 +169,7 @@ public class DeleteChecklistTemplateTool(IMediator mediator) : IAiTool, IArgumen
         required = Array.Empty<string>()
     };
 
-    public Task<ToolResult> ExecuteAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ExecuteCoreAsync(args, userId, ct, checkOnly: false);
-
-    public Task<Orbit.Domain.Common.Result> CheckArgumentsAsync(JsonElement args, Guid userId, CancellationToken ct) =>
-        ChatToolArgumentCheck.CheckAsync(this, args, () => ExecuteCoreAsync(args, userId, ct, checkOnly: true));
-
-    private async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
+    protected override async Task<ToolResult> ExecuteCoreAsync(JsonElement args, Guid userId, CancellationToken ct, bool checkOnly)
     {
         if (ChecklistTemplateBulkArguments.IsBulk(args))
             return await ChecklistTemplateBulkArguments.RunAsync(mediator, args, userId, ["template_id"],

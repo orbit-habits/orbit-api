@@ -106,9 +106,24 @@ public static class SharedHabitRules
             .WithCopy(ValidationErrorCodes.ChecklistItemLimit);
     }
 
-    public static void AddFrequencyQuantityRules<T>(IRuleBuilderOptions<T, int?> rule)
+    /// <summary>
+    /// A quantity is positive. A habit with a unit also needs a quantity, except a child, which can take its cadence
+    /// from its parent: it leaves <paramref name="requiredWithUnit"/> null.
+    /// </summary>
+    public static void AddFrequencyQuantityRules<T>(
+        AbstractValidator<T> validator,
+        Expression<Func<T, int?>> quantity,
+        Func<T, FrequencyUnit?>? requiredWithUnit = null)
     {
-        rule.GreaterThan(0).WithFieldCopy(ValidationCopyKeys.FrequencyPositive);
+        validator.RuleFor(quantity)
+            .GreaterThan(0)
+            .WithFieldCopy(ValidationCopyKeys.FrequencyPositive);
+
+        if (requiredWithUnit is not null)
+            validator.RuleFor(quantity)
+                .NotNull()
+                .WithCopy(ValidationErrorCodes.FrequencyQuantityRequired)
+                .When(item => requiredWithUnit(item) is not null);
     }
 
     public static void AddIntervalWeeksRules<T>(IRuleBuilder<T, int?> rule)
@@ -280,6 +295,24 @@ public static class SharedHabitRules
         validator.RuleFor(expression)
             .Must(ids => ids is null || ids.Count <= AppConstants.MaxGoalsPerHabit)
             .WithCopy(ValidationErrorCodes.HabitGoalLimit);
+    }
+
+    /// <summary>A read range ends on or after its start and covers at most <see cref="AppConstants.MaxReadRangeDays"/> days.</summary>
+    public static void AddReadRangeRules<T>(
+        AbstractValidator<T> validator,
+        Expression<Func<T, DateOnly>> dateFrom,
+        Expression<Func<T, DateOnly>> dateTo)
+    {
+        var from = dateFrom.Compile();
+        var to = dateTo.Compile();
+        validator.RuleFor(dateTo)
+            .GreaterThanOrEqualTo(dateFrom)
+            .WithCopy(ValidationErrorCodes.DateRangeOrderLower);
+
+        validator.RuleFor(query => query)
+            .Must(query => to(query).DayNumber - from(query).DayNumber <= AppConstants.MaxReadRangeDays)
+            .WithCopy(ValidationErrorCodes.DateRangeLimitShort)
+            .When(query => to(query) >= from(query));
     }
 
     private static void AddGeneralHabitRulesCore<T>(

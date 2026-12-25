@@ -4,7 +4,6 @@ using Orbit.Application.Common;
 using Orbit.Application.Referrals.Commands;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
-using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
 
 namespace Orbit.Application.Referrals.Queries;
@@ -36,25 +35,8 @@ public class GetReferralDashboardQueryHandler(
         var code = createdCode?.Value ?? user.ReferralCode ?? string.Empty;
         var link = code.Length == 0 ? string.Empty : $"{frontendSettings.Value.BaseUrl}/r/{code}";
 
-        var referrals = await referralRepository.FindAsync(
-            r => r.ReferrerId == request.UserId,
-            cancellationToken: cancellationToken);
-
-        var successful = referrals.Count(r => r.Status is ReferralStatus.Completed or ReferralStatus.Rewarded);
-        var pending = referrals.Count(r => r.Status == ReferralStatus.Pending);
-
-        var maxReferrals = await appConfigService.GetAsync(
-            "MaxReferrals", AppConstants.DefaultMaxReferrals, cancellationToken);
-
-        var stats = new ReferralStatsResponse(
-            user.ReferralCode,
-            link,
-            successful,
-            pending,
-            maxReferrals,
-            user.HasActivePaidSubscription ? "discount" : "pro_days",
-            AppConstants.ReferralDiscountPercent,
-            AppConstants.ReferralBonusProDays);
+        var stats = await ReferralStatsBuilder.BuildAsync(
+            user, link, referralRepository, appConfigService, cancellationToken);
 
         return Result.Success(new ReferralDashboardResponse(code, link, stats));
     }

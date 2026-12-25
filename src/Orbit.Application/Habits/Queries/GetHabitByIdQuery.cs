@@ -133,44 +133,13 @@ public class GetHabitByIdQueryHandler(
             ? (await habitRepository.FindAsync(h => h.Id == parentId && h.UserId == request.UserId, cancellationToken)).FirstOrDefault()?.Title
             : null;
 
-        var detail = new HabitDetailResponse(
-            habit.Id,
-            habit.Title,
-            habit.Description,
-            habit.FrequencyUnit,
-            habit.FrequencyQuantity,
-            habit.IsBadHabit,
-            habit.IsCompleted,
-            habit.Schedule == HabitSchedule.General,
-            habit.Schedule == HabitSchedule.Flexible,
-            HabitScheduleService.DisplayDueDate(habit, _ => movedResolved),
-            habit.DueTime,
-            habit.DueEndTime,
-            habit.EndDate,
-            habit.Days.ToList(),
-            habit.Position,
-            habit.ReminderEnabled,
-            habit.ReminderTimes,
-            habit.GetScheduledRemindersForLegacyClients(),
-            habit.ChecklistItems,
-            habit.CreatedAtUtc,
-            children,
-            Emoji: habit.Emoji,
-            IntervalWeeks: habit.IntervalWeeks,
-            MonthDays: habit.MonthDays,
-            LinkedGoals: habit.Goals.Select(g => new LinkedGoalDto(g.Id, g.Title)).ToList(),
-            SlipAlertEnabled: habit.SlipAlertEnabled,
-            RelativeReminders: habit.RelativeReminders,
-            RepeatReminder: habit.RepeatReminder,
-            Schedule: habit.Schedule,
-            StartDate: habit.StartDate,
-            Tags: habit.Tags.Select(t => new HabitTagItem(t.Id, t.Name, t.Color)).ToList(),
-            ScheduledStartDate: habit.ScheduledStartDate,
-            MovedOccurrenceDate: habit.MovedOccurrenceDate,
-            OriginalDayOfMonth: habit.OriginalDayOfMonth,
-            ParentId: habit.ParentHabitId,
-            ParentHabitId: habit.ParentHabitId,
-            ParentTitle: parentTitle);
+        var detail = HabitDetailMapper.Map(
+            habit, HabitScheduleService.DisplayDueDate(habit, _ => movedResolved), children, parentTitle) with
+        {
+            LinkedGoals = habit.Goals.Select(g => new LinkedGoalDto(g.Id, g.Title)).ToList(),
+            SlipAlertEnabled = habit.SlipAlertEnabled,
+            Tags = habit.Tags.Select(t => new HabitTagItem(t.Id, t.Name, t.Color)).ToList()
+        };
         return Result.Success(await RepeatReminderResponseEnricher.EnrichAsync(
             detail, request.UserId, repeatReminderReader, cancellationToken));
     }
@@ -212,17 +181,65 @@ internal static class HabitDetailDescendantLogLoader
     }
 }
 
+internal static class HabitDetailMapper
+{
+    /// <summary>
+    /// Maps the fields that both detail reads fill in the same way. The reader sets the linked goals, the slip alert and
+    /// the tags that it loaded: a client reads null as not loaded.
+    /// </summary>
+    public static HabitDetailResponse Map(
+        Habit habit, DateOnly dueDate, IReadOnlyList<HabitChildResponse> children, string? parentTitle) => new(
+        habit.Id,
+        habit.Title,
+        habit.Description,
+        habit.FrequencyUnit,
+        habit.FrequencyQuantity,
+        habit.IsBadHabit,
+        habit.IsCompleted,
+        habit.Schedule == HabitSchedule.General,
+        habit.Schedule == HabitSchedule.Flexible,
+        dueDate,
+        habit.DueTime,
+        habit.DueEndTime,
+        habit.EndDate,
+        habit.Days.ToList(),
+        habit.Position,
+        habit.ReminderEnabled,
+        habit.ReminderTimes,
+        habit.GetScheduledRemindersForLegacyClients(),
+        habit.ChecklistItems,
+        habit.CreatedAtUtc,
+        children,
+        Emoji: habit.Emoji,
+        IntervalWeeks: habit.IntervalWeeks,
+        MonthDays: habit.MonthDays,
+        RelativeReminders: habit.RelativeReminders,
+        RepeatReminder: habit.RepeatReminder,
+        Schedule: habit.Schedule,
+        StartDate: habit.StartDate,
+        ScheduledStartDate: habit.ScheduledStartDate,
+        MovedOccurrenceDate: habit.MovedOccurrenceDate,
+        OriginalDayOfMonth: habit.OriginalDayOfMonth,
+        ParentId: habit.ParentHabitId,
+        ParentHabitId: habit.ParentHabitId,
+        ParentTitle: parentTitle);
+}
+
 internal static class HabitDetailChildMapper
 {
+    /// <param name="tagsLoaded">
+    /// False when the read did not load the tags. Each child then sends null, which a client reads as not loaded.
+    /// </param>
     public static List<HabitChildResponse> MapChildren(
         Habit parent,
         DateOnly userToday,
         int weekStartDay,
-        IReadOnlyDictionary<Guid, IReadOnlyCollection<HabitLog>>? descendantLogsByHabitId = null) =>
+        IReadOnlyDictionary<Guid, IReadOnlyCollection<HabitLog>>? descendantLogsByHabitId = null,
+        bool tagsLoaded = true) =>
         parent.Children
             .OrderBy(c => c.Position ?? int.MaxValue)
             .ThenBy(c => c.CreatedAtUtc)
-            .Select(c => MapChild(c, parent.Title, userToday, weekStartDay, descendantLogsByHabitId))
+            .Select(c => MapChild(c, parent.Title, userToday, weekStartDay, descendantLogsByHabitId, tagsLoaded))
             .ToList();
 
     private static HabitChildResponse MapChild(
@@ -230,7 +247,8 @@ internal static class HabitDetailChildMapper
         string parentTitle,
         DateOnly userToday,
         int weekStartDay,
-        IReadOnlyDictionary<Guid, IReadOnlyCollection<HabitLog>>? descendantLogsByHabitId) => new(
+        IReadOnlyDictionary<Guid, IReadOnlyCollection<HabitLog>>? descendantLogsByHabitId,
+        bool tagsLoaded) => new(
         child.Id,
         child.Title,
         child.Description,
@@ -249,14 +267,14 @@ internal static class HabitDetailChildMapper
         child.Position,
         child.ChecklistItems,
         DetermineOverdueStatus(child, userToday, weekStartDay, descendantLogsByHabitId),
-        MapChildren(child, userToday, weekStartDay, descendantLogsByHabitId),
+        MapChildren(child, userToday, weekStartDay, descendantLogsByHabitId, tagsLoaded),
         Emoji: child.Emoji,
         IntervalWeeks: child.IntervalWeeks,
         MonthDays: child.MonthDays,
         CreatedAtUtc: child.CreatedAtUtc,
         Schedule: child.Schedule,
         StartDate: child.StartDate,
-        Tags: child.Tags.Select(t => new HabitTagItem(t.Id, t.Name, t.Color)).ToList(),
+        Tags: tagsLoaded ? child.Tags.Select(t => new HabitTagItem(t.Id, t.Name, t.Color)).ToList() : null,
         ReminderEnabled: child.ReminderEnabled,
         ReminderTimes: child.ReminderTimes,
         ScheduledReminders: child.GetScheduledRemindersForLegacyClients(),
