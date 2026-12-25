@@ -28,12 +28,12 @@ public class GetGoalReviewQueryHandler(
         CancellationToken cancellationToken)
     {
         var cacheVersion = await CacheInvalidationHelper.VersionSuffixAsync(cache, request.UserId, cancellationToken);
-        var cacheKey = $"goal-review:{request.UserId}:{request.Language}" + cacheVersion;
+        var userToday = await userDateService.GetUserTodayAsync(request.UserId, cancellationToken);
+        var cacheKey = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"goal-review:{request.UserId}:{userToday:yyyy-MM-dd}:{request.Language}") + cacheVersion;
 
         if (cache.TryGetValue(cacheKey, out string? cached) && cached is not null)
             return Result.Success(new GoalReviewResponse(cached, FromCache: true));
 
-        var userToday = await userDateService.GetUserTodayAsync(request.UserId, cancellationToken);
         var weekStartDay = await userDateService.GetUserWeekStartDayAsync(request.UserId, cancellationToken);
         var freshValues = await goalProgressReadSyncer.ComputeFreshValuesAsync(
             request.UserId,

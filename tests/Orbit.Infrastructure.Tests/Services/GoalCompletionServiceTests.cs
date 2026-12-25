@@ -63,6 +63,95 @@ public class GoalCompletionServiceTests
     }
 
     [Fact]
+    public async Task SyncDerivedGoals_PassiveSyncWithTheSameCount_WritesNothingAndKeepsTheCacheVersion()
+    {
+        var counter = new CountingDbCommandInterceptor();
+        using var factory = new SqliteOrbitDbContextFactory(counter);
+        var dbContext = factory.Context;
+        var (user, goal) = await SeedTwoSessionsGoalAsync(dbContext, savedCount: 2, target: 3);
+        var versions = new UserCacheVersions(dbContext);
+        var version = await versions.GetAsync(user.Id);
+        var unitOfWork = CreateUnitOfWork(dbContext);
+        var service = CreateCompletionService(dbContext, CreateGamificationService(dbContext, unitOfWork), unitOfWork);
+        counter.Reset();
+
+        var updates = await service.SyncDerivedGoalsAsync(user.Id, [goal.Id], Today, passiveSync: true);
+
+        updates.Should().BeEmpty();
+        counter.WriteCommandCount.Should().Be(0);
+        (await versions.GetAsync(user.Id)).Should().Be(version);
+    }
+
+    [Fact]
+    public async Task SyncDerivedGoals_PassiveSyncWithTheSameCountAtTheTarget_CompletesTheGoalWithOneReward()
+    {
+        using var factory = new SqliteOrbitDbContextFactory();
+        var dbContext = factory.Context;
+        var (user, goal) = await SeedTwoSessionsGoalAsync(dbContext, savedCount: 2, target: 2);
+        var unitOfWork = CreateUnitOfWork(dbContext);
+        var service = CreateCompletionService(dbContext, CreateGamificationService(dbContext, unitOfWork), unitOfWork);
+
+        var updates = await service.SyncDerivedGoalsAsync(user.Id, [goal.Id], Today, passiveSync: true);
+        var secondUpdates = await service.SyncDerivedGoalsAsync(user.Id, [goal.Id], Today, passiveSync: true);
+
+        updates.Should().ContainSingle(update => update.GoalId == goal.Id && update.JustCompleted);
+        secondUpdates.Should().BeEmpty();
+        (await dbContext.Goals.AsNoTracking().SingleAsync()).Status.Should().Be(GoalStatus.Completed);
+        (await dbContext.XpAwardLogs.CountAsync(award =>
+            award.Source == XpAwardSource.GoalCompleted && award.SourceId == goal.Id)).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task SyncDerivedGoals_PassiveSyncWithADifferentCount_WritesTheCountAndRaisesTheCacheVersion()
+    {
+        using var factory = new SqliteOrbitDbContextFactory();
+        var dbContext = factory.Context;
+        var (user, goal) = await SeedTwoSessionsGoalAsync(dbContext, savedCount: 1, target: 3);
+        var versions = new UserCacheVersions(dbContext);
+        var version = await versions.GetAsync(user.Id);
+        var unitOfWork = CreateUnitOfWork(dbContext);
+        var service = CreateCompletionService(dbContext, CreateGamificationService(dbContext, unitOfWork), unitOfWork);
+
+        var updates = await service.SyncDerivedGoalsAsync(user.Id, [goal.Id], Today, passiveSync: true);
+
+        updates.Should().ContainSingle(update => update.CurrentValue == 2 && !update.JustCompleted);
+        (await dbContext.Goals.AsNoTracking().SingleAsync()).CurrentValue.Should().Be(2);
+        (await versions.GetAsync(user.Id)).Should().Be(version + 1);
+    }
+
+    [Fact]
+    public async Task SyncDerivedGoals_ActiveSyncWithTheSameCount_StillReturnsTheUpdate()
+    {
+        using var factory = new SqliteOrbitDbContextFactory();
+        var dbContext = factory.Context;
+        var (user, goal) = await SeedTwoSessionsGoalAsync(dbContext, savedCount: 2, target: 3);
+        var unitOfWork = CreateUnitOfWork(dbContext);
+        var service = CreateCompletionService(dbContext, CreateGamificationService(dbContext, unitOfWork), unitOfWork);
+
+        var updates = await service.SyncDerivedGoalsAsync(user.Id, [goal.Id], Today);
+
+        updates.Should().ContainSingle(update =>
+            update.GoalId == goal.Id && update.CurrentValue == 2 && !update.JustCompleted);
+    }
+
+    private static async Task<(User User, Goal Goal)> SeedTwoSessionsGoalAsync(
+        OrbitDbContext context, int savedCount, decimal target)
+    {
+        var user = User.Create("Counted User", "counted@example.com").Value;
+        user.GrantLifetimePro();
+        var habit = CreateHabit(user.Id, "Exercise");
+        var goal = Goal.Create(user.Id, "Exercise sessions", target, "sessions").Value;
+        goal.AddHabit(habit);
+        habit.Log(Today).IsSuccess.Should().BeTrue();
+        habit.Log(Today.AddDays(-1)).IsSuccess.Should().BeTrue();
+        goal.SyncStandardProgress(savedCount, allowCompletion: false).IsSuccess.Should().BeTrue();
+        context.AddRange(user, habit, goal);
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+        return (user, goal);
+    }
+
+    [Fact]
     public async Task GetGoalDetail_BackdatedCompletionCreatedAfterGoal_RemainsInCurrentValue()
     {
         using var factory = new SqliteOrbitDbContextFactory();

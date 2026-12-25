@@ -278,7 +278,7 @@ public sealed class UpdateHabitTagTests : IDisposable
     [InlineData(true)]
     public async Task SaveFailureOrCancellation_PropagatesThroughOwnedTransactionWithoutInvalidatingCache(bool cancel)
     {
-        var key = $"goal-review:{_userId}:en";
+        var key = $"goal-review:{_userId}:2026-04-03:en";
         _cache.Set(key, "cached");
         using var cancellation = new CancellationTokenSource();
         Exception failure = cancel ? new OperationCanceledException(cancellation.Token) : new InvalidOperationException("Storage failed");

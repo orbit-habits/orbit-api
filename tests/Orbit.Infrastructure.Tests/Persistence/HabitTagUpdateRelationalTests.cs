@@ -82,7 +82,7 @@ public class HabitTagUpdateRelationalTests
         probe.Target = mutation;
         probe.HabitId = habit.Id;
         using var cache = new MemoryCache(new MemoryCacheOptions());
-        var cacheKey = $"goal-review:{user.Id}:en";
+        var cacheKey = $"goal-review:{user.Id}:2026-04-03:en";
         cache.Set(cacheKey, "cached");
         var work = new UnitOfWork(mutation, new DatabaseConnectionSettings());
         var dates = Substitute.For<IUserDateService>();

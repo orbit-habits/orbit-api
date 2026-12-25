@@ -68,14 +68,14 @@ public static class CacheInvalidationHelper
     }
 
     /// <summary>
-    /// Invalidate the per-user, per-language goal-review cache. The review is derived from the
+    /// Invalidate the per-user, per-day, per-language goal-review cache. The review is derived from the
     /// user's active goals and their linked habits' logs, so any goal or habit mutation must clear
     /// it, otherwise users see a stale 1-hour-old review after editing a goal or logging a habit.
     /// </summary>
-    public static void InvalidateGoalReviewCache(IMemoryCache cache, Guid userId)
+    public static void InvalidateGoalReviewCache(IMemoryCache cache, Guid userId, DateOnly today)
     {
         foreach (var lang in AppConstants.SupportedLanguages)
-            cache.Remove($"goal-review:{userId}:{lang}");
+            cache.Remove(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"goal-review:{userId}:{today:yyyy-MM-dd}:{lang}"));
     }
 
     /// <summary>
@@ -86,6 +86,6 @@ public static class CacheInvalidationHelper
     {
         InvalidateSummaryCache(cache, userId, today, preserveDailyNarrative);
         InvalidateRetrospectiveCache(cache, userId, today);
-        InvalidateGoalReviewCache(cache, userId);
+        InvalidateGoalReviewCache(cache, userId, today);
     }
 }
