@@ -7,7 +7,7 @@
 - [Retention and export](#retention-and-export)
 - [Data export and account erasure](#data-export-and-account-erasure)
 
-`astra_conversation_recording` gates synchronous encrypted conversation storage,
+`ai_conversation_recording` gates synchronous encrypted conversation storage,
 private chat images, server history and conversation reads. Its default remains
 off. Publish the matching privacy and export copy before enabling it for an
 account. With the flag off, no turn is stored or read and client history remains

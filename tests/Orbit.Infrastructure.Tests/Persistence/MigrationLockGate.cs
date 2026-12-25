@@ -90,6 +90,8 @@ internal sealed class MigrationLockGate(string id, MigrationLockPolicy policy)
         {
             var raw = statement.Trim();
             if (Matches(raw, @"^SET\s+(?:LOCAL\s+|SESSION\s+)?lock_timeout\s*(?:=|TO)\s*'literal'$")) SetTimeout(sql.Sql);
+            // https://www.postgresql.org/docs/17/sql-createtrigger.html: CREATE TRIGGER writes no row, and its INSERT OR UPDATE names the events. A lock timeout bounds its SHARE ROW EXCLUSIVE lock; without one the statement keeps the batch rule that applied history records.
+            if (lockTimeout && Matches(raw, @"^CREATE\s+(?:CONSTRAINT\s+)?TRIGGER\b")) continue;
             if (Matches(raw, @"\b(?:CREATE\s+(?:UNIQUE\s+)?INDEX|DROP\s+INDEX)\b"))
                 Index(raw, Matches(raw, @"\bINDEX\s+CONCURRENTLY\b"), sql.SuppressTransaction);
             if (Matches(raw, @"\b(?:UPDATE|DELETE\s+FROM)\b")) InspectBatch(sql, statements);

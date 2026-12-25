@@ -1,4 +1,6 @@
 {
+  "format_version": "1.2",
+  "terraform_version": "1.16.4",
   "resource_changes": [
     {
       "address": "render_env_group.production_api",
@@ -13,9 +15,17 @@
               "generate_value": false,
               "value": "Orbit <contact@useorbit.org>"
             }
-          }
+          },
+          "environment_id": null,
+          "name": "orbit-production-api",
+          "secret_files": null
         },
-        "after_unknown": {}
+        "after_unknown": {
+          "env_vars": {
+            "Ses__FromEmail": {}
+          },
+          "id": true
+        }
       }
     },
     {
@@ -87,9 +97,71 @@
           "url": "iqwzezo0"
         },
         "after": {
-          "max_shutdown_delay_seconds": 300
+          "autoscaling": null,
+          "custom_domains": [
+            {
+              "domain_type": "yhaw36l2",
+              "id": "epznxfbu",
+              "name": "api.useorbit.org",
+              "public_suffix": "wbp36k7x",
+              "redirect_for_name": "7ue14u5h"
+            }
+          ],
+          "disk": null,
+          "env_vars": {
+            "ORBIT_TERRAFORM_ENV_GROUP": {
+              "generate_value": false,
+              "value": "production-api"
+            }
+          },
+          "environment_id": "g04wh5fu",
+          "health_check_path": "/health",
+          "id": "6f4yhc3w",
+          "ip_allow_list": null,
+          "maintenance_mode": {
+            "enabled": false,
+            "uri": "f3pydg39"
+          },
+          "max_shutdown_delay_seconds": 300,
+          "name": "orbit-api",
+          "num_instances": 0,
+          "plan": "starter",
+          "pre_deploy_command": null,
+          "region": "ohio",
+          "runtime_source": {
+            "docker": null,
+            "image": {
+              "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "image_url": "ghcr.io/orbit-habits/orbit-api",
+              "registry_credential_id": null
+            },
+            "native_runtime": null
+          },
+          "secret_files": null,
+          "start_command": null,
+          "url": "iqwzezo0"
         },
-        "after_unknown": {}
+        "after_unknown": {
+          "active_custom_domains": true,
+          "custom_domains": [
+            {}
+          ],
+          "env_vars": {
+            "ORBIT_TERRAFORM_ENV_GROUP": {}
+          },
+          "log_stream_override": true,
+          "maintenance_mode": {},
+          "notification_override": true,
+          "previews": true,
+          "pull_request_previews_enabled": true,
+          "root_directory": true,
+          "runtime_source": {
+            "image": {
+              "tag": true
+            }
+          },
+          "slug": true
+        }
       }
     },
     {
@@ -100,9 +172,48 @@
         ],
         "before": null,
         "after": {
-          "max_shutdown_delay_seconds": 300
+          "autoscaling": null,
+          "custom_domains": null,
+          "disk": null,
+          "env_vars": null,
+          "environment_id": "evm-redacted",
+          "health_check_path": "/api/health",
+          "ip_allow_list": null,
+          "max_shutdown_delay_seconds": 300,
+          "name": "orbit-web",
+          "plan": "0.5c-512mb",
+          "pre_deploy_command": null,
+          "region": "ohio",
+          "runtime_source": {
+            "docker": null,
+            "image": {
+              "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "image_url": "ghcr.io/orbit-habits/orbit-web",
+              "registry_credential_id": null
+            },
+            "native_runtime": null
+          },
+          "secret_files": null,
+          "start_command": null
         },
-        "after_unknown": {}
+        "after_unknown": {
+          "active_custom_domains": true,
+          "id": true,
+          "log_stream_override": true,
+          "maintenance_mode": true,
+          "notification_override": true,
+          "num_instances": true,
+          "previews": true,
+          "pull_request_previews_enabled": true,
+          "root_directory": true,
+          "runtime_source": {
+            "image": {
+              "tag": true
+            }
+          },
+          "slug": true,
+          "url": true
+        }
       }
     }
   ]

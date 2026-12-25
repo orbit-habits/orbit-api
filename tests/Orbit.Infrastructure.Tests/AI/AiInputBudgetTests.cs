@@ -137,7 +137,7 @@ public partial class AiInputBudgetTests(ITestOutputHelper output)
         analytics.Received(1).CaptureUserEvent(user.Id, "$ai_generation", user.Plan.ToString(),
             Arg.Is<IReadOnlyDictionary<string, object>>(properties =>
                 (string)properties["$ai_trace_id"] == "recorded-turn" && !(bool)properties["$ai_is_error"]));
-        analytics.Received(1).CaptureUserEvent(user.Id, "astra_message_sent", user.Plan.ToString(),
+        analytics.Received(1).CaptureUserEvent(user.Id, "ai_message_sent", user.Plan.ToString(),
             Arg.Is<IReadOnlyDictionary<string, object>>(properties => (int)properties["round_count"] == 1));
         if (recordingEnabled)
             _ = recorder.Received(1).RecordAsync(Arg.Is<ConversationTurnCapture>(turn => turn.UserId == user.Id

@@ -29,7 +29,7 @@ public sealed class OwedSubscriptionCancellationJob(
                 record => record.Provider == provider && record.ProviderIdentifier == identifier, cancellationToken: token);
             if (existing is not null)
                 return existing.Id;
-            var record = OwedSubscriptionCancellation.Create(provider, identifier);
+            var record = OwedSubscriptionCancellation.Create(provider, identifier, clock.GetUtcNow().UtcDateTime);
             await cancellations.AddAsync(record, token);
             try
             {

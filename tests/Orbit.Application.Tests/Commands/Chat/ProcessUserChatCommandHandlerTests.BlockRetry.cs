@@ -459,8 +459,9 @@ public partial class ProcessUserChatCommandHandlerTests
         concurrent.ErrorCode.Should().Be(ErrorCodes.AiBlockAnswered);
         replay.Value.Should().BeEquivalentTo(first.Value);
         user.GetAiMessagesUsedToday(Today).Should().Be(1);
-        work.Order.Where(item => item.StartsWith("lock:astra-blocks:", StringComparison.Ordinal))
-            .Should().HaveCount(2).And.OnlyContain(item => item == $"lock:astra-blocks:{UserId}");
+        work.Order.Where(item => item.StartsWith("lock:", StringComparison.Ordinal) && item.Contains("-blocks:", StringComparison.Ordinal))
+            .Should().Equal($"lock:astra-blocks:{UserId}", $"lock:ai-blocks:{UserId}",
+                $"lock:astra-blocks:{UserId}", $"lock:ai-blocks:{UserId}");
         await _aiIntentService.Received(1).SendWithToolsAsync(Arg.Any<AiToolRequest>(),
             Arg.Any<Func<AiStreamEvent, Task>?>(), Arg.Any<CancellationToken>());
     }

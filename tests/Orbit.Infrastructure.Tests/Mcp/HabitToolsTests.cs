@@ -1251,6 +1251,23 @@ public class HabitToolsTests
     }
 
     [Fact]
+    public async Task BulkSkipHabits_ToDate_SendsTheChosenDayToTheTool()
+    {
+        var id = Guid.NewGuid();
+        StubExecutor(AgentOperationStatus.Succeeded, targetName: "Skipped 1 of 1 matching habit(s). Skipped 0. Complete result.");
+
+        var request = await CapturedRequestAsync(() => _tools.BulkSkipHabits(_user, id.ToString(), toDate: "2026-12-21"));
+        var dated = await CapturedRequestAsync(() => _tools.BulkSkipHabits(_user,
+            items: [new BulkDatedItemDto(id.ToString(), "2026-12-16")], toDate: "2026-12-21"));
+        var plain = await CapturedRequestAsync(() => _tools.BulkSkipHabits(_user, id.ToString()));
+
+        request.Arguments.GetProperty("to_date").GetString().Should().Be("2026-12-21");
+        dated.Arguments.GetProperty("to_date").GetString().Should().Be("2026-12-21");
+        (plain.Arguments.TryGetProperty("to_date", out var none) ? none.ValueKind : System.Text.Json.JsonValueKind.Null)
+            .Should().Be(System.Text.Json.JsonValueKind.Null);
+    }
+
+    [Fact]
     public async Task BulkSkipHabits_Failure_ReturnsError()
     {
         StubExecutor(AgentOperationStatus.Failed, policyReason: "Error");

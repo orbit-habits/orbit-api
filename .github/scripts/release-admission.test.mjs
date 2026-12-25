@@ -1,6 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { requireReason, requireCI, requireSmoke, productionCommit, migrationFiles, freshExport } from './release-admission.mjs'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { requireReason, requireCI, requireHotfix, requireSmoke, productionCommit, migrationFiles, freshExport } from './release-admission.mjs'
 
 const sha = 'a'.repeat(40)
 const bot = { login: 'github-actions[bot]' }
@@ -50,6 +54,49 @@ for (const [label, changes] of [
     })
   })
 }
+test('CI of a hotfix accepts only the runs of its own branch', async () => {
+  const run = { ...successfulRun, head_branch: 'hotfix/one-repair' }
+  await requireCI(ciApi([run]), 'owner/repo', sha, { branch: 'hotfix/one-repair' })
+  await assert.rejects(requireCI(ciApi([run]), 'owner/repo', sha), /API Tests/)
+  await assert.rejects(requireCI(ciApi([successfulRun]), 'owner/repo', sha, { branch: 'hotfix/one-repair' }), /on hotfix\/one-repair at that commit/)
+})
+test('a hotfix is the production commit plus repairs of main, with no migration and no AI change', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'orbit-hotfix-'))
+  const git = (...args) => execFileSync('git', args, { cwd: directory, encoding: 'utf8' })
+  const person = ['-c', 'user.name=Release test', '-c', 'user.email=release-test@example.org']
+  const commit = (path, text) => {
+    mkdirSync(dirname(join(directory, path)), { recursive: true })
+    writeFileSync(join(directory, path), text)
+    git('add', '.')
+    git(...person, 'commit', '--quiet', '-m', path)
+    return git('rev-parse', 'HEAD').trim()
+  }
+  const pick = (from, ...commits) => {
+    git('checkout', '--quiet', '--detach', from)
+    for (const item of commits) git(...person, 'cherry-pick', item)
+    return git('rev-parse', 'HEAD').trim()
+  }
+  try {
+    git('init', '--quiet')
+    const older = commit('src/older', 'older')
+    const production = commit('src/live', 'live')
+    const waiting = commit('src/waiting', 'waits for the next release')
+    const repair = commit('src/repair', 'repair')
+    const ai = commit('src/Orbit.Application/Chat/Prompt.cs', 'prompt')
+    const migration = commit('src/Orbit.Infrastructure/Migrations/20260101000000_Add.cs', 'migration')
+    git('update-ref', 'refs/remotes/origin/main', migration)
+
+    requireHotfix(git, production, pick(production, repair))
+    assert.throws(() => requireHotfix(git, waiting, pick(production, repair)), /Make the hotfix branch again/)
+    assert.throws(() => requireHotfix(git, production, pick(older, repair)), /Make the hotfix branch again/)
+    git('checkout', '--quiet', '--detach', production)
+    assert.throws(() => requireHotfix(git, production, commit('src/only-here', 'not on main')), /Merge these commits into main first/)
+    assert.throws(() => requireHotfix(git, production, pick(production, ai)), /Move the AI code out/)
+    assert.throws(() => requireHotfix(git, production, pick(production, migration)), /Move the migration out/)
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
 test('CI finds qualifying dispatch evidence among unrelated runs', async () => {
   await requireCI(ciApi([{ ...successfulRun, event: 'pull_request' }, { ...successfulRun, conclusion: 'failure' }, successfulRun]), 'owner/repo', sha)
 })

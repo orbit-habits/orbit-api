@@ -34,6 +34,28 @@ public class TimeOfDayAchievementCountsTests
         counts.Should().Be(new TimeOfDayCounts(early, night));
     }
 
+    [Fact]
+    public async Task SkippedRows_WithZeroValue_DoNotCountTowardEarlyOrNight()
+    {
+        using var factory = new SqliteOrbitDbContextFactory();
+        var db = factory.Context;
+        var user = User.Create("Skipper", "skipper-bands@example.test").Value;
+        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Flexible, user.Id, "Read",
+            FrequencyUnit.Week, 3, new DateOnly(2026, 10, 1))).Value;
+        db.Users.Add(user);
+        db.Habits.Add(habit);
+        DateTime[] instants = [new(2026, 11, 1, 5, 30, 0, DateTimeKind.Utc),
+            new(2026, 11, 1, 23, 30, 0, DateTimeKind.Utc),
+            new(2026, 11, 2, 5, 30, 0, DateTimeKind.Utc),
+            new(2026, 11, 2, 23, 30, 0, DateTimeKind.Utc)];
+        db.HabitLogs.AddRange(instants.Select((instant, index) => HabitLog.FromScheduleRead(Guid.NewGuid(),
+            habit.Id, DateOnly.FromDateTime(instant), index < 2 ? 0 : 1, index, instant)));
+        await db.SaveChangesAsync();
+        var counts = await TimeOfDayAchievementCounts.ReadAsync(new GenericRepository<HabitLog>(db), [habit.Id],
+            new HashSet<string>(), TimeZoneInfo.Utc, default, new Clock());
+        counts.Should().Be(new TimeOfDayCounts(1, 1));
+    }
+
     private sealed class Clock : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => new(2026, 11, 3, 0, 0, 0, TimeSpan.Zero);

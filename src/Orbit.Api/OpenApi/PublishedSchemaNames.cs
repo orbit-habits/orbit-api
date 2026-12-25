@@ -1,28 +1,21 @@
 using System.Text.Json.Serialization.Metadata;
 using Microsoft.AspNetCore.OpenApi;
-using Orbit.Api.Controllers;
 using Orbit.Domain.Models;
 
 namespace Orbit.Api.OpenApi;
 
 /// <summary>
-/// Keeps the published component schema name of each type whose C# name no longer matches it.
-/// A component schema name is a wire name, so an internal rename must not change it.
+/// Keeps the previous component name of each type that a response references through a nullable <c>oneOf</c>. The OpenAPI gate
+/// reads a new name there as an added <c>oneOf</c> member, which breaks an installed client, so these names change in the
+/// contract stage. https://github.com/oasdiff/oasdiff/blob/main/docs/BREAKING-CHANGES-EXAMPLES.md
 /// </summary>
 internal static class PublishedSchemaNames
 {
     private static readonly Dictionary<Type, string> Pinned = new()
     {
-        [typeof(AiBlockAnswer)] = "AstraBlockAnswer",
         [typeof(AiNextAction)] = "AstraNextAction",
         [typeof(AiPlan)] = "AstraPlan",
         [typeof(AiPlanStep)] = "AstraPlanStep",
-        [typeof(AiQuestion)] = "AstraQuestion",
-        [typeof(AiQuestionAnswer)] = "AstraQuestionAnswer",
-        [typeof(AiQuestionBlock)] = "AstraQuestionBlock",
-        [typeof(AiQuestionOption)] = "AstraQuestionOption",
-        [typeof(AiQuestionProgress)] = "AstraQuestionProgress",
-        [typeof(ProfileController.SetProactiveAiEnabledRequest)] = "SetProactiveAstraEnabledRequest",
     };
 
     public static string? ReferenceId(JsonTypeInfo typeInfo) =>

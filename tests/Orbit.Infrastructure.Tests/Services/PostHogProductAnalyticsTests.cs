@@ -25,11 +25,41 @@ public class PostHogProductAnalyticsTests
     }
 
     [Fact]
-    public void CaptureAggregateEvent_BackgroundGeneration_UsesAiAggregateIdentity()
+    public void CaptureAggregateEvent_BackgroundGeneration_UsesAiAggregateIdentityOnce()
     {
         _analytics.CaptureAggregateEvent("$ai_generation", new Dictionary<string, object> { ["purpose"] = "daily_summary" });
 
-        _postHogClient.ReceivedCalls().Single().GetArguments()[0].Should().Be("aggregate:astra_ai");
+        _postHogClient.ReceivedCalls().Single().GetArguments()[0].Should().Be("aggregate:ai");
+    }
+
+    [Theory]
+    [InlineData("ai_message_sent", "astra_message_sent")]
+    [InlineData("ai_follow_up_sent", "astra_follow_up_sent")]
+    [InlineData("ai_block_issued", "astra_block_issued")]
+    [InlineData("ai_block_answered", "astra_block_answered")]
+    [InlineData("ai_answer_composed", "astra_answer_composed")]
+    [InlineData("ai_composition_follow_ups", "astra_composition_follow_ups")]
+    [InlineData("ai_proactive_item_created", "astra_proactive_item_created")]
+    [InlineData("ai_proactive_item_ended", "astra_proactive_item_ended")]
+    public void CaptureUserEvent_RenamedEvent_SendsTheNewAndThePreviousNameWithTheSameProperties(string eventName, string previous)
+    {
+        var userId = Guid.NewGuid();
+
+        _analytics.CaptureUserEvent(userId, eventName, "Pro", new Dictionary<string, object> { ["form"] = "choice" });
+
+        var calls = _postHogClient.ReceivedCalls().Select(call => call.GetArguments()).ToList();
+        calls.Select(arguments => arguments[1]).Should().Equal(eventName, previous);
+        calls.Should().OnlyContain(arguments => (string)arguments[0]! == userId.ToString());
+        calls.Select(arguments => (Dictionary<string, object>)arguments[2]!).Should().OnlyContain(properties =>
+            (string)properties["form"] == "choice" && properties.ContainsKey("$set"));
+    }
+
+    [Fact]
+    public void CaptureUserEvent_EventWithoutPreviousName_SendsOneEvent()
+    {
+        _analytics.CaptureUserEvent(Guid.NewGuid(), "habit_ranking_viewed", "Pro");
+
+        _postHogClient.ReceivedCalls().Should().ContainSingle();
     }
 
     private readonly IPostHogClient _postHogClient = Substitute.For<IPostHogClient>();
@@ -121,10 +151,10 @@ public class PostHogProductAnalyticsTests
     }
 
     [Fact]
-    public void CaptureAggregateEvent_UsesFixedIdentityAndOnlyAggregateDimensions()
+    public void CaptureAggregateEvent_UsesFixedIdentitiesForTheNewAndThePreviousNameAndOnlyAggregateDimensions()
     {
         _analytics.CaptureAggregateEvent(
-            "astra_crisis_resources_shown",
+            "ai_crisis_resources_shown",
             new Dictionary<string, object>
             {
                 ["count"] = 1,
@@ -132,15 +162,20 @@ public class PostHogProductAnalyticsTests
                 ["delivery_path"] = "stream"
             });
 
-        var arguments = _postHogClient.ReceivedCalls()
-            .Single(call => call.GetMethodInfo().Name == nameof(IPostHogClient.Capture))
-            .GetArguments();
-        arguments[0].Should().Be("aggregate:astra_crisis_resources");
-        arguments[1].Should().Be("astra_crisis_resources_shown");
-        var properties = arguments[2].Should().BeAssignableTo<Dictionary<string, object>>().Subject;
-        properties.Should().HaveCount(3);
-        properties["count"].Should().Be(1);
-        properties["locale"].Should().Be("pt");
-        properties["delivery_path"].Should().Be("stream");
+        var calls = _postHogClient.ReceivedCalls()
+            .Where(call => call.GetMethodInfo().Name == nameof(IPostHogClient.Capture))
+            .Select(call => call.GetArguments())
+            .ToList();
+        calls.Select(arguments => (arguments[0], arguments[1])).Should().Equal(
+            ((object?)"aggregate:ai_crisis_resources", (object?)"ai_crisis_resources_shown"),
+            ("aggregate:astra_crisis_resources", "astra_crisis_resources_shown"));
+        foreach (var arguments in calls)
+        {
+            var properties = arguments[2].Should().BeAssignableTo<Dictionary<string, object>>().Subject;
+            properties.Should().HaveCount(3);
+            properties["count"].Should().Be(1);
+            properties["locale"].Should().Be("pt");
+            properties["delivery_path"].Should().Be("stream");
+        }
     }
 }

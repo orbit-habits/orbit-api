@@ -29,6 +29,17 @@ test("production defaults to the dispatch commit and accepts an explicit full SH
   }
 })
 
+test("production accepts a hotfix branch, and the workflow proves that it is a hotfix", () => {
+  const prepare = job("prepare")
+  const result = replay(script(step(prepare, "Validate release selection")), { ...selectionEnv, RELEASE_ENVIRONMENT: "production", RELEASE_BRANCH: "hotfix/3084-repair" })
+  assert.equal(result.status, 0, result.stdout + result.stderr)
+  assert.equal(result.output, `sha=${healthy.commit}\n`)
+  const proof = step(prepare, "Require a hotfix of the production commit")
+  assert.match(proof, /if: startsWith\(inputs\.branch, 'hotfix\/'\)/)
+  assert.match(proof, /release-admission\.mjs hotfix/)
+  assert.match(step(prepare, "Require green release CI"), /RELEASE_BRANCH: \$\{\{ inputs\.branch \}\}/)
+})
+
 test("invalid dispatch selections fail before checkout", () => {
   const source = script(step(job("prepare"), "Validate release selection"))
   for (const env of [
@@ -38,6 +49,8 @@ test("invalid dispatch selections fail before checkout", () => {
     { RELEASE_BRANCH: "../main" }, { RELEASE_BRANCH: "main:other" },
     { GITHUB_REF: "refs/heads/feature/change" },
     { RELEASE_ENVIRONMENT: "production", RELEASE_BRANCH: "feature/change" },
+    { RELEASE_ENVIRONMENT: "production", RELEASE_BRANCH: "hotfix/" },
+    { RELEASE_ENVIRONMENT: "production", RELEASE_BRANCH: "feature/hotfix/change" },
   ]) {
     const result = replay(source, { ...selectionEnv, ...env })
     assert.notEqual(result.status, 0, JSON.stringify(env))

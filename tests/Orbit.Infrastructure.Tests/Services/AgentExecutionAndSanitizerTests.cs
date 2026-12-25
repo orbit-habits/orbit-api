@@ -69,6 +69,25 @@ public partial class AgentExecutionAndSanitizerTests
     }
 
     [Fact]
+    public async Task AuditServices_KeepTheRowWhenTheExecutorTimeoutFiresOnASlowRunner()
+    {
+        using var services = CreateAuditServices();
+        using var requestScope = services.CreateScope();
+        var audit = requestScope.ServiceProvider.GetRequiredService<IAgentAuditService>();
+        using var timedOut = new CancellationTokenSource();
+        await timedOut.CancelAsync();
+
+        await audit.RecordAsync(new AgentAuditEntry(
+            UserId, AgentCapabilityIds.HabitsWrite, "log_habit", AgentExecutionSurface.Chat,
+            AgentAuthMethod.Jwt, AgentRiskClass.Low, AgentPolicyDecisionStatus.Allowed, AgentOperationStatus.Succeeded),
+            timedOut.Token);
+
+        using var verificationScope = services.CreateScope();
+        var verificationContext = verificationScope.ServiceProvider.GetRequiredService<OrbitDbContext>();
+        (await verificationContext.AgentAuditLogs.SingleAsync()).SourceName.Should().Be("log_habit");
+    }
+
+    [Fact]
     public async Task AuthController_FailedRefreshAuditDoesNotSaveUnrelatedPendingEntities()
     {
         using var services = CreateAuditServices();
@@ -1110,8 +1129,21 @@ public partial class AgentExecutionAndSanitizerTests
         var databaseName = $"AgentAudit_{Guid.NewGuid()}";
         return new ServiceCollection()
             .AddDbContext<OrbitDbContext>(options => options.UseInMemoryDatabase(databaseName).AddInterceptors(interceptors))
-            .AddScoped<IAgentAuditService, AgentAuditService>()
+            .AddScoped<AgentAuditService>()
+            .AddScoped<IAgentAuditService>(provider => new WallClockFreeAuditService(provider.GetRequiredService<AgentAuditService>()))
             .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+    }
+
+    /// <summary>
+    /// Writes each audit entry with the real service and store, without the five second wall clock timeout of the executor. On a
+    /// busy CI runner that timeout cancels the in-memory write, so a test that reads the audit row finds none although the
+    /// executor recorded it. The cancellation tests cover that timeout with their own substitutes.
+    /// https://learn.microsoft.com/en-us/dotnet/core/testing/unit-testing-best-practices#avoid-infrastructure-dependencies
+    /// </summary>
+    private sealed class WallClockFreeAuditService(AgentAuditService inner) : IAgentAuditService
+    {
+        public Task RecordAsync(AgentAuditEntry entry, CancellationToken cancellationToken = default) =>
+            inner.RecordAsync(entry, CancellationToken.None);
     }
 
     private static AppConfig AddInvalidPendingEntity(OrbitDbContext context)

@@ -106,6 +106,7 @@ public static partial class ServiceCollectionExtensions
         builder.Services.AddScoped<IAiTool, UpdateProfilePreferencesTool>();
         builder.Services.AddScoped<IAiTool, SetAiSummaryTool>();
         builder.Services.AddScoped<IAiTool, SetProactiveAiTool>();
+        builder.Services.AddScoped<IAiTool, SetProactiveAiPreviousNameTool>();
         builder.Services.AddScoped<IAiTool, GetNotificationsTool>();
         builder.Services.AddScoped<IAiTool, UpdateNotificationsTool>();
         builder.Services.AddScoped<IAiTool, DeleteNotificationsTool>();
@@ -180,7 +181,8 @@ public static partial class ServiceCollectionExtensions
                 sp.GetRequiredService<IUserDateService>(),
                 sp.GetRequiredService<IUserStreakService>(),
                 sp.GetRequiredService<IGamificationService>(),
-                sp.GetRequiredService<IGenericRepository<Orbit.Domain.Entities.Notification>>()));
+                sp.GetRequiredService<IGenericRepository<Orbit.Domain.Entities.Notification>>(),
+                sp.GetRequiredService<MediatR.IMediator>()));
 
         builder.Services.AddScoped<Orbit.Application.Habits.Commands.CreateHabitRepositories>(sp =>
             new Orbit.Application.Habits.Commands.CreateHabitRepositories(

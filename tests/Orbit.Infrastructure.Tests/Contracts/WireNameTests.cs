@@ -29,9 +29,9 @@ public class WireNameTests
     }
 
     [Fact]
-    public void ProfileResponse_KeepsTheTwoLegacyJsonNames()
+    public void ProfileResponse_SendsTheNewJsonNamesBesideThePreviousOnes()
     {
-        JsonNames<ProfileResponse>().Should().Contain("hasTriedAstra").And.Contain("proactiveAstraEnabled");
+        JsonNames<ProfileResponse>().Should().Contain(["hasTriedAi", "proactiveAiEnabled", "hasTriedAstra", "proactiveAstraEnabled"]);
     }
 
     [Fact]
@@ -39,23 +39,23 @@ public class WireNameTests
     {
         JsonNames<ExportedSettings>().Should().BeEquivalentTo(
             "timeZone", "language", "weekStartDay", "themePreference", "colorScheme", "aiSummaryEnabled",
-            "proactiveAstraEnabled", "uses24HourClock", "storedProactiveAstraEnabled", "mascotMotionEnabled");
+            "proactiveAiEnabled", "uses24HourClock", "storedProactiveAiEnabled", "mascotMotionEnabled",
+            "proactiveAstraEnabled", "storedProactiveAstraEnabled");
     }
 
     [Fact]
-    public void EfModel_KeepsTheTableAndColumnNames()
+    public void EfModel_MapsTheNewTableAndColumnsAndKeepsThePreviousColumns()
     {
         using var db = new OrbitDbContext(new DbContextOptionsBuilder<OrbitDbContext>()
             .UseNpgsql("Host=unused;Database=unused").Options);
 
         var blocks = db.Model.GetEntityTypes().Single(entity => entity.ClrType.Name == "IssuedAiBlock");
-        blocks.GetTableName().Should().Be("IssuedAstraBlocks");
+        blocks.GetTableName().Should().Be("IssuedAiBlocks");
         var users = db.Model.FindEntityType(typeof(User))!;
         var table = StoreObjectIdentifier.Table("Users", users.GetSchema());
         var columns = users.GetProperties().Select(property => property.GetColumnName(table)).ToArray();
-        columns.Should().Contain(["ProactiveAstraEnabled", "HasTriedAstra"]);
-        columns.Should().NotContain(["ProactiveAiEnabled", "HasTriedAi"]);
-        var blockTable = StoreObjectIdentifier.Table("IssuedAstraBlocks", blocks.GetSchema());
+        columns.Should().Contain(["ProactiveAiEnabled", "HasTriedAi", "ProactiveAstraEnabled", "HasTriedAstra"]);
+        var blockTable = StoreObjectIdentifier.Table("IssuedAiBlocks", blocks.GetSchema());
         blocks.GetProperties().Select(property => property.GetColumnName(blockTable)).Should().BeEquivalentTo(
             "Id", "UserId", "Form", "DefinitionJson", "CreatedAtUtc", "ExpiresAtUtc", "AnsweredAtUtc",
             "InvalidatedAtUtc", "AnswerJson", "ResponseJson", "CommittedResponseJson", "ReservedAllowanceDate");
@@ -73,7 +73,7 @@ public class WireNameTests
             .Should().BeEquivalentTo("GET current", "GET {id:guid}", "POST {id:guid}/opened", "POST {id:guid}/acted");
         typeof(Orbit.Api.Controllers.ProfileController).GetMethods()
             .SelectMany(method => method.GetCustomAttributes<Microsoft.AspNetCore.Mvc.HttpPutAttribute>())
-            .Select(attribute => attribute.Template).Should().Contain("proactive-astra");
+            .Select(attribute => attribute.Template).Should().Contain(["proactive-ai", "proactive-astra"]);
     }
 
     [Fact]
@@ -88,18 +88,37 @@ public class WireNameTests
     }
 
     [Fact]
-    public void FeatureFlagKeys_KeepTheLegacyFlagValues()
+    public void FeatureFlagKeys_ReadTheNewKeysAndServeEachPreviousKey()
     {
-        ConstantValues(typeof(FeatureFlagKeys), "astra_").Should().BeEquivalentTo(
+        LegacyAiNames.FlagKeys.Values.Should().BeEquivalentTo(
             "astra_eval_trace", "astra_eval_unmetered", "astra_block_first", "astra_conversation_recording",
             "astra_ask_blocks_disabled", "astra_proactive_engine_disabled", "astra_crisis_resources_disabled",
             "astra_change_preview_disabled", "astra_tool_steps_disabled", "astra_parts_disabled",
             "astra_follow_ups_disabled", "astra_period_blocks_disabled", "astra_goal_projections_disabled",
             "astra_status_blocks_disabled", "astra_record_lists_disabled", "astra_account_rows_disabled");
+        ConstantValues(typeof(FeatureFlagKeys), "ai_").Should().BeEquivalentTo(LegacyAiNames.FlagKeys.Keys.Append("ai_change_plan"));
+        LegacyAiNames.FlagKeys.Should().OnlyContain(pair => pair.Value == "astra_" + pair.Key.Substring(3));
+        ConstantValues(typeof(FeatureFlagKeys), "astra_").Should().BeEmpty();
         ConstantValues(typeof(FeatureFlagKeys), "orbit_").Should().Equal("orbit_guided_flows");
-        ConstantValues(typeof(FeatureFlagKeys), "ai_").Should().Equal("ai_change_plan");
         ConstantValues(typeof(FeatureFlagKeys), "phrase_").Should().Equal("phrase_reader_ai_disabled");
-        ConstantValues(typeof(AppConfigKeys), "Astra").Should().Equal("AstraGroundingEnforce");
+        ConstantValues(typeof(AppConfigKeys), "Ai").Should().Equal("AiGroundingEnforce");
+    }
+
+    [Fact]
+    public void AnalyticsEvents_PairEachNewNameWithItsPreviousName()
+    {
+        LegacyAiNames.Events.Should().BeEquivalentTo(new Dictionary<string, string>
+        {
+            ["ai_message_sent"] = "astra_message_sent",
+            ["ai_follow_up_sent"] = "astra_follow_up_sent",
+            ["ai_crisis_resources_shown"] = "astra_crisis_resources_shown",
+            ["ai_block_issued"] = "astra_block_issued",
+            ["ai_block_answered"] = "astra_block_answered",
+            ["ai_answer_composed"] = "astra_answer_composed",
+            ["ai_composition_follow_ups"] = "astra_composition_follow_ups",
+            ["ai_proactive_item_created"] = "astra_proactive_item_created",
+            ["ai_proactive_item_ended"] = "astra_proactive_item_ended",
+        });
     }
 
     [Fact]
@@ -116,8 +135,8 @@ public class WireNameTests
             .Select(method => method.GetCustomAttribute<McpServerToolAttribute>()?.Name)
             .OfType<string>().ToArray();
 
-        chat.Should().BeEquivalentTo(expectedChat).And.HaveCount(73).And.Contain("set_proactive_astra");
-        mcp.Should().BeEquivalentTo(expectedMcp).And.HaveCount(96).And.Contain("set_proactive_astra");
+        chat.Should().BeEquivalentTo(expectedChat).And.HaveCount(73).And.Contain("set_proactive_ai").And.NotContain("set_proactive_astra");
+        mcp.Should().BeEquivalentTo(expectedMcp).And.HaveCount(97).And.Contain(["set_proactive_ai", "set_proactive_astra"]);
     }
 
     /// <summary>
@@ -146,6 +165,34 @@ public class WireNameTests
             "an internal rename must keep each published component schema name");
         tags.Should().Contain(Strings(pinned.GetProperty("tags")),
             "an internal rename must keep each published tag name");
+    }
+
+    [Theory]
+    [InlineData("openapi.json")]
+    [InlineData("openapi_v2.json")]
+    [InlineData("openapi_v1-r2.json")]
+    [InlineData("openapi_v2-r2.json")]
+    public void OpenApiDocuments_DeprecateEachPreviousNameWithTheSunsetAndPublishTheNewName(string file)
+    {
+        using var document = JsonDocument.Parse(File.ReadAllText(Path.GetFullPath(
+            Path.Combine(AppContext.BaseDirectory, "../../../../..", "src/Orbit.Api", file))));
+        var paths = document.RootElement.GetProperty("paths");
+        var profile = document.RootElement.GetProperty("components").GetProperty("schemas").GetProperty("ProfileResponse");
+        var properties = profile.GetProperty("properties");
+
+        AssertDeprecated(paths.GetProperty("/api/Profile/proactive-astra").GetProperty("put"));
+        AssertDeprecated(properties.GetProperty("hasTriedAstra"));
+        AssertDeprecated(properties.GetProperty("proactiveAstraEnabled"));
+        Strings(profile.GetProperty("required")).Should().Contain(["proactiveAstraEnabled", "hasTriedAstra", "proactiveAiEnabled", "hasTriedAi"]);
+        paths.GetProperty("/api/Profile/proactive-ai").GetProperty("put").TryGetProperty("deprecated", out _).Should().BeFalse();
+        properties.GetProperty("proactiveAiEnabled").TryGetProperty("deprecated", out _).Should().BeFalse();
+        properties.GetProperty("hasTriedAi").TryGetProperty("deprecated", out _).Should().BeFalse();
+    }
+
+    private static void AssertDeprecated(JsonElement element)
+    {
+        element.GetProperty("deprecated").GetBoolean().Should().BeTrue();
+        element.GetProperty("x-sunset").GetString().Should().Be(Orbit.Api.OpenApi.DeprecationSunset.Date);
     }
 
     private static string[] Strings(JsonElement array) =>

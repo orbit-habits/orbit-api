@@ -21,7 +21,7 @@ public partial class ProcessUserChatCommandHandlerTests
 {
     private static string OwnerSplitMessage(string language)
     {
-        using var corpus = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "AstraDates", "choice-settlement.json")));
+        using var corpus = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "AiDates", "choice-settlement.json")));
         return corpus.RootElement.GetProperty("messages").GetProperty(language).GetString()!;
     }
 

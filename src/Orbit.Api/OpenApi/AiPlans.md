@@ -47,7 +47,7 @@ The complete plan is stored inside the assistant turn's encrypted
 transaction as their existing outcomes. Execution writes its actual terminal
 status. Conversation reload exposes the same plan as an optional typed turn
 field, preserving `responseJson` and every existing field. No migration is
-required. The `astra_conversation_recording` gate is rechecked for recording
+required. The `ai_conversation_recording` gate is rechecked for recording
 and updates; when off, no plan is stored. Deleting the conversation deletes
 its plan with the rest of the turn.
 
@@ -70,7 +70,7 @@ from the owner's pending state and explicit execution outcome. Approval alone
 stays running. A consumed confirmation without an execution outcome never proves
 success or rejection, including after its approval window expires. A failed execution remains failed even when its confirmation was consumed.
 Reconfirmation excludes older execution outcomes. Repair is bounded to the loaded
-page, takes the same user write lock and rechecks `astra_conversation_recording`
+page, takes the same user write lock and rechecks `ai_conversation_recording`
 before writing encrypted plan JSON. Disabling recording prevents repair writes.
 No schema migration or additional configuration is required.
 

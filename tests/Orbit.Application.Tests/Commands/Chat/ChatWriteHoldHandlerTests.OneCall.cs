@@ -257,6 +257,9 @@ public sealed partial class ChatWriteHoldHandlerTests
         var written = commands.Names.Where(name => name.EndsWith("Command")).ToList();
         if (kind.Command is null)
             written.Should().BeEmpty("the tool of this kind writes through its own unit of work, with no command");
+        else if (tool == "log_habit")
+            written.Should().Equal(nameof(Orbit.Application.Habits.Commands.BulkLogHabitsCommand),
+                nameof(Orbit.Application.Referrals.Commands.CheckReferralCompletionCommand));
         else
             written.Should().ContainSingle("one command after approval").Which.Should().Contain(kind.Command);
     }

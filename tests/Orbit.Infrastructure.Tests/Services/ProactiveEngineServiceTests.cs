@@ -153,7 +153,7 @@ public sealed class ProactiveEngineServiceTests
         ended.OpenedAtUtc.Should().Be(opened);
         h.Db.Notifications.Should().ContainSingle();
         await h.Push.Received(1).SendToUserAsync(h.User.Id, "Orbit", Arg.Any<string>(), "/chat", Arg.Any<CancellationToken>());
-        h.Analytics.Received(1).CaptureUserEvent(h.User.Id, "astra_proactive_item_ended", Arg.Any<string>(),
+        h.Analytics.Received(1).CaptureUserEvent(h.User.Id, "ai_proactive_item_ended", Arg.Any<string>(),
             Arg.Is<IReadOnlyDictionary<string, object>?>(p => p != null && (string)p["outcome"] == "acted"));
     }
 
@@ -1164,9 +1164,9 @@ public sealed class ProactiveEngineServiceTests
         await h.Engine.RecordOutcomeAsync(h.User.Id, item.Id, true, default);
         item.ActedAtUtc.Should().Be(acted);
         item.EndReason.Should().Be(ProactiveEndReason.Acted);
-        h.Analytics.Received(1).CaptureUserEvent(h.User.Id, "astra_proactive_item_created", Arg.Any<string>(),
+        h.Analytics.Received(1).CaptureUserEvent(h.User.Id, "ai_proactive_item_created", Arg.Any<string>(),
             Arg.Is<IReadOnlyDictionary<string, object>?>(p => p != null && (bool)p["pushed"]));
-        h.Analytics.Received(1).CaptureUserEvent(h.User.Id, "astra_proactive_item_ended", Arg.Any<string>(),
+        h.Analytics.Received(1).CaptureUserEvent(h.User.Id, "ai_proactive_item_ended", Arg.Any<string>(),
             Arg.Is<IReadOnlyDictionary<string, object>?>(p => p != null && (string)p["outcome"] == "acted"
                 && (double)p["minutes_from_shown_to_opened"] == 5));
         (await h.Engine.GetCurrentAsync(h.User.Id, default)).Should().BeNull();
@@ -1234,6 +1234,17 @@ public sealed class ProactiveEngineServiceTests
         small.Should().BeGreaterThan(0);
     }
 
+    [Fact]
+    public async Task Harness_FlagSnapshotDoesNotExpireWhileTheRunnerIsSlow()
+    {
+        using var h = new Harness(19);
+        h.FlagCache.Set("flag-snapshot", true, TimeSpan.FromMilliseconds(1));
+
+        await Task.Delay(TimeSpan.FromMilliseconds(50));
+
+        h.FlagCache.TryGetValue("flag-snapshot", out _).Should().BeTrue();
+    }
+
     private static async Task<int> CountReads(int count, bool accountTargets)
     {
         var interceptor = new CountingDbCommandInterceptor();
@@ -1285,6 +1296,11 @@ public sealed class ProactiveEngineServiceTests
         return jobs;
     }
 
+    private sealed class FrozenCacheClock : Microsoft.Extensions.Internal.ISystemClock
+    {
+        public DateTimeOffset UtcNow { get; } = DateTimeOffset.UtcNow;
+    }
+
     internal sealed class FixedClock(DateTime now) : TimeProvider
     {
         public DateTime Now { get; set; } = now;
@@ -1303,7 +1319,13 @@ public sealed class ProactiveEngineServiceTests
     internal sealed class Harness : IDisposable
     {
         private readonly SqliteOrbitDbContextFactory _factory;
-        private readonly MemoryCache _flagCache = new(new MemoryCacheOptions());
+        /// <summary>
+        /// The flag snapshot lives 30 seconds on the clock of its cache. A run over 1000 accounts takes longer than that on a busy
+        /// CI runner, so a wall clock expires the snapshot between pages and adds one flag read. The frozen clock keeps one
+        /// snapshot for the whole test. https://learn.microsoft.com/en-us/dotnet/api/microsoft.extensions.caching.memory.memorycacheoptions.clock
+        /// </summary>
+        private readonly MemoryCache _flagCache = new(new MemoryCacheOptions { Clock = new FrozenCacheClock() });
+        public MemoryCache FlagCache => _flagCache;
         public OrbitDbContext Db => _factory.Context;
         public User User { get; } = User.Create("Alex", "alex@example.com").Value;
         public FixedClock Clock { get; }

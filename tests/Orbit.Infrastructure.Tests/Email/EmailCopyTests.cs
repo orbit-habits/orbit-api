@@ -37,7 +37,6 @@ public class EmailCopyTests
             ("Welcome", EmailCopy.Welcome(isPtBr, "Alex")),
             ("AccountDeletion", EmailCopy.AccountDeletion(isPtBr)),
             ("ApiKeyCreation", EmailCopy.ApiKeyCreation(isPtBr)),
-            ("WaitlistConfirmation", EmailCopy.WaitlistConfirmation(isPtBr)),
             ("Support", EmailCopy.Support()),
         };
 

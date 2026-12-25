@@ -12,7 +12,8 @@ public sealed record ChatHabitCandidate(
     DateTime UpdatedAtUtc,
     IReadOnlyList<ChecklistItem>? ChecklistItems,
     bool CompletedToday,
-    string? Emoji)
+    string? Emoji,
+    bool MovedOccurrenceResolved = false)
 {
     public const string QueryTag = "ai-habit-candidates";
 
@@ -21,15 +22,19 @@ public sealed record ChatHabitCandidate(
             new HabitScheduleSnapshot(habit.Id, habit.ParentHabitId, habit.FrequencyUnit, habit.FrequencyQuantity,
                 habit.IntervalWeeks, habit.NextDueDate, habit.ScheduledStartDate, habit.OriginalDayOfMonth,
                 habit.EndDate, habit.CreatedAtUtc, habit.DeletedAtUtc, habit.IsDeleted, habit.IsBadHabit,
-                habit.IsCompleted, habit.Days.ToList(), habit.Schedule, habit.StartDate, habit.MonthDays),
+                habit.IsCompleted, habit.Days.ToList(), habit.Schedule, habit.StartDate, habit.MonthDays, habit.MovedOccurrenceDate),
             habit.Title, habit.Position, habit.UpdatedAtUtc,
             includeChecklists && !habit.IsCompleted ? habit.ChecklistItems : null,
-            habit.Logs.Any(log => !log.IsDeleted && log.Date == today && log.Value > 0 && !log.IsSlip), habit.Emoji));
+            habit.Logs.Any(log => !log.IsDeleted && log.Date == today && log.Value > 0 && !log.IsSlip), habit.Emoji,
+            habit.MovedOccurrenceDate != null
+                && habit.Logs.Any(log => !log.IsDeleted && log.Date == habit.MovedOccurrenceDate && log.Value >= 0)));
 
     internal Habit ToHabit(Guid userId)
     {
         var habit = Habit.FromScheduleSnapshot(Schedule, userId);
         habit.LoadScheduleCandidateFieldsForRead(Title, null, Position, [], Emoji);
+        if (MovedOccurrenceResolved && Schedule.MovedOccurrenceDate is { } moved)
+            habit.LoadScheduleLogsForRead([HabitLog.FromSummaryRead(habit.Id, moved, 1)]);
         habit.UpdateChecklist(ChecklistItems ?? []);
         habit.UpdatedAtUtc = UpdatedAtUtc;
         return habit;

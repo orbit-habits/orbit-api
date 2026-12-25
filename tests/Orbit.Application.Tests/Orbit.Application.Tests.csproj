@@ -27,6 +27,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Update="Fixtures/habit-turns.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/CompositionFailures/*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/Gamification/*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/TerminalReads/*.json.gz" CopyToOutputDirectory="PreserveNewest" />
@@ -46,7 +47,7 @@
     <None Update="Fixtures/ProactiveOffers/**/*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/GateTenPreviews/*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/ChoiceSettlement/*.json" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="../../evals/astra/*.json" Link="Fixtures/AstraDates/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../evals/ai/*.json" Link="Fixtures/AiDates/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

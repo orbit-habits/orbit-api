@@ -79,6 +79,27 @@ public class AuthUserStoreTests
         (await context.Users.CountAsync()).Should().Be(1);
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task NewAccount_WritesTheAiColumnsAndTheirPreviousColumns(bool proactive, bool tried)
+    {
+        using var database = new SqliteOrbitDbContextFactory();
+        var context = database.Context;
+        var candidate = Candidate("New", "en");
+        candidate.SetProactiveAiEnabled(proactive);
+        if (tried) candidate.MarkAiUsed();
+
+        await new AuthUserStore(context, Substitute.For<IDisposableEmailDomains>()).UpsertAsync(candidate, CancellationToken.None);
+
+        await using var command = context.Database.GetDbConnection().CreateCommand();
+        command.CommandText = """SELECT "ProactiveAiEnabled", "ProactiveAstraEnabled", "HasTriedAi", "HasTriedAstra" FROM "Users" """;
+        await using var reader = await command.ExecuteReaderAsync();
+        (await reader.ReadAsync()).Should().BeTrue();
+        Enumerable.Range(0, 4).Select(column => Convert.ToBoolean(reader.GetValue(column)))
+            .Should().Equal(proactive, proactive, tried, tried);
+    }
+
     [Fact]
     public async Task Insert_IncludesEveryRequiredMappedColumnWithoutDatabaseDefault()
     {

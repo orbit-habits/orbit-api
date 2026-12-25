@@ -382,7 +382,7 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
             if (result.IsFailure)
                 return McpToolHelpers.Error($"Error: {result.Error}");
             var m = result.Value;
-            return McpToolHelpers.Text($"Metrics for habit {habitId}:\n" + string.Create(CultureInfo.InvariantCulture, $"Current Streak: {m.CurrentStreak} days\n") + string.Create(CultureInfo.InvariantCulture, $"Longest Streak: {m.LongestStreak} days\n") + string.Create(CultureInfo.InvariantCulture, $"Total Completions: {m.TotalCompletions}\n") + string.Create(CultureInfo.InvariantCulture, $"Weekly Completion Rate: {m.WeeklyCompletionRate:F0}%\n") + string.Create(CultureInfo.InvariantCulture, $"Monthly Completion Rate: {m.MonthlyCompletionRate:F0}%\n") + (m.LastCompletedDate is not null ? string.Create(CultureInfo.InvariantCulture, $"Last Completed: {m.LastCompletedDate}") : "Never completed"));
+            return McpToolHelpers.Text($"Metrics for habit {habitId}:\n" + string.Create(CultureInfo.InvariantCulture, $"Current Streak: {m.CurrentStreak} days\n") + string.Create(CultureInfo.InvariantCulture, $"Longest Streak: {m.LongestStreak} days\n") + string.Create(CultureInfo.InvariantCulture, $"Total Completions: {m.TotalCompletions}\n") + string.Create(CultureInfo.InvariantCulture, $"Weekly Completion Rate: {(m.HasRate ? string.Create(CultureInfo.InvariantCulture, $"{m.WeeklyCompletionRate:F0}%") : "no rate yet")}\n") + string.Create(CultureInfo.InvariantCulture, $"Monthly Completion Rate: {(m.HasRate ? string.Create(CultureInfo.InvariantCulture, $"{m.MonthlyCompletionRate:F0}%") : "no rate yet")}\n") + (m.LastCompletedDate is not null ? string.Create(CultureInfo.InvariantCulture, $"Last Completed: {m.LastCompletedDate}") : "Never completed"));
         }
         catch (ArgumentException ex)
         {
@@ -840,7 +840,8 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
         [Description("Confirmation token returned by confirm_agent_operation_v2, needed only when the server returns a pending confirmation.")] string? confirmationToken = null,
         CancellationToken cancellationToken = default,
         [Description("Per-habit form: one entry for each habit, each with its habit_id and its own date in YYYY-MM-DD format. Omit habitIds, date and filterJson when items is given.")][System.ComponentModel.DataAnnotations.MaxLength(AppConstants.MaxBulkOperationSize)] BulkDatedItemDto[]? items = null) => ExecuteBulkHabitOperationAsync(user, "bulk_log_habits", habitIds, date, filterJson, confirmationToken, cancellationToken, items);
-    [McpServerTool(Name = "bulk_skip_habits"), Description("Skip habits at once: habitIds or filterJson with one date, or items (up to 100) with a date for each habit." + McpConfirmation.ConditionalFlow)]
+    [McpServerTool(Name = "bulk_skip_habits"), Description("Skip habits at once: habitIds or filterJson with one date, or items (up to 100) with a date for each habit. "
+        + "Send toDate to send every habit to that one day one time while each keeps its repeat pattern; use bulk_reschedule_habits for a permanent change." + McpConfirmation.ConditionalFlow)]
     public Task<CallToolResult> BulkSkipHabits(
         ClaimsPrincipal user,
         [Description("Comma-separated habit IDs (GUIDs). Omit when filterJson is provided.")] string? habitIds = null,
@@ -848,7 +849,8 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
         [Description("Optional JSON server-side filter used instead of habitIds")] string? filterJson = null,
         [Description("Confirmation token returned by confirm_agent_operation_v2, needed only when the server returns a pending confirmation.")] string? confirmationToken = null,
         CancellationToken cancellationToken = default,
-        [Description("Per-habit form: one entry for each habit, each with its habit_id and its own date in YYYY-MM-DD format. Omit habitIds, date and filterJson when items is given.")][System.ComponentModel.DataAnnotations.MaxLength(AppConstants.MaxBulkOperationSize)] BulkDatedItemDto[]? items = null) => ExecuteBulkHabitOperationAsync(user, "bulk_skip_habits", habitIds, date, filterJson, confirmationToken, cancellationToken, items);
+        [Description("Per-habit form: one entry for each habit, each with its habit_id and its own date in YYYY-MM-DD format. Omit habitIds, date and filterJson when items is given.")][System.ComponentModel.DataAnnotations.MaxLength(AppConstants.MaxBulkOperationSize)] BulkDatedItemDto[]? items = null,
+        [Description("Optional day after today in YYYY-MM-DD format. Every habit goes to that day one time and keeps its repeat pattern. Omit to send each habit to its next occurrence.")] string? toDate = null) => ExecuteBulkHabitOperationAsync(user, "bulk_skip_habits", habitIds, date, filterJson, confirmationToken, cancellationToken, items, toDate);
     private async Task<CallToolResult> ExecuteBulkHabitOperationAsync(
         ClaimsPrincipal user,
         string operation,
@@ -857,20 +859,25 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
         string? filterJson,
         string? confirmationToken,
         CancellationToken cancellationToken,
-        BulkDatedItemDto[]? items = null)
+        BulkDatedItemDto[]? items = null,
+        string? toDate = null)
     {
         try
         {
+            var moveTo = string.IsNullOrWhiteSpace(toDate) ? null : toDate.Trim();
             if (items is { Length: > 0 })
             {
                 if (!string.IsNullOrWhiteSpace(habitIds) || !string.IsNullOrWhiteSpace(filterJson) || !string.IsNullOrWhiteSpace(date))
                     return McpToolHelpers.Error("Send items, or habitIds, date and filterJson, not both.");
-                var dated = await executorBridge.ExecuteAsync(user, operation, new { revised_items = McpToolHelpers.ToArgs(items) }, confirmationToken, cancellationToken);
+                var dated = await executorBridge.ExecuteAsync(user, operation,
+                    new { revised_items = McpToolHelpers.ToArgs(items), to_date = moveTo }, confirmationToken, cancellationToken);
                 return FormatBulkMutationResult(dated);
             }
             var ids = string.IsNullOrWhiteSpace(habitIds) ? [] : McpToolHelpers.ParseGuidCsv(habitIds, "habitIds");
             var filter = string.IsNullOrWhiteSpace(filterJson) ? (JsonElement?)null : McpToolHelpers.ParseJson(filterJson, JsonValueKind.Object, "filterJson");
-            var result = await executorBridge.ExecuteAsync(user, operation, new { habit_ids = ids.Count > 0 ? ids.Select(id => id.ToString()) : null, filter, date }, confirmationToken, cancellationToken);
+            var result = await executorBridge.ExecuteAsync(user, operation,
+                new { habit_ids = ids.Count > 0 ? ids.Select(id => id.ToString()) : null, filter, date, to_date = moveTo },
+                confirmationToken, cancellationToken);
             return FormatBulkMutationResult(result);
         }
         catch (ArgumentException ex)

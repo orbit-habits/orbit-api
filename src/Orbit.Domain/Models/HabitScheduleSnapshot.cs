@@ -21,7 +21,8 @@ public sealed record HabitScheduleSnapshot(
     IReadOnlyList<DayOfWeek> Days,
     HabitSchedule Schedule,
     DateOnly StartDate,
-    IReadOnlyList<int> MonthDays)
+    IReadOnlyList<int> MonthDays,
+    DateOnly? MovedOccurrenceDate)
 {
     public static HabitScheduleSnapshot FromHabit(Habit habit) => new(
         habit.Id,
@@ -41,5 +42,6 @@ public sealed record HabitScheduleSnapshot(
         habit.Days.ToList(),
         habit.Schedule,
         habit.StartDate,
-        habit.MonthDays.ToList());
+        habit.MonthDays.ToList(),
+        habit.MovedOccurrenceDate);
 }

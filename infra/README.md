@@ -46,7 +46,7 @@ The parameter `/orbit/<environment>/api/StagingEval__AccountIds` holds the evalu
 
 `FailedTurnCapture__AccountIds`, in the same path and format, lists the accounts whose failed AI turns the API keeps 30 days. Name only owner and test accounts: turns may go public.
 
-`AI__EvalDailyBudgetUsd` is `0.50` in code and in `production_api_values`. `staging_api_values` sets it to `1.20`. All evaluation accounts of one environment share one UTC daily ceiling that includes unsettled reservations. This holds when `astra_eval_unmetered` is on. A reservation error prevents the dispatch, and a settlement error keeps the reservation.
+`AI__EvalDailyBudgetUsd` is `0.50` in code and in `production_api_values`. `staging_api_values` sets it to `1.20`. All evaluation accounts of one environment share one UTC daily ceiling that includes unsettled reservations. This holds when `ai_eval_unmetered` is on. A reservation error prevents the dispatch, and a settlement error keeps the reservation.
 
 ## Windows push credentials
 
@@ -72,7 +72,7 @@ Each image build restores the packages again and uses no GitHub Actions layer ca
 
 The staging job builds the selected commit once. It records `payload.image_digest` in a successful GitHub staging deployment. The production job reads that record and does not build the commit again.
 
-Production keeps the main-only selection and the healthy staging admission.
+Production takes a commit of `main`, or of a `hotfix/<name>` branch (see [One repair without the rest of main](#one-repair-without-the-rest-of-main)). Both need the healthy staging admission.
 
 The override `force_unstaged` bypasses the staging admission. It promotes a successful staging digest record when the registry gives that image. Without such a record or image, it builds the commit again. A normal release then stops, so release that commit to staging again.
 
@@ -154,6 +154,17 @@ gh workflow run guards.yml --ref main --repo orbit-habits/orbit-api
 
 Wait until both runs succeed and their `head_sha` equals the selected SHA. Then run Release API again. If `main` moved on, select the new commit.
 
+### One repair without the rest of main
+
+Use a hotfix when a repair must reach production and the rest of `main` must wait, for example for the evaluation of the AI.
+
+1. Merge the repair into `main` as one pull request.
+2. Make the branch `hotfix/<name>` from the commit that production serves, and cherry-pick the merged commit.
+3. Dispatch `test.yml` and `guards.yml` on that branch.
+4. Run Release API for `staging`, then for `production`, with that branch and its full SHA.
+
+Admission refuses the hotfix when it does not start at the production commit, when a commit of it is not on `main`, or when it changes a migration or the AI code. Keep the branch until the next release of `main`, because that release compares with its commit.
+
 The workflow records the status `api-staging-smoke` only after the health, image, and smoke checks pass. `force_unstaged` needs `override_reason` and does not bypass CI or the export gate.
 
 Set the GitHub secrets `SMOKE_TEST_EMAIL`, `SMOKE_TEST_CODE`, and `SMOKE_BOT_BYPASS` in the environments `staging` and `production`. The staging account and its six-digit code also live in `/orbit/staging/api/TEST_ACCOUNTS`. After a staging reseed, provision the staging account again if it is absent.
@@ -195,4 +206,4 @@ The environment `render-operations` needs the secrets `RENDER_API_KEY`, `CLOUDFL
 
 ## Landing content security policy
 
-Both static sites send a Terraform CSP header that enforces the policy by default. The variable `staging_landing_csp_report_only` in `infra/landing-csp.tf` switches the staging site to the report-only header. `infra/landing-csp.tf` hashes the inline font styles and the exact style attributes. A data block such as `application/ld+json` needs no hash. `infra/fixtures/landing-inline-blocks.json` holds the bytes that the hashes come from. Compute the hashes again when the inline bytes change. Never add `unsafe-inline`.
+Both static sites send a Terraform CSP header that enforces the policy by default. The variable `staging_landing_csp_report_only` in `infra/landing-csp.tf` switches the staging site to the report-only header. The page has no inline style and no inline script, so the policy holds no hash. A data block such as `application/ld+json` needs none. Put each style in a file of the site. Never add `unsafe-inline`.

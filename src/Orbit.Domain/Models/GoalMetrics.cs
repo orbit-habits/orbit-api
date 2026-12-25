@@ -13,4 +13,5 @@ public record LinkedHabitAdherence(
     string HabitTitle,
     decimal WeeklyCompletionRate,
     decimal MonthlyCompletionRate,
-    int CurrentStreak);
+    int CurrentStreak,
+    bool HasRate = true);

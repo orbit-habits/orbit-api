@@ -603,8 +603,8 @@ public class HabitMetricsCalculatorTests
 
         metrics.CurrentStreak.Should().Be(1);
         metrics.LongestStreak.Should().Be(1);
-        metrics.WeeklyCompletionRate.Should().Be(50);
-        metrics.MonthlyCompletionRate.Should().Be(50);
+        metrics.WeeklyCompletionRate.Should().Be(100);
+        metrics.MonthlyCompletionRate.Should().Be(100);
     }
 
     [Fact]
@@ -1067,5 +1067,23 @@ public class HabitMetricsCalculatorTests
 
         metrics.CurrentStreak.Should().Be(3);
         metrics.LongestStreak.Should().Be(3);
+    }
+
+    [Fact]
+    public void Calculate_LegacyWeeklyHabitDoneOnOtherDaysOfTheWeek_KeepsItsHistory()
+    {
+        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring,
+            ValidUserId, "Call home", FrequencyUnit.Week, 1, DueDate: new DateOnly(2026, 12, 25))).Value;
+        foreach (var date in new[] { new DateOnly(2026, 12, 6), new DateOnly(2026, 12, 8), new DateOnly(2026, 12, 17) })
+            habit.Log(date, advanceDueDate: false);
+        typeof(Habit).GetProperty(nameof(Habit.CreatedAtUtc))!
+            .SetValue(habit, new DateTime(2026, 12, 4, 0, 0, 0, DateTimeKind.Utc));
+        typeof(Habit).GetProperty(nameof(Habit.ScheduledStartDate))!.SetValue(habit, null);
+
+        var metrics = HabitMetricsCalculator.Calculate(habit, new DateOnly(2026, 12, 24), 1);
+
+        metrics.CurrentStreak.Should().Be(3);
+        metrics.LongestStreak.Should().Be(3);
+        metrics.MonthlyCompletionRate.Should().Be(100);
     }
 }

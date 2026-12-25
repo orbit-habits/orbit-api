@@ -195,13 +195,14 @@ public partial class ReminderSchedulerService(
         var relativeHabits = await dbContext.Habits
             .AsNoTracking()
             .Where(h => h.UserId == userId && !h.IsCompleted && h.Schedule != HabitSchedule.General && h.ReminderEnabled && h.RepeatIntervalMinutes == null && h.DueTime != null
-                && h.NextDueDate <= maxLocalDate
+                && (h.NextDueDate <= maxLocalDate || h.MovedOccurrenceDate <= maxLocalDate)
                 && (!h.EndDate.HasValue || h.EndDate.Value >= minLocalDate))
             .LoadReminderPageAsync(ct);
         var scheduledHabits = await dbContext.Habits
             .AsNoTracking()
             .Where(h => h.UserId == userId && !h.IsCompleted && h.Schedule != HabitSchedule.General && h.ReminderEnabled && h.RepeatIntervalMinutes == null && h.DueTime == null
-                && h.NextDueDate <= DateOnly.FromDateTime(nowUtc.AddDays(2))
+                && (h.NextDueDate <= DateOnly.FromDateTime(nowUtc.AddDays(2))
+                    || h.MovedOccurrenceDate <= DateOnly.FromDateTime(nowUtc.AddDays(2)))
                 && (!h.EndDate.HasValue || h.EndDate.Value >= minLocalDate))
             .LoadReminderPageAsync(ct);
         scheduledHabits = scheduledHabits.Where(h => h.ScheduledReminders.Count > 0).ToList();

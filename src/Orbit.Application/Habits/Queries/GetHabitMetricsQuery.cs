@@ -40,7 +40,8 @@ public class GetHabitMetricsQueryHandler(
             user.WeekStartDay,
             userTimeZone);
         var (period, series) = PeriodAnalyticsCalculator.Calculate([habit],
-            new(request.DateFrom ?? today.AddDays(-29), request.DateTo ?? today), userTimeZone, user.WeekStartDay);
+            new(request.DateFrom ?? today.AddDays(-29), request.DateTo ?? today), userTimeZone, user.WeekStartDay,
+            today, HabitStart);
         return Result.Success(metrics with
         {
             HabitId = habit.Id,
@@ -57,5 +58,10 @@ public class GetHabitMetricsQueryHandler(
             })
         });
 
+        DateOnly HabitStart(Habit owner) => HabitMetricsCalculator.ResolveHabitStartDate(
+            owner,
+            owner.Logs.Select(log => new HabitMetricLog(log.HabitId, log.Date, log.Value, log.IsDeleted)).ToList(),
+            user.WeekStartDay,
+            userTimeZone);
     }
 }

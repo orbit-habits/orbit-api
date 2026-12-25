@@ -171,7 +171,7 @@ public class GoalReviewToolTests
             item.ProgressPercentage.Should().Be(0);
             item.DaysToDeadline.Should().Be(3);
             item.LinkedHabits.Should().ContainSingle().Which.Title.Should().Be("Read daily");
-            result.EntityName.Should().Contain("Linked habit: \"Read daily\" | Weekly: 0% | Streak: 0d");
+            result.EntityName.Should().Contain("Linked habit: \"Read daily\" | Weekly: no rate yet | Streak: 0d");
         }
     }
 

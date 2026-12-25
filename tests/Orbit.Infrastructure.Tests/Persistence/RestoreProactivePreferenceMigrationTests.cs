@@ -86,10 +86,12 @@ public sealed class RestoreProactivePreferenceMigrationTests
             await context.Database.ExecuteSqlRawAsync(command.CommandText);
         context.ChangeTracker.Clear();
 
-        var users = await context.Users.IgnoreQueryFilters().ToDictionaryAsync(user => user.Id);
-        users[unset.Id].ProactiveAiEnabled.Should().BeTrue();
-        users[disabled.Id].ProactiveAiEnabled.Should().BeFalse();
-        users[enabled.Id].ProactiveAiEnabled.Should().BeTrue();
+        var users = await context.Users.IgnoreQueryFilters()
+            .Select(user => new { user.Id, Stored = EF.Property<bool>(user, LegacyUserColumns.ProactiveAiEnabled) })
+            .ToDictionaryAsync(user => user.Id, user => user.Stored);
+        users[unset.Id].Should().BeTrue();
+        users[disabled.Id].Should().BeFalse();
+        users[enabled.Id].Should().BeTrue();
         var nullWrite = () => context.Database.ExecuteSqlInterpolatedAsync(
             $"UPDATE \"Users\" SET \"ProactiveAstraEnabled\" = NULL WHERE \"Id\" = {enabled.Id}");
         await nullWrite.Should().ThrowAsync<SqliteException>().WithMessage("*NOT NULL constraint failed: Users.ProactiveAstraEnabled*");
@@ -98,7 +100,8 @@ public sealed class RestoreProactivePreferenceMigrationTests
         await context.Database.ExecuteSqlInterpolatedAsync(
             $"UPDATE \"Users\" SET \"Name\" = 'Updated' WHERE \"Id\" = {enabled.Id}");
         context.ChangeTracker.Clear();
-        (await context.Users.SingleAsync(user => user.Id == enabled.Id)).ProactiveAiEnabled.Should().BeFalse();
+        (await context.Users.Where(user => user.Id == enabled.Id)
+            .Select(user => EF.Property<bool>(user, LegacyUserColumns.ProactiveAiEnabled)).SingleAsync()).Should().BeFalse();
 
         await using var metadata = context.Database.GetDbConnection().CreateCommand();
         metadata.CommandText = "SELECT \"notnull\", dflt_value FROM pragma_table_info('Users') WHERE name = 'ProactiveAstraEnabled'";

@@ -41,8 +41,8 @@ public partial class McpWritePersistenceTests
             var text = (await tools.GetHabitMetrics(principal, habit.Id.ToString())).AsText();
 
             text.Should().Contain("Total Completions: 8\n");
-            text.Should().Contain("Weekly Completion Rate: 38%\n");
-            text.Should().Contain("Monthly Completion Rate: 26%\n");
+            text.Should().Contain("Weekly Completion Rate: 43%\n");
+            text.Should().Contain("Monthly Completion Rate: 27%\n");
         }
         finally
         {

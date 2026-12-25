@@ -39,12 +39,14 @@ public sealed class GetPeriodAnalyticsQueryHandler(
             q => q.Include(h => h.Tags).Include(h => h.Logs.Where(l => !l.IsDeleted && l.Date >= first && l.Date <= last)).AsSplitQuery(), ct);
         if (request.HabitId.HasValue && rows.Count == 0)
             return Result.Failure<PeriodAnalyticsResponse>(ErrorMessages.HabitNotFound);
+        rows = await WithWholeTurnsAsync(rows, first, last, user.WeekStartDay, ct);
         var selected = rows.Where(h => string.IsNullOrWhiteSpace(request.Search) || HabitNameMatcher.Matches(h.Title, request.Search))
             .Where(h => string.IsNullOrWhiteSpace(request.Tag) || h.Tags.Any(t => HabitNameMatcher.Matches(t.Name, request.Tag)))
             .OrderBy(h => h.Id).ToList();
         var legacySelected = selected.Where(h => request.HabitId.HasValue || h.ParentHabitId is null).ToList();
         var zone = TimeZoneHelper.FindTimeZone(user.TimeZone);
-        var (current, series) = PeriodAnalyticsCalculator.Calculate(legacySelected, window, zone, user.WeekStartDay);
+        var today = HabitMetricsCalculator.GetUserToday(user);
+        var (current, series) = PeriodAnalyticsCalculator.Calculate(legacySelected, window, zone, user.WeekStartDay, today);
         current = current with { CompletedHabits = PeriodAnalyticsCalculator.CountCompletedHabits(selected, window) };
         var value = PeriodAnalyticsCalculator.Value(current, request.Metric);
         var unit = request.Metric switch
@@ -56,7 +58,7 @@ public sealed class GetPeriodAnalyticsQueryHandler(
         PeriodComparisonCard? comparison = null;
         if (baseline is not null)
         {
-            var (previous, _) = PeriodAnalyticsCalculator.Calculate(legacySelected, baseline, zone, user.WeekStartDay);
+            var (previous, _) = PeriodAnalyticsCalculator.Calculate(legacySelected, baseline, zone, user.WeekStartDay, today);
             previous = previous with { CompletedHabits = PeriodAnalyticsCalculator.CountCompletedHabits(selected, baseline) };
             var previousValue = PeriodAnalyticsCalculator.Value(previous, request.Metric);
             comparison = new(request.Metric, unit, current, previous, value, previousValue, value - previousValue,
@@ -77,6 +79,27 @@ public sealed class GetPeriodAnalyticsQueryHandler(
         var habitTitle = TitleOfCounted(request, request.Metric == "completedHabits" ? selected : legacySelected);
         return Result.Success(new PeriodAnalyticsResponse(
             new(request.Metric, unit, value, current, series, request.HabitId, HabitTitle: habitTitle), comparison, revision));
+    }
+
+    /// <summary>
+    /// A window can open in the middle of a week, month or year of a habit. The habits with such a turn are read again,
+    /// together in one query, with the logs from the first day of that turn.
+    /// </summary>
+    private async Task<IReadOnlyList<Habit>> WithWholeTurnsAsync(
+        IReadOnlyList<Habit> rows, DateOnly first, DateOnly last, int weekStartDay, CancellationToken ct)
+    {
+        var turnStarts = rows.Where(habit => !habit.IsBadHabit && HabitTurns.CountsByCalendarPeriod(habit))
+            .ToDictionary(habit => habit.Id, habit => HabitTurns.StartOf(habit, first, weekStartDay));
+        var ids = turnStarts.Where(turn => turn.Value < first).Select(turn => turn.Key).ToList();
+        if (ids.Count == 0)
+            return rows;
+
+        var earliest = ids.Min(id => turnStarts[id]);
+        var whole = (await habits.FindAsync(habit => ids.Contains(habit.Id),
+                q => q.Include(h => h.Tags)
+                    .Include(h => h.Logs.Where(l => !l.IsDeleted && l.Date >= earliest && l.Date <= last)).AsSplitQuery(), ct))
+            .ToDictionary(habit => habit.Id);
+        return rows.Select(habit => ids.Contains(habit.Id) ? whole.GetValueOrDefault(habit.Id, habit) : habit).ToList();
     }
 
     /// <summary>

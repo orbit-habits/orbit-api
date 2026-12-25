@@ -73,11 +73,21 @@ public static partial class WebApplicationExtensions
         app.MapOrbitEndpoints();
     }
 
+    /// <summary>
+    /// Maps every endpoint. An <c>/api</c> request that matches no route gets 404 for any caller, so a retired route such as
+    /// the old iPhone list answers 404 instead of the 401 that the fallback authorization policy gives an unmatched request.
+    /// Any other unmatched path keeps that 401.
+    /// </summary>
     internal static void MapOrbitEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapControllers();
         app.MapMcp("/mcp").RequireCors("ThirdParty").AllowAnonymous();
         app.MapOrbitHealthChecks();
+        app.MapFallback("api/{**path}", context =>
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return Task.CompletedTask;
+        }).AllowAnonymous().ExcludeFromDescription();
     }
 
     internal const string StripeHealthCheckName = "stripe-webhook-version";

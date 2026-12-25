@@ -26,6 +26,10 @@ public class FeatureFlagManagementService(
     {
         if (!await IsAdminAsync(request.AdminId, cancellationToken))
             return Result.Failure<AdminFeatureFlag>(error: "Unknown tool: 'manage_feature_flags'", errorCode: ErrorCodes.NoPermission);
+        if (LegacyAiNames.NewFlagKey(request.Key) is { } newKey)
+            return Result.Failure<AdminFeatureFlag>(
+                error: $"Feature flag {request.Key} was renamed to {newKey}. Change {newKey}; it also sets {request.Key} for installed apps.",
+                errorCode: FeatureFlagActions.Renamed);
 
         var flag = await dbContext.AppFeatureFlags.SingleOrDefaultAsync(flag => flag.Key == request.Key, cancellationToken);
         var accounts = new List<User>();
@@ -89,8 +93,10 @@ public class FeatureFlagManagementService(
     private Task<bool> IsAdminAsync(Guid adminId, CancellationToken cancellationToken) =>
         dbContext.Users.IgnoreQueryFilters().AnyAsync(user => user.Id == adminId && user.IsAdmin && !user.IsDeactivated, cancellationToken);
 
+    private static readonly string[] PreviousKeys = [.. LegacyAiNames.FlagKeys.Values];
+
     private IQueryable<AdminFeatureFlag> ReadFlags(string? key = null) => dbContext.AppFeatureFlags.AsNoTracking()
-        .Where(flag => key == null || flag.Key == key).OrderBy(flag => flag.Key)
+        .Where(flag => (key == null || flag.Key == key) && !PreviousKeys.Contains(flag.Key)).OrderBy(flag => flag.Key)
         .Select(flag => new AdminFeatureFlag(flag.Key, flag.Description, flag.Enabled, flag.PlanRequirement,
             dbContext.AppFeatureFlagAccounts.Where(target => target.FlagKey == flag.Key)
                 .Join(dbContext.Users.IgnoreQueryFilters(), target => target.UserId, user => user.Id, (target, user) => user.Email)

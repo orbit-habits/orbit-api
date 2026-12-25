@@ -96,6 +96,43 @@ public class ProfileControllerTests
         result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(400);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SetProactiveAi_EachPathSendsTheValueAndReturnsNoContent(bool enabled)
+    {
+        _mediator.Send(Arg.Any<SetProactiveAiEnabledCommand>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Success());
+        var request = new ProfileController.SetProactiveAiEnabledRequest(enabled);
+
+        var current = await _controller.SetProactiveAi(request, CancellationToken.None);
+#pragma warning disable CS0618
+        var previous = await _controller.SetProactiveAiPreviousPath(request, CancellationToken.None);
+#pragma warning restore CS0618
+
+        current.Should().BeOfType<NoContentResult>();
+        previous.Should().BeOfType<NoContentResult>();
+        await _mediator.Received(2).Send(
+            Arg.Is<SetProactiveAiEnabledCommand>(c => c.UserId == UserId && c.Enabled == enabled),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public void SetProactiveAi_ServesTheNewPathAndTheDeprecatedPreviousPath()
+    {
+        var current = typeof(ProfileController).GetMethod(nameof(ProfileController.SetProactiveAi))!;
+#pragma warning disable CS0618
+        var previous = typeof(ProfileController).GetMethod(nameof(ProfileController.SetProactiveAiPreviousPath))!;
+#pragma warning restore CS0618
+
+        current.GetCustomAttributes(typeof(HttpPutAttribute), false).Cast<HttpPutAttribute>()
+            .Single().Template.Should().Be("proactive-ai");
+        current.GetCustomAttributes(typeof(ObsoleteAttribute), false).Should().BeEmpty();
+        previous.GetCustomAttributes(typeof(HttpPutAttribute), false).Cast<HttpPutAttribute>()
+            .Single().Template.Should().Be("proactive-astra");
+        previous.GetCustomAttributes(typeof(ObsoleteAttribute), false).Should().ContainSingle();
+    }
+
     [Fact]
     public async Task SetAiSummary_Success_ReturnsNoContent()
     {

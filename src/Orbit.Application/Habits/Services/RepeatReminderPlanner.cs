@@ -38,7 +38,7 @@ public static class RepeatReminderPlanner
             var date = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(candidateAtUtc, zone));
             if (date.DayNumber > lastDayNumber || habit.EndDate is { } end && date > end)
                 return null;
-            var start = habit.NextDueDate;
+            var start = HabitScheduleService.OpenFrom(habit);
             if (date < start)
             {
                 if (RepeatReminderClock.LocalInstant(start.ToDateTime(TimeOnly.MinValue), zone) is not { } startAt)

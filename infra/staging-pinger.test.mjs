@@ -5,7 +5,7 @@ import worker from "./workers/staging-pinger.mjs"
 
 const instant = time => Date.parse(`2026-09-30T${time}Z`)
 
-function setup(t, time = "11:00:00") {
+function setup(t, time = "17:00:00") {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: instant(time) })
   const logs = []
   const errors = []
@@ -33,8 +33,10 @@ test("Terraform schedules every five minutes across exactly the Sao Paulo window
       for (let minute = 0; minute < 60; minute += 5) minutes.push(hour * 60 + minute)
     }
   }
-  const expected = Array.from({ length: 192 }, (_, index) => (11 * 60 + index * 5) % 1440)
+  const expected = Array.from({ length: 120 }, (_, index) => (17 * 60 + index * 5) % 1440)
   assert.deepEqual(minutes.sort((a, b) => a - b), expected.sort((a, b) => a - b))
+  const freeHoursOfAMonth = 750
+  assert.ok(minutes.length / 12 * 31 < freeHoursOfAMonth / 2, "the pinger leaves more than half of the free hours of Render to the other services")
 })
 
 for (const [time, allowed] of [
@@ -42,8 +44,8 @@ for (const [time, allowed] of [
   ["02:55:00", true],
   ["02:59:59", true],
   ["03:00:00", false],
-  ["10:59:59", false],
-  ["11:00:00", true],
+  ["16:59:59", false],
+  ["17:00:00", true],
   ["23:55:00", true],
 ]) {
   test(`scheduled handler ${allowed ? "pings" : "skips"} at ${time} UTC`, async t => {
@@ -63,7 +65,7 @@ test("delayed triggers cannot ping after midnight in Sao Paulo", async t => {
 
 test("a trigger scheduled outside the window cannot ping when delivered inside it", async t => {
   const { requests } = setup(t)
-  await worker.scheduled({ scheduledTime: instant("10:55:00") })
+  await worker.scheduled({ scheduledTime: instant("16:55:00") })
   assert.equal(requests.length, 0)
 })
 
@@ -74,7 +76,7 @@ test("pings only staging without cache or redirect and records the completed req
     t.mock.timers.tick(1200)
     return new Response("Healthy")
   })
-  await worker.scheduled({ scheduledTime: instant("11:00:00") })
+  await worker.scheduled({ scheduledTime: instant("17:00:00") })
   assert.equal(requests.length, 1)
   assert.equal(requests[0].url, "https://api-staging.useorbit.org/health")
   assert.equal(requests[0].method, "GET")
@@ -82,8 +84,8 @@ test("pings only staging without cache or redirect and records the completed req
   assert.equal(requests[0].redirect, "manual")
   assert.deepEqual(logs, [{
     event: "staging-health-ping",
-    scheduledAt: "2026-09-30T11:00:00.000Z",
-    startedAt: "2026-09-30T11:00:00.000Z",
+    scheduledAt: "2026-09-30T17:00:00.000Z",
+    startedAt: "2026-09-30T17:00:00.000Z",
     outcome: "healthy",
     status: 200,
     durationMs: 1200,
@@ -96,7 +98,7 @@ test("pings only staging without cache or redirect and records the completed req
 test("non-success health responses fail the invocation and retain the HTTP status", async t => {
   const { logs, errors } = setup(t)
   t.mock.method(globalThis, "fetch", async () => new Response("Unhealthy", { status: 503 }))
-  await assert.rejects(worker.scheduled({ scheduledTime: instant("11:00:00") }), /HTTP 503/)
+  await assert.rejects(worker.scheduled({ scheduledTime: instant("17:00:00") }), /HTTP 503/)
   assert.deepEqual(logs, [])
   assert.equal(errors.length, 1)
   assert.equal(errors[0].outcome, "failed")
@@ -109,7 +111,7 @@ test("a redirect response fails the invocation instead of being followed", async
     requests.push(new Request(url, options))
     return new Response(null, { status: 301, headers: { location: "https://example.com/health" } })
   })
-  await assert.rejects(worker.scheduled({ scheduledTime: instant("11:00:00") }), /HTTP 301/)
+  await assert.rejects(worker.scheduled({ scheduledTime: instant("17:00:00") }), /HTTP 301/)
   assert.equal(requests.length, 1)
   assert.deepEqual(logs, [])
   assert.equal(errors.length, 1)
@@ -120,7 +122,7 @@ test("network errors fail the invocation and remain visible in logs", async t =>
   const { errors } = setup(t)
   const failure = new Error("Connection failed")
   t.mock.method(globalThis, "fetch", async () => { throw failure })
-  await assert.rejects(worker.scheduled({ scheduledTime: instant("11:00:00") }), error => error === failure)
+  await assert.rejects(worker.scheduled({ scheduledTime: instant("17:00:00") }), error => error === failure)
   assert.equal(errors[0].outcome, "failed")
   assert.match(errors[0].error, /Connection failed/)
 })
@@ -134,7 +136,7 @@ test("a stalled request aborts after 90 seconds and fails the invocation", async
       signal.addEventListener("abort", () => reject(signal.reason), { once: true })
     })
   })
-  const run = worker.scheduled({ scheduledTime: instant("11:00:00") })
+  const run = worker.scheduled({ scheduledTime: instant("17:00:00") })
   const rejected = assert.rejects(run, { name: "AbortError" })
   t.mock.timers.tick(89_999)
   assert.equal(signal.aborted, false)

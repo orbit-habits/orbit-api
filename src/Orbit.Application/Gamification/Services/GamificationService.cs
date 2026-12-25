@@ -141,7 +141,7 @@ public partial class GamificationService(
             .ToList();
         var perfectHabitIds = allUserHabits.Select(h => h.Id).ToList();
         var completedDates = (await repos.HabitLogRepository.ProjectAsync(
-            log => perfectHabitIds.Contains(log.HabitId) && log.Date >= perfectStreakCutoff && log.Date <= today,
+            log => perfectHabitIds.Contains(log.HabitId) && log.Value > 0 && log.Date >= perfectStreakCutoff && log.Date <= today,
             query => query.Select(log => new HabitCompletionDate(log.HabitId, log.Date)).Distinct(), ct))
             .Select(log => (log.HabitId, log.Date))
             .ToHashSet();
@@ -154,7 +154,7 @@ public partial class GamificationService(
         var totalLogCount = earned.Contains(AchievementDefinitions.Liftoff) && earned.Contains(AchievementDefinitions.Unstoppable)
             ? 0
             : await repos.HabitLogRepository.CountAsync(
-                l => allHabitIds.Contains(l.HabitId) && l.Date >= totalLogCutoff, ct);
+                l => allHabitIds.Contains(l.HabitId) && l.Value > 0 && l.Date >= totalLogCutoff, ct);
 
         var timeOfDayCounts = await TimeOfDayAchievementCounts.ReadAsync(repos.HabitLogRepository, allHabitIds,
             earned, TimeZoneHelper.FindTimeZone(user.TimeZone), ct);

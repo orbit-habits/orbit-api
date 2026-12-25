@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Orbit.Application.Habits.Services;
 using System.Text.Json.Serialization;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
@@ -183,9 +184,10 @@ public static partial class HabitListCardBuilder
                 return StatusNone;
             if (habit.Schedule == HabitSchedule.General)
                 return StatusGeneral;
-            if (habit.NextDueDate < today)
+            var due = HabitScheduleService.DisplayDueDate(habit);
+            if (due < today)
                 return StatusOverdue;
-            return habit.NextDueDate == today ? StatusToday : StatusNone;
+            return due == today ? StatusToday : StatusNone;
         }
 
         if (todayFacts.DoneTodayIds.Contains(habit.Id))

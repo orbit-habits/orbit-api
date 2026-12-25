@@ -166,7 +166,7 @@ public sealed partial class DistributedRateLimitFilter(
         string.Equals(policyName, "auth", StringComparison.OrdinalIgnoreCase) && SendCodeQuotaFilter.IsTestAccount(actionArguments);
 
     private static readonly HashSet<string> EmailPartitionedPolicies =
-        new(StringComparer.OrdinalIgnoreCase) { "auth", "waitlist" };
+        new(StringComparer.OrdinalIgnoreCase) { "auth" };
 
     /// <summary>
     /// Anonymous email requests consume both the per-account bucket and the policy's IP bucket.

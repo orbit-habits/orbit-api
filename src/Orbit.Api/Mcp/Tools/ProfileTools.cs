@@ -24,7 +24,7 @@ public class ProfileTools(IMediator mediator, McpExecutorBridge executorBridge)
             if (result.IsFailure)
                 return McpToolHelpers.Error($"Error: {result.Error}");
             var p = result.Value;
-            return McpToolHelpers.Text($"Name: {p.Name}\n" + $"Email: {p.Email}\n" + $"Plan: {p.Plan}{(p.HasProAccess ? " (Pro)" : "")}\n" + (p.IsTrialActive ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"Trial ends: {p.TrialEndsAt:yyyy-MM-dd}\n") : "") + (p.TimeZone is not null ? $"Timezone: {p.TimeZone}\n" : "") + (p.Language is not null ? $"Language: {p.Language}\n" : "") + $"AI Messages ({p.AiMessagesPeriod}): {p.AiMessagesUsed}/{p.AiMessagesLimit}\n" + $"AI Messages reset: {p.AiMessagesResetsAt:O}\n" + $"Level: {p.Level} ({p.LevelTitle}) - {p.TotalXp} XP\n" + $"Week starts on: {(p.WeekStartDay == 0 ? "Sunday" : "Monday")}\n" + $"Clock: {(p.Uses24HourClock ? "24-hour" : "12-hour")}");
+            return McpToolHelpers.Text($"Name: {p.Name}\n" + $"Email: {p.Email}\n" + $"Plan: {(p.HasProAccess ? "Pro" : "Free")}\n" + (p.IsTrialActive ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"Trial ends: {p.TrialEndsAt:yyyy-MM-dd}\n") : "") + (p.TimeZone is not null ? $"Timezone: {p.TimeZone}\n" : "") + (p.Language is not null ? $"Language: {p.Language}\n" : "") + $"AI Messages ({p.AiMessagesPeriod}): {p.AiMessagesUsed}/{p.AiMessagesLimit}\n" + $"AI Messages reset: {p.AiMessagesResetsAt:O}\n" + $"Level: {p.Level} ({p.LevelTitle}) - {p.TotalXp} XP\n" + $"Week starts on: {(p.WeekStartDay == 0 ? "Sunday" : "Monday")}\n" + $"Clock: {(p.Uses24HourClock ? "24-hour" : "12-hour")}");
         }
         catch (ArgumentException ex)
         {
@@ -123,15 +123,24 @@ public class ProfileTools(IMediator mediator, McpExecutorBridge executorBridge)
         }
     }
 
-    [McpServerTool(Name = "set_proactive_astra"), Description("Enable or disable proactive push check-ins. Requires Pro; in-app items remain available.")]
-    public async Task<CallToolResult> SetProactiveAi(
+    [McpServerTool(Name = "set_proactive_ai"), Description("Enable or disable proactive push check-ins. Requires Pro; in-app items remain available.")]
+    public Task<CallToolResult> SetProactiveAi(
         ClaimsPrincipal user,
         [Description("True to enable, false to disable")] bool enabled,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) => SetProactiveCheckIns(user, enabled, cancellationToken);
+
+    /// <summary>The previous name of <c>set_proactive_ai</c>: an MCP client calls a tool by its name, so it stays until the contract stage.</summary>
+    [McpServerTool(Name = "set_proactive_astra"), Description("Deprecated name of set_proactive_ai. Enable or disable proactive push check-ins. Requires Pro; in-app items remain available.")]
+    public Task<CallToolResult> SetProactiveAiPreviousName(
+        ClaimsPrincipal user,
+        [Description("True to enable, false to disable")] bool enabled,
+        CancellationToken cancellationToken = default) => SetProactiveCheckIns(user, enabled, cancellationToken);
+
+    private async Task<CallToolResult> SetProactiveCheckIns(ClaimsPrincipal user, bool enabled, CancellationToken cancellationToken)
     {
         try
         {
-            var result = await executorBridge.ExecuteAsync(user, "set_proactive_astra", new { enabled }, confirmationToken: null, cancellationToken);
+            var result = await executorBridge.ExecuteAsync(user, "set_proactive_ai", new { enabled }, confirmationToken: null, cancellationToken);
             if (!result.Succeeded)
                 return McpToolHelpers.Error(result.Message);
             return enabled ? McpToolHelpers.Text("Proactive check-ins enabled") : McpToolHelpers.Text("Proactive check-ins disabled");

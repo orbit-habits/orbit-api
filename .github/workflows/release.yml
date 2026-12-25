@@ -80,8 +80,8 @@ jobs:
             echo '::error::Select a branch name'
             exit 1
           fi
-          if [ "$RELEASE_ENVIRONMENT" = production ] && [ "$RELEASE_BRANCH" != main ]; then
-            echo '::error::Production releases require branch main'
+          if [ "$RELEASE_ENVIRONMENT" = production ] && [ "$RELEASE_BRANCH" != main ] && [[ ! "$RELEASE_BRANCH" =~ ^hotfix/[a-z0-9-]+$ ]]; then
+            echo '::error::Select branch main, or a hotfix/<name> branch, for a production release'
             exit 1
           fi
           git check-ref-format "refs/heads/$RELEASE_BRANCH"
@@ -121,11 +121,19 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
 
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+
+      - name: Require a hotfix of the production commit
+        if: startsWith(inputs.branch, 'hotfix/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT_SHA: ${{ steps.commit.outputs.sha }}
+        run: node .github/scripts/release-admission.mjs hotfix
 
       - name: Require green release CI
         env:
@@ -133,6 +141,7 @@ jobs:
           COMMIT_SHA: ${{ steps.commit.outputs.sha }}
           FORCE_UNSTAGED: ${{ inputs.force_unstaged }}
           OVERRIDE_REASON: ${{ inputs.override_reason }}
+          RELEASE_BRANCH: ${{ inputs.branch }}
         run: node .github/scripts/release-admission.mjs ci
 
   production:

@@ -62,20 +62,23 @@ public class AgentCatalogServiceTests
         tool.SchemaCalls.Should().Be(1, "all operation views must share the catalog's schema cache");
     }
 
-    [Fact]
-    public void ProactiveAiTool_UsesExistingProCapabilityAndAiSettingsScope()
+    [Theory]
+    [InlineData(typeof(Orbit.Application.Chat.Tools.Implementations.SetProactiveAiTool), "set_proactive_ai")]
+    [InlineData(typeof(Orbit.Application.Chat.Tools.Implementations.SetProactiveAiPreviousNameTool), "set_proactive_astra")]
+    public void ProactiveAiTool_EachNameUsesTheProCapabilityAndAiSettingsScope(Type toolType, string name)
     {
-        var tool = (IAiTool)RuntimeHelpers.GetUninitializedObject(
-            typeof(Orbit.Application.Chat.Tools.Implementations.SetProactiveAiTool));
+        var tool = (IAiTool)RuntimeHelpers.GetUninitializedObject(toolType);
         var catalog = new AgentCatalogService([tool]);
 
-        var capability = catalog.GetCapabilityByChatTool("set_proactive_astra");
+        tool.Name.Should().Be(name);
+        var capability = catalog.GetCapabilityByChatTool(name);
         capability.Should().NotBeNull();
         capability!.Id.Should().Be(AgentCapabilityIds.ProfileProactiveAiWrite);
+        catalog.GetCapabilityByMcpTool(name).Should().BeSameAs(capability);
         capability.PlanRequirement.Should().Be("Pro");
         capability.Scope.Should().Be(AgentScopes.WriteAiSettings);
-        capability.ControllerActionKeys.Should().Contain("ProfileController.SetProactiveAi");
-        var operation = catalog.GetOperation("set_proactive_astra");
+        capability.ControllerActionKeys.Should().Contain(["ProfileController.SetProactiveAi", "ProfileController.SetProactiveAiPreviousPath"]);
+        var operation = catalog.GetOperation(name);
         operation.Should().NotBeNull();
         operation!.CapabilityId.Should().Be(capability.Id);
         operation.IsMutation.Should().BeTrue();

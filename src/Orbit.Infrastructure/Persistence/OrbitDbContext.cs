@@ -296,7 +296,6 @@ public class OrbitDbContext : DbContext
         ConfigurePendingClarificationEntity(modelBuilder);
         modelBuilder.Entity<IssuedAiBlock>(entity =>
         {
-            entity.ToTable("IssuedAstraBlocks");
             entity.HasIndex(block => new { block.UserId, block.CreatedAtUtc });
             entity.HasIndex(block => block.ExpiresAtUtc);
             entity.Property(block => block.Form).HasMaxLength(16);
@@ -796,11 +795,11 @@ public class OrbitDbContext : DbContext
 
             entity.HasData(
                 new { Key = "gamification_free_tier", Enabled = false, PlanRequirement = (string?)null, Description = (string?)"Unlock gamification for free accounts", UpdatedAtUtc = new DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Utc) },
-                new { Key = "astra_block_first", Enabled = false, PlanRequirement = (string?)null, Description = (string?)"Compose negotiated Astra answers from successful typed results", UpdatedAtUtc = new DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Utc) },
-                new { Key = "astra_eval_trace", Enabled = false, PlanRequirement = (string?)null, Description = (string?)"Opt-in tool-call traces for Astra evaluation accounts", UpdatedAtUtc = new DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Utc) },
-                new { Key = "astra_eval_unmetered", Enabled = false, PlanRequirement = (string?)null, Description = (string?)"Staging-only allowance exemption for Astra evaluation accounts", UpdatedAtUtc = new DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Utc) },
+                new { Key = "ai_block_first", Enabled = false, PlanRequirement = (string?)null, Description = (string?)"Compose negotiated AI answers from successful typed results", UpdatedAtUtc = new DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Utc) },
+                new { Key = "ai_eval_trace", Enabled = false, PlanRequirement = (string?)null, Description = (string?)"Opt-in tool-call traces for AI evaluation accounts", UpdatedAtUtc = new DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Utc) },
+                new { Key = "ai_eval_unmetered", Enabled = false, PlanRequirement = (string?)null, Description = (string?)"Staging-only allowance exemption for AI evaluation accounts", UpdatedAtUtc = new DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Utc) },
                 new { Key = "offline_mode", Enabled = true, PlanRequirement = (string?)null, Description = (string?)"Enable offline mode with background sync", UpdatedAtUtc = new DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Utc) },
-                new { Key = "astra_conversation_recording", Enabled = false, PlanRequirement = (string?)null, Description = (string?)"Store encrypted Astra conversations and private images for server history after privacy disclosure is published", UpdatedAtUtc = new DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Utc) },
+                new { Key = "ai_conversation_recording", Enabled = false, PlanRequirement = (string?)null, Description = (string?)"Store encrypted AI conversations and private images for server history after privacy disclosure is published", UpdatedAtUtc = new DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Utc) },
                 new { Key = "ai_chat", Enabled = true, PlanRequirement = (string?)"Free", Description = (string?)"AI chat assistant", UpdatedAtUtc = new DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Utc) },
                 new { Key = "ai_summary", Enabled = true, PlanRequirement = (string?)"Pro", Description = (string?)"AI daily summary", UpdatedAtUtc = new DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Utc) },
                 new { Key = "ai_retrospective", Enabled = true, PlanRequirement = (string?)"Pro", Description = (string?)"AI retrospective analysis", UpdatedAtUtc = new DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Utc) },
@@ -866,8 +865,10 @@ public class OrbitDbContext : DbContext
             entity.Property(u => u.SubscriptionExpiresAtUtc).HasColumnName("PlanExpiresAt");
             entity.Property(u => u.StripeRenewalStoppedByDeletion).HasDefaultValue(false);
             entity.Property(u => u.PlayRenewalStoppedByDeletion).HasDefaultValue(false);
-            entity.Property(u => u.ProactiveAiEnabled).HasColumnName("ProactiveAstraEnabled").HasDefaultValue(true).ValueGeneratedNever();
-            entity.Property(u => u.HasTriedAi).HasColumnName("HasTriedAstra");
+            entity.Property(u => u.ProactiveAiEnabled).HasDefaultValue(true).ValueGeneratedNever();
+            entity.Property(u => u.HasTriedAi);
+            entity.Property<bool>(LegacyUserColumns.ProactiveAiEnabled).HasDefaultValue(true).ValueGeneratedNever();
+            entity.Property<bool>(LegacyUserColumns.HasTriedAi);
             entity.Property(u => u.PublicProfileSlug).HasMaxLength(32);
             entity.Property(u => u.MascotMotionEnabled).HasDefaultValue(true).ValueGeneratedNever();
 
@@ -1154,8 +1155,28 @@ public class OrbitDbContext : DbContext
         }
     }
 
+    /// <summary>
+    /// Stores each renamed user value in its previous column too, because an instance of the previous release reads only that
+    /// column while a rolling deploy runs both releases. https://render.com/docs/deploys#zero-downtime-deploys
+    /// </summary>
+    private void WriteLegacyUserColumns()
+    {
+        foreach (var entry in ChangeTracker.Entries<User>().Where(entry => entry.State is EntityState.Added or EntityState.Modified))
+        {
+            WriteLegacyColumn(entry.Property(user => user.ProactiveAiEnabled), entry.Property<bool>(LegacyUserColumns.ProactiveAiEnabled));
+            WriteLegacyColumn(entry.Property(user => user.HasTriedAi), entry.Property<bool>(LegacyUserColumns.HasTriedAi));
+        }
+    }
+
+    private static void WriteLegacyColumn(PropertyEntry<User, bool> current, PropertyEntry<User, bool> legacy)
+    {
+        legacy.CurrentValue = current.CurrentValue;
+        if (current.IsModified) legacy.IsModified = true;
+    }
+
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
+        WriteLegacyUserColumns();
         var owners = CacheOwners();
         if (owners.Habits.Length > 0)
             owners.Users.UnionWith(Habits.IgnoreQueryFilters().Where(habit => owners.Habits.Contains(habit.Id)).Select(habit => habit.UserId));
@@ -1189,6 +1210,7 @@ public class OrbitDbContext : DbContext
         cancellationToken.ThrowIfCancellationRequested();
         if (Database.CurrentTransaction is not null && TransactionCompletionToken is { } completionToken)
             cancellationToken = completionToken;
+        WriteLegacyUserColumns();
         var nowAtUtc = DateTime.UtcNow;
         foreach (var entry in ChangeTracker.Entries<ITimestamped>().Where(entry => entry.State is EntityState.Modified or EntityState.Added))
             entry.Entity.UpdatedAtUtc = nowAtUtc;

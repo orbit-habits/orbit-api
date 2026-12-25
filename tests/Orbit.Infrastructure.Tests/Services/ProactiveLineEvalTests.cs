@@ -7,7 +7,7 @@ using Orbit.Infrastructure.Services;
 
 namespace Orbit.Infrastructure.Tests.Services;
 
-/// <summary>Replays <c>evals/astra/proactive-line.json</c> against the real template and the real guard, with no provider call.</summary>
+/// <summary>Replays <c>evals/ai/proactive-line.json</c> against the real template and the real guard, with no provider call.</summary>
 public sealed class ProactiveLineEvalTests
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter() } };
@@ -18,7 +18,7 @@ public sealed class ProactiveLineEvalTests
     private sealed record Corpus(EvalCase[] Cases);
 
     private static EvalCase[] Cases() => JsonSerializer.Deserialize<Corpus>(File.ReadAllText(
-        Path.Combine(AppContext.BaseDirectory, "Fixtures", "AstraDates", "proactive-line.json")), Json)!.Cases;
+        Path.Combine(AppContext.BaseDirectory, "Fixtures", "AiDates", "proactive-line.json")), Json)!.Cases;
 
     public static TheoryData<string> CaseIds => [.. Cases().Select(c => c.Id)];
 

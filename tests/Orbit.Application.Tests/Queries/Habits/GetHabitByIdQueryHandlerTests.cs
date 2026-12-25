@@ -230,6 +230,8 @@ public class GetHabitByIdQueryHandlerTests
     public async Task Handle_HabitFound_MapsAllDetailFields()
     {
         var habit = CreateTestHabit("Detailed Habit");
+        var moved = habit.NextDueDate.AddDays(3);
+        typeof(Habit).GetProperty(nameof(Habit.MovedOccurrenceDate))!.SetValue(habit, moved);
 
         _habitRepo.FindAsync(
             Arg.Any<Expression<Func<Habit, bool>>>(),
@@ -247,6 +249,7 @@ public class GetHabitByIdQueryHandlerTests
         detail.IsBadHabit.Should().BeFalse();
         detail.Children.Should().BeEmpty();
         detail.ChecklistItems.Should().BeEmpty();
+        detail.MovedOccurrenceDate.Should().Be(moved);
     }
 
     [Fact]

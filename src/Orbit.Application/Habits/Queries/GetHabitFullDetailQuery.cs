@@ -30,8 +30,6 @@ public class GetHabitFullDetailQueryHandler(
     IUserDateService userDateService,
     IRepeatReminderReader repeatReminderReader) : IRequestHandler<GetHabitFullDetailQuery, Result<HabitFullDetailResponse>>
 {
-    private const int DefaultLookbackDays = 365;
-
     public async Task<Result<HabitFullDetailResponse>> Handle(GetHabitFullDetailQuery request, CancellationToken cancellationToken)
     {
         var habits = await habitRepository.FindAsync(
@@ -64,7 +62,7 @@ public class GetHabitFullDetailQueryHandler(
             userToday,
             user.WeekStartDay,
             descendantLogsByHabitId);
-        var cutoff = userToday.AddDays(-DefaultLookbackDays);
+        var cutoff = HabitTurns.LogsFrom(habit, userToday);
         var allRootLogs = await habitLogRepository.ProjectAsync(
             log => log.HabitId == request.HabitId,
             query => query.Select(log => new HabitFullDetailLogReadRow(log.HabitId, log.Date, log.Value, log.IsDeleted,
@@ -77,7 +75,8 @@ public class GetHabitFullDetailQueryHandler(
             habit.Id, habit.Title, habit.Description,
             habit.FrequencyUnit, habit.FrequencyQuantity,
             habit.IsBadHabit, habit.IsCompleted, habit.Schedule == HabitSchedule.General, habit.Schedule == HabitSchedule.Flexible,
-            habit.NextDueDate, habit.DueTime, habit.DueEndTime, habit.EndDate,
+            HabitScheduleService.DisplayDueDate(habit, date => allRootLogs.Any(log => !log.IsDeleted && log.Date == date && log.Value >= 0)),
+            habit.DueTime, habit.DueEndTime, habit.EndDate,
             habit.Days.ToList(), habit.Position,
             habit.ReminderEnabled, habit.ReminderTimes, habit.GetScheduledRemindersForLegacyClients(),
             habit.ChecklistItems, habit.CreatedAtUtc, children,
@@ -93,6 +92,7 @@ public class GetHabitFullDetailQueryHandler(
             Schedule: habit.Schedule,
             StartDate: habit.StartDate,
             ScheduledStartDate: habit.ScheduledStartDate,
+            MovedOccurrenceDate: habit.MovedOccurrenceDate,
             OriginalDayOfMonth: habit.OriginalDayOfMonth,
             ParentId: habit.ParentHabitId,
             ParentHabitId: habit.ParentHabitId,

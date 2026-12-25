@@ -10,7 +10,7 @@ column. Queries require both the account and conversation identifiers.
 
 Server-owned history and image continuity are defined in
 [ServerConversations.md](ServerConversations.md). The
-`astra_conversation_recording` privacy gate now controls synchronous encrypted
+`ai_conversation_recording` privacy gate now controls synchronous encrypted
 turn storage and server history. With it off, client history remains the input.
 Account reset, erasure, conversation deletion and export cover the stored turns
 and private images according to that contract.

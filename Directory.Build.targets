@@ -14,4 +14,7 @@
     </PropertyGroup>
   </Target>
 
+  <Import Project="$(MSBuildThisFileDirectory)src/Orbit.Api/OpenApi/GenerateDocuments.targets"
+          Condition="'$(MSBuildProjectFullPath)' == '$(MSBuildThisFileDirectory)src$([System.IO.Path]::DirectorySeparatorChar)Orbit.Api$([System.IO.Path]::DirectorySeparatorChar)Orbit.Api.csproj'" />
+
 </Project>

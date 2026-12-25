@@ -88,6 +88,11 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
     public DateOnly NextDueDate { get; private set; }
     public DateOnly? ScheduledStartDate { get; private set; }
     /// <summary>
+    /// One day outside the pattern of a recurring habit on which it is due one time, set by a move of its occurrence.
+    /// It is always before <see cref="NextDueDate"/>. A live log on that day resolves it. The pattern does not change.
+    /// </summary>
+    public DateOnly? MovedOccurrenceDate { get; private set; }
+    /// <summary>
     /// For monthly/yearly habits, the original day-of-month from the first NextDueDate (1-31).
     /// Preserves the anchor across month-end clamping so a Jan 31 habit re-anchors to Mar 31
     /// rather than permanently drifting to day 28 after the Feb clamp.
@@ -190,6 +195,7 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
         StartDate = snapshot.StartDate,
         Schedule = snapshot.Schedule,
         ScheduledStartDate = snapshot.ScheduledStartDate,
+        MovedOccurrenceDate = snapshot.MovedOccurrenceDate,
         OriginalDayOfMonth = snapshot.OriginalDayOfMonth,
         EndDate = snapshot.EndDate,
         CreatedAtUtc = snapshot.CreatedAtUtc,
@@ -232,6 +238,7 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
         IntervalWeeks = candidate.IntervalWeeks;
         NextDueDate = candidate.NextDueDate;
         ScheduledStartDate = candidate.ScheduledStartDate;
+        MovedOccurrenceDate = candidate.MovedOccurrenceDate;
         OriginalDayOfMonth = candidate.OriginalDayOfMonth;
         EndDate = candidate.EndDate;
         CreatedAtUtc = candidate.CreatedAtUtc;
@@ -378,7 +385,9 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
         }
         else if (Schedule is HabitSchedule.Recurring or HabitSchedule.Flexible)
         {
-            if (Schedule == HabitSchedule.Recurring && advanceDueDate)
+            if (Schedule == HabitSchedule.Recurring && date == MovedOccurrenceDate)
+                CompleteWhenPastEndDate();
+            else if (Schedule == HabitSchedule.Recurring && advanceDueDate)
                 AdvanceDueDate(date, weekStartDay);
             else if (restoresDeletedDueDate)
             {
@@ -455,6 +464,14 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
 
     public Result AdvanceDueDate(DateOnly today, int weekStartDay = 1)
     {
+        if (MovedOccurrenceDate is { } moved && moved <= today && NextDueDate > today)
+        {
+            MovedOccurrenceDate = null;
+            CompleteWhenPastEndDate();
+            UpdatedAtUtc = DateTime.UtcNow;
+            return Result.Success();
+        }
+
         var candidate = NextDueDate;
         var anchor = ScheduledStartDate ?? NextDueDate;
 
@@ -470,6 +487,8 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
 
         CaptureLegacyScheduledStart();
         NextDueDate = candidate;
+        if (MovedOccurrenceDate is { } passed && passed <= today)
+            MovedOccurrenceDate = null;
 
         if (EndDate.HasValue && NextDueDate > EndDate.Value)
         {
@@ -477,6 +496,60 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
         }
 
         UpdatedAtUtc = DateTime.UtcNow;
+        return Result.Success();
+    }
+
+    private void CompleteWhenPastEndDate()
+    {
+        if (EndDate.HasValue && NextDueDate > EndDate.Value)
+            IsCompleted = true;
+    }
+
+    /// <summary>
+    /// Sends the next occurrence to <paramref name="toDate"/> one time and keeps the pattern.
+    /// A one-time task and a flexible habit become due on that day. A recurring habit advances along its pattern to the
+    /// first pattern day on or after it, and holds <paramref name="toDate"/> as its moved occurrence when that day is
+    /// not a pattern day. https://www.todoist.com/help/todoist/features/introduction-to-recurring-dates-YUYVJJAV
+    /// </summary>
+    public Result MoveOccurrenceTo(DateOnly toDate, int weekStartDay = 1)
+    {
+        var check = CheckMoveOccurrence(toDate);
+        if (check.IsFailure)
+            return check;
+
+        if (Schedule != HabitSchedule.Recurring)
+        {
+            NextDueDate = toDate;
+            MovedOccurrenceDate = null;
+            UpdatedAtUtc = DateTime.UtcNow;
+            return Result.Success();
+        }
+
+        var candidate = NextDueDate;
+        var anchor = ScheduledStartDate ?? NextDueDate;
+        while (candidate < toDate)
+        {
+            var next = AdvanceDueDateByOneStep(candidate, anchor, weekStartDay);
+            if (next.IsFailure || next.Value <= candidate)
+                return Result.Failure(DomainErrors.RecurrenceScheduleUnsatisfiable);
+            candidate = next.Value;
+        }
+
+        CaptureLegacyScheduledStart();
+        NextDueDate = candidate;
+        MovedOccurrenceDate = candidate == toDate ? null : toDate;
+        UpdatedAtUtc = DateTime.UtcNow;
+        return Result.Success();
+    }
+
+    /// <summary>The checks of <see cref="MoveOccurrenceTo"/> that do not depend on today.</summary>
+    public Result CheckMoveOccurrence(DateOnly toDate)
+    {
+        var eligibility = CheckSkipEligibility();
+        if (eligibility.IsFailure)
+            return eligibility;
+        if (EndDate.HasValue && toDate > EndDate.Value)
+            return Result.Failure(DomainErrors.MoveAfterEndDate);
         return Result.Success();
     }
 
@@ -508,6 +581,8 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
             CaptureLegacyScheduledStart();
 
         NextDueDate = candidate;
+        if (MovedOccurrenceDate is { } passed && passed < today)
+            MovedOccurrenceDate = null;
         IsCompleted = shouldComplete;
 
         UpdatedAtUtc = DateTime.UtcNow;
@@ -710,6 +785,7 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
 
         NextDueDate = skip.PreviousDueDate;
         ScheduledStartDate = skip.PreviousScheduledStartDate;
+        MovedOccurrenceDate = skip.PreviousMovedOccurrenceDate;
         IsCompleted = skip.PreviousIsCompleted;
         UpdatedAtUtc = DateTime.UtcNow;
         return Result.Success();
@@ -745,7 +821,8 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
         }
         else if (Schedule == HabitSchedule.Recurring)
         {
-            NextDueDate = date;
+            if (date != MovedOccurrenceDate)
+                NextDueDate = date;
             if (IsCompleted)
                 IsCompleted = false;
         }
@@ -776,12 +853,13 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
 
     public Result Update(HabitUpdateParams p)
     {
+        p = KeepMovedOccurrence(p);
         var validation = ValidateUpdate(p);
         if (validation.IsFailure)
             return validation;
 
         var previousDueTime = DueTime;
-        var reanchorSchedule = RequiresScheduleReanchor(p);
+        var reanchorSchedule = RequiresReanchor(p);
         var candidate = (Habit)MemberwiseClone();
         var scheduleResult = candidate.ApplyRequiredUpdates(p);
         if (scheduleResult.IsFailure)
@@ -858,6 +936,7 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
 
     public Result ValidateUpdate(HabitUpdateParams p)
     {
+        p = KeepMovedOccurrence(p);
         if (string.IsNullOrWhiteSpace(p.Title))
             return Result.Failure(DomainErrors.TitleRequired);
 
@@ -933,7 +1012,7 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
     {
         var startValidation = HabitInvariants.ValidateStartDate(p.StartDate, effectiveIsGeneral, p.FrequencyUnit,
             p.ClearEndDate == true ? null : p.EndDate ?? EndDate);
-        if (RequiresScheduleReanchor(p) && !p.UserToday.HasValue)
+        if (RequiresReanchor(p) && !p.UserToday.HasValue)
             return DomainErrors.InvalidStartDate;
         return startValidation;
     }
@@ -952,7 +1031,18 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
     /// A recurrence change without an explicit start or due date keeps <see cref="StartDate"/> as the anchor,
     /// so an omitted start date gives the same schedule as the unchanged start date.
     /// </summary>
-    public bool RequiresScheduleReanchor(HabitUpdateParams p) =>
+    public bool RequiresScheduleReanchor(HabitUpdateParams p) => RequiresReanchor(KeepMovedOccurrence(p));
+
+    /// <summary>
+    /// A response shows the moved occurrence as the due date, so an edit that sends that date back keeps the pattern
+    /// and the moved occurrence. Any other due date is a permanent change.
+    /// </summary>
+    private HabitUpdateParams KeepMovedOccurrence(HabitUpdateParams p) =>
+        MovedOccurrenceDate is { } moved && p.DueDate == moved && !p.StartDate.HasValue
+            ? p with { DueDate = NextDueDate }
+            : p;
+
+    private bool RequiresReanchor(HabitUpdateParams p) =>
         p.StartDate.HasValue
             ? p.StartDate.Value != StartDate || RecurrenceChanged(p)
             : StaysRecurring(p) && (p.DueDate is null || p.DueDate == NextDueDate) && RecurrenceChanged(p);
@@ -976,9 +1066,11 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
         var effectiveDays = effectiveIsFlexible ? [] : (p.Days?.ToList() ?? []);
         var effectiveMonthDays = ResolveMonthDays(p);
         var effectiveDueDate = p.StartDate.HasValue ? NextDueDate : p.DueDate ?? NextDueDate;
-        var reanchorSchedule = RequiresScheduleReanchor(p);
+        var reanchorSchedule = RequiresReanchor(p);
         var dueChanged = effectiveDueDate != NextDueDate;
         var recurrencePhaseChanged = RecurrenceChanged(p);
+        if (reanchorSchedule || dueChanged || recurrencePhaseChanged || schedule != HabitSchedule.Recurring)
+            MovedOccurrenceDate = null;
 
         Title = p.Title.Trim();
         Description = p.Description?.Trim();
@@ -1103,6 +1195,7 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
         StartDate = candidate.StartDate;
         NextDueDate = candidate.NextDueDate;
         ScheduledStartDate = candidate.ScheduledStartDate;
+        MovedOccurrenceDate = candidate.MovedOccurrenceDate;
         OriginalDayOfMonth = candidate.OriginalDayOfMonth;
         IsCompleted = candidate.IsCompleted;
     }

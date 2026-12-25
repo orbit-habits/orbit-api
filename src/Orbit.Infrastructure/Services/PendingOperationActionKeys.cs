@@ -63,7 +63,7 @@ public static class PendingOperationActionKeys
             "delete_checklist_template" => "deleteChecklistTemplate",
             "update_profile_preferences" => "updateProfilePreferences",
             "set_ai_summary" => "setAiSummary",
-            "set_proactive_astra" => "setProactiveAstra",
+            "set_proactive_ai" or "set_proactive_astra" => "setProactiveAstra",
             "update_notifications" => action switch
             {
                 "mark_read" => HasList(argumentsJson, "notification_ids") ? "markNotificationsRead" : "markNotificationRead",

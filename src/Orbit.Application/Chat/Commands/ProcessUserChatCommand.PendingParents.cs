@@ -52,7 +52,7 @@ public partial class ProcessUserChatCommandHandler
         {
             await execution.UnitOfWork.ExecuteInTransactionAsync(async token =>
             {
-                await execution.UnitOfWork.AcquireAdvisoryLockAsync($"astra-blocks:{request.UserId}", token);
+                await AiBlockLock.AcquireAsync(execution.UnitOfWork, request.UserId, token);
                 if (!execution.PendingOperationStore.Cancel(request.UserId, stored.PendingOperationId,
                     AgentOperationFingerprint.Compute(stored.OperationId, stored.Arguments.GetRawText())))
                     throw new ParentRevisionConflictException();

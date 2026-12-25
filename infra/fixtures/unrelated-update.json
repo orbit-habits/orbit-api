@@ -9,6 +9,16 @@
           "update"
         ],
         "before": {
+          "active_custom_domains": [
+            {
+              "domain_type": "subdomain",
+              "id": "cdm-dasotgp7lnhs73a5b5ng",
+              "name": "api-staging.useorbit.org",
+              "public_suffix": "org",
+              "redirect_for_name": ""
+            }
+          ],
+          "autoscaling": null,
           "custom_domains": [
             {
               "domain_type": "subdomain",
@@ -17,16 +27,85 @@
               "public_suffix": "org",
               "redirect_for_name": ""
             }
-          ]
+          ],
+          "disk": null,
+          "env_vars": null,
+          "environment_id": "evm-redacted",
+          "health_check_path": "/health",
+          "id": "srv-staging-api",
+          "ip_allow_list": null,
+          "log_stream_override": null,
+          "maintenance_mode": {
+            "enabled": false,
+            "uri": ""
+          },
+          "max_shutdown_delay_seconds": 300,
+          "name": "orbit-api-staging",
+          "notification_override": {
+            "notifications_to_send": "default",
+            "preview_notifications_enabled": "default"
+          },
+          "num_instances": 1,
+          "plan": "free",
+          "pre_deploy_command": null,
+          "previews": {
+            "generation": "off"
+          },
+          "pull_request_previews_enabled": false,
+          "region": "ohio",
+          "root_directory": "",
+          "runtime_source": {
+            "docker": null,
+            "image": {
+              "digest": "sha256:008f7e1bbe0d2e62beaf3d96f6be0079ddc127ec2f7796fa3648253323c39181",
+              "image_url": "ghcr.io/orbit-habits/orbit-api@sha256",
+              "registry_credential_id": null,
+              "tag": "008f7e1bbe0d2e62beaf3d96f6be0079ddc127ec2f7796fa3648253323c39181"
+            },
+            "native_runtime": null
+          },
+          "secret_files": null,
+          "slug": "orbit-api-staging",
+          "start_command": null,
+          "url": "https://orbit-api-staging.onrender.com"
         },
         "after": {
+          "autoscaling": null,
           "custom_domains": [
             {
               "name": "fixture.invalid"
             }
-          ]
+          ],
+          "disk": null,
+          "env_vars": null,
+          "environment_id": "evm-redacted",
+          "health_check_path": "/health",
+          "id": "srv-staging-api",
+          "ip_allow_list": null,
+          "maintenance_mode": {
+            "enabled": false,
+            "uri": ""
+          },
+          "name": "orbit-api-staging",
+          "num_instances": 1,
+          "plan": "free",
+          "pre_deploy_command": null,
+          "region": "ohio",
+          "runtime_source": {
+            "docker": null,
+            "image": {
+              "digest": "sha256:008f7e1bbe0d2e62beaf3d96f6be0079ddc127ec2f7796fa3648253323c39181",
+              "image_url": "ghcr.io/orbit-habits/orbit-api",
+              "registry_credential_id": null
+            },
+            "native_runtime": null
+          },
+          "secret_files": null,
+          "start_command": null,
+          "url": "https://orbit-api-staging.onrender.com"
         },
         "after_unknown": {
+          "active_custom_domains": true,
           "custom_domains": [
             {
               "domain_type": true,
@@ -34,7 +113,20 @@
               "public_suffix": true,
               "redirect_for_name": true
             }
-          ]
+          ],
+          "log_stream_override": true,
+          "maintenance_mode": {},
+          "max_shutdown_delay_seconds": true,
+          "notification_override": true,
+          "previews": true,
+          "pull_request_previews_enabled": true,
+          "root_directory": true,
+          "runtime_source": {
+            "image": {
+              "tag": true
+            }
+          },
+          "slug": true
         }
       }
     }

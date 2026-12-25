@@ -21,7 +21,7 @@ resource "cloudflare_workers_cron_trigger" "staging_pinger" {
   account_id  = cloudflare_workers_script.staging_pinger.account_id
   script_name = cloudflare_workers_script.staging_pinger.script_name
   schedules = [
-    { cron = "*/5 11-23 * * *" },
+    { cron = "*/5 17-23 * * *" },
     { cron = "*/5 0-2 * * *" },
   ]
 }

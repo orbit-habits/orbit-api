@@ -218,9 +218,6 @@ public class AgentStepUpServiceTests : IDisposable
         public Task SendApiKeyCreationCodeAsync(string toEmail, string code, string language = "en", CancellationToken cancellationToken = default)
             => Task.CompletedTask;
 
-        public Task SendWaitlistConfirmationAsync(string toEmail, string confirmUrl, string language = "en", CancellationToken cancellationToken = default)
-            => Task.CompletedTask;
-
         public Task SendMarketingEmailAsync(string toEmail, string subject, string bodyHtml, string language, string unsubscribeUrl, CancellationToken cancellationToken = default)
             => Task.CompletedTask;
     }

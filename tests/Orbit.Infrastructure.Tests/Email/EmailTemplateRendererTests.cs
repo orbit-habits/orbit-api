@@ -55,16 +55,6 @@ public class EmailTemplateRendererTests
         ["footer"] = "The Orbit Team",
     };
 
-    private static Dictionary<string, string> WaitlistConfirmationTokens() => new()
-    {
-        ["heading"] = "Confirm your place",
-        ["intro"] = "One step left.",
-        ["cta"] = "Confirm my place",
-        ["confirmUrl"] = "https://api.useorbit.org/api/waitlist/confirm?token=abc.def",
-        ["warning"] = "If you did not join the Orbit list, you can ignore this email.",
-        ["footer"] = "The Orbit Team",
-    };
-
     private static Dictionary<string, string> SupportTokens() => new()
     {
         ["heading"] = "Support request",
@@ -83,7 +73,6 @@ public class EmailTemplateRendererTests
         "Welcome" => WelcomeTokens(),
         "AccountDeletion" => AccountDeletionTokens(),
         "ApiKeyCreation" => ApiKeyCreationTokens(),
-        "WaitlistConfirmation" => WaitlistConfirmationTokens(),
         _ => SupportTokens(),
     };
 
@@ -156,7 +145,6 @@ public class EmailTemplateRendererTests
     [InlineData("Welcome")]
     [InlineData("AccountDeletion")]
     [InlineData("ApiKeyCreation")]
-    [InlineData("WaitlistConfirmation")]
     [InlineData("Support")]
     public void AllEmbeddedTemplates_LoadAndRenderWithoutLeftoverTokens(string emailName)
     {
@@ -174,7 +162,6 @@ public class EmailTemplateRendererTests
     [InlineData("Welcome")]
     [InlineData("AccountDeletion")]
     [InlineData("ApiKeyCreation")]
-    [InlineData("WaitlistConfirmation")]
     [InlineData("Support")]
     public void EveryTemplate_CarriesNoBannedDecoration(string emailName)
     {
@@ -191,7 +178,6 @@ public class EmailTemplateRendererTests
     [InlineData("Welcome")]
     [InlineData("AccountDeletion")]
     [InlineData("ApiKeyCreation")]
-    [InlineData("WaitlistConfirmation")]
     [InlineData("Support")]
     public void EveryTemplate_DeclaresBothColorSchemes(string emailName)
     {
@@ -205,7 +191,6 @@ public class EmailTemplateRendererTests
     [Theory]
     [InlineData("VerificationCode")]
     [InlineData("Welcome")]
-    [InlineData("WaitlistConfirmation")]
     public void EveryCallToAction_CarriesTheGrantedAccentFill(string emailName)
     {
         var html = EmailTemplateRenderer.RenderHtml(emailName, Layout(), TokensFor(emailName));

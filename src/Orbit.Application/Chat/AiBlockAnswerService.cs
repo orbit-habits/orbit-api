@@ -76,7 +76,7 @@ public sealed class AiBlockAnswerService(
             using (ChatTurnTimer.Measure(ChatPhase.Save))
                 await unitOfWork.ExecuteInTransactionAsync(async token =>
                 {
-                    await unitOfWork.AcquireAdvisoryLockAsync($"astra-blocks:{request.UserId}", token);
+                    await AiBlockLock.AcquireAsync(unitOfWork, request.UserId, token);
                     if (!await store.CompleteAnswerAsync(request.BlockAnswer!.BlockId, request.UserId,
                             prepared.AnsweredAtUtc!.Value, JsonSerializer.Serialize(result.Value, ChatStreamEvent.SerializerOptions), token))
                         throw new InvalidOperationException("Block answer reservation was lost.");
@@ -131,7 +131,7 @@ public sealed class AiBlockAnswerService(
         unitOfWork.ResetTracking();
         return await unitOfWork.ExecuteInTransactionAsync(async token =>
         {
-            await unitOfWork.AcquireAdvisoryLockAsync($"astra-blocks:{request.UserId}", token);
+            await AiBlockLock.AcquireAsync(unitOfWork, request.UserId, token);
             var block = await store.GetAsync(request.BlockAnswer!.BlockId, request.UserId, token);
             if (block?.AnsweredAtUtc != claim || block.CommittedResponseJson is null)
                 return null;
@@ -146,7 +146,7 @@ public sealed class AiBlockAnswerService(
         unitOfWork.ResetTracking();
         await unitOfWork.ExecuteInTransactionAsync(async token =>
         {
-            await unitOfWork.AcquireAdvisoryLockAsync($"astra-blocks:{request.UserId}", token);
+            await AiBlockLock.AcquireAsync(unitOfWork, request.UserId, token);
             await ReleaseClaimAsync(request.BlockAnswer!.BlockId, request.UserId,
                 prepared.AnsweredAtUtc!.Value, prepared.ReservedAllowanceDate, token);
         }, CancellationToken.None);
@@ -222,7 +222,7 @@ public sealed class AiBlockAnswerService(
         var crisis = input.Crisis;
         return unitOfWork.ExecuteInTransactionAsync(async token =>
         {
-            await unitOfWork.AcquireAdvisoryLockAsync($"astra-blocks:{request.UserId}", token);
+            await AiBlockLock.AcquireAsync(unitOfWork, request.UserId, token);
             var block = await ReadCurrentBlockAsync(answer.BlockId, request.UserId, token);
             if (await ReadReplayAsync(block, answer, request, token) is { } replay)
                 return Result.Success(new PreparedAiBlockAnswer(string.Empty, replay, IsReplay: true));
@@ -458,7 +458,7 @@ public sealed class AiBlockAnswerService(
             return;
         var user = await users.GetByIdAsync(request.UserId, ct);
         AnalyticsCapture.SafeCaptureUserEvent(analytics, logger ?? NullLogger.Instance, request.UserId,
-            user?.Plan.ToString() ?? "Free", "astra_block_answered",
+            user?.Plan.ToString() ?? "Free", "ai_block_answered",
             new Dictionary<string, object>
             {
                 ["form"] = block.Form,

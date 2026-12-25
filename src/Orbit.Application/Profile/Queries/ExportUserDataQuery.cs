@@ -1,4 +1,5 @@
 using MediatR;
+using Orbit.Application.Habits.Services;
 using Orbit.Application.Common;
 using Orbit.Application.Connections;
 using Orbit.Application.Goals.Services;
@@ -171,7 +172,8 @@ public class ExportUserDataQueryHandler(
             habit.Emoji,
             habit.IsBadHabit,
             habit.Schedule == HabitSchedule.General,
-            habit.NextDueDate,
+            HabitScheduleService.DisplayDueDate(habit, date => logsByHabit.TryGetValue(habit.Id, out var dayLogs)
+                && dayLogs.Any(log => !log.IsDeleted && log.Date == date && log.Value >= 0)),
             habit.EndDate,
             habit.FrequencyUnit?.ToString(),
             habit.FrequencyQuantity,

@@ -134,6 +134,7 @@ public class ToolResultMessagesTests
 
     [Theory]
     [InlineData("set_ai_summary", "aiSummary")]
+    [InlineData("set_proactive_ai", "proactiveAstra")]
     [InlineData("set_proactive_astra", "proactiveAstra")]
     [InlineData("manage_calendar_sync", "calendarAutoSync")]
     public void ToggleCard_HasKeysForBothStates(string tool, string key)

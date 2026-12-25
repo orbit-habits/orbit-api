@@ -30,7 +30,7 @@ public class WriteKindAtomicityTests
         using var registered = RegisteredTools.Create();
         var writeKinds = registered.Tools.Where(tool => !tool.IsReadOnly).ToList();
 
-        writeKinds.Should().HaveCount(49);
+        writeKinds.Should().HaveCount(50);
         foreach (var tool in writeKinds)
         {
             var labels = new List<string>();
@@ -72,6 +72,7 @@ public class WriteKindAtomicityTests
         { "update_profile_preferences", Json(new { action = "complete_tour" }) },
         { "update_profile_preferences", Json(new { action = "reset_tour" }) },
         { "set_ai_summary", Json(new { enabled = true }) },
+        { "set_proactive_ai", Json(new { enabled = false }) },
         { "set_proactive_astra", Json(new { enabled = false }) },
         { "update_notifications", Json(new { action = "mark_read", notification_id = TagId }) },
         { "update_notifications", Json(new { action = "mark_all_read" }) },

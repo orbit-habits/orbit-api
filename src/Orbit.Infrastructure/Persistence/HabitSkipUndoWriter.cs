@@ -54,13 +54,15 @@ public sealed class HabitSkipUndoWriter(OrbitDbContext context, HabitScheduleSna
         var expected = habits.Select(row => row.ExpectedUpdatedAtUtc).ToArray();
         var due = habits.Select(row => row.Habit.NextDueDate).ToArray();
         var starts = habits.Select(row => row.Habit.ScheduledStartDate).ToArray();
+        var moved = habits.Select(row => row.Habit.MovedOccurrenceDate).ToArray();
         var completed = habits.Select(row => row.Habit.IsCompleted).ToArray();
         var updatedAt = habits.Select(row => row.Habit.UpdatedAtUtc).ToArray();
         var updated = await context.Database.ExecuteSqlAsync($"""
-            UPDATE "Habits" AS h SET "NextDueDate" = v.due, "ScheduledStartDate" = v.start, "IsCompleted" = v.completed,
+            UPDATE "Habits" AS h SET "NextDueDate" = v.due, "ScheduledStartDate" = v.start,
+                "MovedOccurrenceDate" = v.moved, "IsCompleted" = v.completed,
                 "UpdatedAtUtc" = v.updated_at, "ReminderProbeVersion" = h."ReminderProbeVersion" + 1
-            FROM unnest({ids}, {owners}, {expected}, {due}, {starts}, {completed}, {updatedAt})
-                AS v(id, owner, expected, due, start, completed, updated_at)
+            FROM unnest({ids}, {owners}, {expected}, {due}, {starts}, {moved}, {completed}, {updatedAt})
+                AS v(id, owner, expected, due, start, moved, completed, updated_at)
             WHERE h."Id" = v.id AND h."UserId" = v.owner AND h."UpdatedAtUtc" = v.expected AND NOT h."IsDeleted"
             """, cancellationToken);
         if (updated != habits.Count)
@@ -74,6 +76,7 @@ public sealed class HabitSkipUndoWriter(OrbitDbContext context, HabitScheduleSna
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(h => h.NextDueDate, habit.NextDueDate)
                 .SetProperty(h => h.ScheduledStartDate, habit.ScheduledStartDate)
+                .SetProperty(h => h.MovedOccurrenceDate, habit.MovedOccurrenceDate)
                 .SetProperty(h => h.IsCompleted, habit.IsCompleted)
                 .SetProperty(h => h.UpdatedAtUtc, habit.UpdatedAtUtc)
                 .SetProperty(h => h.ReminderProbeVersion, h => h.ReminderProbeVersion + 1), cancellationToken);

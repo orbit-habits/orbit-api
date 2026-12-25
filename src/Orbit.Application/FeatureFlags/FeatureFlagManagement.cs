@@ -26,6 +26,7 @@ public static class FeatureFlagActions
     public const string NotFound = "FEATURE_FLAG_NOT_FOUND";
     public const string AlreadyExists = "FEATURE_FLAG_ALREADY_EXISTS";
     public const string UnknownAccounts = "FEATURE_FLAG_UNKNOWN_ACCOUNTS";
+    public const string Renamed = "FEATURE_FLAG_RENAMED";
 
     public static readonly IReadOnlyList<string> Writes =
         [EnableForAccounts, DisableForAccounts, EnableForEveryone, DisableForEveryone, Create];

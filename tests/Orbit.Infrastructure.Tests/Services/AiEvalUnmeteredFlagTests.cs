@@ -19,7 +19,7 @@ namespace Orbit.Infrastructure.Tests.Services;
 
 public class AiEvalUnmeteredFlagTests
 {
-    private const string FlagKey = "astra_eval_unmetered";
+    private const string FlagKey = "ai_eval_unmetered";
 
     [Theory]
     [InlineData("Staging", false, false, true, true)]

@@ -20,7 +20,6 @@ using Orbit.Api.Controllers;
 using Orbit.Api.RateLimiting;
 using Orbit.Application.Auth.Commands;
 using Orbit.Application.Common;
-using Orbit.Application.Waitlist.Commands;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
 using Orbit.Infrastructure.Services;
@@ -38,12 +37,10 @@ public class RequireBotProtectionFilterTests
     [InlineData(nameof(AuthController.SendCodeOperation), "operations/send-code")]
     [InlineData(nameof(AuthController.VerifyCode), "verify-code")]
     [InlineData(nameof(AuthController.VerifyCodeOperation), "operations/verify-code")]
-    [InlineData(nameof(WaitlistController.Join), "")]
     public async Task ProtectedPost_MissingToken_StopsBeforeCommand(string action, string route)
     {
-        var controller = action == nameof(WaitlistController.Join) ? typeof(WaitlistController) : typeof(AuthController);
-        var method = controller.GetMethod(action)!;
-        method.GetCustomAttribute<HttpPostAttribute>()!.Template.Should().Be(route == "" ? null : route);
+        var method = typeof(AuthController).GetMethod(action)!;
+        method.GetCustomAttribute<HttpPostAttribute>()!.Template.Should().Be(route);
         method.GetCustomAttribute<RequireBotProtectionAttribute>().Should().NotBeNull();
         method.GetCustomAttribute<DistributedRateLimitAttribute>().Should().NotBeNull();
 
@@ -67,7 +64,6 @@ public class RequireBotProtectionFilterTests
     [InlineData(nameof(AuthController.SendCodeOperation))]
     [InlineData(nameof(AuthController.VerifyCode))]
     [InlineData(nameof(AuthController.VerifyCodeOperation))]
-    [InlineData(nameof(WaitlistController.Join))]
     public async Task Disabled_LeavesEveryRouteUnchanged(string action)
     {
         var context = CreateContext(RequestFor(action, null));
@@ -134,30 +130,6 @@ public class RequireBotProtectionFilterTests
         controllerResult.Should().BeOfType<OkObjectResult>();
         ChallengeTestDatabase.For(cache).HasCode("verify:person@example.com").Should().BeTrue();
         jobs.Received(1).Create(Arg.Any<Job>(), Arg.Any<IState>());
-    }
-
-    [Fact]
-    public async Task Waitlist_MissingToken_DoesNotSendEmailOrCache()
-    {
-        using var cache = new MemoryCache(new MemoryCacheOptions());
-        var jobs = Substitute.For<IBackgroundJobClient>();
-        var tokens = Substitute.For<IWaitlistConfirmationTokenService>();
-        var handler = new JoinWaitlistCommandHandler(
-            ChallengeTestDatabase.For(cache).Store(),
-            tokens,
-            jobs,
-            Options.Create(new WaitlistSettings()));
-        var context = CreateContext(new WaitlistController.JoinWaitlistRequest("person@example.com"));
-
-        await EnabledFilter().OnActionExecutionAsync(context, async () =>
-        {
-            await handler.Handle(new JoinWaitlistCommand("person@example.com"), CancellationToken.None);
-            return Executed(context);
-        });
-
-        context.Result.Should().BeOfType<ObjectResult>().Which.StatusCode.Should().Be(400);
-        ChallengeTestDatabase.For(cache).Row("waitlist:person@example.com").Should().BeNull();
-        jobs.DidNotReceive().Create(Arg.Any<Job>(), Arg.Any<IState>());
     }
 
     [Fact]
@@ -455,7 +427,7 @@ public class RequireBotProtectionFilterTests
         _verifier.VerifyAsync("valid", Arg.Any<CancellationToken>())
             .Returns(new TurnstileVerificationResult(true, [], hostname));
         foreach (var action in new[] { nameof(AuthController.SendCode), nameof(AuthController.SendCodeOperation),
-            nameof(AuthController.VerifyCode), nameof(AuthController.VerifyCodeOperation), nameof(WaitlistController.Join) })
+            nameof(AuthController.VerifyCode), nameof(AuthController.VerifyCodeOperation) })
         {
             var context = CreateContext(RequestFor(action, "valid"));
             var ran = false;
@@ -480,7 +452,6 @@ public class RequireBotProtectionFilterTests
         nameof(AuthController.SendCodeOperation) => new AuthController.SendCodeOperationRequest("person@example.com", TurnstileToken: token),
         nameof(AuthController.VerifyCode) => new AuthController.VerifyCodeRequest("person@example.com", "123456", TurnstileToken: token),
         nameof(AuthController.VerifyCodeOperation) => new AuthController.VerifyCodeOperationRequest("person@example.com", "123456", TurnstileToken: token),
-        nameof(WaitlistController.Join) => new WaitlistController.JoinWaitlistRequest("person@example.com", TurnstileToken: token),
         _ => throw new ArgumentOutOfRangeException(nameof(action))
     };
 

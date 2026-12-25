@@ -86,19 +86,6 @@ public sealed class EmailMessageComposerTests
         apiKey.Html.Should().NotContain("account deletion");
     }
 
-    [Theory]
-    [InlineData("en", "Confirm your place on the Orbit iOS list")]
-    [InlineData("pt-BR", "Confirme sua vaga na lista do Orbit para iOS")]
-    public void WaitlistIncludesConfirmationUrlAndText(string language, string subject)
-    {
-        const string url = "https://api.useorbit.org/api/waitlist/confirm?token=abc.def";
-        var message = _composer.ComposeWaitlistConfirmation(url, language);
-
-        message.Subject.Should().Contain(subject);
-        message.Html.Should().Contain(url).And.NotContain("{{");
-        message.Text.Should().Contain(url);
-    }
-
     [Fact]
     public void SupportEncodesUserContentAndKeepsReplyText()
     {
@@ -233,7 +220,6 @@ public sealed class EmailMessageComposerTests
         composer.ComposeWelcome("Ana", "en"),
         composer.ComposeAccountDeletionCode("123456", "en"),
         composer.ComposeApiKeyCreationCode("123456", "en"),
-        composer.ComposeWaitlistConfirmation("https://example.com/confirm", "en"),
         composer.ComposeSupport("Ana", "user@example.com", "Support", "Message"),
         composer.ComposeMarketing("News", "<p>Update</p>", "en", "https://example.com/unsubscribe"),
     ];

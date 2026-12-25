@@ -80,7 +80,7 @@ public class GetDailySummaryQueryHandler(
         if (!request.GenerateNarrative && request.DateFrom == request.DateTo)
         {
             var (dayCard, dayRevision) = DailySummaryReadProjection.Project([], request.DateFrom,
-                request.DateTo, userTimeZone, user.WeekStartDay, user.CurrentStreak, scheduleItems);
+                request.DateTo, userTimeZone, user.WeekStartDay, user.CurrentStreak, scheduleItems, userToday);
             return Result.Success(new DailySummaryResponse(string.Empty, string.Empty, false, dayCard, dayRevision));
         }
 
@@ -110,7 +110,7 @@ public class GetDailySummaryQueryHandler(
             summaryHabits, userToday, cancellationToken);
 
         var (readCard, revision) = DailySummaryReadProjection.Project(summaryHabits,
-            request.DateFrom, request.DateTo, userTimeZone, user.WeekStartDay, user.CurrentStreak, scheduleItems);
+            request.DateFrom, request.DateTo, userTimeZone, user.WeekStartDay, user.CurrentStreak, scheduleItems, userToday);
         if (!request.GenerateNarrative || fromCache)
             return Result.Success(new DailySummaryResponse(fromCache ? cached!.Content.Summary : string.Empty,
                 string.Empty, fromCache, readCard, revision));
@@ -180,6 +180,24 @@ public class GetDailySummaryQueryHandler(
             ? DailySummaryPendingProjection.Project(scheduleItems, today)
             : null;
 
+    /// <summary>The day of a missed moved occurrence, whose log tells whether the habit is still overdue.</summary>
+    private static IEnumerable<HabitSummaryLogWindow> MovedOccurrenceWindow(Habit habit, DateOnly userToday) =>
+        !habit.IsBadHabit && habit.Schedule == HabitSchedule.Recurring && !habit.IsCompleted
+            && habit.MovedOccurrenceDate is { } moved && moved < userToday
+            ? [new HabitSummaryLogWindow(habit.Id, moved, moved)]
+            : [];
+
+    /// <summary>The days before a range that belong to the first turn of the range: the rate of the range reads that whole turn.</summary>
+    private static IEnumerable<HabitSummaryLogWindow> OpeningTurnWindow(
+        Habit habit, DateOnly dateFrom, DateOnly dateTo, int weekStartDay)
+    {
+        if (dateFrom == dateTo || habit.IsBadHabit || !HabitTurns.CountsByCalendarPeriod(habit))
+            yield break;
+        var turnStart = HabitTurns.StartOf(habit, dateFrom, weekStartDay);
+        if (turnStart < dateFrom)
+            yield return new HabitSummaryLogWindow(habit.Id, turnStart, dateFrom.AddDays(-1));
+    }
+
     private static IReadOnlyList<HabitSummaryLogWindow> BuildLogWindows(
         IEnumerable<Habit> habits, DateOnly dateFrom, DateOnly dateTo, DateOnly userToday, int weekStartDay)
     {
@@ -199,6 +217,8 @@ public class GetDailySummaryQueryHandler(
                     HabitScheduleService.GetWindowStart(habit, dateFrom, weekStartDay),
                     HabitScheduleService.GetWindowEnd(habit, dateTo, weekStartDay)));
             }
+            windows.AddRange(OpeningTurnWindow(habit, dateFrom, dateTo, weekStartDay));
+            windows.AddRange(MovedOccurrenceWindow(habit, userToday));
             if (!habit.IsBadHabit && habit.Schedule == HabitSchedule.Recurring && !habit.IsCompleted
                 && habit.NextDueDate < userToday
                 && !HabitScheduleService.IsHabitDueOnDate(habit, userToday, weekStartDay))
