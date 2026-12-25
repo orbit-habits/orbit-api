@@ -44,7 +44,6 @@ public class GetDailySummaryQueryHandler(
         GetDailySummaryQuery request,
         CancellationToken cancellationToken)
     {
-        var cacheVersion = await CacheInvalidationHelper.VersionSuffixAsync(cache, request.UserId, cancellationToken);
         var gateCheck = await payGate.CanUseDailySummary(request.UserId, cancellationToken);
         if (gateCheck.IsFailure)
             return gateCheck.PropagateError<DailySummaryResponse>();
@@ -85,11 +84,6 @@ public class GetDailySummaryQueryHandler(
         }
 
         var pendingHabits = PendingHabitsForToday(request, scheduleItems, userToday);
-        var nextStepId = DailySummaryPendingProjection.SelectNextStep(pendingHabits)?.Id;
-        var cacheScopeKey = CacheKey(request.UserId, request.DateFrom, effectiveLanguage, SummaryTimeBucket(currentLocalTime)) + cacheVersion;
-        var cacheKey = $"{cacheScopeKey}:{nextStepId?.ToString("N") ?? "none"}";
-        var cached = ReadCachedSummary(request, cacheKey);
-        var fromCache = cached is not null;
 
         var windows = BuildLogWindows(habits, request.DateFrom, request.DateTo, userToday, user.WeekStartDay);
         var logFacts = await summaryLogReader.ReadAsync(windows, cancellationToken);
@@ -99,6 +93,11 @@ public class GetDailySummaryQueryHandler(
                 .Select(log => HabitLog.FromSummaryRead(log.HabitId, log.Date, log.Value)).ToList());
         foreach (var habit in habits)
             habit.LoadScheduleLogsForRead(logsByHabit.GetValueOrDefault(habit.Id) ?? []);
+
+        var cacheScopeKey = CacheKey(request.UserId, request.DateFrom, effectiveLanguage, SummaryTimeBucket(currentLocalTime));
+        var cacheKey = $"{cacheScopeKey}:{NarrativeFacts(request, pendingHabits, habits)}";
+        var cached = ReadCachedSummary(request, cacheKey);
+        var fromCache = cached is not null;
 
         var summaryHabits = habits.ToList();
         var dueDateResolution = summaryHabits
@@ -156,6 +155,25 @@ public class GetDailySummaryQueryHandler(
     private static string EffectiveLanguage(string? profileLanguage, string requestLanguage) =>
         !string.IsNullOrWhiteSpace(profileLanguage) ? profileLanguage
         : !string.IsNullOrWhiteSpace(requestLanguage) ? requestLanguage : "en";
+
+    /// <summary>
+    /// The facts that the sentence can name: the next step, or how the day closed when no step is left.
+    /// They come from the same objects as the model input, so a text never answers for facts that it was not written from.
+    /// </summary>
+    private static string NarrativeFacts(
+        GetDailySummaryQuery request, IReadOnlyList<DailySummaryPendingHabit>? pendingHabits, IReadOnlyList<Habit> habits)
+    {
+        if (DailySummaryPendingProjection.SelectNextStep(pendingHabits) is { } nextStep)
+            return $"{nextStep.Id:N}:{DailySummaryPendingProjection.OrderBasis(nextStep)}:{nextStep.Title}:{nextStep.ParentTitle}";
+
+        var logs = habits.SelectMany(habit => habit.Logs
+            .Where(log => log.Date >= request.DateFrom && log.Date <= request.DateTo)
+            .Select(log => (habit.IsBadHabit, log.Value))).ToList();
+        var done = logs.Exists(log => !log.IsBadHabit && log.Value > 0);
+        var skipped = logs.Exists(log => log.Value == 0);
+        var slipped = logs.Exists(log => log.IsBadHabit && log.Value > 0);
+        return $"none:{done}:{skipped}:{slipped}";
+    }
 
     private ScopedSummary? ReadCachedSummary(GetDailySummaryQuery request, string key)
     {
