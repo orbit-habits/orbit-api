@@ -19,7 +19,7 @@ public record CreateGoalCommand(
     decimal TargetValue,
     string Unit,
     DateOnly? Deadline,
-    int Position = 0,
+    int? Position = null,
     GoalType Type = GoalType.Standard,
     IReadOnlyList<Guid>? HabitIds = null) : IRequest<Result<Guid>>, IIdempotentCommand;
 
@@ -47,7 +47,7 @@ public partial class CreateGoalCommandHandler(
             request.Unit,
             request.Description,
             request.Deadline,
-            request.Position,
+            request.Position ?? await GoalPositions.NextAsync(goalRepository, request.UserId, cancellationToken),
             request.Type));
 
         if (goalResult.IsFailure)

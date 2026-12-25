@@ -50,12 +50,13 @@ public partial class BulkCreateGoalsCommandHandler(
                 q => q.Include(h => h.Logs.Where(log => log.Date >= logCutoff)),
                 cancellationToken)).ToDictionary(h => h.Id);
 
+        var nextPosition = await GoalPositions.NextAsync(goalRepository, request.UserId, cancellationToken);
         var results = new List<BulkGoalItemResult>(request.Items.Count);
         var linkedGoalIds = new List<Guid>();
         var createdCount = 0;
         for (var index = 0; index < request.Items.Count; index++)
         {
-            var built = Build(request.UserId, request.Items[index], today, habits);
+            var built = Build(request.UserId, request.Items[index], today, habits, nextPosition + createdCount);
             if (built.IsFailure)
             {
                 results.Add(BulkGoalItemResult.Rejected(index, null, built.Error));
@@ -86,7 +87,7 @@ public partial class BulkCreateGoalsCommandHandler(
         return Result.Success(new BulkGoalsResult(results));
     }
 
-    private static Result<Goal> Build(Guid userId, BulkGoalCreateItem item, DateOnly today, IReadOnlyDictionary<Guid, Habit> habits)
+    private static Result<Goal> Build(Guid userId, BulkGoalCreateItem item, DateOnly today, IReadOnlyDictionary<Guid, Habit> habits, int position)
     {
         if (item.Deadline is { } deadline && deadline < today)
             return Result.Failure<Goal>(ErrorMessages.DeadlineInPast);
@@ -98,7 +99,7 @@ public partial class BulkCreateGoalsCommandHandler(
             return Result.Failure<Goal>(ErrorMessages.HabitNotFound);
 
         var created = Goal.Create(new Goal.CreateGoalParams(
-            userId, item.Title, item.TargetValue, item.Unit, item.Description, item.Deadline, Type: item.Type));
+            userId, item.Title, item.TargetValue, item.Unit, item.Description, item.Deadline, position, item.Type));
         if (created.IsFailure)
             return created;
 
