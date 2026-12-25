@@ -40,6 +40,13 @@ jobs:
       - name: Guard API container memory at 512 MiB
         run: bash .github/scripts/api-memory-container.sh orbit-api-bundle-test
 
+  memory:
+    name: Memory of the API
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
         with:
@@ -63,28 +70,20 @@ jobs:
           DOTNET_GCConserveMemory: "7"
         run: dotnet test tests/Orbit.Memory.Tests --no-build --no-restore --filter FullyQualifiedName~ApiMemoryLoadTests --logger "console;verbosity=detailed"
 
+  tests:
+    name: Tests
+    uses: ./.github/workflows/test-parts.yml
+    with: { coverage: true }
+
   unit-tests:
     name: Unit Tests
     runs-on: ubuntu-latest
     timeout-minutes: 40
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: orbit_test
-          POSTGRES_HOST_AUTH_METHOD: trust
-          POSTGRES_DB: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U orbit_test -d postgres"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-
+    permissions:
+      actions: read
+      contents: read
     steps:
-      # The full history serves RollingMigrationGateTests (it reads the base branch) and the
-      # SonarCloud new-code blame. It also holds origin/<base> for the migration guards.
+      # The full history serves the SonarCloud new-code blame.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -163,32 +162,12 @@ jobs:
       - name: Fail if committed OpenAPI documents are stale
         run: python3 .github/scripts/openapi_artifacts.py freshness
 
-      # Infrastructure tests wait on Postgres, timers and single long cases, so the CPU-bound
-      # Domain, Application and Analyzer tests run beside them. Each line carries its project.
-      - name: Run the test projects
-        env:
-          ORBIT_POSTGRES_TEST_CONNECTION: Host=localhost;Port=5432;Database=postgres;Username=orbit_test
+      - name: Domain and analyzer tests
         run: |
-          set -uo pipefail
-          coverage=(--no-build --collect:"XPlat Code Coverage" --settings coverlet.runsettings --results-directory ./TestResults)
-          run() {
-            local name=$1
-            shift
-            dotnet test "$@" 2>&1 | sed -u "s/^/[$name] /"
-          }
-          run infrastructure tests/Orbit.Infrastructure.Tests "${coverage[@]}" &
-          infrastructure=$!
-          { run domain tests/Orbit.Domain.Tests "${coverage[@]}" &&
-            run application tests/Orbit.Application.Tests "${coverage[@]}" &&
-            run analyzers tests/Orbit.Analyzers.Tests --no-build && { (dotnet tool restore && cd tests/Orbit.Analyzers.Tests && dotnet stryker) 2>&1 | sed -u "s/^/[stryker] /" || { echo "::error::Orbit.Analyzers Stryker logical mutation check failed"; exit 1; }; }; } &
-          others=$!
-          status=0
-          wait "$infrastructure" || { echo "::error::Orbit.Infrastructure.Tests failed"; status=1; }
-          wait "$others" || { echo "::error::Orbit.Domain.Tests, Orbit.Application.Tests, Orbit.Analyzers.Tests or Stryker logical mutation check failed"; status=1; }
-          exit "$status"
-
-      - name: Enforce line-coverage threshold
-        run: python3 .github/scripts/check_coverage.py ./TestResults 78
+          dotnet test tests/Orbit.Domain.Tests --no-build --collect "XPlat Code Coverage" --settings coverlet.runsettings --results-directory TestResults
+          dotnet test tests/Orbit.Analyzers.Tests --no-build
+          cd tests/Orbit.Analyzers.Tests
+          dotnet stryker
 
       # infra/plan-fixtures.test.mjs compares the recorded provider schema with the providers that init installs, and fails in CI without them.
       - name: Setup Terraform
@@ -203,6 +182,24 @@ jobs:
           npm ci --prefix infra --ignore-scripts
           mkdir -p coverage
           node --experimental-test-coverage --test '--test-coverage-include=infra/**/*.mjs' --test-reporter=lcov --test-reporter-destination=coverage/infra.lcov --test-reporter=spec --test-reporter-destination=stdout infra/*.test.mjs
+
+      # WHY: this job starts together with the parts, so the Sonar build and the parts run at the same time.
+      - name: Collect the coverage of the test parts
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          for _ in $(seq 1 90); do
+            parts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" --jq '[.jobs[] | select(.name | startswith("Tests / ")) | .conclusion // "running"] | unique | join(" ")') || parts=running
+            case " $parts " in
+              " success ") exec gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -p "coverage-*" -D TestResults ;;
+              "  " | *" running "*) sleep 10 ;;
+              *) echo "::error::A test part ended with: $parts"; exit 1 ;;
+            esac
+          done
+          echo "::error::The test parts gave no result in time"
+          exit 1
+
+      - name: Enforce line-coverage threshold
+        run: python3 .github/scripts/check_coverage.py ./TestResults 78
 
       - name: SonarScanner End
         continue-on-error: true
