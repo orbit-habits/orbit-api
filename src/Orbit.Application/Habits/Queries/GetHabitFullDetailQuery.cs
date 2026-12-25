@@ -30,8 +30,6 @@ public class GetHabitFullDetailQueryHandler(
     IUserDateService userDateService,
     IRepeatReminderReader repeatReminderReader) : IRequestHandler<GetHabitFullDetailQuery, Result<HabitFullDetailResponse>>
 {
-    private const int DefaultLookbackDays = 365;
-
     public async Task<Result<HabitFullDetailResponse>> Handle(GetHabitFullDetailQuery request, CancellationToken cancellationToken)
     {
         var habits = await habitRepository.FindAsync(
@@ -64,7 +62,7 @@ public class GetHabitFullDetailQueryHandler(
             userToday,
             user.WeekStartDay,
             descendantLogsByHabitId);
-        var cutoff = userToday.AddDays(-DefaultLookbackDays);
+        var cutoff = HabitTurns.LogsFrom(habit, userToday);
         var allRootLogs = await habitLogRepository.ProjectAsync(
             log => log.HabitId == request.HabitId,
             query => query.Select(log => new HabitFullDetailLogReadRow(log.HabitId, log.Date, log.Value, log.IsDeleted,
@@ -94,6 +92,7 @@ public class GetHabitFullDetailQueryHandler(
             Schedule: habit.Schedule,
             StartDate: habit.StartDate,
             ScheduledStartDate: habit.ScheduledStartDate,
+            MovedOccurrenceDate: habit.MovedOccurrenceDate,
             OriginalDayOfMonth: habit.OriginalDayOfMonth,
             ParentId: habit.ParentHabitId,
             ParentHabitId: habit.ParentHabitId,

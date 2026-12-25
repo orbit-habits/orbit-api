@@ -51,7 +51,7 @@ public class GoalReviewTool(
             if (goal.Deadline.HasValue)
                 sb.AppendLine(CultureInfo.InvariantCulture, $"  Deadline: {goal.Deadline:yyyy-MM-dd} ({m.DaysToDeadline} days)");
             foreach (var h in m.HabitAdherence)
-                sb.AppendLine(CultureInfo.InvariantCulture, $"  Linked habit: \"{h.HabitTitle}\" | Weekly: {h.WeeklyCompletionRate}% | Streak: {h.CurrentStreak}d");
+                sb.AppendLine(CultureInfo.InvariantCulture, $"  Linked habit: \"{h.HabitTitle}\" | Weekly: {(h.HasRate ? $"{h.WeeklyCompletionRate}%" : "no rate yet")} | Streak: {h.CurrentStreak}d");
         }
 
         return new ToolResult(true, EntityName: sb.ToString(),

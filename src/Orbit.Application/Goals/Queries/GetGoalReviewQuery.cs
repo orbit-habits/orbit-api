@@ -99,7 +99,7 @@ public class GetGoalReviewQueryHandler(
                 lines.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"  Deadline: {goal.Deadline:yyyy-MM-dd} ({metrics.DaysToDeadline} days remaining)"));
 
             foreach (var h in metrics.HabitAdherence)
-                lines.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"  Linked habit: \"{h.HabitTitle}\" | Weekly: {h.WeeklyCompletionRate}% | Streak: {h.CurrentStreak}d"));
+                lines.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"  Linked habit: \"{h.HabitTitle}\" | Weekly: {(h.HasRate ? $"{h.WeeklyCompletionRate}%" : "no rate yet")} | Streak: {h.CurrentStreak}d"));
         }
 
         return string.Join("\n", lines);
