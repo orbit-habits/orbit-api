@@ -232,6 +232,56 @@ public class BulkSkipHabitsToolTests : IDisposable
         daily.NextDueDate.Should().Be(Today);
     }
 
+    [Theory]
+    [InlineData("move_to_today")]
+    [InlineData("completed_task")]
+    [InlineData("future_date")]
+    public async Task EveryItemFailsWithAnyCode_ToolFailsWithThatCodeAndReason(string scenario)
+    {
+        var habit = CreateHabit("Water", FrequencyUnit.Day, 1, Today);
+        if (scenario == "completed_task")
+        {
+            habit = CreateHabit("Call bank", null, null, Today);
+            habit.Log(Today);
+        }
+        SetupHabitLookup(habit);
+        var (json, expected) = scenario switch
+        {
+            "move_to_today" => ($$$"""{"habit_ids": ["{{{habit.Id}}}"], "to_date": "2026-04-03"}""", DomainErrors.MoveDateNotFuture),
+            "completed_task" => ($$$"""{"revised_items": [{"habit_id": "{{{habit.Id}}}", "date": "2026-04-03"}]}""", ErrorMessages.CannotSkipCompletedHabit),
+            _ => ($$$"""{"revised_items": [{"habit_id": "{{{habit.Id}}}", "date": "2026-04-05"}]}""", ErrorMessages.CannotSkipFutureDate)
+        };
+
+        var result = await Execute(json);
+
+        result.Success.Should().BeFalse();
+        result.ErrorCode.Should().Be(expected.Code);
+        result.Error.Should().Be(expected.Message);
+        var payload = JsonSerializer.SerializeToElement(result.Payload);
+        payload.GetProperty("applied_count").GetInt32().Should().Be(0);
+        payload.GetProperty("results").EnumerateArray().Single().GetProperty("error_code").GetString().Should().Be(expected.Code);
+        await _pipeline.UnitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task SomeItemsFail_StaysSuccessfulAndNamesEachFailedItemReason()
+    {
+        var done = CreateHabit("Call bank", null, null, Today);
+        done.Log(Today);
+        var daily = CreateHabit("Water", FrequencyUnit.Day, 1, Today);
+        SetupHabitLookup(done, daily);
+
+        var result = await Execute($$$"""{"revised_items": [{"habit_id": "{{{done.Id}}}", "date": "2026-04-03"}, {"habit_id": "{{{daily.Id}}}", "date": "2026-04-03"}]}""");
+
+        result.Success.Should().BeTrue(result.Error);
+        result.ErrorCode.Should().BeNull();
+        var failed = JsonSerializer.SerializeToElement(result.Payload).GetProperty("results").EnumerateArray()
+            .Single(item => item.GetProperty("habit_id").GetGuid() == done.Id);
+        failed.GetProperty("error_code").GetString().Should().Be(ErrorMessages.CannotSkipCompletedHabit.Code);
+        failed.GetProperty("error").GetString().Should().Be(ErrorMessages.CannotSkipCompletedHabit.Message);
+        daily.NextDueDate.Should().Be(Today.AddDays(1));
+    }
+
     [Fact]
     public async Task ToDateThatIsNotADay_IsRefused()
     {

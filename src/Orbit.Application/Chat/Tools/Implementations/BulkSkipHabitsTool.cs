@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Orbit.Domain.Common;
 using MediatR;
+using Orbit.Application.Common;
 using Orbit.Application.Habits.Commands;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
@@ -103,7 +104,7 @@ public sealed class BulkSkipHabitsTool(
                 (items, token) => ExecuteChunkAsync(userId, items, outcomes, token),
                 result => result.Results.Count(item => item.Status == BulkItemStatus.Success),
                 "Skipped", ct);
-            return WithGeneralRejections(revisedResult, outcomes);
+            return WithItemRejections(revisedResult, outcomes);
         }
 
         var result = await replayPlanner.ExecuteAsync(
@@ -114,7 +115,7 @@ public sealed class BulkSkipHabitsTool(
             "Skipped",
             "No matching habits found to skip.",
             ct);
-        return WithGeneralRejections(result, outcomes);
+        return WithItemRejections(result, outcomes);
     }
 
     private async Task<Result<BulkSkipResult>> ExecuteChunkAsync(Guid userId, IReadOnlyList<BulkSkipItem> items,
@@ -129,9 +130,14 @@ public sealed class BulkSkipHabitsTool(
         return result;
     }
 
-    private static ToolResult WithGeneralRejections(ToolResult result, IReadOnlyList<BulkSkipItemResult> outcomes)
+    /// <summary>
+    /// Adds the reason of each failed item to the result, and fails the tool with the item code when no item
+    /// was skipped, so the model reads why. A General habit rejection names the cause first.
+    /// </summary>
+    private static ToolResult WithItemRejections(ToolResult result, IReadOnlyList<BulkSkipItemResult> outcomes)
     {
-        if (!outcomes.Any(item => item.ErrorCode == DomainErrors.CannotSkipGeneralHabit.Code))
+        var failed = outcomes.Where(item => item.Status != BulkItemStatus.Success).ToList();
+        if (failed.Count == 0)
             return result;
 
         var payload = JsonSerializer.SerializeToNode(result.Payload)?.AsObject() ?? new JsonObject();
@@ -143,12 +149,13 @@ public sealed class BulkSkipHabitsTool(
             error = item.Error,
             error_code = item.ErrorCode
         }));
-        var noneApplied = result.Success && outcomes.All(item => item.Status != BulkItemStatus.Success);
+        var noneApplied = result.Success && failed.Count == outcomes.Count;
+        var reason = failed.FirstOrDefault(item => item.ErrorCode == DomainErrors.CannotSkipGeneralHabit.Code) ?? failed[0];
         return result with
         {
             Success = result.Success && !noneApplied,
-            Error = noneApplied ? DomainErrors.CannotSkipGeneralHabit.Message : result.Error,
-            ErrorCode = noneApplied ? DomainErrors.CannotSkipGeneralHabit.Code : result.ErrorCode,
+            Error = noneApplied ? reason.Error ?? ErrorMessages.MutationFailed.Message : result.Error,
+            ErrorCode = noneApplied ? reason.ErrorCode ?? ErrorMessages.MutationFailed.Code : result.ErrorCode,
             Payload = payload
         };
     }
