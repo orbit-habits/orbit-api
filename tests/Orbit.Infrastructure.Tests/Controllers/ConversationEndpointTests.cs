@@ -143,6 +143,7 @@ public class ConversationEndpointTests
     private static ServiceProvider Pipeline(ConversationTurnRecorderTests.Fixture fixture) => RealMediator.Create(ports => ports
         .AddSingleton<IConversationTurnRecorder>(fixture.Store).AddSingleton(fixture.Flags)
         .AddScoped(_ => SameTitleDetailWriters.Over(fixture.Db))
+        .AddSingleton<IIssuedAiBlockStore>(new IssuedAiBlockStore(fixture.Db))
         .AddSingleton<IGenericRepository<User>>(new Orbit.Infrastructure.Persistence.GenericRepository<User>(fixture.Db)));
 
     private static ChatController Controller(IMediator mediator, Guid user) => new(mediator, Substitute.For<IImageValidationService>(), NullLogger<ChatController>.Instance)

@@ -37,6 +37,32 @@ public class IssuedAiBlockStoreTests
     }
 
     [Fact]
+    public async Task GetAnswered_ReadsOnlyTheAnsweredBlocksOfTheOwner()
+    {
+        using var factory = new SqliteOrbitDbContextFactory();
+        var user = User.Create("Blocks", "blocks@example.com").Value;
+        var other = User.Create("Other", "other@example.com").Value;
+        factory.Context.Users.AddRange(user, other);
+        await factory.Context.SaveChangesAsync();
+        var store = new IssuedAiBlockStore(factory.Context);
+        var answered = Block(user.Id);
+        var open = Block(user.Id);
+        var otherBlock = Block(other.Id);
+        foreach (var block in new[] { answered, open, otherBlock })
+            await store.AddAsync(block, default);
+        foreach (var (block, owner) in new[] { (answered, user.Id), (otherBlock, other.Id) })
+        {
+            (await store.MarkAnsweredAsync(block.Id, owner, block.CreatedAtUtc.AddSeconds(1), default)).Should().BeTrue();
+            await store.RecordAnswerAsync(block.Id, owner, block.CreatedAtUtc.AddSeconds(1),
+                IssuedAiBlock.SerializeAnswer(new(block.Id, ["a"])), null, null, default);
+        }
+        factory.Context.ChangeTracker.Clear();
+        (await store.GetAnsweredAsync([answered.Id, open.Id, otherBlock.Id], user.Id, default))
+            .Select(block => block.Id).Should().Equal(answered.Id);
+        (await store.GetAnsweredAsync([], user.Id, default)).Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task InvalidateAndExpiry_PreventClaimsWithoutAffectingOtherUsers()
     {
         using var factory = new SqliteOrbitDbContextFactory();
