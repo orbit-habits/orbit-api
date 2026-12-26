@@ -17,6 +17,12 @@ public sealed class IssuedAiBlockStore(OrbitDbContext dbContext) : IIssuedAiBloc
         dbContext.IssuedAiBlocks.AsNoTracking()
             .FirstOrDefaultAsync(block => block.Id == blockId && block.UserId == userId, cancellationToken);
 
+    public async Task<IReadOnlyList<IssuedAiBlock>> GetAnsweredAsync(IReadOnlyCollection<Guid> blockIds, Guid userId,
+        CancellationToken cancellationToken) =>
+        blockIds.Count == 0 ? [] : await dbContext.IssuedAiBlocks.AsNoTracking()
+            .Where(block => block.UserId == userId && blockIds.Contains(block.Id) && block.AnswerJson != null)
+            .ToListAsync(cancellationToken);
+
     public async Task<bool> MarkAnsweredAsync(Guid blockId, Guid userId, DateTime answeredAtUtc, CancellationToken cancellationToken) =>
         await dbContext.IssuedAiBlocks
             .Where(block => block.Id == blockId && block.UserId == userId

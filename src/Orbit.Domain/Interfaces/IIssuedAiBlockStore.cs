@@ -6,6 +6,7 @@ public interface IIssuedAiBlockStore
 {
     Task AddAsync(IssuedAiBlock block, CancellationToken cancellationToken);
     Task<IssuedAiBlock?> GetAsync(Guid blockId, Guid userId, CancellationToken cancellationToken);
+    Task<IReadOnlyList<IssuedAiBlock>> GetAnsweredAsync(IReadOnlyCollection<Guid> blockIds, Guid userId, CancellationToken cancellationToken);
     Task<bool> MarkAnsweredAsync(Guid blockId, Guid userId, DateTime answeredAtUtc, CancellationToken cancellationToken);
     Task RecordAnswerAsync(Guid blockId, Guid userId, DateTime answeredAtUtc, string answerJson,
         DateOnly? reservedAllowanceDate, string? responseJson, CancellationToken cancellationToken);

@@ -25,7 +25,7 @@ public class ConversationEndpointHandlersTests
         var flags = Substitute.For<IFeatureFlagService>();
         flags.GetEnabledKeysForUserAsync(user, Arg.Any<CancellationToken>()).Returns(enabled ? new[] { FeatureFlagKeys.AiConversationRecording } : []);
         store.GetLatestAsync(user, conversation, 9, 4, Arg.Any<CancellationToken>()).Returns(new ConversationPage(conversation, [], null));
-        var result = await new GetLatestConversationQueryHandler(store, flags, SameTitleDetailWriters.NoHabits(), Substitute.For<IGenericRepository<User>>()).Handle(new(user, conversation, 9, 4), default);
+        var result = await new GetLatestConversationQueryHandler(store, flags, SameTitleDetailWriters.NoHabits(), Substitute.For<IGenericRepository<User>>(), Substitute.For<IIssuedAiBlockStore>()).Handle(new(user, conversation, 9, 4), default);
         result.IsSuccess.Should().Be(enabled);
         if (enabled) await store.Received(1).GetLatestAsync(user, conversation, 9, 4, Arg.Any<CancellationToken>());
         else
@@ -36,7 +36,7 @@ public class ConversationEndpointHandlersTests
     }
 
     [Fact]
-    public async Task Latest_ShowsAnOldStoredQuestionAnswerAsPlainLines()
+    public async Task Latest_ShowsOnlyTheWordsOfAnOldStoredQuestionAnswer()
     {
         var user = Guid.NewGuid();
         var conversation = Guid.NewGuid();
@@ -54,9 +54,9 @@ public class ConversationEndpointHandlersTests
         var flags = Substitute.For<IFeatureFlagService>();
         flags.GetEnabledKeysForUserAsync(user, Arg.Any<CancellationToken>()).Returns(new[] { FeatureFlagKeys.AiConversationRecording });
         store.GetLatestAsync(user, conversation, null, 40, Arg.Any<CancellationToken>()).Returns(new ConversationPage(conversation, turns, null));
-        var result = await new GetLatestConversationQueryHandler(store, flags, SameTitleDetailWriters.NoHabits(), Substitute.For<IGenericRepository<User>>())
+        var result = await new GetLatestConversationQueryHandler(store, flags, SameTitleDetailWriters.NoHabits(), Substitute.For<IGenericRepository<User>>(), Substitute.For<IIssuedAiBlockStore>())
             .Handle(new(user, conversation, ClientContext: new(Locale: "pt-BR")), default);
-        result.Value.Turns[0].Content.Should().Be("Ready?\nSim\n\nWhen?\nEvening");
+        result.Value.Turns[0].Content.Should().Be("Sim e Evening");
         result.Value.Turns[1].Content.Should().Be("{\"form\":\"question\" broken");
         result.Value.Turns[2].Content.Should().Be("Plain text");
     }
@@ -80,10 +80,78 @@ public class ConversationEndpointHandlersTests
         account.SetLanguage(profile);
         var users = Substitute.For<IGenericRepository<User>>();
         users.GetByIdAsync(user, Arg.Any<CancellationToken>()).Returns(account);
-        var handler = new GetLatestConversationQueryHandler(store, flags, SameTitleDetailWriters.NoHabits(), users);
+        var handler = new GetLatestConversationQueryHandler(store, flags, SameTitleDetailWriters.NoHabits(), users, Substitute.For<IIssuedAiBlockStore>());
         var client = clientIsPortuguese ? new AgentClientContext(Locale: "pt-BR") : null;
         var result = await handler.Handle(new(user, conversation, ClientContext: client), default);
-        result.Value.Turns[0].Content.Should().Be("Ready?\n" + expected);
+        result.Value.Turns[0].Content.Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("en", "Routine")]
+    [InlineData("pt-BR", "Routine")]
+    public async Task Latest_ShowsTheAnswerOfAQuestionCardAsThePersonSentIt(string locale, string expected)
+    {
+        var (handler, user, conversation) = AnsweredCard(
+            [new("build", "singleChoice", "What do you want to build?", [new("habit", "Habit"), new("routine", "Routine")])],
+            [new("build", ["routine"])], "What do you want to build?\nRoutine");
+        var result = await handler.Handle(new(user, conversation, ClientContext: new(Locale: locale)), default);
+        result.Value.Turns.Select(turn => turn.Content).Should().Equal("Ask me a choice", "Tell me a little more.", expected, "Tell me what to change.");
+    }
+
+    [Theory]
+    [InlineData("en", "Morning, Evening, Late, 1,250.5 min, and Yes")]
+    [InlineData("pt-BR", "Morning, Evening, Late, 1.250,5 min e Sim")]
+    public async Task Latest_ShowsEveryAnswerOfACardWithSeveralQuestionsAsOneList(string locale, string expected)
+    {
+        AiQuestion[] questions =
+        [
+            new("when", "multipleChoice", "When?", [new("a", "Morning"), new("b", "Evening")], AllowFreeText: true),
+            new("long", "slider", "How long?", Min: 0, Max: 2000, Step: 0.5m, Unit: "min"),
+            new("ready", "yesNo", "Ready?")
+        ];
+        AiQuestionAnswer[] answers = [new("when", ["b", "a"], FreeText: " Late "), new("long", Number: 1250.5m), new("ready", Boolean: true)];
+        var stored = "When?\nMorning, Evening,  Late \n\nHow long?\n1250.5 min\n\nReady?\n" + (locale == "en" ? "Yes" : "Sim");
+        var (handler, user, conversation) = AnsweredCard(questions, answers, stored);
+        var result = await handler.Handle(new(user, conversation, ClientContext: new(Locale: locale)), default);
+        result.Value.Turns[2].Content.Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task Latest_KeepsAMessageThatIsNotTheAnswerOfTheCard()
+    {
+        var (handler, user, conversation) = AnsweredCard(
+            [new("build", "singleChoice", "What do you want to build?", [new("habit", "Habit"), new("routine", "Routine")])],
+            [new("build", ["routine"])], "What do you want to build?\nHabit");
+        var result = await handler.Handle(new(user, conversation, ClientContext: new(Locale: "en")), default);
+        result.Value.Turns[2].Content.Should().Be("What do you want to build?\nHabit");
+    }
+
+    private static (GetLatestConversationQueryHandler Handler, Guid User, Guid Conversation) AnsweredCard(
+        IReadOnlyList<AiQuestion> questions, IReadOnlyList<AiQuestionAnswer> answers, string stored)
+    {
+        var user = Guid.NewGuid();
+        var conversation = Guid.NewGuid();
+        var block = IssuedAiBlock.Create(user, new("question", "", [], [], Questions: questions));
+        typeof(IssuedAiBlock).GetProperty(nameof(IssuedAiBlock.AnswerJson))!
+            .SetValue(block, IssuedAiBlock.SerializeAnswer(new AiBlockAnswer(block.Id, [], Answers: answers)));
+        var response = "{\"aiMessage\":\"Tell me a little more.\",\"parts\":[{\"kind\":\"text\",\"text\":\"Tell me a little more.\"},"
+            + "{\"kind\":\"question\",\"block\":{\"blockId\":\"" + block.Id + "\"}}]}";
+        var turns = new ConversationDisplayTurn[]
+        {
+            new(Guid.NewGuid(), 1, "user", DateTime.UtcNow, "Ask me a choice", null, "[]", null),
+            new(Guid.NewGuid(), 2, "assistant", DateTime.UtcNow, "Tell me a little more.", response, "[]", null),
+            new(Guid.NewGuid(), 3, "user", DateTime.UtcNow, stored, null, "[]", null),
+            new(Guid.NewGuid(), 4, "assistant", DateTime.UtcNow, "Tell me what to change.", null, "[]", null)
+        };
+        var store = Substitute.For<IConversationTurnRecorder>();
+        var flags = Substitute.For<IFeatureFlagService>();
+        flags.GetEnabledKeysForUserAsync(user, Arg.Any<CancellationToken>()).Returns(new[] { FeatureFlagKeys.AiConversationRecording });
+        store.GetLatestAsync(user, conversation, null, 40, Arg.Any<CancellationToken>()).Returns(new ConversationPage(conversation, turns, null));
+        var blocks = Substitute.For<IIssuedAiBlockStore>();
+        blocks.GetAnsweredAsync(Arg.Is<IReadOnlyCollection<Guid>>(ids => ids.SequenceEqual(new[] { block.Id })), user, Arg.Any<CancellationToken>())
+            .Returns([block]);
+        return (new GetLatestConversationQueryHandler(store, flags, SameTitleDetailWriters.NoHabits(), Substitute.For<IGenericRepository<User>>(), blocks),
+            user, conversation);
     }
 
     [Fact]
