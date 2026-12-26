@@ -1,4 +1,6 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Models;
@@ -7,7 +9,7 @@ namespace Orbit.Infrastructure.Services;
 
 public sealed partial class ConversationTurnRecorder
 {
-    private async Task<Dictionary<Guid, string?>> ReadResponsesWithClosedBlocksAsync(Guid userId,
+    private async Task<Dictionary<Guid, string?>> ReadResponsesWithBlockStatesAsync(Guid userId,
         IReadOnlyList<ConversationTurn> page, CancellationToken cancellationToken)
     {
         var responses = page.Where(row => row.ResponseJson is not null)
@@ -16,22 +18,38 @@ public sealed partial class ConversationTurnRecorder
             .Where(row => row.Blocks.Length > 0).ToArray();
         if (responses.Length == 0) return [];
         var ids = responses.SelectMany(row => row.Blocks).Select(block => block.Id).Distinct().ToArray();
-        var closed = await db.IssuedAiBlocks.AsNoTracking()
+        var states = await db.IssuedAiBlocks.AsNoTracking()
             .Where(block => block.UserId == userId && ids.Contains(block.Id)
-                && block.AnsweredAtUtc == null && block.InvalidatedAtUtc != null)
-            .ToDictionaryAsync(block => block.Id, block => block.InvalidatedAtUtc!.Value, cancellationToken);
+                && (block.AnsweredAtUtc == null && block.InvalidatedAtUtc != null
+                    || block.AnsweredAtUtc != null && block.AnswerJson != null))
+            .Select(block => new { block.Id, block.AnsweredAtUtc, block.InvalidatedAtUtc, block.AnswerJson })
+            .ToDictionaryAsync(block => block.Id, cancellationToken);
         var changed = new Dictionary<Guid, string?>();
         foreach (var row in responses)
         {
             foreach (var (id, block) in row.Blocks)
             {
-                if (!closed.TryGetValue(id, out var closedAtUtc)) continue;
-                block["closedAtUtc"] = DateTime.SpecifyKind(closedAtUtc, DateTimeKind.Utc);
+                if (!states.TryGetValue(id, out var state)) continue;
+                if (state.AnsweredAtUtc is null)
+                    block["closedAtUtc"] = DateTime.SpecifyKind(state.InvalidatedAtUtc!.Value, DateTimeKind.Utc);
+                else if (ReadAnswer(state.AnswerJson!) is { } answer)
+                    block["answer"] = answer;
+                else continue;
                 changed[row.Id] = row.Response.ToJsonString();
             }
         }
         return changed;
     }
+
+    private static readonly JsonSerializerOptions AnswerOptions = new(JsonSerializerDefaults.Web)
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+    };
+
+    /// <summary>The saved answer in the shape that the client sends it, so a card read from history shows its answer line again.</summary>
+    private static JsonNode? ReadAnswer(string answerJson) =>
+        JsonSerializer.Deserialize<AiBlockAnswer>(answerJson) is { } answer
+            ? JsonSerializer.SerializeToNode(answer, AnswerOptions) : null;
 
     private static IEnumerable<(Guid Id, JsonObject Block)> IssuedBlocks(JsonNode response)
     {
