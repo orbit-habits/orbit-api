@@ -152,6 +152,42 @@ public sealed class ChatBlockCloseTests : IDisposable
         JsonNode.DeepEquals(history, JsonNode.Parse(response)).Should().BeTrue("the history only appends a field");
     }
 
+    [Fact]
+    public async Task History_AddsTheSavedAnswerToAnAnsweredBlock()
+    {
+        var choice = await IssueAsync();
+        var question = await IssueAsync();
+        var unsaved = await IssueAsync();
+        await RecordAnswerAsync(choice, new AiBlockAnswer(choice.Id, ["a"], "Before work"));
+        await RecordAnswerAsync(question, new AiBlockAnswer(question.Id, [], Answers: [new("goal", SelectedIds: ["routine"]), new("days", Number: 3)]));
+        (await _store.MarkAnsweredAsync(unsaved.Id, UserId, DateTime.UtcNow, default)).Should().BeTrue();
+        (string Kind, IssuedAiBlock Block)[] cases = [("choice", choice), ("question", question), ("choice", unsaved)];
+        var response = JsonSerializer.Serialize(new
+        {
+            aiMessage = "Reply",
+            parts = cases.Select(item => new { type = "block", kind = item.Kind, block = new { blockId = item.Block.Id } })
+        }, JsonSerializerOptions.Web);
+        (await _fixture.Store.RecordAsync(_fixture.Capture() with { ResponseJson = response })).Should().BeTrue();
+
+        var page = (await Controller(UserId).GetLatestConversation(default)).Should().BeOfType<OkObjectResult>().Which.Value
+            .Should().BeOfType<ConversationPage>().Subject;
+
+        var parts = JsonNode.Parse(page.Turns.Single(turn => turn.Role == "assistant").ResponseJson!)!["parts"]!;
+        JsonNode.DeepEquals(parts[0]!["block"]!["answer"], JsonNode.Parse(
+            $$"""{"blockId":"{{choice.Id}}","selectedIds":["a"],"freeText":"Before work"}""")).Should().BeTrue();
+        JsonNode.DeepEquals(parts[1]!["block"]!["answer"], JsonNode.Parse(
+            $$"""{"blockId":"{{question.Id}}","selectedIds":[],"answers":[{"questionId":"days","selectedIds":[],"number":3},{"questionId":"goal","selectedIds":["routine"]}]}""")).Should().BeTrue();
+        parts[2]!["block"]!.AsObject().ContainsKey("answer").Should().BeFalse();
+        parts.AsArray().Should().AllSatisfy(part => part!["block"]!.AsObject().ContainsKey("closedAtUtc").Should().BeFalse());
+    }
+
+    private async Task RecordAnswerAsync(IssuedAiBlock block, AiBlockAnswer answer)
+    {
+        var answeredAtUtc = DateTime.UtcNow;
+        (await _store.MarkAnsweredAsync(block.Id, UserId, answeredAtUtc, default)).Should().BeTrue();
+        await _store.RecordAnswerAsync(block.Id, UserId, answeredAtUtc, IssuedAiBlock.SerializeAnswer(answer), null, "{}", default);
+    }
+
     private async Task<IssuedAiBlock> IssueAsync()
     {
         var block = IssuedAiBlock.Create(UserId,
