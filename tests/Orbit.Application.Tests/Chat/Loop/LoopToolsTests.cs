@@ -40,6 +40,21 @@ public class LoopToolsTests
     public void TheText_HasNoDashThatTheAppNeverWrites() =>
         (LoopInstructions.Text + JsonSerializer.Serialize(LoopTools.Declarations)).Should().NotContainAny("\u2014", "\u2013", "\\u2014", "\\u2013");
 
+    [Fact]
+    public void ReusedItemDeclaration_AllowsClearerTitleAndChangedFields()
+    {
+        var description = Declared("bulk_create_habits")
+            .GetProperty("$defs")
+            .GetProperty("item")
+            .GetProperty("properties")
+            .GetProperty("habit_id")
+            .GetProperty("description")
+            .GetString();
+
+        description.Should().NotContain("Send its present title")
+            .And.Contain("clearer title");
+    }
+
     /// <summary>Each field and each allowed value that the model sees is one that the tool reads.</summary>
     private static void Compare(JsonElement root, JsonElement seen, JsonElement read, string path, int depth)
     {
