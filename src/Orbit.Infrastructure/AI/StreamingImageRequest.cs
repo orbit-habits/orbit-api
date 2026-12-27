@@ -6,7 +6,6 @@ using System.ClientModel.Primitives;
 using System.Net.ServerSentEvents;
 using System.Runtime.CompilerServices;
 using System.Text;
-using System.Text.Json;
 using OpenAI.Responses;
 
 namespace Orbit.Infrastructure.AI;

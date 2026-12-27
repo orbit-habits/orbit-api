@@ -4,6 +4,13 @@
     <WarningsAsErrors>$(WarningsAsErrors);nullable</WarningsAsErrors>
     <!-- From version 8.12, FluentAssertions copies its own agent skill into .agents/ of this repository on each local build. -->
     <FluentAssertionsSkill>false</FluentAssertionsSkill>
+    <!-- The build fails on dead code: the IDE rules of .editorconfig run in the build only with this switch.
+         https://learn.microsoft.com/dotnet/fundamentals/code-analysis/overview#code-style-analysis -->
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <!-- IDE0005 (an unused using) runs in the build only with the documentation file. The file itself is not shipped, so
+         the warnings of a missing or a loose XML comment stay off. https://github.com/dotnet/roslyn/issues/41640 -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1570;CS1572;CS1573;CS1574;CS1584;CS1587;CS1591;CS1658;CS1734</NoWarn>
   </PropertyGroup>
 
   <ItemGroup Condition="'$(MSBuildProjectName)' != 'Orbit.Analyzers' And '$(MSBuildProjectName)' != 'Orbit.Analyzers.CodeFixes'">

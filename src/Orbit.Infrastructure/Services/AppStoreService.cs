@@ -2,7 +2,6 @@ using System.Net.Http.Headers;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 using Orbit.Application.Common;
-using Orbit.Domain.Enums;
 
 namespace Orbit.Infrastructure.Services;
 

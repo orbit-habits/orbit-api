@@ -16,7 +16,7 @@ public record ProfileResponse(
     string Name,
     string Email,
     string? TimeZone,
-    /// <summary>Required by published client schemas; retirement is tracked in orbit-habits/orbit-tickets#685.</summary>
+    /// <summary>Installed 1.1.4 builds from before 2026-08-15 require it in their profile schema. It goes once AppConfig MinSupportedVersion is above 1.1.4 (infra/minimum-supported-version.md).</summary>
     bool AiMemoryEnabled,
     bool AiSummaryEnabled,
     bool HasCompletedOnboarding,
@@ -43,7 +43,7 @@ public record ProfileResponse(
     int TotalXp,
     int Level,
     string LevelTitle,
-    /// <summary>Required by published client schemas; retirement is tracked in orbit-habits/orbit-tickets#685.</summary>
+    /// <summary>Installed 1.1.4 builds from before 2026-09-26 require it in their profile schema. It goes once AppConfig MinSupportedVersion is above 1.1.4 (infra/minimum-supported-version.md).</summary>
     int AdRewardsClaimedToday,
     int CurrentStreak,
     int LongestStreak,
@@ -54,9 +54,9 @@ public record ProfileResponse(
     GoogleCalendarAutoSyncStatus GoogleCalendarAutoSyncStatus,
     DateTime? GoogleCalendarLastSyncedAt,
     bool CanViewGamification,
-    /// <summary>Always null; retained for installed clients until orbit-habits/orbit-tickets#685 permits removal under orbit-habits/orbit-tickets#1654.</summary>
+    /// <summary>Always null. The published API document lists it, so it goes with the two fields above, once AppConfig MinSupportedVersion is above 1.1.4 (infra/minimum-supported-version.md).</summary>
     string? Handle,
-    /// <summary>Compatibility field retained until orbit-habits/orbit-tickets#685.</summary>
+    /// <summary>The published API document lists it, so it goes with the fields above, once AppConfig MinSupportedVersion is above 1.1.4 (infra/minimum-supported-version.md).</summary>
     bool SocialOptIn,
     bool ProactiveAiEnabled,
     /// <summary>The previous name of <see cref="HasTriedAi"/>, sent with the same value until the contract stage.</summary>

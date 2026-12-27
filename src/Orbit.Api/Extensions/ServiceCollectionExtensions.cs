@@ -8,8 +8,6 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
-using Sentry;
-using Sentry.AspNetCore;
 using Orbit.Api.Authentication;
 using Orbit.Api.Authorization;
 using Orbit.Api.Idempotency;

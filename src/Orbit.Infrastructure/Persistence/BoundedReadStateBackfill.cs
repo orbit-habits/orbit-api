@@ -3,7 +3,6 @@ using Orbit.Application.Common;
 using Orbit.Application.Habits.Services;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
-using Orbit.Domain.Models;
 
 namespace Orbit.Infrastructure.Persistence;
 

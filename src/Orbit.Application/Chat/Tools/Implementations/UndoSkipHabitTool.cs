@@ -1,7 +1,6 @@
 using System.Text.Json;
 using MediatR;
 using Orbit.Application.Habits.Commands;
-using Orbit.Domain.Common;
 
 namespace Orbit.Application.Chat.Tools.Implementations;
 

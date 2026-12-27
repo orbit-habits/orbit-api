@@ -6,7 +6,6 @@ using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
-using Orbit.Domain.ValueObjects;
 
 namespace Orbit.Application.Habits.Queries;
 

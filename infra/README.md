@@ -19,7 +19,7 @@
 - [Production plan monitor](#production-plan-monitor)
 - [Landing content security policy](#landing-content-security-policy)
 
-[stripe-webhook-version.md](stripe-webhook-version.md) covers the Stripe webhook endpoint version and its release check. [staging.md](staging.md) covers the staging reseed, the staging database access, and the staging pinger. [email-and-bot-protection.md](email-and-bot-protection.md) covers SES, the dead-letter queue, Turnstile, and the DNS check.
+[stripe-webhook-version.md](stripe-webhook-version.md) covers the Stripe webhook endpoint version and its release check. [staging.md](staging.md) covers the staging reseed, the staging database access, and the staging pinger. [email-and-bot-protection.md](email-and-bot-protection.md) covers SES, the dead-letter queue, Turnstile, and the DNS check. [onboarding-provisioning.md](onboarding-provisioning.md) covers the signing secret of the anonymous onboarding.
 
 ## Layout and providers
 

@@ -3,7 +3,6 @@ using System.Security.Claims;
 using ModelContextProtocol.Server;
 using Orbit.Application.Chat.FeatureExplanations;
 using ModelContextProtocol.Protocol;
-using System.Text.Json;
 
 namespace Orbit.Api.Mcp.Tools;
 /// <summary>

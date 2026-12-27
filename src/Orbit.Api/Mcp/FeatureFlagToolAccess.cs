@@ -1,7 +1,6 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using ModelContextProtocol;
-using ModelContextProtocol.Protocol;
 using Orbit.Application.Common;
 using Orbit.Application.FeatureFlags;
 

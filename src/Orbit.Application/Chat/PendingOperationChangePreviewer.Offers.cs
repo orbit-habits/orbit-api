@@ -2,7 +2,6 @@ using static Orbit.Application.Chat.Tools.ToolArgumentNames;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Orbit.Application.Chat.Tools;
-using Orbit.Application.Common;
 using Orbit.Application.Habits.Commands;
 using Orbit.Application.Chat.Tools.Implementations;
 using Orbit.Domain.Common;

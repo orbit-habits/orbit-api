@@ -7,7 +7,6 @@ using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
-using Orbit.Domain.ValueObjects;
 using Microsoft.EntityFrameworkCore;
 
 namespace Orbit.Application.Habits.Commands;

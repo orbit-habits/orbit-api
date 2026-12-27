@@ -5,7 +5,6 @@ using System.Security.Claims;
 using System.Text.Json;
 using MediatR;
 using ModelContextProtocol.Server;
-using Orbit.Api.Mcp;
 using Orbit.Application.Common;
 using Orbit.Application.Habits.Commands;
 using Orbit.Application.Habits.Queries;

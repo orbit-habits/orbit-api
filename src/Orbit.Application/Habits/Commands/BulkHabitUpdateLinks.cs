@@ -1,6 +1,5 @@
 using Microsoft.EntityFrameworkCore;
 using Orbit.Application.Common;
-using Orbit.Application.Habits.Services;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
@@ -124,7 +123,7 @@ internal sealed class BulkHabitUpdateLinks
             {
                 var parent = _account.GetValueOrDefault(parentId);
                 var move = MoveHabitParentCommandHandler.ValidateMoveCore(
-                    new MoveHabitParentCommand(userId, habit.Id, parentId), habit, parent, finalIsGeneral,
+                    new MoveHabitParentCommand(userId, habit.Id, parentId), parent, finalIsGeneral,
                     parent is not null && _isGeneral[parent.Id], _parentOf, _maxDepth);
                 if (move.IsFailure)
                     return (move, moveField, null);

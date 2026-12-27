@@ -1,8 +1,6 @@
 using System.Text.Json;
 using MediatR;
 using Orbit.Application.Goals.Commands;
-using Orbit.Application.Common;
-using Orbit.Application.Goals.Services;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;

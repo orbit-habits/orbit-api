@@ -1,6 +1,5 @@
 using System.Text.Json;
 using MediatR;
-using Orbit.Application.Chat.Tools;
 using Orbit.Application.Habits.Commands;
 using Orbit.Application.Notifications.Commands;
 using Orbit.Application.Notifications.Queries;

@@ -7,7 +7,6 @@ using Orbit.Application.Marketing.Jobs;
 using Orbit.Application.Referrals.Jobs;
 using Orbit.Domain.Interfaces;
 using Orbit.Infrastructure.BackgroundJobs;
-using Orbit.Infrastructure.Configuration;
 using Orbit.Infrastructure.Persistence;
 using Orbit.Infrastructure.Services;
 using Orbit.Infrastructure.Services.Notion;

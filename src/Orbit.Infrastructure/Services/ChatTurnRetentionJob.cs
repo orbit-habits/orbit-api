@@ -1,4 +1,3 @@
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Orbit.Domain.Entities;
 using Orbit.Infrastructure.BackgroundJobs;

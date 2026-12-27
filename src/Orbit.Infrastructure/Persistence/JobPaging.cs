@@ -1,4 +1,3 @@
-using Microsoft.EntityFrameworkCore;
 using Orbit.Domain.Common;
 
 namespace Orbit.Infrastructure.Persistence;

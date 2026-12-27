@@ -2,7 +2,6 @@ using Microsoft.Extensions.DependencyInjection;
 using System.Linq.Expressions;
 using FluentValidation;
 using MediatR;
-using Microsoft.EntityFrameworkCore;
 using Orbit.Application.ApiKeys.Commands;
 using Orbit.Application.Auth.Commands;
 using Orbit.Application.Calendar.Commands;
@@ -45,7 +44,7 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
         return await CheckHabitAsync(command, ct)
             ?? await CheckGoalAsync(command, ct)
             ?? await CheckTagAsync(command, ct)
-            ?? await CheckProfileAsync(command, ct)
+            ?? CheckProfile(command)
             ?? await CheckNotificationAsync(command, ct)
             ?? await CheckOtherAsync(command, ct)
             ?? Result.Failure("Unsupported argument check.");
@@ -309,7 +308,7 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
         return Tag.Create(userId, name, color);
     }
 
-    private async Task<Result?> CheckProfileAsync(object command, CancellationToken ct) => command switch
+    private static Result? CheckProfile(object command) => command switch
     {
         SetTimezoneCommand timezone => CheckTimezone(timezone.TimeZone),
         SetNameCommand => Result.Success(),
@@ -320,7 +319,7 @@ public sealed class CheckChatCommandQueryHandler(IServiceProvider services) : IR
             ? Result.Success() : Result.Failure("Invalid theme preference."),
         SetAiSummaryCommand or SetProactiveAiEnabledCommand
             or CompleteOnboardingCommand or CompleteTourCommand or ResetTourCommand => Result.Success(),
-        _ => await Task.FromResult<Result?>(null)
+        _ => null
     };
 
     private static Result CheckTimezone(string timezone)

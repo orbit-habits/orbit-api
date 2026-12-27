@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Orbit.Domain.Common;
-using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
 
 namespace Orbit.Application.Chat;

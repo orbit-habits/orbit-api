@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Logging;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 

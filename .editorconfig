@@ -3,6 +3,19 @@ root = true
 [*.cs]
 dotnet_diagnostic.CS8509.severity = error
 
+[{src,bench}/**.cs]
+# Dead code fails the build: an unused private member, an unread private field, an unused parameter, an unused using,
+# an unused local and an unread primary constructor parameter.
+dotnet_diagnostic.IDE0051.severity = error
+dotnet_diagnostic.IDE0052.severity = error
+dotnet_diagnostic.IDE0060.severity = error
+# A public parameter is a contract: a request body, an MCP tool argument or an interface member.
+dotnet_code_quality_unused_parameters = non_public
+dotnet_diagnostic.IDE0005.severity = error
+dotnet_diagnostic.CS0168.severity = error
+dotnet_diagnostic.CS0219.severity = error
+dotnet_diagnostic.CS9113.severity = error
+
 [src/**.cs]
 dotnet_diagnostic.CA1305.severity = error
 dotnet_diagnostic.RS0030.severity = error
@@ -70,3 +83,7 @@ dotnet_diagnostic.ORBIT0008.severity = none
 [tests/Orbit.Memory.Tests/ApiMemoryLoadTests.cs]
 dotnet_diagnostic.ORBIT0008.severity = none
 
+
+# EF writes the migrations, and a migration that shipped is never edited, so the dead code rules skip them.
+[src/Orbit.Infrastructure/Migrations/**.cs]
+generated_code = true
