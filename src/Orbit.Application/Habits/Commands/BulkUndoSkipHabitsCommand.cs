@@ -17,7 +17,7 @@ public record BulkUndoSkipHabitsCommand(
     Guid UserId,
     IReadOnlyList<BulkUndoSkipItem> Items) : IRequest<Result<BulkUndoSkipResult>>, IBulkHabitCommand<BulkUndoSkipItem>, IIdempotentCommand, IIdempotencyFingerprint
 {
-    public string IdempotencyFingerprint => string.Join(';', Items.Select(item => $"{item.HabitId:N}:{item.SkipId:N}"));
+    public string IdempotencyFingerprint => BulkItemsFingerprint.Of(Items);
 }
 
 public record BulkUndoSkipResult(IReadOnlyList<BulkUndoSkipItemResult> Results);
