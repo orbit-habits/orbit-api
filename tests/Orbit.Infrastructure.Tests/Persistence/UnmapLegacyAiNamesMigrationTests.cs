@@ -18,7 +18,7 @@ namespace Orbit.Infrastructure.Tests.Persistence;
 public class UnmapLegacyAiNamesMigrationTests
 {
     private const string Id = "20261227011638_UnmapLegacyAiNames";
-    private const string BeforeUnmap = "20261225170000_FitAiLimitsToTheSubscription";
+    private const string BeforeUnmap = "20261227004146_RemoveAiChangePlanFlag";
     private const string Postgres = "Npgsql.EntityFrameworkCore.PostgreSQL";
     private const string Sqlite = "Microsoft.EntityFrameworkCore.Sqlite";
 

@@ -18,7 +18,7 @@ public class ExpandAiNamesMigrationTests
     private const string Previous = "20261219165411_AddFirstHabitNudgeSentAt";
     private const string Expand = "20261222175706_ExpandAiNames";
     private const string Backfill = "20261222175959_BackfillAiNames";
-    private const string BeforeUnmap = "20261225170000_FitAiLimitsToTheSubscription";
+    private const string BeforeUnmap = "20261227004146_RemoveAiChangePlanFlag";
     private const string Postgres = "Npgsql.EntityFrameworkCore.PostgreSQL";
     private static MigrationLockPolicy Policy => new("20261101210800_PersistServerConversations", "applied in production before this gate", []);
 
