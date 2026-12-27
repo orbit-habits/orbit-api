@@ -183,4 +183,68 @@ public class BoundedReadIndexMigrationTests(Xunit.Abstractions.ITestOutputHelper
         output.WriteLine("Before:\n" + before + "\nAfter:\n" + after);
     });
 
+    [Fact]
+    public void ReconciledAiAndGuidedFlowsMerge_EmitsNoExtraSchemaSqlAndMeetsGates()
+    {
+        const string reconcileId = "20261227032233_ReconcileUnmapLegacyAiNamesModel";
+        var migration = new ReconcileUnmapLegacyAiNamesModel { ActiveProvider = "Npgsql.EntityFrameworkCore.PostgreSQL" };
+        var policy = new MigrationLockPolicy("20261101210800_PersistServerConversations", "applied in production before this gate", []);
+        RollingMigrationGate.Check(reconcileId, migration.UpOperations).Should().BeEmpty();
+        MigrationLockGate.Check(reconcileId, migration.UpOperations, policy).Should().BeEmpty();
+        MigrationLockGate.Check(reconcileId, migration.DownOperations, policy).Should().BeEmpty();
+
+        using var db = new OrbitDbContext(new DbContextOptionsBuilder<OrbitDbContext>()
+            .UseNpgsql("Host=unused;Database=unused").Options);
+        var migrations = db.GetService<IMigrationsAssembly>();
+        var initializer = db.GetService<IModelRuntimeInitializer>();
+        var reconciledTarget = initializer.Initialize(
+            migrations.CreateMigration(typeof(ReconcileUnmapLegacyAiNamesModel).GetTypeInfo(), db.Database.ProviderName!).TargetModel,
+            designTime: true);
+        reconciledTarget.FindEntityType("Orbit.Domain.Entities.User")!.GetProperties()
+            .Should().NotContain(property => property.IsShadowProperty() && property.Name.Contains("Astra", StringComparison.Ordinal));
+
+        var script = db.GetService<IMigrator>().GenerateScript(
+            "20261227004146_RemoveAiChangePlanFlag",
+            reconcileId);
+        var unmapHistory = script.IndexOf("VALUES ('20261227011638_UnmapLegacyAiNames'", StringComparison.Ordinal);
+        var guidedHistory = script.IndexOf("VALUES ('20261227020042_RemoveOrbitGuidedFlowsFlag'", StringComparison.Ordinal);
+        var reconcileHistory = script.IndexOf($"VALUES ('{reconcileId}'", StringComparison.Ordinal);
+        unmapHistory.Should().BePositive();
+        guidedHistory.Should().BeGreaterThan(unmapHistory);
+        reconcileHistory.Should().BeGreaterThan(guidedHistory);
+
+        var reconcileTail = script[guidedHistory..reconcileHistory];
+        reconcileTail.Should().NotContain("ALTER ").And.NotContain("DROP ").And.NotContain("DELETE ").And.NotContain("UPDATE ");
+    }
+
+    [PostgresFact]
+    public Task ReconciledAiAndGuidedFlowsMerge_MigratesCleanlyFromBeforeBothBranchesToHead() =>
+        PostgresTestDatabase.WithDatabase(async db =>
+        {
+            var user = Orbit.Domain.Entities.User.Create("Reconcile", "reconcile-merge@example.test").Value;
+            db.Users.Add(user);
+            db.AppFeatureFlagAccounts.Add(Orbit.Domain.Entities.AppFeatureFlagAccount.Create("orbit_guided_flows", user.Id));
+            await db.SaveChangesAsync();
+            db.ChangeTracker.Clear();
+
+            await db.GetService<IMigrator>().MigrateAsync();
+
+            (await db.Database.GetPendingMigrationsAsync()).Should().BeEmpty();
+            (await db.Database.GetAppliedMigrationsAsync()).Last()
+                .Should().Be("20261227032233_ReconcileUnmapLegacyAiNamesModel");
+            (await db.AppFeatureFlags.AsNoTracking().AnyAsync(flag => flag.Key == "orbit_guided_flows")).Should().BeFalse();
+            (await db.AppFeatureFlagAccounts.AsNoTracking().AnyAsync(target => target.FlagKey == "orbit_guided_flows")).Should().BeFalse();
+
+            var stored = await db.Users.SingleAsync(candidate => candidate.Id == user.Id);
+            stored.SetProactiveAiEnabled(false);
+            stored.MarkAiUsed();
+            await db.SaveChangesAsync();
+
+            var columns = await db.Database.SqlQueryRaw<string>("""
+                SELECT concat_ws(',', "ProactiveAiEnabled", "ProactiveAstraEnabled", "HasTriedAi", "HasTriedAstra") AS "Value"
+                FROM "Users" WHERE "Id" = {0}
+                """, user.Id).SingleAsync();
+            columns.Should().Be("f,t,t,f");
+        }, "20261227004146_RemoveAiChangePlanFlag");
+
 }
