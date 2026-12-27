@@ -45,7 +45,7 @@
       "type": "object",
       "properties": {
         "title": { "type": "string" },
-        "habit_id": { "type": "string", "description": "An item that exists already: it moves under this parent and keeps its data. Send its present title" },
+        "habit_id": { "type": "string", "description": "An item that exists already: it moves under this parent and keeps its data. Send its title, or a clearer title, and only the fields that change" },
         "frequency_unit": { "type": "string", "enum": ["OneTime", "Day", "Week", "Month", "Year"] },
         "...": "fields",
         "goal_ids": { "$ref": "#/$defs/ids" },
