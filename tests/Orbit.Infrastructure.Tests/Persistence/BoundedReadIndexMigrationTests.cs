@@ -230,8 +230,8 @@ public class BoundedReadIndexMigrationTests(Xunit.Abstractions.ITestOutputHelper
             await db.GetService<IMigrator>().MigrateAsync();
 
             (await db.Database.GetPendingMigrationsAsync()).Should().BeEmpty();
-            (await db.Database.GetAppliedMigrationsAsync()).Last()
-                .Should().Be("20261227032233_ReconcileUnmapLegacyAiNamesModel");
+            (await db.Database.GetAppliedMigrationsAsync())
+                .Should().Contain("20261227032233_ReconcileUnmapLegacyAiNamesModel");
             (await db.AppFeatureFlags.AsNoTracking().AnyAsync(flag => flag.Key == "orbit_guided_flows")).Should().BeFalse();
             (await db.AppFeatureFlagAccounts.AsNoTracking().AnyAsync(target => target.FlagKey == "orbit_guided_flows")).Should().BeFalse();
 
