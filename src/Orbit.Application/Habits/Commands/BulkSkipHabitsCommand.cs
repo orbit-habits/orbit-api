@@ -22,11 +22,9 @@ public record BulkSkipHabitsCommand(
     Guid UserId,
     IReadOnlyList<BulkSkipItem> Items) : IRequest<Result<BulkSkipResult>>, IBulkHabitCommand<BulkSkipItem>, IIdempotentCommand, IIdempotencyFingerprint
 {
-    public string IdempotencyFingerprint => BulkHabitCommandFingerprint.Create(Items, item => item.Date)
-        + (Items.Any(item => item.SkipId.HasValue) ? $"|{string.Join(';', Items.Select(item => item.SkipId?.ToString("N")))}" : "")
-        + (Items.Any(item => item.ToDate.HasValue)
-            ? $"|to:{string.Join(';', Items.Select(item => item.ToDate?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)))}"
-            : "");
+    public string IdempotencyFingerprint => Items.All(item => !item.SkipId.HasValue && !item.ToDate.HasValue)
+        ? BulkHabitCommandFingerprint.Create(Items, item => item.Date)
+        : BulkItemsFingerprint.Of(Items);
 }
 
 public record BulkSkipResult(IReadOnlyList<BulkSkipItemResult> Results);

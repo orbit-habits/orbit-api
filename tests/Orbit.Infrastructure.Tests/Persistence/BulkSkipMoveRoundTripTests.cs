@@ -67,16 +67,22 @@ public class BulkSkipMoveRoundTripTests
     }
 
     [Fact]
-    public void Fingerprint_HoldsTheChosenDay_AndStaysTheSameWithoutIt()
+    public void Fingerprint_HoldsTheChosenDay_FitsProcessedRequestsAtMaxBatch_AndStaysTheSameWithoutIt()
     {
         var id = Guid.NewGuid();
         var skip = new BulkSkipHabitsCommand(Guid.NewGuid(), [new BulkSkipItem(id)]);
         var toMonday = new BulkSkipHabitsCommand(skip.UserId, [new BulkSkipItem(id, ToDate: Monday)]);
         var toFriday = new BulkSkipHabitsCommand(skip.UserId, [new BulkSkipItem(id, ToDate: Monday.AddDays(4))]);
+        var hundredMoves = new BulkSkipHabitsCommand(skip.UserId,
+            [.. Enumerable.Range(0, 100).Select(_ => new BulkSkipItem(Guid.NewGuid(), Today, Guid.NewGuid(), Monday))]);
+        var hundredUndos = new BulkUndoSkipHabitsCommand(skip.UserId,
+            [.. Enumerable.Range(0, 100).Select(_ => new BulkUndoSkipItem(Guid.NewGuid(), Guid.NewGuid()))]);
 
         toMonday.IdempotencyFingerprint.Should().NotBe(toFriday.IdempotencyFingerprint);
         toMonday.IdempotencyFingerprint.Should().NotBe(skip.IdempotencyFingerprint);
         skip.IdempotencyFingerprint.Should().NotContain("|to:", "a skip with no chosen day keeps the fingerprint of an old client");
+        $"{typeof(BulkSkipHabitsCommand).FullName}:{hundredMoves.IdempotencyFingerprint}".Length.Should().BeLessThanOrEqualTo(256);
+        $"{typeof(BulkUndoSkipHabitsCommand).FullName}:{hundredUndos.IdempotencyFingerprint}".Length.Should().BeLessThanOrEqualTo(256);
     }
 
     private static async Task RunTable(OrbitDbContext db)

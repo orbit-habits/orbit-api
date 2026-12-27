@@ -56,6 +56,8 @@ public sealed class BulkCommandIdempotencyTests : IDisposable
             .AddSingleton<GoalRepositories>(provider => new GoalRepositories(
                 provider.GetRequiredService<IGenericRepository<Goal>>(), provider.GetRequiredService<IGenericRepository<GoalProgressLog>>()))
             .AddSingleton<IGoalCompletionService, GoalCompletionService>()
+            .AddSingleton<SkipHabitRepositories>()
+            .AddSingleton<IHabitSkipUndoWriter>(provider => new HabitSkipUndoWriter(provider.GetRequiredService<OrbitDbContext>()))
             .AddSingleton<BulkCreateHabitsRepositories>()
             .AddSingleton(config)
             .BuildServiceProvider();
@@ -134,6 +136,45 @@ public sealed class BulkCommandIdempotencyTests : IDisposable
         first.IsSuccess.Should().BeTrue(first.Error);
         second.Value.Results.Select(item => item.HabitId).Should().Equal(first.Value.Results.Select(item => item.HabitId));
         (await _factory.Context.Habits.AsNoTracking().CountAsync()).Should().Be(2);
+    }
+
+    [Fact]
+    public async Task BulkSkipAndUndoSkip_TenMovedHabitsFitProcessedRequestAndReplayOnce()
+    {
+        var monday = Today.AddDays(5);
+        var habits = Enumerable.Range(0, 10)
+            .Select(index => Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, _user.Id, $"Habit {index}", FrequencyUnit.Day, 1, Today)).Value)
+            .ToList();
+        await SeedAsync(db =>
+        {
+            db.Habits.AddRange(habits);
+            return (Habit?)null;
+        });
+        var skipItems = habits.Select(habit => new BulkSkipItem(habit.Id, Today, Guid.NewGuid(), monday)).ToList();
+        var skipCommand = new BulkSkipHabitsCommand(_user.Id, skipItems);
+        var mediator = _services.GetRequiredService<IMediator>();
+
+        var firstSkip = await mediator.Send(skipCommand);
+        _context.NewRequest();
+        var replayedSkip = await mediator.Send(skipCommand);
+
+        firstSkip.IsSuccess.Should().BeTrue(firstSkip.Error);
+        replayedSkip.Value.Results.Should().OnlyContain(item => item.Status == BulkItemStatus.Success);
+        (await _factory.Context.Habits.AsNoTracking().Where(habit => habit.NextDueDate == monday).CountAsync()).Should().Be(10);
+
+        var undoItems = skipItems.Select(item => new BulkUndoSkipItem(item.HabitId, item.SkipId!.Value)).ToList();
+        var undoCommand = new BulkUndoSkipHabitsCommand(_user.Id, undoItems);
+        _context.NewRequest();
+        var firstUndo = await mediator.Send(undoCommand);
+        _context.NewRequest();
+        var replayedUndo = await mediator.Send(undoCommand);
+
+        firstUndo.IsSuccess.Should().BeTrue(firstUndo.Error);
+        replayedUndo.Value.Results.Should().OnlyContain(item => item.Status == BulkItemStatus.Success);
+        (await _factory.Context.Habits.AsNoTracking().Where(habit => habit.NextDueDate == Today).CountAsync()).Should().Be(10);
+        var requestTypes = await _factory.Context.ProcessedRequests.AsNoTracking().Select(row => row.RequestType).ToListAsync();
+        requestTypes.Should().HaveCount(2);
+        requestTypes.Should().OnlyContain(type => type.Length <= 256);
     }
 
     private async Task Send<T>(IRequest<T> command) =>
