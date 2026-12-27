@@ -36,8 +36,6 @@ public class LegacyNameGuardTests
         (@"""astraAllowance""", WireName),
         (@"(?<=[""/`])Astra(NextAction|PlanStep|Plan)(?=[""`])", WireName),
         (@"""chat\.read\.astraAllowance""", WireName),
-        (@"""ProactiveAstraEnabled""", TableOrColumn),
-        (@"""HasTriedAstra""", TableOrColumn),
         (@"""IssuedAstraBlocks""", TableOrColumn),
         (@"""IssuedAstraBlocksDays""", ConfigKey),
         (@"\$""astra-blocks:\{userId\}""", LockKey),

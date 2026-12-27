@@ -13,6 +13,11 @@ namespace Orbit.Infrastructure.Tests.Persistence;
 
 public sealed class RestoreProactivePreferenceMigrationTests
 {
+    private const string PreviousColumn = "ProactiveAstraEnabled";
+
+    private static readonly Action<ModelBuilder> PreviousSchema = model =>
+        model.Entity<User>().Property<bool>(PreviousColumn).HasDefaultValue(true).ValueGeneratedNever();
+
     internal static void AssertRequiredPreference(IReadOnlyList<MigrationOperation> operations)
     {
         var column = operations.OfType<AlterColumnOperation>().Should().ContainSingle(operation =>
@@ -54,7 +59,7 @@ public sealed class RestoreProactivePreferenceMigrationTests
     [Fact]
     public async Task Migration_BackfillsNullPreservesChoicesAndRestoresRequiredDefault()
     {
-        using var factory = new SqliteOrbitDbContextFactory();
+        using var factory = new SqliteOrbitDbContextFactory(PreviousSchema);
         var context = factory.Context;
         await context.Database.ExecuteSqlRawAsync("""
             DROP TRIGGER IF EXISTS "TR_ReminderProbe_INSERT";
@@ -76,6 +81,8 @@ public sealed class RestoreProactivePreferenceMigrationTests
         disabled.SetProactiveAiEnabled(false);
         var enabled = User.Create("Enabled", "enabled@example.com").Value;
         context.Users.AddRange(unset, disabled, enabled);
+        foreach (var user in new[] { unset, disabled, enabled })
+            context.Entry(user).Property<bool>(PreviousColumn).CurrentValue = user.ProactiveAiEnabled;
         await context.SaveChangesAsync();
         await context.Database.ExecuteSqlInterpolatedAsync(
             $"UPDATE \"Users\" SET \"ProactiveAstraEnabled\" = NULL WHERE \"Id\" = {unset.Id}");
@@ -87,7 +94,7 @@ public sealed class RestoreProactivePreferenceMigrationTests
         context.ChangeTracker.Clear();
 
         var users = await context.Users.IgnoreQueryFilters()
-            .Select(user => new { user.Id, Stored = EF.Property<bool>(user, LegacyUserColumns.ProactiveAiEnabled) })
+            .Select(user => new { user.Id, Stored = EF.Property<bool>(user, PreviousColumn) })
             .ToDictionaryAsync(user => user.Id, user => user.Stored);
         users[unset.Id].Should().BeTrue();
         users[disabled.Id].Should().BeFalse();
@@ -101,7 +108,7 @@ public sealed class RestoreProactivePreferenceMigrationTests
             $"UPDATE \"Users\" SET \"Name\" = 'Updated' WHERE \"Id\" = {enabled.Id}");
         context.ChangeTracker.Clear();
         (await context.Users.Where(user => user.Id == enabled.Id)
-            .Select(user => EF.Property<bool>(user, LegacyUserColumns.ProactiveAiEnabled)).SingleAsync()).Should().BeFalse();
+            .Select(user => EF.Property<bool>(user, PreviousColumn)).SingleAsync()).Should().BeFalse();
 
         await using var metadata = context.Database.GetDbConnection().CreateCommand();
         metadata.CommandText = "SELECT \"notnull\", dflt_value FROM pragma_table_info('Users') WHERE name = 'ProactiveAstraEnabled'";

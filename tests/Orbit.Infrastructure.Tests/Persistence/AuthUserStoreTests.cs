@@ -59,7 +59,7 @@ public class AuthUserStoreTests
         first.ProactiveAiEnabled.Should().Be(true);
         await using (var command = context.Database.GetDbConnection().CreateCommand())
         {
-            command.CommandText = "SELECT \"ProactiveAstraEnabled\" FROM \"Users\"";
+            command.CommandText = "SELECT \"ProactiveAiEnabled\" FROM \"Users\"";
             Convert.ToBoolean(await command.ExecuteScalarAsync()).Should().BeTrue();
         }
         var signupSql = commands.Sql.ToArray();
@@ -82,10 +82,12 @@ public class AuthUserStoreTests
     [Theory]
     [InlineData(true, false)]
     [InlineData(false, true)]
-    public async Task NewAccount_WritesTheAiColumnsAndTheirPreviousColumns(bool proactive, bool tried)
+    public async Task NewAccount_WritesOnlyTheAiColumns(bool proactive, bool tried)
     {
-        using var database = new SqliteOrbitDbContextFactory();
+        var commands = new CommandRecorder();
+        using var database = new SqliteOrbitDbContextFactory(commands);
         var context = database.Context;
+        commands.Sql.Clear();
         var candidate = Candidate("New", "en");
         candidate.SetProactiveAiEnabled(proactive);
         if (tried) candidate.MarkAiUsed();
@@ -93,11 +95,11 @@ public class AuthUserStoreTests
         await new AuthUserStore(context, Substitute.For<IDisposableEmailDomains>()).UpsertAsync(candidate, CancellationToken.None);
 
         await using var command = context.Database.GetDbConnection().CreateCommand();
-        command.CommandText = """SELECT "ProactiveAiEnabled", "ProactiveAstraEnabled", "HasTriedAi", "HasTriedAstra" FROM "Users" """;
+        command.CommandText = """SELECT "ProactiveAiEnabled", "HasTriedAi" FROM "Users" """;
         await using var reader = await command.ExecuteReaderAsync();
         (await reader.ReadAsync()).Should().BeTrue();
-        Enumerable.Range(0, 4).Select(column => Convert.ToBoolean(reader.GetValue(column)))
-            .Should().Equal(proactive, proactive, tried, tried);
+        Enumerable.Range(0, 2).Select(column => Convert.ToBoolean(reader.GetValue(column))).Should().Equal(proactive, tried);
+        commands.Sql.Should().NotBeEmpty().And.OnlyContain(sql => !sql.Contains("Astra", StringComparison.Ordinal));
     }
 
     [Fact]
