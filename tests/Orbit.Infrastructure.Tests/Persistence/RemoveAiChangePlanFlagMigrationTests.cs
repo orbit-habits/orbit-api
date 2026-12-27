@@ -27,23 +27,23 @@ public sealed class RemoveAiChangePlanFlagMigrationTests
     }
 
     [Fact]
-    public void Up_DeletesAccountTargetsBeforeFlagWithoutSchemaContraction()
+    public void Up_DeletesTheFlagRowUnderALockTimeoutWithoutSchemaContraction()
     {
         var operations = new RemoveAiChangePlanFlag().UpOperations;
 
-        operations.Should().HaveCount(3);
+        operations.Should().HaveCount(2);
         operations[0].Should().BeOfType<SqlOperation>().Which.Sql.Should().Contain("lock_timeout");
-        operations[1].Should().BeOfType<SqlOperation>().Which.Sql.Should().Be(
-            """DELETE FROM "AppFeatureFlagAccounts" WHERE "FlagKey" = 'ai_change_plan';""");
-        var deletion = operations[2].Should().BeOfType<DeleteDataOperation>().Subject;
+        var deletion = operations[1].Should().BeOfType<DeleteDataOperation>().Subject;
         deletion.Table.Should().Be("AppFeatureFlags");
         deletion.KeyColumns.Should().Equal("Key");
         deletion.KeyValues[0, 0].Should().Be(Flag);
         RollingMigrationGate.Check(nameof(RemoveAiChangePlanFlag), operations).Should().BeEmpty();
+        MigrationLockGate.Check("20261227004146_RemoveAiChangePlanFlag", operations,
+            new MigrationLockPolicy("20261101210800_PersistServerConversations", "applied in production before this gate", [])).Should().BeEmpty();
     }
 
     [Fact]
-    public async Task Migration_RemovesOnlyTheChangePlanFlagAndItsTargetsAndRestoresTheOriginalSeed()
+    public async Task Migration_RemovesOnlyTheChangePlanFlagAndCascadesToItsTargetsAndRestoresTheOriginalSeed()
     {
         using var factory = new SqliteOrbitDbContextFactory();
         var context = factory.Context;

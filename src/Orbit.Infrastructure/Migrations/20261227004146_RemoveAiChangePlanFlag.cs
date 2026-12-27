@@ -12,8 +12,6 @@ namespace Orbit.Infrastructure.Migrations
         protected override void Up(MigrationBuilder migrationBuilder)
         {
             migrationBuilder.Sql("SET LOCAL lock_timeout = '5s';");
-            migrationBuilder.Sql("""DELETE FROM "AppFeatureFlagAccounts" WHERE "FlagKey" = 'ai_change_plan';""");
-
             migrationBuilder.DeleteData(
                 table: "AppFeatureFlags",
                 keyColumn: "Key",
