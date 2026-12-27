@@ -56,7 +56,7 @@ dotnet test
 
 | Repository | Content |
 |---|---|
-| [orbit-ui-mobile](https://github.com/thomasluizon/orbit-ui-mobile) | The Next.js web app, the Expo mobile app and `@orbit/shared` |
-| [orbit-landing-page](https://github.com/thomasluizon/orbit-landing-page) | The marketing landing page |
+| [orbit-ui-mobile](https://github.com/orbit-habits/orbit-ui-mobile) | The Next.js web app, the Expo mobile app and `@orbit/shared` |
+| [orbit-landing-page](https://github.com/orbit-habits/orbit-landing-page) | The marketing landing page |
 
 This project is private.

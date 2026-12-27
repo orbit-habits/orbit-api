@@ -41,7 +41,7 @@ namespace Orbit.Infrastructure.Tests.Controllers;
 /// <summary>
 /// Drives an Android image turn through the real HTTP path of <c>POST /api/chat/stream</c>, with the body that
 /// expo/fetch builds, up to the handler that makes the first model call.
-/// https://github.com/thomasluizon/orbit-tickets/issues/2036
+/// https://github.com/orbit-habits/orbit-tickets/issues/2036
 /// </summary>
 public sealed class ChatImageTurnHttpTests
 {

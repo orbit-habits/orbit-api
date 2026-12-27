@@ -115,7 +115,7 @@ public class DropUserHandleColumnMigrationTests
     {
         foreach (var operation in operations.Cast<SqlOperation>())
         {
-            // https://github.com/thomasluizon/orbit-tickets/issues/1654 uses PostgreSQL guards and casts that SQLite cannot execute.
+            // https://github.com/orbit-habits/orbit-tickets/issues/1654 uses PostgreSQL guards and casts that SQLite cannot execute.
             var sql = operation.Sql.Replace("COLUMN IF EXISTS", "COLUMN", StringComparison.Ordinal)
                 .Replace("COLUMN IF NOT EXISTS", "COLUMN", StringComparison.Ordinal)
                 .Replace("USING btree ", "", StringComparison.Ordinal)

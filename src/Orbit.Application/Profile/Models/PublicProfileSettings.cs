@@ -1,6 +1,6 @@
 namespace Orbit.Application.Profile.Commands;
 
-/// <summary>Compatibility shape retained until https://github.com/thomasluizon/orbit-tickets/issues/685.</summary>
+/// <summary>Compatibility shape retained until https://github.com/orbit-habits/orbit-tickets/issues/685.</summary>
 public record PublicProfileSettings(
     bool Enabled,
     string? Slug,

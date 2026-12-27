@@ -584,7 +584,7 @@ public class UpdateHabitCommandHandlerTests
 
     /// <summary>
     /// The phone app from before the redesign sends the stored interval with each edit, also when only the unit changed:
-    /// https://github.com/thomasluizon/orbit-ui-mobile/blob/b2b0a7ffcd/packages/shared/src/utils/habit-request-builders.ts#L155
+    /// https://github.com/orbit-habits/orbit-ui-mobile/blob/b2b0a7ffcd/packages/shared/src/utils/habit-request-builders.ts#L155
     /// </summary>
     [Theory]
     [InlineData(FrequencyUnit.Month, false)]

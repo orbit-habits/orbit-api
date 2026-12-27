@@ -13,7 +13,7 @@ public interface ILegacyMarketingBroadcastPageStore
         DateTime notBeforeAtUtc, CancellationToken cancellationToken);
 }
 
-// https://github.com/thomasluizon/orbit-tickets/issues/1956: Remove this transition shim only when no legacy page job remains in Hangfire storage (thomasluizon/orbit-tickets#1956).
+// https://github.com/orbit-habits/orbit-tickets/issues/1956: Remove this transition shim only when no legacy page job remains in Hangfire storage (orbit-habits/orbit-tickets#1956).
 public sealed class SendMarketingBroadcastPageJob(ILegacyMarketingBroadcastPageStore store, TimeProvider clock)
 {
     [Queue("marketing")]

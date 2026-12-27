@@ -89,7 +89,7 @@ public partial class SubscriptionController(
         return result.ToPayGateAwareResult(v => Ok(v));
     }
 
-#pragma warning disable S6932 // HandleWebhook preserves the raw Stripe body and Stripe-Signature header for webhook signature verification before dispatch. https://github.com/thomasluizon/orbit-tickets/issues/230
+#pragma warning disable S6932 // HandleWebhook preserves the raw Stripe body and Stripe-Signature header for webhook signature verification before dispatch. https://github.com/orbit-habits/orbit-tickets/issues/230
     [HttpPost("webhook")]
     [DistributedRateLimit("stripe-webhook")]
     [RequestSizeLimit(1024 * 1024)]
@@ -126,7 +126,7 @@ public partial class SubscriptionController(
         return result.ToPayGateAwareResult(v => Ok(v));
     }
 
-#pragma warning disable S6932 // HandlePlayNotification validates the Authorization push token before forwarding the raw RTDN body to the handler. https://github.com/thomasluizon/orbit-tickets/issues/230
+#pragma warning disable S6932 // HandlePlayNotification validates the Authorization push token before forwarding the raw RTDN body to the handler. https://github.com/orbit-habits/orbit-tickets/issues/230
     [HttpPost("play/rtdn")]
     [RequestSizeLimit(1024 * 1024)]
     [AllowAnonymous]
