@@ -32,7 +32,7 @@ internal static class GoalDetailLoader
         var userToday = await userDateService.GetUserTodayAsync(userId, cancellationToken);
         var weekStartDay = await userDateService.GetUserWeekStartDayAsync(userId, cancellationToken);
         var timeZone = await userDateService.GetUserTimeZoneAsync(userId, cancellationToken);
-        // ProgressHistory returns every goal progress entry. https://github.com/thomasluizon/orbit-tickets/issues/743
+        // ProgressHistory returns every goal progress entry. https://github.com/orbit-habits/orbit-tickets/issues/743
         var goals = await goalRepository.FindAsync(
             g => g.Id == goalId && g.UserId == userId,
             q => q.Include(g => g.ProgressLogs).Include(g => g.Habits),

@@ -52,7 +52,7 @@ internal sealed class LocalizedErrorResultFilter(IRequestLanguageResolver langua
     }
 
     /// <summary>
-    /// https://github.com/thomasluizon/orbit-ui-mobile/blob/b84bdc9e/packages/shared/src/utils/calendar-sync.ts
+    /// https://github.com/orbit-habits/orbit-ui-mobile/blob/b84bdc9e/packages/shared/src/utils/calendar-sync.ts
     /// classifies connection failures from English message substrings in both shipped clients.
     /// </summary>
     private static bool RequiresEnglishCalendarDetection(string? code) =>

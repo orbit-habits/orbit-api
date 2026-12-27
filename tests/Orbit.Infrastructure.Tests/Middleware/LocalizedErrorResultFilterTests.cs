@@ -218,7 +218,7 @@ public partial class LocalizedErrorResultFilterTests
 
     /// <summary>
     /// Both clients at b84bdc9e classify these failures with the English substring checks in
-    /// https://github.com/thomasluizon/orbit-ui-mobile/blob/b84bdc9e/packages/shared/src/utils/calendar-sync.ts.
+    /// https://github.com/orbit-habits/orbit-ui-mobile/blob/b84bdc9e/packages/shared/src/utils/calendar-sync.ts.
     /// </summary>
     [Theory]
     [InlineData(ErrorCodes.CalendarNotConnected, "en")]

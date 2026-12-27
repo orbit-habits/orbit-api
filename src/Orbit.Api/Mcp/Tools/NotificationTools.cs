@@ -26,7 +26,7 @@ public class NotificationTools(IMediator mediator, McpExecutorBridge executorBri
             var items = result.Value.Items;
             if (items.Count == 0)
                 return McpToolHelpers.Text("No notifications.");
-            var lines = items.Select(n => // Body omitted: social/accountability bodies embed other users' names; the MCP surface must not leak third-party PII. https://github.com/thomasluizon/orbit-ui-mobile/issues/243
+            var lines = items.Select(n => // Body omitted: social/accountability bodies embed other users' names; the MCP surface must not leak third-party PII. https://github.com/orbit-habits/orbit-ui-mobile/issues/243
             string.Create(System.Globalization.CultureInfo.InvariantCulture, $"- [{(n.IsRead ? " " : "NEW")}] {n.Title} (id: {n.Id}, {n.CreatedAtUtc:yyyy-MM-dd HH:mm})"));
             return McpToolHelpers.Text($"Notifications ({items.Count}, {result.Value.UnreadCount} unread):\n{string.Join("\n", lines)}");
         }

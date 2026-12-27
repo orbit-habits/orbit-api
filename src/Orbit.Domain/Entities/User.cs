@@ -99,7 +99,7 @@ public partial class User : Entity
     public string? ThemePreference { get; private set; }
     /// <summary>Stored preference retained for the append-only data export contract.</summary>
     public string? ColorScheme { get; private set; }
-    /// <summary>Public-profile storage retained until https://github.com/thomasluizon/orbit-tickets/issues/1555 contracts the schema.</summary>
+    /// <summary>Public-profile storage retained until https://github.com/orbit-habits/orbit-tickets/issues/1555 contracts the schema.</summary>
     public string? PublicProfileSlug { get; private set; }
     public bool PublicProfileShowStreak { get; private set; } = true;
     public bool PublicProfileShowLevel { get; private set; } = true;

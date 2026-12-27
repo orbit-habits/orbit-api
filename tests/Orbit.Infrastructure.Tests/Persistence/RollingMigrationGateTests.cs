@@ -323,10 +323,10 @@ public class RollingMigrationGateTests
     }
 
     [Theory]
-    [InlineData("commit", "https://github.com/thomasluizon/orbit-api/pull/764", "condition")]
+    [InlineData("commit", "https://github.com/orbit-habits/orbit-api/pull/764", "condition")]
     [InlineData(ExpandCommit, "not-a-url", "condition")]
-    [InlineData(ExpandCommit, "http://github.com/thomasluizon/orbit-api/pull/764", "condition")]
-    [InlineData(ExpandCommit, "https://github.com/thomasluizon/orbit-api/pull/764", "")]
+    [InlineData(ExpandCommit, "http://github.com/orbit-habits/orbit-api/pull/764", "condition")]
+    [InlineData(ExpandCommit, "https://github.com/orbit-habits/orbit-api/pull/764", "")]
     public void IncompleteBarrier_IsRejected(string expandCommit, string evidenceUrl, string condition)
     {
         var barriers = Barriers("contract");
@@ -555,7 +555,7 @@ public class RollingMigrationGateTests
 
     private static DeploymentBarrier CompleteBarrier() => new(
         ExpandCommit, DeployedCommit,
-        "https://github.com/thomasluizon/orbit-api/pull/764#issuecomment-6257602012",
+        "https://github.com/orbit-habits/orbit-api/pull/764#issuecomment-6257602012",
         "Every writer supplies its own IsSlip classification.",
         "The previous Render web deploy is deactivated.",
         "Background services and Hangfire workers in the previous deploy have stopped; no separate old worker remains.");

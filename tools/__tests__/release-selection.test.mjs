@@ -99,7 +99,7 @@ function stagingGate(body, { force = "false", reason = "", smoke = "success", tr
   const gate = step(production, "Require healthy staging commit")
   assert.ok(production.indexOf(gate) < production.indexOf("      - name: Trigger and monitor Render deploy"))
   assert.match(gate, /FORCE_UNSTAGED: \$\{\{ inputs.force_unstaged \}\}/)
-  const res = replayCommand(script(gate), { responses: [{ body, raw, transport }], smokeStatus: smoke, env: { COMMIT_SHA: healthy.commit, FORCE_UNSTAGED: force, OVERRIDE_REASON: reason, GITHUB_REPOSITORY: "thomasluizon/orbit-api" } })
+  const res = replayCommand(script(gate), { responses: [{ body, raw, transport }], smokeStatus: smoke, env: { COMMIT_SHA: healthy.commit, FORCE_UNSTAGED: force, OVERRIDE_REASON: reason, GITHUB_REPOSITORY: "orbit-habits/orbit-api" } })
   return { ...res, calls: JSON.stringify(res.calls) }
 }
 

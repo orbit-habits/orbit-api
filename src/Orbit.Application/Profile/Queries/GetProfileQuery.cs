@@ -16,7 +16,7 @@ public record ProfileResponse(
     string Name,
     string Email,
     string? TimeZone,
-    /// <summary>Required by published client schemas; retirement is tracked in thomasluizon/orbit-tickets#685.</summary>
+    /// <summary>Required by published client schemas; retirement is tracked in orbit-habits/orbit-tickets#685.</summary>
     bool AiMemoryEnabled,
     bool AiSummaryEnabled,
     bool HasCompletedOnboarding,
@@ -43,7 +43,7 @@ public record ProfileResponse(
     int TotalXp,
     int Level,
     string LevelTitle,
-    /// <summary>Required by published client schemas; retirement is tracked in thomasluizon/orbit-tickets#685.</summary>
+    /// <summary>Required by published client schemas; retirement is tracked in orbit-habits/orbit-tickets#685.</summary>
     int AdRewardsClaimedToday,
     int CurrentStreak,
     int LongestStreak,
@@ -54,9 +54,9 @@ public record ProfileResponse(
     GoogleCalendarAutoSyncStatus GoogleCalendarAutoSyncStatus,
     DateTime? GoogleCalendarLastSyncedAt,
     bool CanViewGamification,
-    /// <summary>Always null; retained for installed clients until thomasluizon/orbit-tickets#685 permits removal under thomasluizon/orbit-tickets#1654.</summary>
+    /// <summary>Always null; retained for installed clients until orbit-habits/orbit-tickets#685 permits removal under orbit-habits/orbit-tickets#1654.</summary>
     string? Handle,
-    /// <summary>Compatibility field retained until thomasluizon/orbit-tickets#685.</summary>
+    /// <summary>Compatibility field retained until orbit-habits/orbit-tickets#685.</summary>
     bool SocialOptIn,
     bool ProactiveAiEnabled,
     /// <summary>The previous name of <see cref="HasTriedAi"/>, sent with the same value until the contract stage.</summary>
