@@ -52,6 +52,25 @@ public sealed class EnableOrbitGuidedFlowsMigrationTests
         downSql.Should().Contain("WHERE \"Key\" = 'orbit_guided_flows';");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SeededModel_GetConfig_ReturnsOrbitGuidedFlowsEnabledForEveryAccount(bool pro)
+    {
+        using var factory = new SqliteOrbitDbContextFactory();
+        var context = factory.Context;
+        var account = User.Create("Account", $"guided-flows-{pro}@example.com").Value;
+        account.StartTrial(DateTime.UtcNow.AddDays(-1));
+        if (pro)
+            account.GrantLifetimePro();
+        context.Users.Add(account);
+        await context.SaveChangesAsync();
+
+        var flag = await ReadFlagFromGetConfigAsync(context, account.Id, "orbit_guided_flows");
+        flag.GetProperty("enabled").GetBoolean().Should().BeTrue();
+        flag.GetProperty("planRequirement").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
     [Fact]
     public async Task Migration_EnablesDisabledAndAlreadyEnabledRowsAndDownRestoresDisabledState()
     {

@@ -142,7 +142,7 @@ public sealed class RemoveOrbitGuidedFlowsFlagMigrationTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task SeededModel_GetConfig_HoldsNoGuidedFlowsKeyAndKeepsTheOtherFlags(bool pro)
+    public async Task SeededModel_GetConfig_StillServesOrbitGuidedFlowsOnForEveryAccountWithNoRow(bool pro)
     {
         using var factory = new SqliteOrbitDbContextFactory();
         var context = factory.Context;
@@ -152,11 +152,31 @@ public sealed class RemoveOrbitGuidedFlowsFlagMigrationTests
             account.GrantLifetimePro();
         context.Users.Add(account);
         await context.SaveChangesAsync();
+        (await context.AppFeatureFlags.AnyAsync(flag => flag.Key == Flag)).Should().BeFalse();
 
         var features = await ReadFeaturesFromGetConfigAsync(context, account.Id);
 
-        features.EnumerateObject().Select(feature => feature.Name).Should().NotContain(Flag)
-            .And.Contain(["phrase_reader_ai_disabled", OtherFlag]);
+        features.GetProperty(Flag).GetProperty("enabled").GetBoolean().Should().BeTrue();
+        features.GetProperty(Flag).GetProperty("planRequirement").ValueKind.Should().Be(JsonValueKind.Null);
+        features.EnumerateObject().Select(feature => feature.Name).Should().Contain(["phrase_reader_ai_disabled", OtherFlag])
+            .And.OnlyHaveUniqueItems();
+    }
+
+    [Fact]
+    public async Task GetConfig_AfterDown_ServesTheRestoredRowOnce()
+    {
+        using var factory = new SqliteOrbitDbContextFactory();
+        var context = factory.Context;
+        var account = User.Create("Account", "guided-down@example.com").Value;
+        context.Users.Add(account);
+        await context.SaveChangesAsync();
+        await RunAsync(context, new RemoveOrbitGuidedFlowsFlag().DownOperations);
+        await context.Database.ExecuteSqlRawAsync("""UPDATE "AppFeatureFlags" SET "PlanRequirement" = 'Pro' WHERE "Key" = 'orbit_guided_flows';""");
+
+        var features = await ReadFeaturesFromGetConfigAsync(context, account.Id);
+
+        features.EnumerateObject().Count(feature => feature.Name == Flag).Should().Be(1);
+        features.GetProperty(Flag).GetProperty("planRequirement").GetString().Should().Be("Pro");
     }
 
     [PostgresFact]
@@ -177,7 +197,7 @@ public sealed class RemoveOrbitGuidedFlowsFlagMigrationTests
         (await db.AppFeatureFlagAccounts.AsNoTracking().Select(target => target.FlagKey).ToArrayAsync())
             .Should().Equal(OtherFlag);
         (await CountFlagRowsAsync(db, OtherFlag)).Should().Be(1);
-        (await ReadFeaturesFromGetConfigAsync(db, account.Id)).TryGetProperty(Flag, out _).Should().BeFalse();
+        (await ReadFeaturesFromGetConfigAsync(db, account.Id)).GetProperty(Flag).GetProperty("enabled").GetBoolean().Should().BeTrue();
 
         await migrator.MigrateAsync("20261227004146_RemoveAiChangePlanFlag");
 
