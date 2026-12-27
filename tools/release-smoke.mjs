@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export async function smoke(origin, { email, code, smokeBotBypass, write = false,
-  fetcher = fetch, pause = ms => new Promise(done => setTimeout(done, ms)), log = console.log } = {}) {
+  fetcher = fetch, pause = ms => new Promise(done => setTimeout(done, ms)) } = {}) {
   if (!email || !/^\d{6}$/.test(code ?? '')) throw new Error('Smoke requires SMOKE_TEST_EMAIL and a six-digit SMOKE_TEST_CODE')
   if (write && origin !== 'https://api-staging.useorbit.org') throw new Error('Smoke writes require the staging API origin')
   const request = async (path, options = {}, wake = false) => {
@@ -35,12 +35,6 @@ export async function smoke(origin, { email, code, smokeBotBypass, write = false
   if (!config || typeof config.features !== 'object' || config.features === null || Array.isArray(config.features)) {
     throw new Error('Smoke config returned no features')
   }
-  const guidedFlows = config.features.orbit_guided_flows
-  if (!guidedFlows || typeof guidedFlows.enabled !== 'boolean'
-    || (guidedFlows.planRequirement !== null && (typeof guidedFlows.planRequirement !== 'string' || !/^[A-Za-z0-9_-]{1,32}$/.test(guidedFlows.planRequirement)))) {
-    throw new Error('Smoke config returned invalid features.orbit_guided_flows')
-  }
-  log(`Smoke features.orbit_guided_flows=${JSON.stringify({ enabled: guidedFlows.enabled, planRequirement: guidedFlows.planRequirement })}`)
   await request('/api/habits/count', { headers })
   if (write) {
     const createResponse = await request('/api/habits', {

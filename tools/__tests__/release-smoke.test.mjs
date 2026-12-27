@@ -4,11 +4,10 @@ import { smoke } from '../release-smoke.mjs'
 
 const id = '00000000-0000-0000-0000-000000000001'
 const options = { email: 'smoke@example.test', code: '123456' }
-function harness(statuses = {}, configBody = { features: { orbit_guided_flows: { enabled: true, planRequirement: null } } }) {
+function harness(statuses = {}, configBody = { features: { calendar_integration: { enabled: true, planRequirement: 'Pro' } } }) {
   const calls = []
   const requests = []
-  const logs = []
-  return { calls, requests, logs, log: line => logs.push(line), fetcher: async (url, init) => {
+  return { calls, requests, fetcher: async (url, init) => {
     const key = `${init.method ?? 'GET'} ${url.pathname}`
     calls.push(key)
     requests.push({ path: url.pathname, ...init })
@@ -49,7 +48,6 @@ test('wake retries then signs in, reads, creates and deletes', async () => {
   await smoke('https://api-staging.useorbit.org', { ...options, ...h, write: true, pause: async ms => waits.push(ms) })
   assert.deepEqual(waits, [5000])
   assert.deepEqual(h.calls, ['POST /api/auth/send-code', 'POST /api/auth/send-code', 'POST /api/auth/verify-code', 'GET /api/config', 'GET /api/habits/count', 'POST /api/habits', `DELETE /api/habits/${id}`])
-  assert.deepEqual(h.logs, ['Smoke features.orbit_guided_flows={"enabled":true,"planRequirement":null}'])
 })
 test('wake retries are bounded', async () => {
   const h = harness({ 'POST /api/auth/send-code': 429 })
@@ -60,7 +58,6 @@ test('production smoke only authenticates and reads', async () => {
   const h = harness()
   await smoke('https://api.useorbit.org', { ...options, ...h })
   assert.deepEqual(h.calls, ['POST /api/auth/send-code', 'POST /api/auth/verify-code', 'GET /api/config', 'GET /api/habits/count'])
-  assert.deepEqual(h.logs, ['Smoke features.orbit_guided_flows={"enabled":true,"planRequirement":null}'])
   await assert.rejects(smoke('https://api.useorbit.org', { ...options, ...h, write: true }), /staging/)
 })
 test('malformed login JSON cannot expose response text in diagnostics', async () => {
@@ -72,32 +69,26 @@ test('malformed login JSON cannot expose response text in diagnostics', async ()
     return true
   })
 })
-test('config read logs orbit_guided_flows by default and rejects malformed payloads without exposing response text', async t => {
-  const { fetcher } = harness({}, {
-    features: { orbit_guided_flows: { enabled: false, planRequirement: 'Pro', extra: 'private-field' } },
-  })
+test('config read takes any features object and rejects malformed payloads without exposing response text', async t => {
   const printed = []
   const originalLog = console.log
   t.after(() => { console.log = originalLog })
   console.log = line => printed.push(line)
-  await smoke('https://api-staging.useorbit.org', { ...options, fetcher })
-  assert.deepEqual(printed, ['Smoke features.orbit_guided_flows={"enabled":false,"planRequirement":"Pro"}'])
+  for (const good of [{ features: {} }, { features: { calendar_integration: { enabled: false, planRequirement: 'Pro' } } }]) {
+    await smoke('https://api-staging.useorbit.org', { ...options, ...harness({}, good) })
+  }
+  assert.deepEqual(printed, [])
 
   for (const bad of [
     'private-config-body',
     {},
     { features: null },
     { features: [] },
-    { features: {} },
-    { features: { orbit_guided_flows: { enabled: 'yes', planRequirement: null } } },
-    { features: { orbit_guided_flows: { enabled: true } } },
-    { features: { orbit_guided_flows: { enabled: true, planRequirement: 'private\n::error::injected' } } },
   ]) {
     const invalid = harness({}, bad)
     await assert.rejects(smoke('https://api-staging.useorbit.org', { ...options, ...invalid }), error => {
       assert.doesNotMatch(error.message, /private|::error::/)
       return true
     })
-    assert.deepEqual(invalid.logs, [])
   }
 })
