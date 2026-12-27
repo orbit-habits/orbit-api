@@ -47,6 +47,22 @@ public class BoundedReadIndexMigrationTests(Xunit.Abstractions.ITestOutputHelper
             .Should().BeTrue("a clarification stashed before the column existed has no stored client context");
         target.FindEntityType("Orbit.Domain.Entities.User")!.FindProperty("FirstHabitNudgeSentAtUtc")!.IsNullable
             .Should().BeTrue("an account created before the column existed has no recorded nudge time");
+        target.FindEntityType("Orbit.Domain.Entities.User")!.GetProperties().Select(property => property.GetColumnName())
+            .Should().Contain(["HasTriedAi", "ProactiveAiEnabled"])
+            .And.NotContain(["HasTriedAstra", "ProactiveAstraEnabled"]);
+        target.FindEntityType("Orbit.Domain.Entities.AppFeatureFlag")!.GetSeedData()
+            .Select(flag => flag["Key"]).Should().NotContain(["ai_change_plan", "orbit_guided_flows"]);
+        migrations.Migrations.Keys.Where(id => id.EndsWith("_UnmapLegacyAiNames", StringComparison.Ordinal)
+            || id.EndsWith("_RemoveOrbitGuidedFlowsFlag", StringComparison.Ordinal)
+            || id.EndsWith("_ReconcileUnmapLegacyAiNamesModel", StringComparison.Ordinal)).Should().Equal(
+            "20261227011638_UnmapLegacyAiNames",
+            "20261227020042_RemoveOrbitGuidedFlowsFlag",
+            migrations.Migrations.Keys.Single(id => id.EndsWith("_ReconcileUnmapLegacyAiNamesModel", StringComparison.Ordinal)));
+        var reconciled = migrations.CreateMigration(
+            migrations.Migrations.Single(entry => entry.Key.EndsWith("_ReconcileUnmapLegacyAiNamesModel", StringComparison.Ordinal)).Value,
+            db.Database.ProviderName!);
+        reconciled.UpOperations.Should().BeEmpty();
+        reconciled.DownOperations.Should().BeEmpty();
         db.GetService<IMigrationsModelDiffer>().GetDifferences(target.GetRelationalModel(), snapshot.GetRelationalModel())
             .Should().BeEmpty();
         db.Database.HasPendingModelChanges().Should().BeFalse();
