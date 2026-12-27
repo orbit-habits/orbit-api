@@ -36,9 +36,14 @@ jobs:
         with: { node-version: 22 }
       # orbit-ui-mobile owns the check and the list of retired names, so the three repositories read one copy.
       - name: No retired name, and no .cs, .md or .mjs file that nothing names
+        env:
+          HEAD_REF: ${{ github.head_ref }}
         run: |
+          # The pull requests of one ticket share one branch name, so this one reads the check of its own ui branch until that merges.
+          ref=main
+          if [ -n "$HEAD_REF" ] && git ls-remote --exit-code --heads https://github.com/orbit-habits/orbit-ui-mobile.git "$HEAD_REF" > /dev/null; then ref=$HEAD_REF; fi
           for file in hygiene.mjs retired-names.json; do
-            curl --proto '=https' --tlsv1.2 -fsSL --retry 3 "https://raw.githubusercontent.com/orbit-habits/orbit-ui-mobile/main/tools/$file" -o "$RUNNER_TEMP/$file"
+            curl --proto '=https' --tlsv1.2 -fsSL --retry 3 "https://raw.githubusercontent.com/orbit-habits/orbit-ui-mobile/refs/heads/$ref/tools/$file" -o "$RUNNER_TEMP/$file"
           done
           node "$RUNNER_TEMP/hygiene.mjs" --repo .
       - name: Tests of the scripts of the OAuth pages and the setup probe
