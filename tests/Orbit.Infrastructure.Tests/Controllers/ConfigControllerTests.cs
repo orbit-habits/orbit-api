@@ -90,7 +90,8 @@ public class ConfigControllerTests : IDisposable
         var features = payload.GetProperty("features").EnumerateObject()
             .Select(property => property.Name).ToArray();
         var keys = await _dbContext.AppFeatureFlags.Select(flag => flag.Key).ToArrayAsync();
-        features.Should().BeEquivalentTo(keys.Concat(keys.Where(LegacyAiNames.FlagKeys.ContainsKey).Select(key => LegacyAiNames.FlagKeys[key])));
+        features.Should().BeEquivalentTo(keys.Concat(keys.Where(LegacyAiNames.FlagKeys.ContainsKey).Select(key => LegacyAiNames.FlagKeys[key]))
+            .Concat(RetiredFeatureFlagKeys.ServedOn));
         features.Should().NotContain("redesign");
     }
 
@@ -163,7 +164,7 @@ public class ConfigControllerTests : IDisposable
         var result = (OkObjectResult)await _controller.GetConfig(CancellationToken.None);
         var json = JsonSerializer.SerializeToUtf8Bytes(result.Value, JsonSerializerOptions.Web);
 
-        json.Should().Equal("""{"limits":{"MaxHabits":"5","MinSupportedVersion":"1.4.2"},"features":{"ai_eval_trace":{"enabled":true,"planRequirement":null},"ai_summary":{"enabled":false,"planRequirement":"Pro"},"astra_eval_trace":{"enabled":true,"planRequirement":null},"offline_mode":{"enabled":true,"planRequirement":null}},"settings":{"syncIntervalSeconds":300,"syncMaxBatchSize":100},"minVersion":"1.4.2"}"""u8.ToArray(), "the serialized response is {0}", System.Text.Encoding.UTF8.GetString(json));
+        json.Should().Equal("""{"limits":{"MaxHabits":"5","MinSupportedVersion":"1.4.2"},"features":{"ai_eval_trace":{"enabled":true,"planRequirement":null},"ai_summary":{"enabled":false,"planRequirement":"Pro"},"astra_eval_trace":{"enabled":true,"planRequirement":null},"offline_mode":{"enabled":true,"planRequirement":null},"orbit_guided_flows":{"enabled":true,"planRequirement":null}},"settings":{"syncIntervalSeconds":300,"syncMaxBatchSize":100},"minVersion":"1.4.2"}"""u8.ToArray(), "the serialized response is {0}", System.Text.Encoding.UTF8.GetString(json));
     }
 
     [Fact]

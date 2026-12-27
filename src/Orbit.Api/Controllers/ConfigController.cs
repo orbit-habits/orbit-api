@@ -27,6 +27,8 @@ public partial class ConfigController(
         var featureFlags = await featureFlagService.ResolveForUserAsync(HttpContext.GetUserId(), cancellationToken);
 
         var features = featureFlags.ToDictionary(f => f.Key, f => new FeatureFlagStateResponse(f.Enabled, f.PlanRequirement));
+        foreach (var key in Orbit.Application.Common.RetiredFeatureFlagKeys.ServedOn)
+            features.TryAdd(key, new FeatureFlagStateResponse(true, null));
 
         var minVersion = await configService.GetAsync(
             Orbit.Application.Common.AppConfigKeys.MinSupportedVersion, "0.0.0", cancellationToken);

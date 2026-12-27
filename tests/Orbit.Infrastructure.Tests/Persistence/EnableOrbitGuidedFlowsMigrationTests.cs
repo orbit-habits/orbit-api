@@ -27,21 +27,6 @@ public sealed class EnableOrbitGuidedFlowsMigrationTests
     private const string MigrationId = "20261129234430_EnableOrbitGuidedFlowsFlag";
 
     [Fact]
-    public void Model_SeedsOrbitGuidedFlowsEnabledAndMatchesSnapshot()
-    {
-        using var context = new OrbitDbContext(new DbContextOptionsBuilder<OrbitDbContext>()
-            .UseNpgsql("Host=unused;Database=unused").Options);
-        var model = context.GetService<IDesignTimeModel>().Model;
-
-        var seed = model.FindEntityType(typeof(AppFeatureFlag))!.GetSeedData()
-            .Single(flag => Equals(flag[nameof(AppFeatureFlag.Key)], "orbit_guided_flows"));
-        seed[nameof(AppFeatureFlag.Enabled)].Should().Be(true);
-        seed[nameof(AppFeatureFlag.PlanRequirement)].Should().BeNull();
-        seed[nameof(AppFeatureFlag.UpdatedAtUtc)].Should().Be(new DateTime(2026, 11, 29, 0, 0, 0, DateTimeKind.Utc));
-        context.Database.HasPendingModelChanges().Should().BeFalse();
-    }
-
-    [Fact]
     public void UpAndDown_PassRollingAndLockGatesAndEmitExpectedPostgresSql()
     {
         var migration = new EnableOrbitGuidedFlowsFlag { ActiveProvider = "Npgsql.EntityFrameworkCore.PostgreSQL" };
@@ -99,7 +84,7 @@ public sealed class EnableOrbitGuidedFlowsMigrationTests
         await context.SaveChangesAsync();
 
         await context.Database.ExecuteSqlRawAsync(
-            """UPDATE "AppFeatureFlags" SET "Enabled" = 0, "UpdatedAtUtc" = '2026-11-12 00:00:00' WHERE "Key" = 'orbit_guided_flows';""");
+            """INSERT INTO "AppFeatureFlags" ("Key", "Enabled", "PlanRequirement", "Description", "UpdatedAtUtc") VALUES ('orbit_guided_flows', 0, NULL, 'Roll out the guided create, edit and onboarding flows', '2026-11-12 00:00:00');""");
         context.ChangeTracker.Clear();
         (await ReadFlagFromGetConfigAsync(context, freeAccount.Id, "orbit_guided_flows"))
             .GetProperty("enabled").GetBoolean().Should().BeFalse();
@@ -153,7 +138,7 @@ public sealed class EnableOrbitGuidedFlowsMigrationTests
         (await ReadFlagEnabledSqlAsync(db, "orbit_guided_flows")).Should().BeFalse();
         (await ReadFlagEnabledSqlAsync(db, "phrase_reader_ai_disabled")).Should().BeFalse();
 
-        await migrator.MigrateAsync();
+        await migrator.MigrateAsync("20261227004146_RemoveAiChangePlanFlag");
         var account = User.Create("Staging Smoke", "staging-smoke@example.com").Value;
         account.StartTrial(DateTime.UtcNow.AddDays(-1));
         db.Users.Add(account);

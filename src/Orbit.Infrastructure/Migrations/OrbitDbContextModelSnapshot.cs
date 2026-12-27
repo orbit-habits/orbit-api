@@ -654,13 +654,6 @@ namespace Orbit.Infrastructure.Migrations
                             Description = "Kill switch for the AI read of a habit phrase; the clients ask every question instead",
                             Enabled = false,
                             UpdatedAtUtc = new DateTime(2026, 11, 12, 0, 0, 0, 0, DateTimeKind.Utc)
-                        },
-                        new
-                        {
-                            Key = "orbit_guided_flows",
-                            Description = "Roll out the guided create, edit and onboarding flows",
-                            Enabled = true,
-                            UpdatedAtUtc = new DateTime(2026, 11, 29, 0, 0, 0, 0, DateTimeKind.Utc)
                         });
                 });
 

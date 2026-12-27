@@ -99,7 +99,7 @@ public class WireNameTests
         ConstantValues(typeof(FeatureFlagKeys), "ai_").Should().BeEquivalentTo(LegacyAiNames.FlagKeys.Keys);
         LegacyAiNames.FlagKeys.Should().OnlyContain(pair => pair.Value == "astra_" + pair.Key.Substring(3));
         ConstantValues(typeof(FeatureFlagKeys), "astra_").Should().BeEmpty();
-        ConstantValues(typeof(FeatureFlagKeys), "orbit_").Should().Equal("orbit_guided_flows");
+        ConstantValues(typeof(FeatureFlagKeys), "orbit_").Should().BeEmpty();
         ConstantValues(typeof(FeatureFlagKeys), "phrase_").Should().Equal("phrase_reader_ai_disabled");
         ConstantValues(typeof(AppConfigKeys), "Ai").Should().BeEmpty();
     }

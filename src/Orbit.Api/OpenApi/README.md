@@ -81,6 +81,7 @@ gate accepts the deprecation. A deprecated name keeps its behaviour until the re
 | `UserDataExport` `proactiveAstraEnabled`, `storedProactiveAstraEnabled` | `proactiveAiEnabled`, `storedProactiveAiEnabled` |
 | MCP tool `set_proactive_astra` | `set_proactive_ai` |
 | each previous key of `GET /api/config`, such as `astra_parts_disabled` | the same key with the `ai_` prefix, such as `ai_parts_disabled` |
+| the key `orbit_guided_flows` of `GET /api/config`, always on with no row (`RetiredFeatureFlagKeys`) | nothing: every screen is the guided one |
 
 The deprecated profile fields stay required, so their removal takes the required-property path of
 the gate. The components `AstraPlan`, `AstraPlanStep` and `AstraNextAction` keep their published
