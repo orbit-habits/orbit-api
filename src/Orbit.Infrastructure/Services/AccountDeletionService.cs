@@ -277,7 +277,7 @@ public partial class AccountDeletionService(
         using var scope = scopeFactory.CreateScope();
         var dbContext = scope.ServiceProvider.GetRequiredService<OrbitDbContext>();
 
-#pragma warning disable ORBIT0004 // CleanupStaleSentRecords uses a 90-day UTC retention boundary for old reminder and slip-alert dedupe rows, not notification scheduling. https://github.com/thomasluizon/orbit-tickets/issues/230
+#pragma warning disable ORBIT0004 // CleanupStaleSentRecords uses a 90-day UTC retention boundary for old reminder and slip-alert dedupe rows, not notification scheduling. https://github.com/orbit-habits/orbit-tickets/issues/230
         var cutoff = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-90));
 #pragma warning restore ORBIT0004
 

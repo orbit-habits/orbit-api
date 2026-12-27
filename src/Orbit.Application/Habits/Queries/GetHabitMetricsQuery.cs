@@ -17,7 +17,7 @@ public class GetHabitMetricsQueryHandler(
 {
     public async Task<Result<HabitMetrics>> Handle(GetHabitMetricsQuery request, CancellationToken cancellationToken)
     {
-        // TotalCompletions and LastCompletedDate cover the complete habit history. https://github.com/thomasluizon/orbit-tickets/issues/743
+        // TotalCompletions and LastCompletedDate cover the complete habit history. https://github.com/orbit-habits/orbit-tickets/issues/743
         var habits = await habitRepository.FindAsync(
             h => h.Id == request.HabitId && h.UserId == request.UserId, cancellationToken);
         var habit = habits.Count > 0 ? habits[0] : null;

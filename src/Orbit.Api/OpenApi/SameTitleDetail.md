@@ -1,6 +1,6 @@
 # Same-title detail in previews
 
-Tracks thomasluizon/orbit-tickets#2161, build step 3b of thomasluizon/orbit-tickets#2129.
+Tracks orbit-habits/orbit-tickets#2161, build step 3b of orbit-habits/orbit-tickets#2129.
 The web and mobile clients read the new field in build step 3-ui. Deploy this API before
 that client work.
 

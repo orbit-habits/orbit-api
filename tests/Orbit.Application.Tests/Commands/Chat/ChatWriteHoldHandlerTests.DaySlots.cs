@@ -14,7 +14,7 @@ using Orbit.Domain.Models;
 namespace Orbit.Application.Tests.Commands.Chat;
 
 /// <summary>
-/// A preview holds at most one log, unlog or skip entry for one habit and date (thomasluizon/orbit-tickets#2908). The pipeline is
+/// A preview holds at most one log, unlog or skip entry for one habit and date (orbit-habits/orbit-tickets#2908). The pipeline is
 /// the real one, as in <c>OneCall</c>: the chat handler, the previewer, the pending store and the executor. Only the model is a double.
 /// </summary>
 public sealed partial class ChatWriteHoldHandlerTests

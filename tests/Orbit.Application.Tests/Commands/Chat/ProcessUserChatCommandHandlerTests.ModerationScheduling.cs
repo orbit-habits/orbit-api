@@ -30,7 +30,7 @@ public partial class ProcessUserChatCommandHandlerTests
 
     /// <summary>
     /// Holds context cancellation beyond the former test deadline to reproduce cleanup cancellation:
-    /// https://github.com/thomasluizon/orbit-tickets/issues/1784
+    /// https://github.com/orbit-habits/orbit-tickets/issues/1784
     /// </summary>
     private sealed class ModerationContextDrain
     {

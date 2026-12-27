@@ -58,7 +58,7 @@ public sealed class UnitOfWork(
     {
         ArgumentNullException.ThrowIfNull(operation);
 
-        // Join an ambient transaction (e.g. IdempotencyBehavior's) rather than nest, which Npgsql forbids: https://github.com/thomasluizon/orbit-ui-mobile/issues/243
+        // Join an ambient transaction (e.g. IdempotencyBehavior's) rather than nest, which Npgsql forbids: https://github.com/orbit-habits/orbit-ui-mobile/issues/243
         if (!UseRelationalTransactionPath() || context.Database.CurrentTransaction is not null)
         {
             return await operation(cancellationToken);

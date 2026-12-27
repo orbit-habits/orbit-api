@@ -25,7 +25,7 @@ public class PendingClarification : Entity
     public DateTime CreatedAtUtc { get; private set; }
     public DateTime ExpiresAtUtc { get; private set; }
 
-#pragma warning disable CS0649, S3459 // EF materializes _resolvedAtUtc through the configured ResolvedAtUtc backing field; SQL ExecuteUpdate resolves the row without a C# field assignment. The _resolvedAtUtc field must remain mapped and writable by EF for atomic clarification resolution; absence of a C# assignment does not mean it is unused. https://github.com/thomasluizon/orbit-tickets/issues/230
+#pragma warning disable CS0649, S3459 // EF materializes _resolvedAtUtc through the configured ResolvedAtUtc backing field; SQL ExecuteUpdate resolves the row without a C# field assignment. The _resolvedAtUtc field must remain mapped and writable by EF for atomic clarification resolution; absence of a C# assignment does not mean it is unused. https://github.com/orbit-habits/orbit-tickets/issues/230
     private DateTime? _resolvedAtUtc;
 #pragma warning restore CS0649, S3459
 
@@ -33,7 +33,7 @@ public class PendingClarification : Entity
     /// UTC instant this clarification was resolved; null while still open. Exposed as a read-only
     /// property over an explicitly-mapped backing field (see ConfigurePendingClarificationEntity) so
     /// the column stays mapped without a private setter -- read-only auto-properties get dropped by
-    /// EF convention. The one-shot resolve flips it atomically via ExecuteUpdate. https://github.com/thomasluizon/orbit-api/pull/390
+    /// EF convention. The one-shot resolve flips it atomically via ExecuteUpdate. https://github.com/orbit-habits/orbit-api/pull/390
     /// </summary>
     public DateTime? ResolvedAtUtc => _resolvedAtUtc;
 

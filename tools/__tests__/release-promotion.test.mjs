@@ -8,7 +8,7 @@ const fixture = {
 }
 const sha = fixture.deployments[0].sha
 const digest = "sha256:" + "a".repeat(64)
-const repository = "thomasluizon/orbit-api"
+const repository = "orbit-habits/orbit-api"
 const deploymentId = fixture.deployments[0].id
 
 function replay(jobName, stepName, deployments = fixture.deployments, statuses = fixture.statuses, exit = 0, forceUnstaged = false, imageEnvironment = {}) {

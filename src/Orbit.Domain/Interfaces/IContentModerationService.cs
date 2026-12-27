@@ -5,7 +5,7 @@ namespace Orbit.Domain.Interfaces;
 /// a transport/timeout/non-success outcome is surfaced as <see cref="ModerationResult.Unavailable"/>
 /// so callers can refuse the input explicitly, while a definitive provider flag sets <see cref="ModerationResult.Flagged"/>.
 /// </summary>
-// Retained for chat/MCP moderation in ORB-11: https://github.com/thomasluizon/orbit-tickets/issues/17
+// Retained for chat/MCP moderation in ORB-11: https://github.com/orbit-habits/orbit-tickets/issues/17
 public interface IContentModerationService
 {
     Task<ModerationResult> CheckTextAsync(string text, CancellationToken cancellationToken = default);

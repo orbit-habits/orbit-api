@@ -43,7 +43,7 @@ public class GetNotificationsQueryHandler(
         return Result.Success(new GetNotificationsResponse(items, aggregate.UnreadCount, aggregate.TotalCount, aggregate.Revision));
     }
 
-    // Mirrors RETIRED_NOTIFICATION_URL_PREFIXES so counts match both inboxes: https://github.com/thomasluizon/orbit-ui-mobile/blob/main/packages/shared/src/utils/notification-actions.ts
+    // Mirrors RETIRED_NOTIFICATION_URL_PREFIXES so counts match both inboxes: https://github.com/orbit-habits/orbit-ui-mobile/blob/main/packages/shared/src/utils/notification-actions.ts
     private static Expression<Func<Notification, bool>> VisibleForUser(Guid userId, bool unreadOnly = false) =>
         n => n.UserId == userId && (!unreadOnly || !n.IsRead)
             && (n.Url == null || (!n.Url.StartsWith("/social")

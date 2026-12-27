@@ -195,7 +195,7 @@ public class UnitOfWorkTests
         using var context = new OrbitDbContext(options);
         var unitOfWork = new UnitOfWork(context, new DatabaseConnectionSettings());
 
-        // A synchronously-completed task proves the no-op branch fired instead of issuing SQL (SQLite has no pg_advisory_xact_lock); the real Postgres lock path needs a live server, out of reach here: https://github.com/thomasluizon/orbit-ui-mobile/issues/243
+        // A synchronously-completed task proves the no-op branch fired instead of issuing SQL (SQLite has no pg_advisory_xact_lock); the real Postgres lock path needs a live server, out of reach here: https://github.com/orbit-habits/orbit-ui-mobile/issues/243
         var lockTask = unitOfWork.AcquireAdvisoryLockAsync("sync:user:42");
 
         lockTask.IsCompletedSuccessfully.Should().BeTrue();
