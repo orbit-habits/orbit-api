@@ -1,7 +1,6 @@
 using Microsoft.AspNetCore.Diagnostics;
 using Orbit.Api.Extensions;
 using Orbit.Application.Common;
-using Sentry;
 
 namespace Orbit.Api.Middleware;
 

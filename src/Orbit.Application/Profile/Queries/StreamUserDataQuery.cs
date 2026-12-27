@@ -2,7 +2,6 @@ using System.Buffers;
 using System.Text.Json;
 using FluentValidation;
 using MediatR;
-using Microsoft.EntityFrameworkCore;
 using Orbit.Application.Common;
 using Orbit.Application.Connections;
 using Orbit.Application.Goals.Services;

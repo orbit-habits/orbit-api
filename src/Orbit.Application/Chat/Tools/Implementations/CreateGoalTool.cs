@@ -2,11 +2,9 @@ using System.Globalization;
 using MediatR;
 using Orbit.Application.Goals.Commands;
 using System.Text.Json;
-using Microsoft.Extensions.DependencyInjection;
 using Orbit.Application.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
-using Orbit.Domain.Interfaces;
 
 namespace Orbit.Application.Chat.Tools.Implementations;
 

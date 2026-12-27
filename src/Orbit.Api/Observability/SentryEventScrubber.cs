@@ -1,5 +1,4 @@
 using Npgsql;
-using Sentry;
 using Sentry.Protocol;
 using Orbit.Infrastructure.AI;
 

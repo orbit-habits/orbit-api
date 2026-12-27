@@ -32,6 +32,17 @@ jobs:
         if: github.event_name == 'pull_request'
         uses: actions/dependency-review-action@v5
         with: { fail-on-severity: high }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      # orbit-ui-mobile owns the check and the list of retired names, so the three repositories read one copy.
+      - name: No retired name, and no .cs, .md or .mjs file that nothing names
+        run: |
+          for file in hygiene.mjs retired-names.json; do
+            curl --proto '=https' --tlsv1.2 -fsSL --retry 3 "https://raw.githubusercontent.com/orbit-habits/orbit-ui-mobile/main/tools/$file" -o "$RUNNER_TEMP/$file"
+          done
+          node "$RUNNER_TEMP/hygiene.mjs" --repo .
+      - name: Tests of the scripts of the OAuth pages and the setup probe
+        run: node --test tests/Orbit.Infrastructure.Tests/Controllers/*ScriptTests.mjs bench/SuggestSetupProbe/measure.test.mjs
       - uses: actions/setup-dotnet@v6
         with: { dotnet-version: "10.0.x" }
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

@@ -1,6 +1,5 @@
 using System.Text.Json;
 using MediatR;
-using Orbit.Application.Chat.Tools;
 using Orbit.Application.ChecklistTemplates.Commands;
 using Orbit.Application.ChecklistTemplates.Queries;
 

@@ -6,7 +6,6 @@ using Orbit.Api.Extensions;
 using Orbit.Application.Common;
 using Orbit.Application.Proactive.Commands;
 using Orbit.Application.Proactive.Queries;
-using Orbit.Domain.Models;
 
 namespace Orbit.Api.Controllers;
 

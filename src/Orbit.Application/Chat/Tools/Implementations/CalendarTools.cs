@@ -4,7 +4,6 @@ using Orbit.Application.Calendar.Commands;
 using Orbit.Application.Calendar.Queries;
 using Orbit.Application.Calendar.Services;
 using Orbit.Application.Common;
-using Orbit.Application.Chat.Tools;
 using Orbit.Domain.Common;
 
 namespace Orbit.Application.Chat.Tools.Implementations;

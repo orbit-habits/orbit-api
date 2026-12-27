@@ -15,6 +15,15 @@
     <OpenApiGenerateDocumentsOptions>--file-name openapi --openapi-version OpenApi3_1</OpenApiGenerateDocumentsOptions>
   </PropertyGroup>
 
+  <!-- Directory.Build.props writes the XML documentation file for the unused-using rule. The published OpenAPI documents keep
+       their text, so the generator that copies those comments into them stays off.
+       https://learn.microsoft.com/aspnet/core/fundamentals/openapi/openapi-comments#opt-out-of-xml-documentation-support -->
+  <Target Name="KeepOpenApiDocumentsWithoutXmlComments" BeforeTargets="CoreCompile">
+    <ItemGroup>
+      <Analyzer Remove="@(Analyzer)" Condition="'%(Filename)' == 'Microsoft.AspNetCore.OpenApi.SourceGenerators'" />
+    </ItemGroup>
+  </Target>
+
   <ItemGroup>
     <RuntimeHostConfigurationOption Include="System.GC.HeapHardLimit" Value="268435456" />
     <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" />

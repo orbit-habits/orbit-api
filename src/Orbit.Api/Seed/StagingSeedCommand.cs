@@ -2,7 +2,6 @@ using Orbit.Application.Habits.Commands;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
-using Microsoft.Extensions.Configuration;
 using Npgsql;
 using Orbit.Application.Habits.Services;
 using Orbit.Application.Tags.Commands;

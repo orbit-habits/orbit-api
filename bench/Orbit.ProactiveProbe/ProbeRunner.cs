@@ -27,7 +27,6 @@ internal static class ProbeRunner
 {
     public const string KeyVariable = "ORBIT_PROACTIVE_PROBE_API_KEY";
     public const decimal CostCeilingUsd = 0.02m;
-    private const string Purpose = "proactive_item";
     private const int MaxOutputTokens = 512;
     private const string OwnerWater = "Water - 1.18L";
     private const string OwnerEmail = "Change twitter founder account email";

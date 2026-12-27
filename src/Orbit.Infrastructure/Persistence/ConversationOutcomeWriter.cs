@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using Orbit.Domain.Entities;
 
 namespace Orbit.Infrastructure.Persistence;
 

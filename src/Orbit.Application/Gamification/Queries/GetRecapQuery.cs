@@ -5,7 +5,6 @@ using Microsoft.Extensions.Options;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Orbit.Application.Common;
-using Orbit.Application.Gamification;
 using Orbit.Application.Habits.Queries;
 using Orbit.Application.Habits.Services;
 using Orbit.Application.Referrals.Commands;

@@ -1,7 +1,6 @@
 using Orbit.Application.Chat;
 using Orbit.Application.Habits.Queries;
 using Orbit.Domain.Entities;
-using Orbit.Domain.Models;
 
 namespace Orbit.Application.Habits.Services;
 

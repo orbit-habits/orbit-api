@@ -1,4 +1,3 @@
-using Microsoft.EntityFrameworkCore;
 using Orbit.Domain.Models;
 
 namespace Orbit.Application.Chat.Commands;

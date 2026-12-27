@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Logging;
 using static Orbit.Application.Chat.ProactiveOfferActionKinds;
 using Microsoft.Extensions.Logging.Abstractions;
 using Orbit.Application.Chat.Queries;
