@@ -84,6 +84,9 @@ public class BulkUnlogHabitsCommandHandler(
                 pending.Add((index, habit, completion));
         }
 
+        await HabitHierarchy.LeaveParentsOfTheOtherKindAsync(
+            pending.Select(entry => entry.Habit).Where(habit => habit.IsCompleted).Distinct().ToList(),
+            request.UserId, habitRepository, cancellationToken);
         var entering = pending.Where(entry => HabitLiveRootEntry.FromUnlog(entry.Habit)).Select(entry => entry.Habit.Id).Distinct().Count();
         if (entering > 0)
         {

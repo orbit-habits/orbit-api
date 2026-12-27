@@ -210,11 +210,16 @@ public partial class LogHabitCommandHandler(
         DateOnly today,
         CancellationToken cancellationToken)
     {
-        var habit = await LoadLoggableHabitAsync(request.UserId, request.HabitId, today, cancellationToken);
-        if (habit is null)
-            return Result.Failure<Habit>(ErrorMessages.HabitNotFound);
+        var habit = await LoadHabitToReopenAsync(request.UserId, request.HabitId, today, cancellationToken);
+        return habit is null ? Result.Failure<Habit>(ErrorMessages.HabitNotFound) : Result.Success(habit);
+    }
 
-        return Result.Success(habit);
+    private async Task<Habit?> LoadHabitToReopenAsync(Guid userId, Guid habitId, DateOnly today, CancellationToken cancellationToken)
+    {
+        var habit = await LoadLoggableHabitAsync(userId, habitId, today, cancellationToken);
+        if (habit is { IsCompleted: true })
+            await HabitHierarchy.LeaveParentsOfTheOtherKindAsync([habit], userId, repos.HabitRepository, cancellationToken);
+        return habit;
     }
 
     private static Result ValidateTargetDate(
@@ -271,7 +276,7 @@ public partial class LogHabitCommandHandler(
         }, async ct =>
         {
             unitOfWork.ResetTracking();
-            var reloaded = await LoadLoggableHabitAsync(habit.UserId, habit.Id, today, ct);
+            var reloaded = await LoadHabitToReopenAsync(habit.UserId, habit.Id, today, ct);
             habitMissing = reloaded is null;
             if (reloaded is not null) habit = reloaded;
         }, cancellationToken);
