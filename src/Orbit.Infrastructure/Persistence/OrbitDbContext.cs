@@ -867,8 +867,6 @@ public class OrbitDbContext : DbContext
             entity.Property(u => u.PlayRenewalStoppedByDeletion).HasDefaultValue(false);
             entity.Property(u => u.ProactiveAiEnabled).HasDefaultValue(true).ValueGeneratedNever();
             entity.Property(u => u.HasTriedAi);
-            entity.Property<bool>(LegacyUserColumns.ProactiveAiEnabled).HasDefaultValue(true).ValueGeneratedNever();
-            entity.Property<bool>(LegacyUserColumns.HasTriedAi);
             entity.Property(u => u.PublicProfileSlug).HasMaxLength(32);
             entity.Property(u => u.MascotMotionEnabled).HasDefaultValue(true).ValueGeneratedNever();
 
@@ -1159,28 +1157,8 @@ public class OrbitDbContext : DbContext
         }
     }
 
-    /// <summary>
-    /// Stores each renamed user value in its previous column too, because an instance of the previous release reads only that
-    /// column while a rolling deploy runs both releases. https://render.com/docs/deploys#zero-downtime-deploys
-    /// </summary>
-    private void WriteLegacyUserColumns()
-    {
-        foreach (var entry in ChangeTracker.Entries<User>().Where(entry => entry.State is EntityState.Added or EntityState.Modified))
-        {
-            WriteLegacyColumn(entry.Property(user => user.ProactiveAiEnabled), entry.Property<bool>(LegacyUserColumns.ProactiveAiEnabled));
-            WriteLegacyColumn(entry.Property(user => user.HasTriedAi), entry.Property<bool>(LegacyUserColumns.HasTriedAi));
-        }
-    }
-
-    private static void WriteLegacyColumn(PropertyEntry<User, bool> current, PropertyEntry<User, bool> legacy)
-    {
-        legacy.CurrentValue = current.CurrentValue;
-        if (current.IsModified) legacy.IsModified = true;
-    }
-
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
-        WriteLegacyUserColumns();
         var owners = CacheOwners();
         if (owners.Habits.Length > 0)
             owners.Users.UnionWith(Habits.IgnoreQueryFilters().Where(habit => owners.Habits.Contains(habit.Id)).Select(habit => habit.UserId));
@@ -1218,7 +1196,6 @@ public class OrbitDbContext : DbContext
         cancellationToken.ThrowIfCancellationRequested();
         if (Database.CurrentTransaction is not null && TransactionCompletionToken is { } completionToken)
             cancellationToken = completionToken;
-        WriteLegacyUserColumns();
         var nowAtUtc = StoredPrecision(DateTime.UtcNow);
         foreach (var entry in ChangeTracker.Entries<ITimestamped>().Where(entry => entry.State is EntityState.Modified or EntityState.Added))
             entry.Entity.UpdatedAtUtc = nowAtUtc;

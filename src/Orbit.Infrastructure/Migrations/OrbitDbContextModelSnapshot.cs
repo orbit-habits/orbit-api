@@ -2912,9 +2912,6 @@ namespace Orbit.Infrastructure.Migrations
                     b.Property<bool>("HasTriedAi")
                         .HasColumnType("boolean");
 
-                    b.Property<bool>("HasTriedAstra")
-                        .HasColumnType("boolean");
-
                     b.Property<bool>("IsAdmin")
                         .HasColumnType("boolean");
 
@@ -2994,10 +2991,6 @@ namespace Orbit.Infrastructure.Migrations
                         .HasColumnType("date");
 
                     b.Property<bool>("ProactiveAiEnabled")
-                        .HasColumnType("boolean")
-                        .HasDefaultValue(true);
-
-                    b.Property<bool>("ProactiveAstraEnabled")
                         .HasColumnType("boolean")
                         .HasDefaultValue(true);
 

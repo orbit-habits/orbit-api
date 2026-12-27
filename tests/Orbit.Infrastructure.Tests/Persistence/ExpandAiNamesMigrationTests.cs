@@ -18,6 +18,7 @@ public class ExpandAiNamesMigrationTests
     private const string Previous = "20261219165411_AddFirstHabitNudgeSentAt";
     private const string Expand = "20261222175706_ExpandAiNames";
     private const string Backfill = "20261222175959_BackfillAiNames";
+    private const string BeforeUnmap = "20261225170000_FitAiLimitsToTheSubscription";
     private const string Postgres = "Npgsql.EntityFrameworkCore.PostgreSQL";
     private static MigrationLockPolicy Policy => new("20261101210800_PersistServerConversations", "applied in production before this gate", []);
 
@@ -34,40 +35,6 @@ public class ExpandAiNamesMigrationTests
             .Should().BeEmpty();
         RollingMigrationGate.Check(id, migration.UpOperations).Should().BeEmpty();
         MigrationLockGate.Check(id, migration.UpOperations, Policy).Should().BeEmpty();
-    }
-
-    [Fact]
-    public void Model_MapsTheNewNamesAndKeepsThePreviousColumnsAsShadowProperties()
-    {
-        using var context = new OrbitDbContext(new DbContextOptionsBuilder<OrbitDbContext>().UseNpgsql("Host=unused;Database=unused").Options);
-        var users = context.Model.FindEntityType(typeof(User))!;
-
-        users.FindProperty(nameof(User.ProactiveAiEnabled))!.GetColumnName().Should().Be("ProactiveAiEnabled");
-        users.FindProperty(nameof(User.HasTriedAi))!.GetColumnName().Should().Be("HasTriedAi");
-        users.FindProperty(LegacyUserColumns.ProactiveAiEnabled)!.IsShadowProperty().Should().BeTrue();
-        users.FindProperty(LegacyUserColumns.HasTriedAi)!.IsShadowProperty().Should().BeTrue();
-        context.Model.FindEntityType(typeof(IssuedAiBlock))!.GetTableName().Should().Be("IssuedAiBlocks");
-        context.Database.HasPendingModelChanges().Should().BeFalse();
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task EfWrite_StoresTheSameValueInTheNewAndThePreviousColumn(bool enabled)
-    {
-        using var factory = new SqliteOrbitDbContextFactory();
-        var context = factory.Context;
-        var user = User.Create("Person", "person@example.com").Value;
-        user.SetProactiveAiEnabled(!enabled);
-        context.Users.Add(user);
-        await context.SaveChangesAsync();
-        (await ReadUserColumnsSqlite(context, user.Id)).Should().Equal(!enabled, !enabled, false, false);
-
-        user.SetProactiveAiEnabled(enabled);
-        user.MarkAiUsed();
-        await context.SaveChangesAsync();
-
-        (await ReadUserColumnsSqlite(context, user.Id)).Should().Equal(enabled, enabled, true, true);
     }
 
     [PostgresFact]
@@ -90,7 +57,7 @@ public class ExpandAiNamesMigrationTests
         await Sql(db, """INSERT INTO "AppFeatureFlags" ("Key", "Enabled", "PlanRequirement", "Description", "UpdatedAtUtc") VALUES ('astra_parts_disabled', FALSE, 'Pro', 'Astra parts kill switch', now())""");
         await Sql(db, $"""INSERT INTO "AppFeatureFlagAccounts" ("FlagKey", "UserId", "CreatedAtUtc") VALUES ('astra_parts_disabled', '{tried.Id}', now())""");
 
-        await migrator.MigrateAsync();
+        await migrator.MigrateAsync(BeforeUnmap);
 
         (await ReadUserColumns(db, quiet.Id)).Should().Equal(false, false, false, false);
         (await ReadUserColumns(db, tried.Id)).Should().Equal(true, true, true, true);
@@ -116,7 +83,7 @@ public class ExpandAiNamesMigrationTests
         var stored = await db.Users.SingleAsync(user => user.Id == tried.Id);
         stored.SetProactiveAiEnabled(false);
         await db.SaveChangesAsync();
-        (await ReadUserColumns(db, tried.Id)).Should().Equal([false, false, true, true], "the API writes both names");
+        (await ReadUserColumns(db, tried.Id)).Should().Equal([false, false, true, true], "the sync trigger copies an API write of the new name");
 
         var previousRelease = Guid.NewGuid();
         await Sql(db, $"""
@@ -161,7 +128,7 @@ public class ExpandAiNamesMigrationTests
     {
         var migrator = db.GetService<IMigrator>();
         await Sql(db, """INSERT INTO "AppFeatureFlags" ("Key", "Enabled", "PlanRequirement", "Description", "UpdatedAtUtc") VALUES ('astra_parts_disabled', TRUE, NULL, 'parts', now())""");
-        await migrator.MigrateAsync();
+        await migrator.MigrateAsync(BeforeUnmap);
         var user = User.Create("Person", "person@example.com").Value;
         user.SetProactiveAiEnabled(false);
         db.Users.Add(user);
@@ -191,15 +158,6 @@ public class ExpandAiNamesMigrationTests
             FROM "Users" WHERE "Id" = {0}
             """, id).SingleAsync()).Split(",").Select(value => value == "t")
     ];
-
-    private static async Task<bool[]> ReadUserColumnsSqlite(OrbitDbContext db, Guid id)
-    {
-        await using var command = db.Database.GetDbConnection().CreateCommand();
-        command.CommandText = $"""SELECT "ProactiveAiEnabled", "ProactiveAstraEnabled", "HasTriedAi", "HasTriedAstra" FROM "Users" WHERE "Id" = '{id.ToString().ToUpperInvariant()}'""";
-        await using var reader = await command.ExecuteReaderAsync();
-        (await reader.ReadAsync()).Should().BeTrue();
-        return [.. Enumerable.Range(0, 4).Select(column => Convert.ToBoolean(reader.GetValue(column)))];
-    }
 
     private static Task InsertBlock(OrbitDbContext db, string table, Guid id, Guid userId) => Sql(db, $$"""
         INSERT INTO "{{table}}" ("Id", "UserId", "Form", "DefinitionJson", "CreatedAtUtc", "ExpiresAtUtc")

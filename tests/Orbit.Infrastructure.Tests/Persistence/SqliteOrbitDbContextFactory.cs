@@ -14,9 +14,16 @@ internal sealed class SqliteOrbitDbContextFactory : IDisposable
     private readonly DbContextOptions<OrbitDbContext> _options;
     private readonly IEncryptionService? _encryption;
     private readonly string? _databasePath;
+    private readonly Action<ModelBuilder>? _previousSchema;
 
     internal SqliteOrbitDbContextFactory(params IInterceptor[] interceptors)
         : this(null, null, null, interceptors)
+    {
+    }
+
+    /// <summary>Maps what an earlier release mapped too, so a test of its migration runs on its own schema.</summary>
+    internal SqliteOrbitDbContextFactory(Action<ModelBuilder> previousSchema)
+        : this(null, null, null, [], previousSchema)
     {
     }
 
@@ -41,9 +48,11 @@ internal sealed class SqliteOrbitDbContextFactory : IDisposable
         Func<ExecutionStrategyDependencies, IExecutionStrategy>? executionStrategyFactory,
         IEncryptionService? encryption,
         string? databasePath,
-        IInterceptor[] interceptors)
+        IInterceptor[] interceptors,
+        Action<ModelBuilder>? previousSchema = null)
     {
         _encryption = encryption;
+        _previousSchema = previousSchema;
         _databasePath = databasePath;
         var connectionString = new SqliteConnectionStringBuilder
         {
@@ -112,7 +121,7 @@ internal sealed class SqliteOrbitDbContextFactory : IDisposable
 
     internal OrbitDbContext Context { get; }
 
-    internal OrbitDbContext CreateContext() => new SqliteCompatOrbitDbContext(_options, _encryption);
+    internal OrbitDbContext CreateContext() => new SqliteCompatOrbitDbContext(_options, _encryption, _previousSchema);
 
     public void Dispose()
     {
@@ -125,17 +134,20 @@ internal sealed class SqliteOrbitDbContextFactory : IDisposable
     private sealed class EncryptionModelCacheKeyFactory : IModelCacheKeyFactory
     {
         public object Create(DbContext context, bool designTime) =>
-            (context.GetType(), (context as SqliteCompatOrbitDbContext)?.Encryption, designTime);
+            (context.GetType(), (context as SqliteCompatOrbitDbContext)?.Encryption, (context as SqliteCompatOrbitDbContext)?.PreviousSchema, designTime);
     }
 
-    private sealed class SqliteCompatOrbitDbContext(DbContextOptions<OrbitDbContext> options, IEncryptionService? encryption)
+    private sealed class SqliteCompatOrbitDbContext(
+        DbContextOptions<OrbitDbContext> options, IEncryptionService? encryption, Action<ModelBuilder>? previousSchema)
         : OrbitDbContext(options, encryption)
     {
         internal IEncryptionService? Encryption { get; } = encryption;
+        internal Action<ModelBuilder>? PreviousSchema { get; } = previousSchema;
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
+            PreviousSchema?.Invoke(modelBuilder);
 
             foreach (var entityType in modelBuilder.Model.GetEntityTypes())
             {

@@ -44,7 +44,7 @@ public class WireNameTests
     }
 
     [Fact]
-    public void EfModel_MapsTheNewTableAndColumnsAndKeepsThePreviousColumns()
+    public void EfModel_MapsTheNewTableAndColumnsAndNoPreviousColumn()
     {
         using var db = new OrbitDbContext(new DbContextOptionsBuilder<OrbitDbContext>()
             .UseNpgsql("Host=unused;Database=unused").Options);
@@ -54,7 +54,7 @@ public class WireNameTests
         var users = db.Model.FindEntityType(typeof(User))!;
         var table = StoreObjectIdentifier.Table("Users", users.GetSchema());
         var columns = users.GetProperties().Select(property => property.GetColumnName(table)).ToArray();
-        columns.Should().Contain(["ProactiveAiEnabled", "HasTriedAi", "ProactiveAstraEnabled", "HasTriedAstra"]);
+        columns.Should().Contain(["ProactiveAiEnabled", "HasTriedAi"]).And.NotContain(["ProactiveAstraEnabled", "HasTriedAstra"]);
         var blockTable = StoreObjectIdentifier.Table("IssuedAiBlocks", blocks.GetSchema());
         blocks.GetProperties().Select(property => property.GetColumnName(blockTable)).Should().BeEquivalentTo(
             "Id", "UserId", "Form", "DefinitionJson", "CreatedAtUtc", "ExpiresAtUtc", "AnsweredAtUtc",

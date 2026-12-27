@@ -102,5 +102,13 @@
     "condition": "CompleteGeneralTasks creates a migration-only rollback ledger. No API or background runtime caller reads or writes GeneralTaskCompletionBackfill in the deployed revision. Dropping it retains every application table and prevents the original Down from clearing later user completions. The follow-up Down is empty and the original Down recreates an empty ledger. A fresh Render export remains required before production release.",
     "webDrainEvidence": "The successful Release API run records the deployed commit and production health reports Healthy at that revision. The ledger has never been mapped or used by API instances, including the revision that introduced it, so there is no incompatible runtime reader or writer to drain.",
     "backgroundDrainEvidence": "The deployed source contains GeneralTaskCompletionBackfill references only in CompleteGeneralTasks. Hosted services and Hangfire workers have no ledger dependency. Existing background instances remain compatible because no application schema or data is removed."
+  },
+  "20261227011638_UnmapLegacyAiNames": {
+    "expandCommit": "0673c9f5256606f3f39d5c8c9f473758183f1cb1",
+    "deployedCommit": "9b816181e1fba8ec8f7eac93d9cd0c4124fa4abf",
+    "evidenceUrl": "https://github.com/orbit-habits/orbit-api/actions/runs/51863461255",
+    "condition": "Production run 51863461255 deployed 9b816181e, and GET /health of the production API answered that commit on 2026-12-26. It contains 0673c9f52, which reads the new columns and writes both. The release before it, f3020907f, contains 0673c9f52 too. This migration drops only the old trigger, the old function, the column sync trigger and the two mirror triggers with their functions. The two old columns and the table IssuedAstraBlocks stay until stage 4.",
+    "webDrainEvidence": "No web writer needs to drain. Each instance that can overlap this release runs 0673c9f52 or a later commit, so it writes the new columns itself and reads only them. Its writes to the old columns still succeed, because the columns stay.",
+    "backgroundDrainEvidence": "The hosted services and the Hangfire workers run inside the API host, from the same commit. They read and write the new columns, so no background writer needs to drain."
   }
 }
