@@ -44,6 +44,7 @@ public class RestoreHabitCommandHandler(
         if (habit is null)
             return Result.Failure<RestoreState>(ErrorMessages.HabitNotFound);
 
+        await HabitHierarchy.LeaveParentsOfTheOtherKindAsync([habit], request.UserId, habitRepository, cancellationToken);
         var cascadeDeletedAtUtc = habit.DeletedAtUtc;
         var restoredIds = new HashSet<Guid> { habit.Id };
         var visitedIds = new HashSet<Guid> { habit.Id };

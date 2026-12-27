@@ -85,7 +85,13 @@ public sealed class UnlogHabitTool(
 
         var result = await HabitCeilingLock.ExecuteEntryAsync<Habit, ToolResult>(
             unitOfWork, userId, payGate,
-            token => LoadAsync(habitId, userId, targetDate, token),
+            async token =>
+            {
+                var loaded = await LoadAsync(habitId, userId, targetDate, token);
+                if (loaded is { IsSuccess: true, Value.IsCompleted: true })
+                    await HabitHierarchy.LeaveParentsOfTheOtherKindAsync([loaded.Value], userId, habitRepository, token);
+                return loaded;
+            },
             HabitLiveRootEntry.FromUnlog,
             async (habit, token) =>
             {

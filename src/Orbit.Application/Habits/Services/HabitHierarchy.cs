@@ -1,4 +1,5 @@
 using Orbit.Domain.Entities;
+using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
 
 namespace Orbit.Application.Habits.Services;
@@ -74,6 +75,28 @@ internal static class HabitHierarchy
         }
 
         return deleted;
+    }
+
+    /// <summary>
+    /// A task with no date and a dated habit never share a branch, because no list shows such a sub-habit. The parent can
+    /// change its kind while the sub-habit is deleted or completed, so a sub-habit that returns leaves a parent of the other kind.
+    /// </summary>
+    public static async Task LeaveParentsOfTheOtherKindAsync(
+        IReadOnlyCollection<Habit> returning, Guid userId, IGenericRepository<Habit> repository, CancellationToken cancellationToken)
+    {
+        var parentIds = returning.Where(habit => habit.ParentHabitId.HasValue).Select(habit => habit.ParentHabitId!.Value).Distinct().ToList();
+        if (parentIds.Count == 0)
+            return;
+
+        var parents = (await repository.FindIgnoringFiltersAsync(
+            habit => habit.UserId == userId && parentIds.Contains(habit.Id), cancellationToken: cancellationToken))
+            .ToDictionary(habit => habit.Id);
+        foreach (var habit in returning)
+        {
+            if (habit.ParentHabitId is { } parentId && parents.TryGetValue(parentId, out var parent)
+                && (parent.Schedule == HabitSchedule.General) != (habit.Schedule == HabitSchedule.General))
+                habit.SetParentHabitId(null);
+        }
     }
 
     /// <summary>

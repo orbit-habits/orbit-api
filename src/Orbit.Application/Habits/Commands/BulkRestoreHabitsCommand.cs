@@ -64,6 +64,8 @@ public class BulkRestoreHabitsCommandHandler(
             query => query.Include(h => h.Goals),
             cancellationToken);
         var deletedById = deleted.ToDictionary(h => h.Id);
+        await HabitHierarchy.LeaveParentsOfTheOtherKindAsync(
+            deleted.Where(h => request.HabitIds.Contains(h.Id)).ToList(), request.UserId, habitRepository, cancellationToken);
         var childrenByParentId = deleted
             .Where(h => h.ParentHabitId.HasValue)
             .ToLookup(h => h.ParentHabitId!.Value);
