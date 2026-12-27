@@ -19,7 +19,7 @@ namespace Orbit.Infrastructure.Tests.Services;
 public class AuthSessionServiceConcurrentRefreshTests
 {
     [Fact]
-    public async Task RefreshSessionAsync_LosesHistoryInsertRace_ReturnsInvalidSessionAndLeavesContextClean()
+    public async Task RefreshSessionAsync_LosesHistoryInsertRace_ReturnsConflictKeepsSessionAndLeavesContextClean()
     {
         var dbName = NewDbName();
         var (userId, token) = await SeedSessionAsync(dbName);
@@ -35,20 +35,21 @@ public class AuthSessionServiceConcurrentRefreshTests
         var result = await CreateService(context).RefreshSessionAsync(token, CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
-        result.ErrorCode.Should().Be("INVALID_SESSION");
-        interceptor.SaveAttempts.Should().Be(2);
+        result.ErrorCode.Should().Be("CONCURRENT_UPDATE_CONFLICT");
+        interceptor.SaveAttempts.Should().Be(1, "the loser of a race writes nothing more");
         context.ChangeTracker.Entries().Should().NotContain(entry =>
             entry.State == EntityState.Added || entry.State == EntityState.Modified || entry.State == EntityState.Deleted);
 
         await using var verify = CreateContext(dbName);
         verify.UserSessionRefreshTokens.Should().ContainSingle(history =>
             history.TokenHash == Hash(token));
-        verify.UserSessions.Single(session => session.UserId == userId).TokenHash
-            .Should().NotBe(Hash(token));
+        var persisted = verify.UserSessions.Single(session => session.UserId == userId);
+        persisted.TokenHash.Should().NotBe(Hash(token));
+        persisted.RevokedAtUtc.Should().BeNull("the loser of a race is no theft, and its client tries again");
     }
 
     [Fact]
-    public async Task RefreshSessionAsync_LosesRotationRaceToConcurrentRefresh_ReturnsInvalidSessionAndRotatesRowOnce()
+    public async Task RefreshSessionAsync_LosesRotationRaceToConcurrentRefresh_ReturnsConflictKeepsSessionAndRotatesRowOnce()
     {
         var dbName = NewDbName();
         var (userId, token) = await SeedSessionAsync(dbName);
@@ -66,18 +67,18 @@ public class AuthSessionServiceConcurrentRefreshTests
         var result = await CreateService(context).RefreshSessionAsync(token, CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
-        result.ErrorCode.Should().Be("INVALID_SESSION");
-        interceptor.SaveAttempts.Should().Be(2);
+        result.ErrorCode.Should().Be("CONCURRENT_UPDATE_CONFLICT");
+        interceptor.SaveAttempts.Should().Be(1, "the loser of a race writes nothing more");
 
         await using var verify = CreateContext(dbName);
         var persisted = verify.UserSessions.Single(s => s.UserId == userId);
         persisted.TokenHash.Should().Be(Hash(winnerToken));
         persisted.TokenHash.Should().NotBe(Hash(token));
-        persisted.RevokedAtUtc.Should().NotBeNull("the losing use of a token rotated by another client is replay");
+        persisted.RevokedAtUtc.Should().BeNull("the loser of a race is no theft, and its client tries again");
     }
 
     [Fact]
-    public async Task RefreshSessionAsync_PersistentConcurrencyConflict_ReturnsInvalidSessionWithoutRetrying()
+    public async Task RefreshSessionAsync_PersistentConcurrencyConflict_ReturnsConflictWithoutRetrying()
     {
         var dbName = NewDbName();
         var (_, token) = await SeedSessionAsync(dbName);
@@ -89,7 +90,7 @@ public class AuthSessionServiceConcurrentRefreshTests
 
         result.IsSuccess.Should().BeFalse();
         result.IsFailure.Should().BeTrue();
-        result.ErrorCode.Should().Be("INVALID_SESSION");
+        result.ErrorCode.Should().Be("CONCURRENT_UPDATE_CONFLICT");
         interceptor.SaveAttempts.Should().Be(1);
     }
 
@@ -105,7 +106,7 @@ public class AuthSessionServiceConcurrentRefreshTests
         var result = await CreateService(context).RefreshSessionAsync(token, CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
-        result.ErrorCode.Should().Be("INVALID_SESSION");
+        result.ErrorCode.Should().Be("CONCURRENT_UPDATE_CONFLICT");
         context.ChangeTracker.Entries<UserSession>()
             .Should().NotContain(entry => entry.State == EntityState.Modified);
 

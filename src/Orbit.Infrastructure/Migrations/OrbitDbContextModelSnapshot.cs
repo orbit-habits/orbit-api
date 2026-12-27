@@ -3216,6 +3216,10 @@ namespace Orbit.Infrastructure.Migrations
                     b.Property<DateTime>("LastUsedAtUtc")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("PreviousTokenHash")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
                     b.Property<DateTime?>("RevokedAtUtc")
                         .HasColumnType("timestamp with time zone");
 
@@ -3236,6 +3240,8 @@ namespace Orbit.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("ExpiresAtUtc");
+
+                    b.HasIndex("PreviousTokenHash");
 
                     b.HasIndex("RevokedAtUtc");
 

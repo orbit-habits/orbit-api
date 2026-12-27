@@ -577,6 +577,8 @@ public class OrbitDbContext : DbContext
             entity.HasIndex(s => s.UserId);
             entity.HasOne(s => s.User).WithMany().HasForeignKey(s => s.UserId).OnDelete(DeleteBehavior.Cascade);
             entity.Property(s => s.TokenHash).HasMaxLength(128);
+            entity.HasIndex(s => s.PreviousTokenHash);
+            entity.Property(s => s.PreviousTokenHash).HasMaxLength(128);
         });
     }
 

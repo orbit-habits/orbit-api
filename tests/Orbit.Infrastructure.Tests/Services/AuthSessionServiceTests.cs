@@ -101,7 +101,7 @@ public class AuthSessionServiceTests
     }
 
     [Fact]
-    public async Task RefreshSessionAsync_LosesConcurrencyRace_ReturnsInvalidSessionDiscardsChangesAndIssuesNoToken()
+    public async Task RefreshSessionAsync_LosesConcurrencyRace_ReturnsConflictDiscardsChangesAndIssuesNoToken()
     {
         var user = User.Create("Alex", "alex@test.com").Value;
         var existingToken = "refresh-token";
@@ -121,7 +121,7 @@ public class AuthSessionServiceTests
         var result = await act.Should().NotThrowAsync();
 
         result.Which.IsFailure.Should().BeTrue();
-        result.Which.ErrorCode.Should().Be("INVALID_SESSION");
+        result.Which.ErrorCode.Should().Be("CONCURRENT_UPDATE_CONFLICT");
         _unitOfWork.Received(1).DiscardChanges();
         _tokenService.DidNotReceive().GenerateToken(Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<Guid>());
     }

@@ -137,26 +137,26 @@ public class AuthSessionServiceTests
     }
 
     [Fact]
-    public async Task RefreshSessionAsync_LoserReplaysRotatedOutToken_IsRejectedAndSessionRotatesExactlyOnce()
+    public async Task RefreshSessionAsync_PredecessorAfterLostAnswer_IssuesANewTokenAndRetiresTheUnreceivedOne()
     {
         var createResult = await _service.CreateSessionAsync(_user.Id, _user.Email, CancellationToken.None);
-        var consumedToken = createResult.Value.RefreshToken;
-        var originalTokenHash = _storedSession!.TokenHash;
+        var predecessor = createResult.Value.RefreshToken;
 
-        var winner = await _service.RefreshSessionAsync(consumedToken, CancellationToken.None);
-        winner.IsSuccess.Should().BeTrue();
-        var winnerToken = winner.Value.RefreshToken;
+        var lost = await _service.RefreshSessionAsync(predecessor, CancellationToken.None);
+        lost.IsSuccess.Should().BeTrue();
 
-        var loser = await _service.RefreshSessionAsync(consumedToken, CancellationToken.None);
+        var recovered = await _service.RefreshSessionAsync(predecessor, CancellationToken.None);
 
-        loser.IsFailure.Should().BeTrue();
-        loser.ErrorCode.Should().Be(ErrorCodes.InvalidSession);
-        _storedSession.TokenHash.Should().Be(Hash(winnerToken));
-        _storedSession.TokenHash.Should().NotBe(originalTokenHash);
+        recovered.IsSuccess.Should().BeTrue();
+        recovered.Value.RefreshToken.Should().NotBe(lost.Value.RefreshToken);
+        _storedSession!.TokenHash.Should().Be(Hash(recovered.Value.RefreshToken));
+        _storedSession.PreviousTokenHash.Should().Be(Hash(predecessor));
+        _storedSession.RevokedAtUtc.Should().BeNull();
+        _previousToken!.TokenHash.Should().Be(Hash(lost.Value.RefreshToken));
     }
 
     [Fact]
-    public async Task RefreshSessionAsync_ConcurrencyConflictOnSave_ReturnsInvalidSessionAndDiscardsChanges()
+    public async Task RefreshSessionAsync_ConcurrencyConflictOnSave_ReturnsConflictAndDiscardsChanges()
     {
         var createResult = await _service.CreateSessionAsync(_user.Id, _user.Email, CancellationToken.None);
         _unitOfWork
@@ -167,7 +167,7 @@ public class AuthSessionServiceTests
         var loser = await act.Should().NotThrowAsync();
 
         loser.Which.IsFailure.Should().BeTrue();
-        loser.Which.ErrorCode.Should().Be(ErrorCodes.InvalidSession);
+        loser.Which.ErrorCode.Should().Be(ErrorCodes.ConcurrentUpdateConflict);
         _unitOfWork.Received(1).DiscardChanges();
     }
 

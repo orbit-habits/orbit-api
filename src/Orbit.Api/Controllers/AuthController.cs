@@ -166,6 +166,7 @@ public partial class AuthController(IMediator mediator, IAgentAuditService audit
     [AllowAnonymous]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Refresh(
         [FromBody] RefreshSessionRequest request,
         CancellationToken cancellationToken)
@@ -211,10 +212,15 @@ public partial class AuthController(IMediator mediator, IAgentAuditService audit
                     access_token = result.Value.Token,
                     refresh_token = result.Value.RefreshToken
                 }))
-            : Unauthorized(BuildOperationResponse(
-                "refresh_auth_session",
-                AgentOperationStatus.Failed,
-                policyReason: result.Error));
+            : result.ResolveErrorStatus(StatusCodes.Status401Unauthorized) == StatusCodes.Status409Conflict
+                ? Conflict(BuildOperationResponse(
+                    "refresh_auth_session",
+                    AgentOperationStatus.Failed,
+                    policyReason: result.Error))
+                : Unauthorized(BuildOperationResponse(
+                    "refresh_auth_session",
+                    AgentOperationStatus.Failed,
+                    policyReason: result.Error));
     }
 
     [AllowAnonymous]
