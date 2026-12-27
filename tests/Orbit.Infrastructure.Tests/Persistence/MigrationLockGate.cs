@@ -114,7 +114,7 @@ internal sealed class MigrationLockGate(string id, MigrationLockPolicy policy)
     private void InspectBatch(SqlOperation sql, List<string> statements)
     {
         var clean = RollingMigrationGate.MaskQuotedSqlAndComments(sql.Sql, preserveIdentifiers: true) ?? "";
-        var keyed = Matches(clean, "WHERE\\s+\"Id\"\\s*>\\s*(?:-?[0-9]+|'literal')\\s+AND\\s+\"Id\"\\s*<=\\s*(?:-?[0-9]+|'literal')\\s*;?\\s*$");
+        var keyed = Matches(clean, "\\b(?:WHERE|AND)\\s+\"Id\"\\s*>\\s*(?:-?[0-9]+|'literal')\\s+AND\\s+\"Id\"\\s*<=\\s*(?:-?[0-9]+|'literal')\\s*;?\\s*$");
         var writes = statements.Count(statement => Matches(statement, @"\b(?:UPDATE|DELETE\s+FROM)\b"));
         if (!sql.SuppressTransaction || !keyed || writes != 1 || Matches(clean, @"\b(?:BEGIN|START\s+TRANSACTION|OR)\b"))
             Fail("batched-data", "Use a keyed Id WHERE range per Sql operation and SuppressTransaction so each bounded batch commits independently.");

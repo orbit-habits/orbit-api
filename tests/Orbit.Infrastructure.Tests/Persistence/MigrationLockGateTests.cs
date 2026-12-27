@@ -46,6 +46,8 @@ public class MigrationLockGateTests
     [InlineData("UPDATE \"Users\" SET \"Name\" = 'a' WHERE \"Id\" > 0 AND \"Id\" <= 100;", false, false)]
     [InlineData("UPDATE \"Users\" SET \"Name\" = 'a' WHERE \"Id\" > 0 AND \"Id\" <= 100;", true, true)]
     [InlineData("DELETE FROM \"Users\" WHERE \"Id\" > 0 AND \"Id\" <= 100;", true, true)]
+    [InlineData("UPDATE \"Users\" SET \"Name\" = 'a' WHERE NOT \"IsDeleted\" AND \"Id\" > 0 AND \"Id\" <= 100;", true, true)]
+    [InlineData("UPDATE \"Users\" SET \"Name\" = 'a' WHERE \"IsDeleted\" OR true AND \"Id\" > 0 AND \"Id\" <= 100;", true, false)]
     [InlineData("DELETE FROM \"Users\" WHERE true;", true, false)]
     [InlineData("DO $$ BEGIN UPDATE \"Users\" SET \"Name\" = 'a'; END $$;", true, false)]
     [InlineData("ALTER TABLE \"Users\" DROP COLUMN \"Old\";", false, false)]

@@ -137,6 +137,38 @@ public class SeededDataMigrationTests
     }
 
     [PostgresFact]
+    public async Task FreeDatelessTasks_LeaveOnlyLiveDatedHabits_AndKeepTheirSubHabits()
+    {
+        await PostgresTestDatabase.WithDatabase(async db =>
+        {
+            await db.Database.ExecuteSqlRawAsync("""
+                CREATE TABLE "Habits" ("Id" uuid PRIMARY KEY, "ParentHabitId" uuid, "Schedule" int, "IsCompleted" bool, "IsDeleted" bool, "UpdatedAtUtc" timestamptz);
+                INSERT INTO "Habits" SELECT id::uuid, parent::uuid, schedule, completed, deleted, '2026-03-31Z' FROM (VALUES
+                    ('00000000-0000-0000-0000-000000000001', NULL, 1, false, false),
+                    ('00000000-0000-0000-0000-000000000002', NULL, 3, false, false),
+                    ('00000000-0000-0000-0000-000000000003', NULL, 1, false, true),
+                    ('10000000-0000-0000-0000-000000000000', '00000000-0000-0000-0000-000000000001', 3, false, false),
+                    ('10000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000000', 3, false, false),
+                    ('20000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001', 3, true, false),
+                    ('30000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001', 3, false, true),
+                    ('40000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001', 1, false, false),
+                    ('50000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002', 3, false, false),
+                    ('60000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000003', 3, false, false),
+                    ('ffffffff-ffff-ffff-ffff-ffffffffffff', '00000000-0000-0000-0000-000000000001', 3, false, false)
+                ) AS habit (id, parent, schedule, completed, deleted);
+                """);
+            var before = await Rows(db, "concat_ws(':', \"Id\", \"ParentHabitId\", \"UpdatedAtUtc\")", "Habits");
+            await Apply(db, new FreeDatelessTasksFromDatedHabits());
+            var freed = await db.Database.SqlQueryRaw<string>("SELECT \"Id\"::text AS \"Value\" FROM \"Habits\" WHERE \"ParentHabitId\" IS NULL AND \"UpdatedAtUtc\" > '2026-03-31Z' ORDER BY \"Id\"").ToArrayAsync();
+            freed.Should().Equal("10000000-0000-0000-0000-000000000000", "ffffffff-ffff-ffff-ffff-ffffffffffff");
+            var after = await Rows(db, "concat_ws(':', \"Id\", \"ParentHabitId\", \"UpdatedAtUtc\")", "Habits");
+            after.Intersect(before).Should().HaveCount(before.Length - freed.Length);
+            await Apply(db, new FreeDatelessTasksFromDatedHabits());
+            (await Rows(db, "concat_ws(':', \"Id\", \"ParentHabitId\", \"UpdatedAtUtc\")", "Habits")).Should().Equal(after);
+        }, "0");
+    }
+
+    [PostgresFact]
     public async Task HardenModelConstraints_RemovesOnlyOrphansAndAddsCascadeKeys()
     {
         await PostgresTestDatabase.WithDatabase(async db =>
