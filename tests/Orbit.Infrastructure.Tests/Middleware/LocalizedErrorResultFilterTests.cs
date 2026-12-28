@@ -24,11 +24,13 @@ namespace Orbit.Infrastructure.Tests.Middleware;
 public partial class LocalizedErrorResultFilterTests
 {
     private static ResultExecutingContext ContextFor(
-        IActionResult result, string? acceptLanguage, ClaimsPrincipal? signedInAs = null)
+        IActionResult result, string? acceptLanguage, ClaimsPrincipal? signedInAs = null, string? appVersion = null)
     {
         var httpContext = new DefaultHttpContext();
         if (acceptLanguage is not null)
             httpContext.Request.Headers.AcceptLanguage = acceptLanguage;
+        if (appVersion is not null)
+            httpContext.Request.Headers["X-App-Version"] = appVersion;
         if (signedInAs is not null)
             httpContext.User = signedInAs;
 
@@ -43,7 +45,8 @@ public partial class LocalizedErrorResultFilterTests
         IActionResult result,
         string? acceptLanguage,
         Guid? userId = null,
-        string? storedLanguage = null)
+        string? storedLanguage = null,
+        string? appVersion = null)
     {
         var principal = userId is null
             ? null
@@ -59,7 +62,7 @@ public partial class LocalizedErrorResultFilterTests
             repository.GetByIdAsync(userId.Value, Arg.Any<CancellationToken>()).Returns(user);
         }
 
-        var context = ContextFor(result, acceptLanguage, principal);
+        var context = ContextFor(result, acceptLanguage, principal, appVersion);
 
         await new LocalizedErrorResultFilter(new RequestLanguageResolver(repository, NullLogger<RequestLanguageResolver>.Instance))
             .OnResultExecutionAsync(context, () => Task.FromResult(new ResultExecutedContext(
@@ -72,9 +75,10 @@ public partial class LocalizedErrorResultFilterTests
         IActionResult result,
         string? acceptLanguage,
         Guid? userId = null,
-        string? storedLanguage = null)
+        string? storedLanguage = null,
+        string? appVersion = null)
     {
-        var context = await RunContext(result, acceptLanguage, userId, storedLanguage);
+        var context = await RunContext(result, acceptLanguage, userId, storedLanguage, appVersion);
 
         var objectResult = context.Result.Should().BeOfType<ObjectResult>().Subject;
         return objectResult.Value.Should().BeOfType<ErrorResponse>().Subject;
@@ -200,9 +204,11 @@ public partial class LocalizedErrorResultFilterTests
     }
 
     /// <summary>
-    /// Orbit 1.3.31 branches the step-up screen on <c>INVALID_VERIFICATION_CODE</c> and reads the
-    /// count out of the message with <c>/remaining attempts:\s*(\d+)\s*$/i</c>, so both the code
-    /// and the trailing token are a wire contract in either language.
+    /// The phone apps installed before <c>attemptsLeft</c> existed branch the step-up screen on
+    /// <c>INVALID_VERIFICATION_CODE</c> and read the count out of the message with
+    /// <c>/remaining attempts:\s*(\d+)\s*$/i</c>
+    /// (https://github.com/orbit-habits/orbit-ui-mobile/blob/73146e562d/packages/shared/src/utils/step-up.ts),
+    /// so an Orbit app, which sends <c>X-App-Version</c>, keeps the trailing token in either language.
     /// </summary>
     [Theory]
     [InlineData("en")]
@@ -210,10 +216,34 @@ public partial class LocalizedErrorResultFilterTests
     public async Task TheAttemptsCountStaysReadableByTheShippedClients(string acceptLanguage)
     {
         var body = await Run(
-            Result.Failure(ErrorMessages.InvalidDeletionCode.Format(2)).ToErrorResult(), acceptLanguage);
+            Result.Failure(ErrorMessages.InvalidDeletionCode.Format(2)).ToErrorResult(), acceptLanguage, appVersion: "1.1.4");
 
         body.ErrorCode.Should().Be(ErrorCodes.InvalidVerificationCode);
         body.Error.Should().MatchRegex(@"[Rr]emaining attempts:\s*2\s*$");
+    }
+
+    /// <summary>An MCP client or a script shows the message as it comes, so a pt-BR reader gets it all in Portuguese.</summary>
+    [Fact]
+    public async Task AWrongCodeReadsInPortugueseWhenTheClientShowsTheMessage()
+    {
+        var deletion = await Run(
+            Result.Failure(ErrorMessages.InvalidDeletionCode.Format(2)).ToErrorResult(), "pt-BR");
+        var apiKey = await Run(
+            Result.Failure(ErrorMessages.InvalidApiKeyCreationCode.Format(1)).ToErrorResult(), "en",
+            userId: Guid.NewGuid(), storedLanguage: "pt-BR");
+
+        deletion.Error.Should().Be("Esse código não está certo. Tentativas restantes: 2");
+        apiKey.Error.Should().Be("Esse código não está certo. Tentativas restantes: 1");
+        deletion.ErrorCode.Should().Be(ErrorCodes.InvalidVerificationCode);
+    }
+
+    [Fact]
+    public async Task AWrongCodeKeepsItsEnglishSentenceForAnEnglishReader()
+    {
+        var body = await Run(
+            Result.Failure(ErrorMessages.InvalidDeletionCode.Format(2)).ToErrorResult(), "en");
+
+        body.Error.Should().Be("That code is not correct. Remaining attempts: 2");
     }
 
     /// <summary>

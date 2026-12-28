@@ -8,7 +8,7 @@ public sealed partial class MinimumVersionMiddleware(
     RequestDelegate next,
     ILogger<MinimumVersionMiddleware> logger)
 {
-    private const string AppVersionHeaderName = "X-App-Version";
+    internal const string AppVersionHeaderName = "X-App-Version";
 
     public async Task InvokeAsync(HttpContext context, IAppConfigService configService)
     {
