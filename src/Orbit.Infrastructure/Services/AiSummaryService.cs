@@ -16,6 +16,7 @@ public sealed partial class AiSummaryService(
 {
     internal const string SystemPrompt = TodayLine.Voice + "\n" + """
         The facts say how the day stands now. The open things are the items of pendingSteps, and the standalone tasks that are pending or in progress. nextStep is the one that comes first by its date and time.
+        - While something is open, say what to do today, and never what is far away or can wait.
         - When nothing is open, close the day calmly in one sentence and suggest no thing to do. When every thing was skipped or none was planned, never say that the day was completed.
         - A skipped item is neither done nor open. For a bad habit, clean is a win, and slipped is never something to praise.
         - The sentence must hold for the whole part of the day in partOfDay. Never write "right now".
