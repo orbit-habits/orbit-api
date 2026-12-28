@@ -99,6 +99,21 @@ public sealed class DailySummaryNarrativeCacheTests : IDisposable
         (await Read()).Value.FromCache.Should().BeTrue();
     }
 
+    [Fact]
+    public async Task Cache_RefreshesWhenAnyHabitThatTheSentenceNamesIsDone()
+    {
+        Add("Psyllium 5g", new TimeOnly(10, 30));
+        var lunch = Add("Lunch", new TimeOnly(12, 0));
+        var dinner = Add("Dinner", new TimeOnly(20, 0));
+        summaries.GenerateSummaryAsync(Arg.Any<IEnumerable<Habit>>(), Arg.Any<DailySummaryContext>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Success(new DailySummaryContent("Remember your fiber and dinner.", string.Empty, [dinner.Id])));
+        await Read();
+        (await logHandler.Handle(new(userId, lunch.Id, today), default)).IsSuccess.Should().BeTrue();
+        (await Read()).Value.FromCache.Should().BeTrue();
+        (await logHandler.Handle(new(userId, dinner.Id, today), default)).IsSuccess.Should().BeTrue();
+        (await Read()).Value.FromCache.Should().BeFalse();
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

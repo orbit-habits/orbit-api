@@ -10,6 +10,7 @@ using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Interfaces;
+using Orbit.Infrastructure.Services;
 
 namespace Orbit.Infrastructure.Tests.Services;
 
@@ -39,10 +40,10 @@ public partial class AiSummaryServiceTests
     {
         var replay = await ReplayPendingDay("pt-BR", habits => JsonSerializer.Serialize(new
         {
-            nextStepHabitId = habits.Single(habit => habit.Title == "Lunch").Id,
+            stepIds = new[] { habits.Single(habit => habit.Title == "Lunch").Id },
             summary = "Faltam 99 hábitos, começando pelo almoço."
         }), expectFailure: true, repeatRequests: 2);
-        replay.Calls.Should().Be(4);
+        replay.Calls.Should().Be(2 * TodayLine.Attempts);
     }
 
     private static async Task<(string Request, string Summary, List<Habit> Habits, string[] StoredTitles, int Calls)> ReplayPendingDay(
@@ -109,7 +110,7 @@ public partial class AiSummaryServiceTests
             ? "As refeições seguem em aberto, começando pelo almoço."
             : "Meals has open steps, starting with lunch.";
         var service = BuildSummaryService(modelReply?.Invoke(habits)
-            ?? JsonSerializer.Serialize(new { nextStepHabitId = habits.Single(habit => habit.Title == "Lunch").Id, summary = sentence }),
+            ?? JsonSerializer.Serialize(new { stepIds = new[] { habits.Single(habit => habit.Title == "Lunch").Id }, summary = sentence }),
             request => { body = request; calls++; });
         using var cache = new MemoryCache(new MemoryCacheOptions());
         var handler = new GetDailySummaryQueryHandler(repo, users, Substitute.For<IGenericRepository<HabitLog>>(),

@@ -19,7 +19,7 @@ public partial class AiSummaryServiceTests
     [InlineData("{\"summary\":\"There are 99 tasks remaining.\"}")]
     [InlineData("{\"summary\":\"   \"}")]
     [InlineData("{\"summary\":\"** **\"}")]
-    [InlineData("{\"nextStepHabitId\":\"invalid\"}")]
+    [InlineData("{\"summary\":\"Read a little.\",\"stepIds\":[\"invalid\"]}")]
     public async Task DailySummary_InvalidOutputRetriesThenReturnsUnavailable(string reply)
     {
         var (habits, context) = await OwnerDay("pt-BR");
@@ -30,7 +30,7 @@ public partial class AiSummaryServiceTests
 
         result.IsFailure.Should().BeTrue();
         result.Error.Should().Be(ErrorMessages.AiSummaryUnavailable.Message);
-        calls.Should().Be(2);
+        calls.Should().Be(TodayLine.Attempts);
     }
 
     private static JsonDocument ReadFacts(string prompt) => JsonDocument.Parse(prompt.Split("Daily facts (JSON):\n")[1]);
@@ -67,7 +67,7 @@ public partial class AiSummaryServiceTests
             foreach (var pending in new[] { context.PendingHabits, Array.Empty<DailySummaryPendingHabit>() })
             {
                 var next = DailySummaryPendingProjection.SelectNextStep(pending);
-                var service = BuildSummaryService(JsonSerializer.Serialize(new { summary = "Your day is taking shape.", nextStepHabitId = next?.Id }), body =>
+                var service = BuildSummaryService(JsonSerializer.Serialize(new { summary = "Your day is taking shape.", stepIds = next is null ? [] : new[] { next.Id } }), body =>
                 {
                     using var request = JsonDocument.Parse(body);
                     systems.Add(request.RootElement.GetProperty("input")[0].GetProperty("content")[0].GetProperty("text").GetString()!);
@@ -87,7 +87,7 @@ public partial class AiSummaryServiceTests
         var calls = 0;
         var service = BuildSummaryService(attempt => attempt == 1 ? "{invalid}" : JsonSerializer.Serialize(new
         {
-            nextStepHabitId = next.Id,
+            stepIds = new[] { next.Id },
             summary = sentence
         }), _ => calls++);
         var result = await service.GenerateSummaryAsync(habits, context);
@@ -102,7 +102,7 @@ public partial class AiSummaryServiceTests
         var (habits, context) = await OwnerDay("en", "Routine 2");
         var next = DailySummaryPendingProjection.SelectNextStep(context.PendingHabits)!;
         const string sentence = "Routine 2 is nearly done, starting with Psyllium 5g.";
-        var service = BuildSummaryService(JsonSerializer.Serialize(new { nextStepHabitId = next.Id, summary = sentence }));
+        var service = BuildSummaryService(JsonSerializer.Serialize(new { stepIds = new[] { next.Id }, summary = sentence }));
         (await service.GenerateSummaryAsync(habits, context)).Value.Summary.Should().Be(sentence);
     }
 
@@ -116,19 +116,33 @@ public partial class AiSummaryServiceTests
         using var facts = ReadFacts(AiSummaryService.BuildSummaryPrompt([habit], context));
         facts.RootElement.GetProperty("nextStep").ValueKind.Should().Be(JsonValueKind.Null);
         facts.RootElement.GetProperty("standaloneTasks")[0].GetProperty("state").GetString().Should().Be("done");
-        var service = BuildSummaryService("{\"summary\":\"Your reading is done and the day has no open steps.\",\"nextStepHabitId\":null}");
+        var service = BuildSummaryService("{\"summary\":\"Your reading is done and the day has no open steps.\",\"stepIds\":[]}");
         (await service.GenerateSummaryAsync([habit], context)).IsSuccess.Should().BeTrue();
     }
 
-    [Theory]
-    [InlineData("99. Meals are open, starting with Psyllium 5g.")]
-    [InlineData("** **")]
-    public async Task DailySummary_NormalizationCannotHideInvalidContent(string sentence)
+    [Fact]
+    public async Task DailySummary_AnotherDayNamesItsPlansWithoutOpenSteps()
+    {
+        var tomorrow = Today.AddDays(1);
+        var habit = CreateHabit("Dentist", dueDate: tomorrow);
+        var service = BuildSummaryService(JsonSerializer.Serialize(new { summary = "Tomorrow has the dentist.", stepIds = new[] { habit.Id } }));
+        var result = await service.GenerateSummaryAsync([habit],
+            new DailySummaryContext(tomorrow, tomorrow, Today, "en", null, 0, 0, new Dictionary<Guid, DateOnly>()));
+        result.Value.Summary.Should().Be("Tomorrow has the dentist.");
+        result.Value.NamedSteps.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task DailySummary_GivesTheOpenThingsThatItNames_AndRefusesASentenceThatNamesNone()
     {
         var (habits, context) = await OwnerDay("en");
-        var next = DailySummaryPendingProjection.SelectNextStep(context.PendingHabits)!;
-        var service = BuildSummaryService(JsonSerializer.Serialize(new { nextStepHabitId = next.Id, summary = sentence }));
-        (await service.GenerateSummaryAsync(habits, context)).IsFailure.Should().BeTrue();
+        var dinner = context.PendingHabits!.Single(item => item.Title == "Dinner").Id;
+        DailySummaryContent? Read(Guid[] stepIds) => BuildSummaryService(JsonSerializer.Serialize(new { summary = "Dinner at 20:00 still fits today.", stepIds }))
+            .GenerateSummaryAsync(habits, context).Result is { IsSuccess: true } written ? written.Value : null;
+
+        Read([dinner])!.NamedSteps.Should().Equal(dinner);
+        Read([]).Should().BeNull();
+        Read([habits.Single(habit => habit.Title == "Breakfast").Id]).Should().BeNull("breakfast is done");
     }
 
     [Fact]

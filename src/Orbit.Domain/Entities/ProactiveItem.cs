@@ -50,17 +50,12 @@ public sealed class ProactiveItem : Entity
         };
     }
 
-    public ProactiveItem WithCurrentContent(ProactiveFacts facts, ProactiveMessage message)
+    public ProactiveItem WithCurrentFacts(ProactiveFacts facts)
     {
         if (facts.Trigger != Trigger || facts.GoalId != GoalId)
             throw new ArgumentException("Facts must describe this item's trigger and goal.", nameof(facts));
-        var factsJson = JsonSerializer.Serialize(facts);
-        ValidateContent(factsJson, message.Text, message.ActionLabel, message.ActionPrompt);
         var current = (ProactiveItem)MemberwiseClone();
-        current.FactsJson = factsJson;
-        current.Text = message.Text.Trim();
-        current.ActionLabel = message.ActionLabel.Trim();
-        current.ActionPrompt = message.ActionPrompt.Trim();
+        current.FactsJson = JsonSerializer.Serialize(facts);
         return current;
     }
 

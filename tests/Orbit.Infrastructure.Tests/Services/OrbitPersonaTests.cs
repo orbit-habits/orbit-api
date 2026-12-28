@@ -8,29 +8,11 @@ namespace Orbit.Infrastructure.Tests.Services;
 public class OrbitPersonaTests
 {
     [Fact]
-    public void SummaryPrompt_NamesOrbitAsThePersona()
+    public void EachSentenceOfToday_HasTheSamePersona()
     {
-        AiSummaryService.SystemPrompt.Should().StartWith("You are Orbit, a warm, perceptive friend")
-            .And.NotContain("Astra");
-    }
-
-    [Theory]
-    [InlineData("en")]
-    [InlineData("pt-BR")]
-    public void CheckinPrompt_NamesOrbitAsThePersona(string language)
-    {
-        var prompt = AiProactiveCheckinMessageService.BuildSystemPrompt(language);
-
-        prompt.Should().Contain("You are Orbit.").And.NotContain("Astra");
-        prompt.Should().Contain("Orbit, or the language's weekday");
-    }
-
-    [Fact]
-    public void CheckinPrompt_Portuguese_StatesThatOrbitIsMasculine()
-    {
-        AiProactiveCheckinMessageService.BuildSystemPrompt("pt-BR")
-            .Should().Contain("Orbit is masculine in Brazilian Portuguese (o Orbit, do Orbit, ele); use native, warm você phrasing.")
-            .And.NotContain("feminine");
+        foreach (var prompt in new[] { AiSummaryService.SystemPrompt, AiProactiveCheckinMessageService.SystemPrompt })
+            prompt.Should().StartWith("You are Orbit, a warm friend").And.NotContain("Astra")
+                .And.Contain("Orbit is masculine in Brazilian Portuguese (o Orbit, do Orbit, ele)").And.NotContain("feminine");
     }
 
     [Fact]

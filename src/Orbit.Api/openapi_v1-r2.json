@@ -30056,6 +30056,15 @@
             "items": {
               "$ref": "#/components/schemas/HabitWeek"
             }
+          },
+          "namedHabits": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
