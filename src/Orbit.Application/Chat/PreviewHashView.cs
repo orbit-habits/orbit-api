@@ -6,7 +6,8 @@ namespace Orbit.Application.Chat;
 
 /// <summary>
 /// The view of preview items that a preview fingerprint reads. It leaves out <c>Provenance</c> and <c>Removal</c>,
-/// which only a client with offers gets, so one change has one fingerprint for each client context. Each value, field,
+/// which only a client with offers gets, so one change has one fingerprint for each client context. It leaves out
+/// <c>SubItems</c>: they also show items that the change does not touch, and those can change before the approval. Each value, field,
 /// target, <c>RemovesData</c>, <c>Placement</c>, <c>FieldOptions</c> and validation error stays in the fingerprint.
 /// </summary>
 internal static class PreviewHashView
@@ -17,6 +18,7 @@ internal static class PreviewHashView
     public static string Serialize(IEnumerable<PendingOperationItem> items) =>
         JsonSerializer.Serialize<IReadOnlyList<PendingOperationItem>>(items.Select(item => item with
         {
-            Fields = item.Fields.Select(field => field with { Provenance = null, Removal = null }).ToArray()
+            Fields = item.Fields.Select(field => field with { Provenance = null, Removal = null }).ToArray(),
+            SubItems = null
         }).ToArray());
 }

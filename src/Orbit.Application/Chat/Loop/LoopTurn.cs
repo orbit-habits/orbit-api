@@ -22,6 +22,8 @@ internal sealed class LoopTurn(ShortIds ids)
     private const int MostOutputCharacters = 24_000;
 
     public ShortIds Ids { get; } = ids;
+    /// <summary>The account at the start of this message.</summary>
+    public AccountRecords? Account { get; set; }
     public List<string> Words { get; } = [];
     public List<WaitingChange> Waiting { get; } = [];
     public List<Guid> WithdrawnEarlier { get; } = [];
@@ -65,6 +67,10 @@ internal sealed class LoopTurn(ShortIds ids)
         Cards[id] = card;
         return id;
     }
+
+    /// <summary>The open tasks that the waiting groups leave alone, and the items of those groups with no icon.</summary>
+    public IReadOnlyList<string>? TasksOutside() => Account is { } account ? LooseTasks.Outside(account, Waiting, Ids) : null;
+    public IReadOnlyList<string>? ItemsWithNoIcon() => LooseTasks.WithNoIcon(Waiting, Ids);
 
     /// <summary>Every change that waits now, in a few words, so that the model can compare them with the request.</summary>
     public IReadOnlyList<string> WaitingList() => [.. Waiting.Select(change =>

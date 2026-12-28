@@ -32,7 +32,7 @@ public partial class ProcessUserChatCommandHandler
         ChatEvalTraceCollector? evalTrace, AiTurnTelemetry telemetry, DateTime? answerClaim, CancellationToken ct)
     {
         var turn = new LoopTurn(new ShortIds()) { AnswerClaim = answerClaim };
-        var account = await LoadAccountRecordsAsync(request, context, ct);
+        var account = turn.Account = await LoadAccountRecordsAsync(request, context, ct);
         var earlier = await LoadConversationPreviewsAsync(request, ct);
         var parts = new AnswerParts(account, turn, execution.BlockStore, logger);
         var stream = request.StreamSink is { } sink ? new AnswerStream(text => sink(ChatStreamEvent.Delta(text)), ReadsLiveBlocks(request) ? block =>
@@ -161,7 +161,7 @@ public partial class ProcessUserChatCommandHandler
         foreach (var call in restored.Except(reads))
             outputs[call.Id] = call is { Name: LoopTools.Withdraw, Args.ValueKind: JsonValueKind.Object } ? await WithdrawAsync(call, request, turn, ct)
                 : !turn.SentCalls.Add(AgentOperationFingerprint.Compute(call.Name, call.Args.GetRawText()))
-                    ? turn.Output(new { status = "already_waiting", note = "The same change already waits.", waiting_changes = turn.WaitingList() })
+                    ? turn.Output(new { status = "already_waiting", note = "The same change already waits.", waiting_changes = turn.WaitingList(), open_tasks_outside = turn.TasksOutside(), items_with_no_icon = turn.ItemsWithNoIcon() })
                     : await SettleAsync(call, await RunWriteAsync(call, request, turn, ct));
         return [.. calls.Select(call => new AiToolOutput(call.Id, outputs[call.Id]))];
 
@@ -254,7 +254,7 @@ public partial class ProcessUserChatCommandHandler
         {
             if (!turn.Waiting.Exists(change => change.Preview.Id == pending.Id) && await execution.PendingOperationStore.GetExecutionAsync(request.UserId, pending.Id, ct) is { } stored)
                 turn.Waiting.Add(new(pending, call.Name, AgentOperationFingerprint.Compute(stored.OperationId, stored.Arguments.GetRawText())));
-            return turn.Output(new { status = "waits_for_approval", change_id = pending.Id, notes = pending.Items?.SelectMany(item => item.ValidationErrors ?? []).ToArray() is { Length: > 0 } errors ? errors : null, waiting_changes = turn.WaitingList() });
+            return turn.Output(new { status = "waits_for_approval", change_id = pending.Id, notes = pending.Items?.SelectMany(item => item.ValidationErrors ?? []).ToArray() is { Length: > 0 } errors ? errors : null, waiting_changes = turn.WaitingList(), open_tasks_outside = turn.TasksOutside(), items_with_no_icon = turn.ItemsWithNoIcon() });
         }
         if (operation.Status != AgentOperationStatus.Succeeded)
             return turn.Output(new { error = BuildToolError(operation), code = operation.ErrorCode, details = operation.Payload });
@@ -289,7 +289,7 @@ public partial class ProcessUserChatCommandHandler
             turn.Waiting.Remove(own);
             turn.SentCalls.Clear();
         }
-        return turn.Output(new { status = "withdrawn", not_found = unknown == 0 ? (int?)null : unknown, waiting_changes = turn.WaitingList() });
+        return turn.Output(new { status = "withdrawn", not_found = unknown == 0 ? (int?)null : unknown, waiting_changes = turn.WaitingList(), open_tasks_outside = turn.TasksOutside(), items_with_no_icon = turn.ItemsWithNoIcon() });
     }
 
     private Task<bool> WithdrawAsync(Guid userId, WaitingChange change) =>

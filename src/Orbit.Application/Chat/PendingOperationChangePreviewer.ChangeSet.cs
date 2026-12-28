@@ -52,7 +52,7 @@ public sealed partial class PendingOperationChangePreviewer
         });
         var fingerprint = AgentOperationFingerprint.Compute(AccountChangeSet.OperationName,
             JsonSerializer.Serialize(view) + PreviewHashView.Serialize(items));
-        return new PendingOperationChangePreview(items.SelectMany(item => item.Fields).ToArray(), items.Count, items, fingerprint)
+        return new PendingOperationChangePreview(items.SelectMany(item => item.Fields).ToArray(), items.Count, WithoutLeavers(items), fingerprint)
         { ExecutionArguments = JsonSerializer.SerializeToElement(new { operations = normalized, reservations }) };
     }
 
