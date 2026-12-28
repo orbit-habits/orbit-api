@@ -15,12 +15,14 @@ public sealed class AccountEventCollector(IAccountEventBus bus, IHttpContextAcce
     : SaveChangesInterceptor, IAccountEventCollector
 {
     private readonly Dictionary<Guid, List<AccountChange>> _pending = [];
+    private readonly Dictionary<Guid, List<AccountChange>> _conversations = [];
     private readonly HashSet<Guid> _resyncUsers = [];
     private readonly HashSet<Guid> _revokedSessions = [];
     private readonly HashSet<Guid> _deletedUsers = [];
     private readonly HashSet<Guid> _authUsers = [];
     private HashSet<Guid>? _stagedAuthUsers;
     private Dictionary<Guid, List<AccountChange>>? _staged;
+    private Dictionary<Guid, List<AccountChange>>? _stagedConversations;
     private HashSet<Guid>? _stagedRevokedSessions;
     private HashSet<Guid>? _stagedDeletedUsers;
     private string? _origin;
@@ -31,6 +33,20 @@ public sealed class AccountEventCollector(IAccountEventBus bus, IHttpContextAcce
             _resyncUsers.Add(userId);
     }
 
+    public void MarkConversation(Guid userId, Guid conversationId, string op)
+    {
+        if (userId == Guid.Empty || conversationId == Guid.Empty)
+            return;
+        Add(_conversations, userId, new AccountChange("conversation", op, [conversationId]));
+        _origin ??= ReadOrigin();
+    }
+
+    private string? ReadOrigin()
+    {
+        var candidate = httpContextAccessor.HttpContext?.Request.Headers["X-Orbit-Event-Origin"].ToString();
+        return candidate is { Length: > 0 and <= 128 } ? candidate : null;
+    }
+
     public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
         DbContextEventData eventData, InterceptionResult<int> result,
         CancellationToken cancellationToken = default)
@@ -39,6 +55,7 @@ public sealed class AccountEventCollector(IAccountEventBus bus, IHttpContextAcce
         {
             context.ChangeTracker.DetectChanges();
             _staged = context.ChangeTracker.HasChanges() ? Collect(context.ChangeTracker) : null;
+            _stagedConversations = CollectConversations(context.ChangeTracker);
             _stagedRevokedSessions = context.ChangeTracker.Entries<UserSession>()
                 .Where(entry => entry.State is EntityState.Modified or EntityState.Deleted
                     && (entry.Entity.RevokedAtUtc is not null || entry.State == EntityState.Deleted))
@@ -58,8 +75,7 @@ public sealed class AccountEventCollector(IAccountEventBus bus, IHttpContextAcce
                             or nameof(User.IsLifetimePro) or nameof(User.TrialEndsAt)) => user.Id,
                     _ => Guid.Empty
                 }).Where(userId => userId != Guid.Empty).ToHashSet();
-            var candidate = httpContextAccessor.HttpContext?.Request.Headers["X-Orbit-Event-Origin"].ToString();
-            _origin = candidate is { Length: > 0 and <= 128 } ? candidate : null;
+            _origin = ReadOrigin();
         }
         return base.SavingChangesAsync(eventData, result, cancellationToken);
     }
@@ -76,6 +92,13 @@ public sealed class AccountEventCollector(IAccountEventBus bus, IHttpContextAcce
                 pending.AddRange(changes);
             }
             _staged = null;
+        }
+        if (_stagedConversations is not null)
+        {
+            foreach (var (userId, changes) in _stagedConversations)
+                foreach (var change in changes)
+                    Add(_conversations, userId, change);
+            _stagedConversations = null;
         }
         if (_stagedRevokedSessions is not null)
             _revokedSessions.UnionWith(_stagedRevokedSessions);
@@ -97,6 +120,7 @@ public sealed class AccountEventCollector(IAccountEventBus bus, IHttpContextAcce
         DbContextErrorEventData eventData, CancellationToken cancellationToken = default)
     {
         _staged = null;
+        _stagedConversations = null;
         _stagedAuthUsers = null;
         _stagedRevokedSessions = null;
         _stagedDeletedUsers = null;
@@ -113,6 +137,9 @@ public sealed class AccountEventCollector(IAccountEventBus bus, IHttpContextAcce
             var changes = _pending.GetValueOrDefault(userId) ?? [];
             bus.Publish(userId, new AccountEventPayload(1, Collapse(changes), _origin), _resyncUsers.Contains(userId));
         }
+        foreach (var (userId, changes) in _conversations)
+            if (!_deletedUsers.Contains(userId))
+                bus.PublishConversation(userId, new AccountEventPayload(1, Collapse(changes), _origin));
         if (_revokedSessions.Count > 0)
             bus.CloseSessions(_revokedSessions.ToArray());
         foreach (var userId in _deletedUsers)
@@ -123,11 +150,13 @@ public sealed class AccountEventCollector(IAccountEventBus bus, IHttpContextAcce
     public void Clear()
     {
         _pending.Clear();
+        _conversations.Clear();
         _resyncUsers.Clear();
         _revokedSessions.Clear();
         _deletedUsers.Clear();
         _authUsers.Clear();
         _staged = null;
+        _stagedConversations = null;
         _stagedAuthUsers = null;
         _stagedRevokedSessions = null;
         _stagedDeletedUsers = null;
@@ -136,6 +165,7 @@ public sealed class AccountEventCollector(IAccountEventBus bus, IHttpContextAcce
 
     public AccountEventCheckpoint Checkpoint() => new State(
         _pending.ToDictionary(entry => entry.Key, entry => entry.Value.ToList()),
+        _conversations.ToDictionary(entry => entry.Key, entry => entry.Value.ToList()),
         [.. _resyncUsers], [.. _revokedSessions], [.. _deletedUsers], [.. _authUsers], _origin);
 
     public void Restore(AccountEventCheckpoint checkpoint)
@@ -145,6 +175,8 @@ public sealed class AccountEventCollector(IAccountEventBus bus, IHttpContextAcce
         Clear();
         foreach (var (userId, changes) in state.Pending)
             _pending[userId] = [.. changes];
+        foreach (var (userId, changes) in state.Conversations)
+            _conversations[userId] = [.. changes];
         _resyncUsers.UnionWith(state.ResyncUsers);
         _revokedSessions.UnionWith(state.RevokedSessions);
         _deletedUsers.UnionWith(state.DeletedUsers);
@@ -154,6 +186,7 @@ public sealed class AccountEventCollector(IAccountEventBus bus, IHttpContextAcce
 
     private sealed record State(
         IReadOnlyDictionary<Guid, List<AccountChange>> Pending,
+        IReadOnlyDictionary<Guid, List<AccountChange>> Conversations,
         IReadOnlyCollection<Guid> ResyncUsers,
         IReadOnlyCollection<Guid> RevokedSessions,
         IReadOnlyCollection<Guid> DeletedUsers,
@@ -241,6 +274,16 @@ public sealed class AccountEventCollector(IAccountEventBus bus, IHttpContextAcce
             var op = deleted ? "delete" : entry.State == EntityState.Added ? "create" : "update";
             Add(result, userId, new AccountChange(kind, op, [((Entity)entry.Entity).Id], dates));
         }
+        return result;
+    }
+
+    private static Dictionary<Guid, List<AccountChange>>? CollectConversations(ChangeTracker tracker)
+    {
+        Dictionary<Guid, List<AccountChange>>? result = null;
+        foreach (var entry in tracker.Entries<ConversationTurn>())
+            if (entry.State is EntityState.Added or EntityState.Deleted && entry.Entity.ConversationId is { } conversationId)
+                Add(result ??= [], entry.Entity.UserId, new AccountChange("conversation",
+                    entry.State == EntityState.Added ? "create" : "delete", [conversationId]));
         return result;
     }
 

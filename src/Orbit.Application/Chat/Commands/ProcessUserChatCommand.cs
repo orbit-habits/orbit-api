@@ -189,6 +189,8 @@ public partial class ProcessUserChatCommandHandler(
             logger.LogDebug("AI turn timing {Phases} total {TotalMilliseconds} ms",
                 JsonSerializer.Serialize(timing.Phases, ChatStreamEvent.SerializerOptions), timing.TotalMilliseconds);
         }
+        if (response.IsSuccess && response.Value.ConversationId is not null && recording.ConversationId is { } placed)
+            response = Result.Success(response.Value with { ConversationId = placed });
         if (response.IsSuccess)
             response = Result.Success(await SameTitleDetailWriter.WriteAsync(response.Value, request.ClientContext,
                 reads.User?.Language, () => ReadAccountHabitsAsync(request.UserId, cancellationToken)));

@@ -50,6 +50,13 @@ public partial class ProcessUserChatCommandHandler
         var id = request.ClientContext?.ConversationId ?? Guid.NewGuid();
         var history = await conversationRecorder.LoadHistoryAsync(request.UserId, id, ct);
         if (history is { IsFailure: true }) return history.PropagateError<ProcessUserChatCommand>();
+        if (history is not { Value.Exists: true }
+            && await conversationRecorder.FindLatestConversationIdAsync(request.UserId, ct) is { } latest && latest != id)
+        {
+            history = await conversationRecorder.LoadHistoryAsync(request.UserId, latest, ct);
+            if (history is { IsFailure: true }) return history.PropagateError<ProcessUserChatCommand>();
+            id = latest;
+        }
         recording.ServerEnabled = true;
         recording.ConversationId = id;
         recording.ExistingConversation = history is { IsSuccess: true, Value.Exists: true };
@@ -77,11 +84,14 @@ public partial class ProcessUserChatCommandHandler
         ChatTurnState recording, Result<ChatResponse>? response, CancellationToken ct)
     {
         if (!recording.ServerEnabled || !recording.Enabled || conversationRecorder is null) return true;
+        var placement = new ConversationPlacement();
         var recorded = await conversationRecorder.RecordAsync(new ConversationTurnCapture(request.UserId, request.TurnId ?? Guid.NewGuid(),
             recording.CreatedAtUtc, recording.UserContent ?? request.Message, response is { IsSuccess: true } ? response.Value.AiMessage : null,
             JsonSerializer.Serialize(recording.ToolCalls), recording.UsedModel,
             response is { IsSuccess: true } ? JsonSerializer.Serialize(response.Value, ChatStreamEvent.SerializerOptions) : null,
-            recording.ConversationId, recording.ExistingConversation, recording.ToolResults, request.ImageData, request.ImageMimeType), ct);
+            recording.ConversationId, recording.ExistingConversation, recording.ToolResults, request.ImageData, request.ImageMimeType, Placement: placement), ct);
+        if (recorded && placement.ConversationId is { } placed)
+            recording.ConversationId = placed;
         return recorded || !(await data.FeatureFlagService.GetEnabledKeysForUserAsync(request.UserId, ct, forceRefresh: true))
             .Contains(FeatureFlagKeys.AiConversationRecording);
     }

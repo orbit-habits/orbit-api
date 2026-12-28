@@ -52,6 +52,27 @@ public class AccountEventsTests
     }
 
     [Fact]
+    public void Bus_SendsAConversationEventInTheSameIdSequence_AndReplaysIt()
+    {
+        var bus = new InMemoryAccountEventBus();
+        var userId = Guid.NewGuid();
+        bus.TrySubscribe(userId, Guid.NewGuid(), null, out var stream).Should().BeTrue();
+        using (stream!.Lease)
+        {
+            bus.Publish(userId, new AccountEventPayload(1, [new AccountChange("habit", "create", [Guid.NewGuid()])]));
+            bus.PublishConversation(userId, new AccountEventPayload(1, [new AccountChange("conversation", "create", [Guid.NewGuid()])], "phone"));
+            bus.Publish(userId, new AccountEventPayload(1, [new AccountChange("tag", "update", [Guid.NewGuid()])]));
+            var events = new List<PublishedAccountEvent>();
+            while (stream.Reader.TryRead(out var item)) events.Add(item);
+            events.Select(item => item.Type).Should().Equal("changes", "conversation", "changes");
+            events.Select(item => long.Parse(item.Id.Split('.')[1], System.Globalization.CultureInfo.InvariantCulture)).Should().Equal(1, 2, 3);
+            bus.TrySubscribe(userId, Guid.NewGuid(), events[0].Id, out var resumed).Should().BeTrue();
+            using (resumed!.Lease)
+                resumed.Replay.Select(item => item.Type).Should().Equal("conversation", "changes");
+        }
+    }
+
+    [Fact]
     public void Bus_IsolatesAccounts_CapsStreams_AndClosesRevokedSession()
     {
         var bus = new InMemoryAccountEventBus();
