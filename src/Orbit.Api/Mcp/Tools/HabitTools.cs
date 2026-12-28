@@ -199,7 +199,7 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
         [Description(HabitIdDescription)] string habitId,
         [Description("New habit title. Omit to keep the current title.")] string? title = null,
         [Description("New description")] string? description = null,
-        [Description("New frequency unit: Day, Week, Month, Year")] string? frequencyUnit = null,
+        [Description("New frequency unit: Day, Week, Month, Year, or OneTime for a task that happens once")] string? frequencyUnit = null,
         [Description("New frequency quantity")] int? frequencyQuantity = null,
         [Description("New due date in YYYY-MM-DD format")] string? dueDate = null,
         [Description("New due time in HH:mm format. Omit to keep it; an empty string clears it.")] string? dueTime = null,
@@ -247,6 +247,11 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
                 ["is_bad_habit"] = isBadHabit,
                 ["is_flexible"] = isFlexible
             });
+            if (frequencyUnit == "OneTime")
+            {
+                arguments.Remove("frequency_unit");
+                arguments["clear_fields"] = new[] { "frequency_unit" };
+            }
             if (dueTime is not null)
                 arguments["due_time"] = dueTime.Length == 0 ? null : dueTime;
             if (emoji != string.Empty)
@@ -552,14 +557,14 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
         }
     }
 
-    [McpServerTool(Name = "create_sub_habit"), Description("Create a sub-habit under an existing parent habit.")]
+    [McpServerTool(Name = "create_sub_habit"), Description("Create a sub-habit or a one-time task under an existing parent habit. Without a schedule it repeats as its parent.")]
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Major Code Smell", "S107:Methods should not have too many parameters", Justification = "CreateSubHabit preserves flat child-habit schema properties, including parentHabitId, reminders and checklist items. MCP schema generation requires these separate parameters.")]
     public async Task<CallToolResult> CreateSubHabit(
         ClaimsPrincipal user,
         [Description("The parent habit ID (GUID)")] string parentHabitId,
         [Description("Name of the sub-habit")] string title,
         [Description("Optional description")] string? description = null,
-        [Description("Frequency unit override: Day, Week, Month, Year")] string? frequencyUnit = null,
+        [Description("How it repeats: Day, Week, Month, Year, or OneTime for a task that happens once. Omit it to repeat as the parent.")] string? frequencyUnit = null,
         [Description("Frequency quantity override")] int? frequencyQuantity = null,
         [Description("Due time in HH:mm format")] string? dueTime = null,
         [Description("Whether this is a bad habit")] bool isBadHabit = false,
@@ -611,9 +616,10 @@ public class HabitTools(IMediator mediator, IUserDateService userDateService, Mc
             }.Where(pair => pair.Value is not null).ToDictionary(pair => pair.Key, pair => pair.Value);
             if (frequencyUnit is not null)
                 arguments["frequency_unit"] = frequencyUnit;
+            var ownSchedule = frequencyUnit is not null || frequencyQuantity is not null || intervalWeeks is not null || days is { Length: > 0 } || monthDays is not null;
             McpToolHelpers.AddJsonArguments(arguments, ("scheduled_reminders", scheduledReminders), ("relative_reminders", relativeReminders), ("checklist_items", checklistItems), ("repeat_reminder", repeatReminder));
             var result = await executorBridge.ExecuteAsync(user, "create_sub_habit", arguments, confirmationToken: null, cancellationToken);
-            return result.Succeeded ? McpToolHelpers.Text($"Created sub-habit '{title}' (id: {result.TargetId}) under parent {parentHabitId}") : McpToolHelpers.Error(result.Message);
+            return result.Succeeded ? McpToolHelpers.Text($"Created sub-habit '{title}' (id: {result.TargetId}) under parent {parentHabitId}{(ownSchedule ? "" : ". It repeats as its parent")}") : McpToolHelpers.Error(result.Message);
         }
         catch (ArgumentException ex)
         {
