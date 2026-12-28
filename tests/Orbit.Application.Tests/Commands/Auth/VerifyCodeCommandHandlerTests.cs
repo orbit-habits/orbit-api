@@ -152,7 +152,7 @@ public class VerifyCodeCommandHandlerTests
     }
 
     [Fact]
-    public async Task Handle_MaxAttemptsExceeded_ReturnsFailure()
+    public async Task Handle_ThirdWrongCode_KillsTheCode()
     {
         SetupCacheWithCode("123456");
         for (var attempt = 0; attempt < 3; attempt++)
@@ -161,12 +161,12 @@ public class VerifyCodeCommandHandlerTests
         var result = await _handler.Handle(new VerifyCodeCommand(TestEmail, "123456"), CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
-        result.Error.Should().Be(ErrorMessages.TooManyCodeAttempts.Message);
-        result.ErrorCode.Should().Be("TOO_MANY_ATTEMPTS");
+        result.ErrorCode.Should().Be("CODE_EXPIRED");
+        result.ErrorFields!["attemptsLeft"].Should().Be(0);
     }
 
     [Fact]
-    public async Task Handle_ResendingCode_DoesNotResetAttemptBudget()
+    public async Task Handle_ResendingCode_GivesTheNewCodeThreeTries()
     {
         var sendCodeHandler = new SendCodeCommandHandler(ChallengeTestDatabase.For(_cache).Store(), ChallengeTestDatabase.Environment(), Substitute.For<IBackgroundJobClient>(), Substitute.For<IAuthUserStore>());
         await sendCodeHandler.Handle(new SendCodeCommand(TestEmail), CancellationToken.None);
@@ -178,8 +178,7 @@ public class VerifyCodeCommandHandlerTests
 
         var result = await _handler.Handle(new VerifyCodeCommand(TestEmail, "654321"), CancellationToken.None);
 
-        result.IsFailure.Should().BeTrue();
-        result.ErrorCode.Should().Be("TOO_MANY_ATTEMPTS");
+        result.IsSuccess.Should().BeTrue();
     }
 
     [Fact]
@@ -236,7 +235,7 @@ public class VerifyCodeCommandHandlerTests
             if (mode == "expired")
                 ChallengeTestDatabase.For(_cache).Seed($"verify:{TestEmail}", "123456", expired: true);
             if (mode == "throttled")
-                ChallengeTestDatabase.For(_cache).SetAttempts($"verify:{TestEmail}", 3);
+                ChallengeTestDatabase.For(_cache).SetAttempts($"verify:{TestEmail}", 10);
 
             var result = await _handler.Handle(new VerifyCodeCommand(TestEmail, "999999"), CancellationToken.None);
 
@@ -246,7 +245,7 @@ public class VerifyCodeCommandHandlerTests
         }
 
         failures[0].Should().Be(failures[1]);
-        failures[0].Attempts.Should().Be(mode == "wrong" ? 1 : mode == "throttled" ? 3 : 0);
+        failures[0].Attempts.Should().Be(mode == "wrong" ? 1 : mode == "throttled" ? 10 : 0);
         _userRepo.ReceivedCalls().Should().BeEmpty();
         _unitOfWork.ReceivedCalls().Should().BeEmpty();
         _authSessionService.ReceivedCalls().Should().BeEmpty();

@@ -155,7 +155,7 @@ public partial class AuthControllerTests : IDisposable
             if (mode != "absent")
                 _challenges.Seed("verify:person@example.com", "123456", expired: mode == "expired");
             if (mode == "throttled")
-                _challenges.SetAttempts("verify:person@example.com", 3);
+                _challenges.SetAttempts("verify:person@example.com", 10);
 
             var result = (await _controller.VerifyCode(new AuthController.VerifyCodeRequest(
                 "person@example.com", "999999"), CancellationToken.None)).Should().BeOfType<ObjectResult>().Subject;
@@ -180,6 +180,36 @@ public partial class AuthControllerTests : IDisposable
 
         result.Should().BeOfType<OkObjectResult>();
         _challenges.HasCode("verify:" + Email).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task SendCode_AfterTenWrongCodesInTheHour_SendsNoEmailAndNamesTheTimeLeft()
+    {
+        _challenges.Seed("verify:person@example.com", "123456", issuedAtUtc: DateTime.UtcNow.AddMinutes(-5));
+        _challenges.SetAttempts("verify:person@example.com", 10);
+
+        var result = (await _controller.SendCode(new AuthController.SendCodeRequest("person@example.com"), CancellationToken.None))
+            .Should().BeOfType<ObjectResult>().Subject;
+        var body = System.Text.Json.JsonSerializer.SerializeToElement(result.Value);
+
+        result.StatusCode.Should().Be(400);
+        body.GetProperty("errorCode").GetString().Should().Be("TOO_MANY_ATTEMPTS");
+        body.GetProperty("retryAfterSeconds").GetInt32().Should().BeInRange(54 * 60, 55 * 60);
+        _jobs.ReceivedCalls().Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task VerifyCode_WrongCode_NamesTheTriesLeftOfTheCode()
+    {
+        _challenges.Seed("verify:person@example.com", "123456");
+
+        var result = (await _controller.VerifyCode(new AuthController.VerifyCodeRequest("person@example.com", "999999"), CancellationToken.None))
+            .Should().BeOfType<ObjectResult>().Subject;
+        var body = System.Text.Json.JsonSerializer.SerializeToElement(result.Value);
+
+        body.GetProperty("errorCode").GetString().Should().Be("INVALID_VERIFICATION_CODE");
+        body.GetProperty("attemptsLeft").GetInt32().Should().Be(2);
+        body.TryGetProperty("retryAfterSeconds", out _).Should().BeFalse();
     }
 
     [Fact]

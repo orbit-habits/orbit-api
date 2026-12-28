@@ -89,7 +89,7 @@ public static class ResultActionResultExtensions
         this Result result,
         int failureStatusCode = StatusCodes.Status400BadRequest)
     {
-        return new ObjectResult(new ErrorResponse(result.Error, result.ErrorCode) { Args = result.ErrorArgs })
+        return new ObjectResult(ErrorResponse.From(result.Error, result.ErrorCode, result.ErrorArgs, result.ErrorFields))
         {
             StatusCode = result.ResolveErrorStatus(failureStatusCode)
         };
@@ -109,5 +109,5 @@ public static class ResultActionResultExtensions
 
     /// <summary>Uniform error body for controller-authored failures that bypass Result.</summary>
     public static ErrorResponse ToErrorBody(this AppError error) =>
-        new(error.Message, error.Code) { Args = error.Args };
+        ErrorResponse.From(error.Message, error.Code, error.Args, error.Fields);
 }

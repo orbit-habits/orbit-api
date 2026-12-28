@@ -11,6 +11,14 @@ public sealed record AppError(string Code, string Message)
 {
     public IReadOnlyList<object?> Args { get; init; } = Array.Empty<object?>();
 
+    /// <summary>Numbers that the error body carries beside <c>error</c> and <c>errorCode</c>, such as <c>retryAfterSeconds</c>.</summary>
+    public IReadOnlyDictionary<string, int>? Fields { get; init; }
+
+    public AppError WithField(string name, int value) => this with
+    {
+        Fields = new Dictionary<string, int>(Fields ?? new Dictionary<string, int>(), StringComparer.Ordinal) { [name] = value },
+    };
+
     public AppError Format(params object?[] args) =>
         this with
         {

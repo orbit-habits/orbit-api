@@ -115,7 +115,7 @@ public class AuthCommandHandlerTests
     public async Task VerifyCode_MaxAttempts_ReturnsFailure()
     {
         SetupCacheWithCode("123456");
-        ChallengeTestDatabase.For(_cache).SetAttempts($"verify-attempts:{TestEmail}", 3);
+        ChallengeTestDatabase.For(_cache).SetAttempts($"verify-attempts:{TestEmail}", 10);
 
         var handler = new VerifyCodeCommandHandler(
             ChallengeTestDatabase.For(_cache).Store(), _userRepo, _unitOfWork, _authSessionService, new SignupJobDispatcher(_backgroundJobClient, new HttpContextAccessor(), NullLogger<SignupJobDispatcher>.Instance), _backgroundJobClient, new AccountReactivation(Substitute.For<IGenericRepository<OwedSubscriptionCancellation>>()));
@@ -124,7 +124,8 @@ public class AuthCommandHandlerTests
         var result = await handler.Handle(command, CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
-        result.Error.Should().Be(ErrorMessages.TooManyCodeAttempts.Message);
+        result.ErrorCode.Should().Be(ErrorCodes.TooManyAttempts);
+        result.ErrorFields!["retryAfterSeconds"].Should().BeInRange(3500, 3600);
     }
 
     [Fact]

@@ -52,8 +52,7 @@ public static class AppConstants
     public const int MaxTagNameLength = 50;
     public const int MaxUserNameLength = DomainConstants.MaxUserNameLength;
     public const int MaxLanguageLength = 10;
-    public const int MaxVerificationAttempts = 3;
-    public const int VerificationAttemptWindowMinutes = 15;
+    public const int MaxVerificationAttempts = Orbit.Domain.Entities.EmailChallenge.MaxCodeAttempts;
     public const int SensitiveOperationChallengeCooldownSeconds = 60;
     public const int SensitiveOperationChallengeTtlMinutes = 10;
     public const int MaxDeletionGraceDays = 30;

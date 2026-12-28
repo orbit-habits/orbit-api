@@ -23,19 +23,56 @@ public class EmailChallengeTests
     }
 
     [Fact]
-    public void Reissue_PreservesAttemptsUntilTheWindowEnds()
+    public void Reissue_GivesTheCodeThreeNewTriesAndKeepsTheTriesOfTheHour()
     {
         var nowAtUtc = DateTime.UtcNow;
         var challenge = EmailChallenge.Create("SignIn", "user@example.com", new byte[32], nowAtUtc, TimeSpan.FromMinutes(5));
-        for (var i = 0; i < 10; i++)
+        for (var i = 0; i < 3; i++)
             challenge.RecordFailedAttempt(nowAtUtc);
-        challenge.Consume();
+        challenge.IsSpent.Should().BeTrue();
+        challenge.IsLocked(nowAtUtc).Should().BeFalse();
+
         challenge.Issue(new byte[32], nowAtUtc.AddMinutes(1), TimeSpan.FromMinutes(5));
 
+        challenge.IsSpent.Should().BeFalse();
+        challenge.CodeAttempts.Should().Be(0);
         challenge.Attempts.Should().Be(3);
         challenge.Consumed.Should().BeFalse();
-        challenge.Issue(new byte[32], nowAtUtc.AddMinutes(15), TimeSpan.FromMinutes(5));
+    }
+
+    [Fact]
+    public void TenthWrongTry_LocksTheAddressUntilTheHourOfTheFirstEnds()
+    {
+        var firstAtUtc = DateTime.UtcNow;
+        var challenge = EmailChallenge.Create("SignIn", "user@example.com", new byte[32], firstAtUtc, TimeSpan.FromMinutes(5));
+        for (var i = 0; i < 10; i++)
+        {
+            if (i % 3 == 0)
+                challenge.Issue(new byte[32], firstAtUtc.AddMinutes(i), TimeSpan.FromMinutes(5));
+            challenge.IsLocked(firstAtUtc.AddMinutes(i)).Should().BeFalse();
+            challenge.RecordFailedAttempt(firstAtUtc.AddMinutes(i));
+        }
+
+        challenge.IsLocked(firstAtUtc.AddMinutes(9)).Should().BeTrue();
+        challenge.LockRemaining(firstAtUtc.AddMinutes(9)).Should().Be(TimeSpan.FromMinutes(51));
+        challenge.IsLocked(firstAtUtc.AddMinutes(60)).Should().BeFalse();
+        challenge.RecordFailedAttempt(firstAtUtc.AddMinutes(60));
+        challenge.Attempts.Should().Be(1, "a wrong try after the hour starts a new hour");
+    }
+
+    [Fact]
+    public void ClearAttempts_ClearsTheCodeAndTheHour()
+    {
+        var nowAtUtc = DateTime.UtcNow;
+        var challenge = EmailChallenge.Create("SignIn", "user@example.com", new byte[32], nowAtUtc, TimeSpan.FromMinutes(5));
+        challenge.RecordFailedAttempt(nowAtUtc);
+        challenge.RecordFailedAttempt(nowAtUtc);
+
+        challenge.ClearAttempts(nowAtUtc);
+
         challenge.Attempts.Should().Be(0);
+        challenge.CodeAttempts.Should().Be(0);
+        challenge.IsLocked(nowAtUtc).Should().BeFalse();
     }
 
     [Fact]

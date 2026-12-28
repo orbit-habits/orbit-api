@@ -16,7 +16,7 @@ internal sealed class LocalizedErrorResultFilter(IRequestLanguageResolver langua
                 && await languageResolver.IsPortugueseAsync(
                     context.HttpContext, context.HttpContext.RequestAborted);
 
-            if (ErrorCopy.TryResolve(body.ErrorCode, isPtBr, body.Args, out var message))
+            if (ErrorCopy.TryResolve(SpentCopyCode(body) ?? body.ErrorCode, isPtBr, body.Args, out var message))
                 objectResult.Value = body with { Error = message };
         }
 
@@ -50,6 +50,16 @@ internal sealed class LocalizedErrorResultFilter(IRequestLanguageResolver langua
 
         await next();
     }
+
+    /// <summary>
+    /// A code with 3 wrong tries keeps its code and its counted message, which the installed phone apps read,
+    /// and names the dead code where no count follows.
+    /// </summary>
+    private static string? SpentCopyCode(ErrorResponse body) =>
+        body.AttemptsLeft == 0 && (body.ErrorCode == ErrorCodes.CodeExpired
+            || (body.ErrorCode == ErrorCodes.InvalidVerificationCode && body.Args.Count == 0))
+            ? ErrorCodes.CodeAttemptsUsed
+            : null;
 
     /// <summary>
     /// https://github.com/orbit-habits/orbit-ui-mobile/blob/b84bdc9e/packages/shared/src/utils/calendar-sync.ts

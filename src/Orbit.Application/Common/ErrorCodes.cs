@@ -55,6 +55,11 @@ public static class ErrorCodes
     public const string InvalidVerificationCode = "INVALID_VERIFICATION_CODE";
 
     public const string CodeExpired = "CODE_EXPIRED";
+    /// <summary>
+    /// The copy of a code that took its 3 wrong tries. The body keeps <see cref="CodeExpired"/> or
+    /// <see cref="InvalidVerificationCode"/> with <c>attemptsLeft</c> 0, which the installed phone apps read.
+    /// </summary>
+    public const string CodeAttemptsUsed = "CODE_ATTEMPTS_USED";
     public const string TooManyAttempts = "TOO_MANY_ATTEMPTS";
     public const string InvalidGoogleToken = "INVALID_GOOGLE_TOKEN";
     public const string GoogleRedirectUriNotAllowed = "GOOGLE_REDIRECT_URI_NOT_ALLOWED";
