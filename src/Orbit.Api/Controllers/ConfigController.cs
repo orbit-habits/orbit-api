@@ -38,18 +38,22 @@ public partial class ConfigController(
             limits,
             features,
             new SyncSettingsResponse(SyncIntervalSeconds: 300, SyncMaxBatchSize: 100),
-            minVersion));
+            minVersion,
+            MoveKeepsOtherDays: true));
     }
 
     [LoggerMessage(EventId = 1, Level = LogLevel.Debug, Message = "Config fetched")]
     private static partial void LogConfigFetched(ILogger logger);
 }
 
+/// <param name="MoveKeepsOtherDays">True when a move of one turn from a day that is not today keeps the turns of the other days, today
+/// included. An app offers that move only then. https://github.com/orbit-habits/orbit-tickets/issues/3206</param>
 public sealed record AppConfigResponse(
     Dictionary<string, string> Limits,
     Dictionary<string, FeatureFlagStateResponse> Features,
     SyncSettingsResponse Settings,
-    string MinVersion);
+    string MinVersion,
+    bool MoveKeepsOtherDays);
 
 public sealed record FeatureFlagStateResponse(bool Enabled, string? PlanRequirement);
 

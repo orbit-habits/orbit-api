@@ -21333,7 +21333,8 @@
           "limits",
           "features",
           "settings",
-          "minVersion"
+          "minVersion",
+          "moveKeepsOtherDays"
         ],
         "type": "object",
         "properties": {
@@ -21354,6 +21355,9 @@
           },
           "minVersion": {
             "type": "string"
+          },
+          "moveKeepsOtherDays": {
+            "type": "boolean"
           }
         }
       },

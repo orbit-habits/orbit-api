@@ -14,8 +14,8 @@ namespace Orbit.Application.Habits.Commands;
 /// <param name="HabitId">The habit to skip.</param>
 /// <param name="Date">The day to skip. Today when it is absent.</param>
 /// <param name="SkipId">The id that a later undo sends. With no id, the skip of the item has no undo.</param>
-/// <param name="ToDate">The day after today to send the next occurrence to, one time. The pattern of the habit stays.
-/// With no day, the habit goes to its next occurrence.</param>
+/// <param name="ToDate">The day after today to send the turn of <paramref name="Date"/> to, one time. The pattern of the habit stays,
+/// and so does each turn before a later <paramref name="Date"/>. With no day, the habit goes to its next occurrence.</param>
 public record BulkSkipItem(Guid HabitId, DateOnly? Date = null, Guid? SkipId = null, DateOnly? ToDate = null) : IBulkHabitItem;
 
 public record BulkSkipHabitsCommand(
@@ -82,7 +82,7 @@ public class BulkSkipHabitsCommandHandler(
 
                     var pending = BulkSkipReceipts.Before(item, habitMap.GetValueOrDefault(item.HabitId));
                     var result = item.ToDate is { } toDate
-                        ? ProcessMoveItem(i, item.HabitId, toDate, today, weekStartDay, habitMap)
+                        ? ProcessMoveItem(i, item.HabitId, targetDate, toDate, today, weekStartDay, habitMap)
                         : await ProcessSkipItem(
                             i,
                             item.HabitId,
@@ -159,14 +159,14 @@ public class BulkSkipHabitsCommandHandler(
     }
 
     private static BulkSkipItemResult ProcessMoveItem(
-        int index, Guid habitId, DateOnly toDate, DateOnly today, int weekStartDay, Dictionary<Guid, Habit> habitMap)
+        int index, Guid habitId, DateOnly fromDate, DateOnly toDate, DateOnly today, int weekStartDay, Dictionary<Guid, Habit> habitMap)
     {
         if (!habitMap.TryGetValue(habitId, out var habit))
             return new BulkSkipItemResult(Index: index, Status: BulkItemStatus.Failed, HabitId: habitId,
                 Error: ErrorMessages.HabitNotFound.Message, ErrorCode: ErrorMessages.HabitNotFound.Code);
 
         var check = SkipHabitArgumentChecks.CheckMove(habit, toDate, today);
-        var moved = check.IsSuccess ? HabitScheduleService.MoveOccurrence(habit, today, toDate, weekStartDay) : check;
+        var moved = check.IsSuccess ? HabitScheduleService.MoveOccurrenceFrom(habit, fromDate, today, toDate, weekStartDay) : check;
         return moved.IsSuccess
             ? new BulkSkipItemResult(Index: index, Status: BulkItemStatus.Success, HabitId: habitId)
             : new BulkSkipItemResult(Index: index, Status: BulkItemStatus.Failed, HabitId: habitId,

@@ -104,7 +104,8 @@ public class GetHabitWidgetQueryHandler(
                 new HabitScheduleSnapshot(h.Id, h.ParentHabitId, h.FrequencyUnit, h.FrequencyQuantity,
                     h.IntervalWeeks, h.NextDueDate, h.ScheduledStartDate, h.OriginalDayOfMonth,
                     h.EndDate, h.CreatedAtUtc, h.DeletedAtUtc, h.IsDeleted, h.IsBadHabit,
-                    h.IsCompleted, h.Days.ToList(), h.Schedule, h.StartDate, h.MonthDays, h.MovedOccurrenceDate),
+                    h.IsCompleted, h.Days.ToList(), h.Schedule, h.StartDate, h.MonthDays, h.MovedOccurrenceDate)
+                { SetAsideDates = h.SetAsideDates },
                 h.Title, h.Position, h.DueTime, h.ChecklistItems)),
             cancellationToken);
         var habits = rows.Select(row =>

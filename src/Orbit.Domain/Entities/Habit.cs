@@ -90,7 +90,8 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
     public DateOnly? ScheduledStartDate { get; private set; }
     /// <summary>
     /// One day outside the pattern of a recurring habit on which it is due one time, set by a move of its occurrence.
-    /// It is always before <see cref="NextDueDate"/>. A live log on that day resolves it. The pattern does not change.
+    /// It is before <see cref="NextDueDate"/>, or after it when a move from a later day keeps the turns before that day.
+    /// A live log on that day resolves it. The pattern does not change.
     /// </summary>
     public DateOnly? MovedOccurrenceDate { get; private set; }
     /// <summary>
@@ -146,7 +147,8 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
 
     /// <summary>
     /// The days of the plan of a recurring habit that a skip or a move set aside, sorted. A past day read from the plan
-    /// is skipped on such a day and not missed. A skip from before this list has no day here.
+    /// is skipped on such a day and not missed. A day on or after <see cref="NextDueDate"/> here is not due: a move from a
+    /// later day keeps the turns before that day open and sets aside the turns after it. A skip from before this list has no day here.
     /// </summary>
     public IReadOnlyList<DateOnly> SetAsideDates { get; private set; } = [];
 
@@ -492,7 +494,7 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
 
             if (next.Value == candidate) break;
             candidate = next.Value;
-        } while (candidate <= today);
+        } while (candidate <= today || IsSetAside(candidate));
 
         CaptureLegacyScheduledStart();
         NextDueDate = candidate;
@@ -551,6 +553,49 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
         return Result.Success();
     }
 
+    /// <summary>
+    /// Moves the turn of a recurring habit on <paramref name="fromDate"/>, which is not its next open turn, and keeps each other open
+    /// turn. The <paramref name="passed"/> days, that turn included, are set aside, and <see cref="NextDueDate"/> leaves a day that is
+    /// set aside. Call <see cref="HoldMovedOccurrence"/> after it when <paramref name="toDate"/> is not due.
+    /// https://github.com/orbit-habits/orbit-tickets/issues/3206
+    /// </summary>
+    public Result MoveTurnTo(DateOnly fromDate, IReadOnlyCollection<DateOnly> passed, DateOnly toDate, int weekStartDay = 1)
+    {
+        var check = CheckMoveOccurrence(toDate);
+        if (check.IsFailure)
+            return check;
+        if (Schedule != HabitSchedule.Recurring)
+            return MoveOccurrenceTo(toDate, weekStartDay);
+
+        SetAside(passed.Append(fromDate));
+        if (MovedOccurrenceDate is { } moved && (moved == fromDate || passed.Contains(moved)))
+            MovedOccurrenceDate = null;
+        var candidate = NextDueDate;
+        var anchor = ScheduledStartDate ?? NextDueDate;
+        while (IsSetAside(candidate))
+        {
+            var next = AdvanceDueDateByOneStep(candidate, anchor, weekStartDay);
+            if (next.IsFailure || next.Value <= candidate)
+                return Result.Failure(DomainErrors.RecurrenceScheduleUnsatisfiable);
+            candidate = next.Value;
+        }
+        if (candidate != NextDueDate)
+            CaptureLegacyScheduledStart();
+        NextDueDate = candidate;
+        CompleteWhenPastEndDate();
+        UpdatedAtUtc = DateTime.UtcNow;
+        return Result.Success();
+    }
+
+    /// <summary>Holds <paramref name="date"/> as the moved occurrence of a recurring habit, the one day off its pattern on which it is due.</summary>
+    public void HoldMovedOccurrence(DateOnly date)
+    {
+        if (Schedule != HabitSchedule.Recurring || MovedOccurrenceDate == date)
+            return;
+        MovedOccurrenceDate = date;
+        UpdatedAtUtc = DateTime.UtcNow;
+    }
+
     /// <summary>The checks of <see cref="MoveOccurrenceTo"/> that do not depend on today.</summary>
     public Result CheckMoveOccurrence(DateOnly toDate)
     {
@@ -573,7 +618,7 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
         var anchor = ScheduledStartDate ?? NextDueDate;
         var shouldComplete = IsCompleted;
 
-        while (candidate < today && !shouldComplete)
+        while ((candidate < today || IsSetAside(candidate)) && !shouldComplete)
         {
             var next = AdvanceDueDateByOneStep(candidate, anchor, weekStartDay);
             if (next.IsFailure)

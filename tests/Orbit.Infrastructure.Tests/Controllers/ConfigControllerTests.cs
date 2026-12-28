@@ -164,7 +164,7 @@ public class ConfigControllerTests : IDisposable
         var result = (OkObjectResult)await _controller.GetConfig(CancellationToken.None);
         var json = JsonSerializer.SerializeToUtf8Bytes(result.Value, JsonSerializerOptions.Web);
 
-        json.Should().Equal("""{"limits":{"MaxHabits":"5","MinSupportedVersion":"1.4.2"},"features":{"ai_eval_trace":{"enabled":true,"planRequirement":null},"ai_summary":{"enabled":false,"planRequirement":"Pro"},"astra_eval_trace":{"enabled":true,"planRequirement":null},"offline_mode":{"enabled":true,"planRequirement":null},"orbit_guided_flows":{"enabled":true,"planRequirement":null}},"settings":{"syncIntervalSeconds":300,"syncMaxBatchSize":100},"minVersion":"1.4.2"}"""u8.ToArray(), "the serialized response is {0}", System.Text.Encoding.UTF8.GetString(json));
+        json.Should().Equal("""{"limits":{"MaxHabits":"5","MinSupportedVersion":"1.4.2"},"features":{"ai_eval_trace":{"enabled":true,"planRequirement":null},"ai_summary":{"enabled":false,"planRequirement":"Pro"},"astra_eval_trace":{"enabled":true,"planRequirement":null},"offline_mode":{"enabled":true,"planRequirement":null},"orbit_guided_flows":{"enabled":true,"planRequirement":null}},"settings":{"syncIntervalSeconds":300,"syncMaxBatchSize":100},"minVersion":"1.4.2","moveKeepsOtherDays":true}"""u8.ToArray(), "the serialized response is {0}", System.Text.Encoding.UTF8.GetString(json));
     }
 
     [Fact]
@@ -183,10 +183,10 @@ public class ConfigControllerTests : IDisposable
         var schemas = document.RootElement.GetProperty("components").GetProperty("schemas");
         var config = schemas.GetProperty("AppConfigResponse");
         config.GetProperty("required").EnumerateArray().Select(field => field.GetString())
-            .Should().BeEquivalentTo("limits", "features", "settings", "minVersion");
+            .Should().BeEquivalentTo("limits", "features", "settings", "minVersion", "moveKeepsOtherDays");
         var properties = config.GetProperty("properties");
         properties.EnumerateObject().Select(property => property.Name)
-            .Should().BeEquivalentTo("limits", "features", "settings", "minVersion");
+            .Should().BeEquivalentTo("limits", "features", "settings", "minVersion", "moveKeepsOtherDays");
         var limits = properties.GetProperty("limits");
         limits.GetProperty("type").GetString().Should().Be("object");
         limits.GetProperty("additionalProperties").GetProperty("type").GetString().Should().Be("string");
@@ -197,6 +197,7 @@ public class ConfigControllerTests : IDisposable
         properties.GetProperty("settings").GetProperty("$ref").GetString()
             .Should().Be("#/components/schemas/SyncSettingsResponse");
         properties.GetProperty("minVersion").GetProperty("type").GetString().Should().Be("string");
+        properties.GetProperty("moveKeepsOtherDays").GetProperty("type").GetString().Should().Be("boolean");
 
         var flag = schemas.GetProperty("FeatureFlagStateResponse");
         flag.GetProperty("required").EnumerateArray().Select(field => field.GetString())
