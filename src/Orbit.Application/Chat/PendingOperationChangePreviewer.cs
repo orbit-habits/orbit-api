@@ -825,6 +825,7 @@ public sealed partial class PendingOperationChangePreviewer(
             .Select(item => item ?? new BulkHabitItem(string.Empty, null, null, null)).ToList());
         var validation = await new BulkCreateHabitsCommandValidator().ValidateAsync(command, cancellationToken);
         var parents = await LoadCreationParentsAsync(userId, arguments, habits, cancellationToken);
+        var contents = await LoadGroupContentsAsync(userId, habits, parents, cancellationToken);
         var today = await userDateService.GetUserTodayAsync(userId, cancellationToken);
         var items = new List<PendingOperationItem>();
         for (var index = 0; index < habits.GetArrayLength(); index++)
@@ -852,7 +853,8 @@ public sealed partial class PendingOperationChangePreviewer(
                 existing?.Title ?? name, fields, AgentOperationFingerprint.Compute(BulkCreateHabits + parentFingerprint,
                     ProactiveProposal.StripMetadata(habit).GetRawText()),
                 RemovesData: false, ValidationErrors: errors.Count > 0 ? errors : null,
-                EntityEmoji: entityEmoji, HabitType: CreationHabitType(arguments, habit, command.Habits[index], existing, parents)));
+                EntityEmoji: entityEmoji, HabitType: CreationHabitType(arguments, habit, command.Habits[index], existing, parents),
+                SubItems: SubItems(habit, existing, contents)));
         }
         return BuildPreview(BulkCreateHabits, items.SelectMany(item => item.Fields)
             .Where(field => field.Field == ParentHabitId && field.EntityId != Guid.Empty)

@@ -29131,6 +29131,15 @@
                 "$ref": "#/components/schemas/AstraNextAction"
               }
             ]
+          },
+          "staysAlone": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/PendingOperationSubItem"
+            }
           }
         }
       },
@@ -29358,6 +29367,15 @@
               "null",
               "string"
             ]
+          },
+          "subItems": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/PendingOperationSubItem"
+            }
           }
         }
       },
@@ -29451,6 +29469,44 @@
                 "$ref": "#/components/schemas/AstraPlan"
               }
             ]
+          }
+        }
+      },
+      "PendingOperationSubItem": {
+        "required": [
+          "entityId",
+          "name",
+          "state"
+        ],
+        "type": "object",
+        "properties": {
+          "entityId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "emoji": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "subItems": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/PendingOperationSubItem"
+            }
           }
         }
       },

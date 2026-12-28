@@ -3331,7 +3331,20 @@
         ],
         "StateFingerprint": "<fingerprint>",
         "RemovesData": false,
-        "HabitType": "Habit"
+        "HabitType": "Habit",
+        "SubItems": [
+          {
+            "EntityId": null,
+            "Name": "Stretch",
+            "State": "new",
+            "Emoji": "\uD83C\uDF31"
+          },
+          {
+            "EntityId": null,
+            "Name": "Read",
+            "State": "new"
+          }
+        ]
       }
     ]
   },
@@ -3475,7 +3488,20 @@
         ],
         "StateFingerprint": "<fingerprint>",
         "RemovesData": false,
-        "HabitType": "Habit"
+        "HabitType": "Habit",
+        "SubItems": [
+          {
+            "EntityId": null,
+            "Name": "Stretch",
+            "State": "new",
+            "Emoji": "\uD83C\uDF31"
+          },
+          {
+            "EntityId": null,
+            "Name": "Read",
+            "State": "new"
+          }
+        ]
       }
     ]
   },
@@ -4563,7 +4589,15 @@
         ],
         "StateFingerprint": "<fingerprint>",
         "RemovesData": false,
-        "HabitType": "Habit"
+        "HabitType": "Habit",
+        "SubItems": [
+          {
+            "EntityId": null,
+            "Name": "Stretch",
+            "State": "new",
+            "Emoji": "\uD83C\uDF31"
+          }
+        ]
       }
     ]
   },
@@ -4887,7 +4921,15 @@
         ],
         "StateFingerprint": "<fingerprint>",
         "RemovesData": false,
-        "HabitType": "Habit"
+        "HabitType": "Habit",
+        "SubItems": [
+          {
+            "EntityId": null,
+            "Name": "Stretch",
+            "State": "new",
+            "Emoji": "\uD83C\uDF31"
+          }
+        ]
       }
     ]
   },

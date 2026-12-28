@@ -145,7 +145,9 @@ public record PendingAgentOperation(
     IReadOnlyList<PendingOperationItem>? Items = null,
     string? PreviewFingerprint = null,
     string? ActionKey = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AiNextAction? NextAction = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AiNextAction? NextAction = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<PendingOperationSubItem>? StaysAlone = null);
 
 public record PendingOperationItem(
     string ItemId,
@@ -165,7 +167,33 @@ public record PendingOperationItem(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     string? HabitType = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    string? EntityDetail = null);
+    string? EntityDetail = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<PendingOperationSubItem>? SubItems = null);
+
+/// <summary>
+/// One item inside an item of a preview, as it will stand after the approval. The items that the change names come first,
+/// in the order of the change. The open items that stay inside come after them.
+/// </summary>
+/// <param name="State">One of <see cref="PendingOperationSubItemStates"/>.</param>
+public record PendingOperationSubItem(
+    Guid? EntityId,
+    string Name,
+    string State,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Emoji = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<PendingOperationSubItem>? SubItems = null);
+
+public static class PendingOperationSubItemStates
+{
+    /// <summary>The approval makes this item.</summary>
+    public const string New = "new";
+    /// <summary>The item exists and comes in from another place.</summary>
+    public const string Moves = "moves";
+    /// <summary>The item is inside already.</summary>
+    public const string Stays = "stays";
+}
 
 public record PendingOperationPlacement(
     string Selected,
