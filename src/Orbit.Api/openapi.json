@@ -26651,6 +26651,16 @@
               "string"
             ],
             "format": "date"
+          },
+          "setAsideDates": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string",
+              "format": "date"
+            }
           }
         }
       },

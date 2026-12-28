@@ -104,12 +104,15 @@ public static class HabitTurns
             .ToList();
         var target = flexible ? habit.FrequencyQuantity ?? 1 : 1;
 
+        var anchor = habit.ScheduledStartDate ?? habit.NextDueDate;
         return periods
             .Take(AppConstants.StreakLogWindowDays)
-            .Select(period => new HabitTurn(period.Start, period.End, StateOf(period.Start, period.End)))
+            .Select(period => (period.Start, period.End, State: StateOf(period.Start, period.End)))
+            .Where(turn => turn.State is not null)
+            .Select(turn => new HabitTurn(turn.Start, turn.End, turn.State!.Value))
             .ToList();
 
-        HabitTurnState StateOf(DateOnly start, DateOnly end)
+        HabitTurnState? StateOf(DateOnly start, DateOnly end)
         {
             var from = (flexible || habit.IsBadHabit) && start < habitStart ? habitStart : start;
             var reached = CountBetween(days, from, end) >= target;
@@ -117,8 +120,31 @@ public static class HabitTurns
                 return reached ? HabitTurnState.Missed : HabitTurnState.Done;
             if (reached)
                 return HabitTurnState.Done;
+            if (IsSetAside(habit, start, end, anchor, weekStartDay))
+                return null;
             return end >= today ? HabitTurnState.Open : HabitTurnState.Missed;
         }
+    }
+
+    /// <summary>
+    /// True when a skip or a move set aside each day of the plan in the turn, so the turn is not due, as on the Calendar.
+    /// A log in the turn still keeps it. https://github.com/orbit-habits/orbit-tickets/issues/3215
+    /// </summary>
+    private static bool IsSetAside(Habit habit, DateOnly start, DateOnly end, DateOnly anchor, int weekStartDay)
+    {
+        if (habit.Schedule != HabitSchedule.Recurring || habit.SetAsideDates.Count == 0)
+            return false;
+
+        var setAside = false;
+        for (var date = start; date <= end; date = date.AddDays(1))
+        {
+            if (habit.IsSetAside(date))
+                setAside = true;
+            else if (HabitScheduleService.IsMovedOccurrence(habit, date) || HabitScheduleService.IsPatternDay(habit, date, anchor, weekStartDay))
+                return false;
+        }
+
+        return setAside;
     }
 
     /// <summary>

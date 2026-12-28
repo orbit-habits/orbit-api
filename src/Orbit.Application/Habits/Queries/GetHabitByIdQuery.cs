@@ -92,7 +92,8 @@ public record HabitDetailResponse(
     RepeatReminderOptions? RepeatReminder = null,
     DateTime? NextReminderAtUtc = null,
     IReadOnlyList<int>? MonthDays = null,
-    DateOnly? MovedOccurrenceDate = null);
+    DateOnly? MovedOccurrenceDate = null,
+    IReadOnlyList<DateOnly>? SetAsideDates = null);
 
 public record GetHabitByIdQuery(Guid UserId, Guid HabitId) : IRequest<Result<HabitDetailResponse>>;
 
@@ -222,6 +223,7 @@ internal static class HabitDetailMapper
         StartDate: habit.StartDate,
         ScheduledStartDate: habit.ScheduledStartDate,
         MovedOccurrenceDate: habit.MovedOccurrenceDate,
+        SetAsideDates: habit.SetAsideDates,
         OriginalDayOfMonth: habit.OriginalDayOfMonth,
         ParentId: habit.ParentHabitId,
         ParentHabitId: habit.ParentHabitId,
