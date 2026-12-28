@@ -7,6 +7,8 @@ public interface IConversationTurnRecorder
 {
     Task<bool> RecordAsync(ConversationTurnCapture turn, CancellationToken cancellationToken = default);
     Task<Result<StoredConversationHistory>> LoadHistoryAsync(Guid userId, Guid conversationId, CancellationToken cancellationToken = default);
+    /// <summary>The conversation of the newest turn of the account, or null when the account has no conversation.</summary>
+    Task<Guid?> FindLatestConversationIdAsync(Guid userId, CancellationToken cancellationToken = default);
     Task<ConversationPage?> GetLatestAsync(Guid userId, Guid? conversationId, long? beforeOrder, int pageSize, CancellationToken cancellationToken = default);
     Task<StoredConversationImage?> ReadImageAsync(Guid userId, Guid conversationId, Guid turnId, CancellationToken cancellationToken = default);
     Task<bool> DeleteAsync(Guid userId, Guid conversationId, CancellationToken cancellationToken = default);
@@ -40,4 +42,11 @@ public sealed record ConversationTurnCapture(
     IReadOnlyList<AiToolCallResult>? ToolResults = null,
     byte[]? ImageData = null,
     string? ImageMimeType = null,
-    IReadOnlyList<string>? EnabledFeatureFlags = null);
+    IReadOnlyList<string>? EnabledFeatureFlags = null,
+    ConversationPlacement? Placement = null);
+
+/// <summary>The recorder writes here the conversation that holds the turn, which differs from the asked id after a join.</summary>
+public sealed class ConversationPlacement
+{
+    public Guid? ConversationId { get; set; }
+}

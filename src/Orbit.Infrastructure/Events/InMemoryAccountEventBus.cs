@@ -79,7 +79,12 @@ public sealed class InMemoryAccountEventBus : IAccountEventBus, IDisposable
         }
     }
 
-    public void Publish(Guid userId, AccountEventPayload payload, bool resync = false)
+    public void Publish(Guid userId, AccountEventPayload payload, bool resync = false) =>
+        Append(userId, resync ? "resync" : "changes", payload);
+
+    public void PublishConversation(Guid userId, AccountEventPayload payload) => Append(userId, "conversation", payload);
+
+    private void Append(Guid userId, string type, AccountEventPayload payload)
     {
         while (true)
         {
@@ -88,7 +93,7 @@ public sealed class InMemoryAccountEventBus : IAccountEventBus, IDisposable
             {
                 if (state.Retired) continue;
                 state.LastTouchedAtUtc = DateTimeOffset.UtcNow;
-                var item = new PublishedAccountEvent($"{state.Epoch}.{++state.Sequence}", resync ? "resync" : "changes", payload);
+                var item = new PublishedAccountEvent($"{state.Epoch}.{++state.Sequence}", type, payload);
                 state.Buffer.Add(new BufferedEvent(_clock.GetTimestamp(), item));
                 if (state.Buffer.Count > BufferSize)
                 {

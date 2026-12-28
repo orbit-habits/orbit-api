@@ -27,6 +27,12 @@ public interface IAccountEventBus
     /// </summary>
     bool TrySubscribe(Guid userId, Guid sessionId, string? lastEventId, out AccountEventSubscription? subscription, TimeSpan? since = null);
     void Publish(Guid userId, AccountEventPayload payload, bool resync = false);
+
+    /// <summary>
+    /// Sends a <c>conversation</c> event in the id sequence of the account. Installed apps drop an event name that they
+    /// do not know, so a message reads no account data on them.
+    /// </summary>
+    void PublishConversation(Guid userId, AccountEventPayload payload);
     void CloseSession(Guid sessionId);
     void CloseSessions(IReadOnlyCollection<Guid> sessionIds);
     void CloseAccount(Guid userId);
@@ -40,6 +46,9 @@ public abstract record AccountEventCheckpoint;
 public interface IAccountEventCollector
 {
     void MarkResync(Guid userId);
+
+    /// <summary>Publishes a <c>conversation</c> event at the commit, for a change that the change tracker cannot see.</summary>
+    void MarkConversation(Guid userId, Guid conversationId, string op);
     void Clear();
 
     /// <summary>

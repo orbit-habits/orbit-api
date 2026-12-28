@@ -9,6 +9,7 @@ using Orbit.Application.Chat.Validators;
 using Orbit.Application.Common;
 using Orbit.Domain.Common;
 using Orbit.Domain.Entities;
+using Orbit.Domain.Events;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
 using Orbit.Infrastructure.Configuration;
@@ -23,7 +24,8 @@ public sealed partial class ConversationTurnRecorder(
     IEncryptionService encryption,
     IObjectStorageService storage,
     IOptions<AiSettings> aiSettings,
-    ILogger<ConversationTurnRecorder> logger) : IConversationTurnRecorder
+    ILogger<ConversationTurnRecorder> logger,
+    IAccountEventCollector? events = null) : IConversationTurnRecorder
 {
     public const int HistoryRows = 40;
     public const int ImageHistoryRows = 6;
@@ -35,50 +37,82 @@ public sealed partial class ConversationTurnRecorder(
             return false;
         await new ConversationTurnCaptureValidator().ValidateAndThrowAsync(turn, cancellationToken);
         var conversationId = turn.ConversationId ?? turn.TurnId;
-        if (await db.ConversationTurns.AsNoTracking().AnyAsync(row => row.UserId == turn.UserId
-            && row.ConversationId == conversationId && row.TurnId == turn.TurnId, cancellationToken))
-            return true;
-        var (imageKey, imageSha256) = ImageMetadata(turn, conversationId);
-        var uploaded = false;
-        var recorded = false;
-        try
+        Guid? movedFrom = null;
+        while (true)
         {
-            if (imageKey is not null)
+            if (await db.ConversationTurns.AsNoTracking().AnyAsync(row => row.UserId == turn.UserId
+                && row.ConversationId == conversationId && row.TurnId == turn.TurnId, cancellationToken))
+                return Placed(turn, conversationId, true);
+            var (imageKey, imageSha256) = ImageMetadata(turn, conversationId);
+            var uploaded = false;
+            var outcome = new RowsOutcome(false, conversationId);
+            try
             {
-                await storage.PutPrivateAsync(imageKey, turn.ImageMimeType!, turn.ImageData!, cancellationToken);
-                uploaded = true;
+                if (imageKey is not null)
+                {
+                    await storage.PutPrivateAsync(imageKey, turn.ImageMimeType!, turn.ImageData!, cancellationToken);
+                    uploaded = true;
+                }
+                outcome = await RecordRowsAsync(turn, conversationId, movedFrom, imageKey, imageSha256, cancellationToken);
             }
-            recorded = await RecordRowsAsync(turn, conversationId, imageKey, imageSha256, cancellationToken);
-            return recorded;
-        }
-        finally
-        {
-            if (uploaded && !recorded)
-                await storage.DeletePrivateAsync(imageKey!, CancellationToken.None);
+            finally
+            {
+                if (uploaded && !outcome.Recorded)
+                    await storage.DeletePrivateAsync(imageKey!, CancellationToken.None);
+            }
+            if (!outcome.Retry)
+                return Placed(turn, outcome.ConversationId, outcome.Recorded);
+            movedFrom = conversationId;
+            conversationId = outcome.ConversationId;
         }
     }
 
-    private Task<bool> RecordRowsAsync(ConversationTurnCapture turn, Guid conversationId, string? imageKey, string? imageSha256,
-        CancellationToken cancellationToken)
+    private static bool Placed(ConversationTurnCapture turn, Guid conversationId, bool recorded)
+    {
+        if (recorded && turn.Placement is { } placement)
+            placement.ConversationId = conversationId;
+        return recorded;
+    }
+
+    private readonly record struct RowsOutcome(bool Recorded, Guid ConversationId, bool Retry = false);
+
+    public Task<Guid?> FindLatestConversationIdAsync(Guid userId, CancellationToken cancellationToken = default) =>
+        db.ConversationTurns.AsNoTracking().Where(row => row.UserId == userId && row.ConversationId != null)
+            .OrderByDescending(row => row.CreatedAtUtc).ThenByDescending(row => row.Id)
+            .Select(row => row.ConversationId).FirstOrDefaultAsync(cancellationToken);
+
+    /// <summary>
+    /// A person has one conversation. Two devices that knew no conversation can each send a first message at the same moment,
+    /// so the user row lock decides again: a new id with no turns joins the latest conversation, and the previews and offers of
+    /// the turn move with it. A turn with an image returns the id to join, so that its image is stored again outside the lock.
+    /// </summary>
+    private Task<RowsOutcome> RecordRowsAsync(ConversationTurnCapture turn, Guid conversationId, Guid? movedFrom,
+        string? imageKey, string? imageSha256, CancellationToken cancellationToken)
     {
         return work.ExecuteInTransactionAsync(async token =>
         {
             await work.AcquireUserRowLockAsync(turn.UserId, token);
             if (!(await flags.GetEnabledKeysForUserAsync(turn.UserId, token, forceRefresh: true)).Contains(FeatureFlagKeys.AiConversationRecording))
-                return false;
+                return new RowsOutcome(false, conversationId);
             await new ConversationTurnCaptureValidator().ValidateAndThrowAsync(turn, token);
             if (!encryption.IsConfigured || !db.HasEncryptionService)
                 throw new InvalidOperationException("Conversation storage requires configured field encryption.");
             var user = await db.Users.AsNoTracking().SingleOrDefaultAsync(user => user.Id == turn.UserId, token);
             if (!CanRecord(user, turn.CreatedAtUtc))
-                return false;
+                return new RowsOutcome(false, conversationId);
             var query = db.ConversationTurns.Where(row => row.UserId == turn.UserId && row.ConversationId == conversationId);
-            if (turn.ExistingConversation && !await query.AnyAsync(token))
-                return false;
+            var started = await query.AnyAsync(token);
+            if (turn.ExistingConversation && movedFrom is null && !started)
+                return new RowsOutcome(false, conversationId);
             if (await db.ConversationTurns.AnyAsync(row => row.ConversationId == conversationId && row.UserId != turn.UserId, token))
                 throw new InvalidOperationException("Conversation is unavailable.");
             if (await query.AnyAsync(row => row.TurnId == turn.TurnId, token))
-                return true;
+                return new RowsOutcome(true, conversationId);
+            var joined = await JoinAsync(turn, conversationId, movedFrom, started, imageKey is not null, token);
+            if (joined.Retry)
+                return joined;
+            conversationId = joined.ConversationId;
+            query = db.ConversationTurns.Where(row => row.UserId == turn.UserId && row.ConversationId == conversationId);
             var order = (await query.MaxAsync(row => row.TurnOrder, token) ?? 0) + 1;
             var summaries = SerializeToolResults(turn.ToolResults);
             var previews = await db.PendingAgentOperations.AsNoTracking().Where(item => item.UserId == turn.UserId
@@ -100,8 +134,38 @@ public sealed partial class ConversationTurnRecorder(
                 throw new InvalidOperationException(userRow.IsFailure ? userRow.Error : assistantRow.Error);
             db.ConversationTurns.AddRange(userRow.Value, assistantRow.Value);
             await work.SaveChangesAsync(token);
-            return true;
+            return new RowsOutcome(true, conversationId);
         }, cancellationToken);
+    }
+
+    private async Task<RowsOutcome> JoinAsync(ConversationTurnCapture turn, Guid conversationId, Guid? movedFrom, bool started,
+        bool hasImage, CancellationToken token)
+    {
+        if (movedFrom is { } source)
+        {
+            await MoveTurnStateAsync(turn, source, conversationId, token);
+            return new RowsOutcome(false, conversationId);
+        }
+        if (started || await FindLatestConversationIdAsync(turn.UserId, token) is not { } latest || latest == conversationId)
+            return new RowsOutcome(false, conversationId);
+        if (hasImage)
+            return new RowsOutcome(false, latest, Retry: true);
+        await MoveTurnStateAsync(turn, conversationId, latest, token);
+        return new RowsOutcome(false, latest);
+    }
+
+    private async Task MoveTurnStateAsync(ConversationTurnCapture turn, Guid from, Guid to, CancellationToken token)
+    {
+        await db.PendingAgentOperations.Where(item => item.UserId == turn.UserId && item.ConversationId == from
+                && item.CreatedAtUtc == turn.CreatedAtUtc)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.ConversationId, to), token);
+        var taken = db.ConversationOffers.Where(offer => offer.UserId == turn.UserId && offer.ConversationId == to)
+            .Select(offer => offer.OfferKey);
+        await db.ConversationOffers.Where(offer => offer.UserId == turn.UserId && offer.ConversationId == from
+                && taken.Contains(offer.OfferKey))
+            .ExecuteDeleteAsync(token);
+        await db.ConversationOffers.Where(offer => offer.UserId == turn.UserId && offer.ConversationId == from)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(offer => offer.ConversationId, to), token);
     }
 
     private static string SerializeToolResults(IReadOnlyList<AiToolCallResult>? results)
@@ -175,9 +239,7 @@ public sealed partial class ConversationTurnRecorder(
     public async Task<ConversationPage?> GetLatestAsync(Guid userId, Guid? conversationId, long? beforeOrder, int pageSize,
         CancellationToken cancellationToken = default)
     {
-        conversationId ??= await db.ConversationTurns.AsNoTracking().Where(row => row.UserId == userId && row.ConversationId != null)
-            .OrderByDescending(row => row.CreatedAtUtc).ThenByDescending(row => row.Id)
-            .Select(row => row.ConversationId).FirstOrDefaultAsync(cancellationToken);
+        conversationId ??= await FindLatestConversationIdAsync(userId, cancellationToken);
         if (conversationId is null) return null;
         var rows = await db.ConversationTurns.AsNoTracking().Where(row => row.UserId == userId && row.ConversationId == conversationId
             && (!beforeOrder.HasValue || row.TurnOrder < beforeOrder))
@@ -223,6 +285,8 @@ public sealed partial class ConversationTurnRecorder(
             await query.ExecuteDeleteAsync(token);
             await db.ConversationOffers.Where(row => row.UserId == userId && requested.Contains(row.ConversationId)).ExecuteDeleteAsync(token);
             await db.PendingAgentOperations.Where(row => row.UserId == userId && requested.Contains(row.ConversationId!.Value)).ExecuteDeleteAsync(token);
+            foreach (var conversationId in withTurns)
+                events?.MarkConversation(userId, conversationId, "delete");
             await work.SaveChangesAsync(token);
             return withTurns.Union(cleanups).ToList();
         }, cancellationToken);
