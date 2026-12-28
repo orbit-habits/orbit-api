@@ -23,14 +23,14 @@ internal static class LooseTasks
             .Select(habit => $"[{ids.Of(habit.Id)}] {AccountPicture.Line(habit.Title, 120)} | {AccountPicture.Date(habit.NextDueDate)}"));
     }
 
-    /// <summary>The items of the waiting groups that have no icon, in the account and in the call.</summary>
+    /// <summary>The items of the waiting groups that have no icon, in the account and in the call. The items that stay count only when the waiting changes give icons, so a request to fill one group changes nothing else.</summary>
     public static IReadOnlyList<string>? WithNoIcon(IReadOnlyList<WaitingChange> waiting, ShortIds ids)
     {
         if (!waiting.Any(JoinsItems)) return null;
         var given = waiting.SelectMany(change => change.Preview.Items ?? []).Where(item => item.SubItems is null && item.Fields.Any(field => field is { Field: "emoji", NewValue.Length: > 0 }))
             .Select(item => item.EntityId).OfType<Guid>().ToHashSet();
         return Lines(waiting.SelectMany(change => change.Preview.Items ?? []).SelectMany(item => Inside(item.SubItems))
-            .Where(item => item.State != PendingOperationSubItemStates.Stays && string.IsNullOrWhiteSpace(item.Emoji) && !(item.EntityId is { } id && given.Contains(id)))
+            .Where(item => (given.Count > 0 || item.State != PendingOperationSubItemStates.Stays) && string.IsNullOrWhiteSpace(item.Emoji) && !(item.EntityId is { } id && given.Contains(id)))
             .Select(item => (item.EntityId is { } id ? $"[{ids.Of(id)}] " : string.Empty) + AccountPicture.Line(item.Name, 120)));
     }
 

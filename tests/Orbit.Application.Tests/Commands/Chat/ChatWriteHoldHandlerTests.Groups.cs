@@ -54,6 +54,43 @@ public sealed partial class ChatWriteHoldHandlerTests
     }
 
     [Fact]
+    public async Task Groups_ACardThatGivesIconsNamesTheItemThatItForgets()
+    {
+        var home = LooseTask("New home", "🏠");
+        var papers = LooseTask("Papers", parent: home);
+        var contract = LooseTask("Sign the contract", parent: papers);
+        var keys = LooseTask("Copy the keys", "🔑");
+        UseTasks(home, papers, contract, keys);
+        var model = PlayModel(Calls(Fill(home, keys)), Calls(Call("update_habit", "icon", new { habit_id = contract.Id, emoji = "✍️" })), Says("One task goes into New home."));
+
+        (await CreateHandler().Handle(new(_userId, OrganizeRequest), default)).IsSuccess.Should().BeTrue();
+
+        model.Output("fill").Json().TryGetProperty("items_with_no_icon", out _).Should().BeFalse("a request to fill one group changes nothing else");
+        Words(model.Output("icon"), "items_with_no_icon").Should().ContainSingle().Which.Should().Contain("Papers");
+    }
+
+    [Fact]
+    public async Task Groups_AGroupThatTheSameCallFillsKeepsItsPlaceInsideItsOwnGroup()
+    {
+        var home = LooseTask("New home", "🏠");
+        var kitchen = LooseTask("Kitchen", "🍳", parent: home);
+        var fridge = LooseTask("Buy the fridge", parent: kitchen);
+        var keys = LooseTask("Copy the keys", "🔑");
+        var sink = LooseTask("Pick the sink", "🚰");
+        UseTasks(home, kitchen, fridge, keys, sink);
+        PlayModel(Calls(Call("bulk_create_habits", "fill", new
+        {
+            habits = new[] { (home, keys), (kitchen, sink) }.Select(pair => new { title = pair.Item1.Title, habit_id = pair.Item1.Id, sub_habits = new[] { new { title = pair.Item2.Title, habit_id = pair.Item2.Id } } })
+        })), Says("Both go into New home."));
+
+        var result = await CreateHandler().Handle(new(_userId, OrganizeRequest), default);
+
+        var items = result.Value.PendingOperations.Should().ContainSingle(result.Error).Which.Items!;
+        Tree(items.Single(item => item.EntityId == home.Id).SubItems).Should().Equal("moves Copy the keys", "stays Kitchen", "  stays Buy the fridge");
+        Tree(items.Single(item => item.EntityId == kitchen.Id).SubItems).Should().Equal("moves Pick the sink", "stays Buy the fridge");
+    }
+
+    [Fact]
     public async Task Groups_ANewGroupHoldsAGroupThatExistsWithItsOwnItems()
     {
         var videos = LooseTask("Videos", "🎬");

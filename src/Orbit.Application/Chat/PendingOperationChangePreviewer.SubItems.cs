@@ -12,13 +12,19 @@ public sealed partial class PendingOperationChangePreviewer
     /// <summary>What the preview of a new or a filled group reads to show every level that the group will have.</summary>
     private sealed record GroupContents(IReadOnlyList<Habit> Known, ILookup<Guid, Habit> Open);
 
-    /// <summary>Reads the open sub-habits of the account when the call names an item that exists. An item that the call names is in the tree at its new place only.</summary>
+    /// <summary>
+    /// Reads the open sub-habits of the account when the call names an item that exists. An item that the call puts into a group is in the tree
+    /// at its new place only. A group that the call only fills keeps its place inside its own group.
+    /// </summary>
     private async Task<GroupContents> LoadGroupContentsAsync(Guid userId, JsonElement habits, IReadOnlyList<Habit> known, CancellationToken ct)
     {
+        var filled = habits.ValueKind == JsonValueKind.Array
+            ? habits.EnumerateArray().Where(root => root.ValueKind == JsonValueKind.Object && !root.TryGetProperty(ParentHabitId, out _))
+                .SelectMany(root => DependencyIds(root, HabitId)).ToHashSet() : [];
         var named = CreationNodes(habits).SelectMany(node => DependencyIds(node, HabitId)).ToHashSet();
         IReadOnlyList<Habit> open = named.Count == 0 ? [] : await habitRepository.FindAsync(habit => habit.UserId == userId && !habit.IsDeleted
             && !habit.IsCompleted && habit.ParentHabitId != null, query => query.AsNoTracking(), ct);
-        return new(known, open.Where(habit => !named.Contains(habit.Id)).ToLookup(habit => habit.ParentHabitId!.Value));
+        return new(known, open.Where(habit => !named.Contains(habit.Id) || filled.Contains(habit.Id)).ToLookup(habit => habit.ParentHabitId!.Value));
     }
 
     private static IReadOnlyList<PendingOperationSubItem>? SubItems(JsonElement source, Habit? existing, GroupContents contents)
