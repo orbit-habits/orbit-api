@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Orbit.Application.Common;
 using Orbit.Application.Habits.Services;
@@ -45,7 +46,7 @@ public sealed partial class AiSummaryService
                     orderBasis = DailySummaryPendingProjection.OrderBasis(nextStep)
                 }
             };
-            return "Daily facts (JSON):\n" + JsonSerializer.Serialize(facts, JsonSerializerOptions.Web);
+            return "Daily facts (JSON):\n" + JsonSerializer.Serialize(facts, FactsJson);
         }
 
         private IEnumerable<Habit> Leaves(Habit habit) => children[habit.Id].Any()
@@ -61,7 +62,18 @@ public sealed partial class AiSummaryService
             return IsDoneInRange(habit, context.DateFrom, context.DateTo) ? "done" : "pending";
         }
 
-        private SummaryItem Item(Habit habit) => new(habit.Id, habit.Title, State(habit));
+        private SummaryItem Item(Habit habit)
+        {
+            var open = pending.FirstOrDefault(item => item.Id == habit.Id);
+            return new(habit.Id, habit.Title, State(habit), Time(open), open is null ? null : IsLate(open));
+        }
+
+        private static string? Time(DailySummaryPendingHabit? item) =>
+            item?.DueTime?.ToString("HH:mm", CultureInfo.InvariantCulture);
+
+        private bool IsLate(DailySummaryPendingHabit item) => item.IsOverdue || item.DueDate < context.UserToday
+            || item.DueDate == context.UserToday && context.CurrentLocalTime.HasValue
+            && (item.DueTime ?? item.DueEndTime) < context.CurrentLocalTime;
 
         private SummaryRoutine Routine(Habit habit)
         {
@@ -76,17 +88,17 @@ public sealed partial class AiSummaryService
                 : completed == 0 ? steps.Any(step => State(step) == "in progress") ? "in progress" : "not started"
                 : completed + skipped == steps.Count - 1 ? "nearly done" : "in progress";
             var openSteps = pending.Where(item => !item.HasPendingChildren && ids.Contains(item.Id))
-                .Select(item => new PendingStep(item.Id, item.Title, item.ParentTitle, item.DayOrder,
-                    item.IsOverdue || item.DueDate < context.UserToday
-                    || item.DueDate == context.UserToday && context.CurrentLocalTime.HasValue
-                    && (item.DueTime ?? item.DueEndTime) < context.CurrentLocalTime)).ToArray();
+                .Select(item => new PendingStep(item.Id, item.Title, item.ParentTitle, item.DayOrder, IsLate(item), Time(item))).ToArray();
             return new(habit.Id, habit.Title, state, completed, steps.Count, openSteps,
                 children[habit.Id].Where(child => children[child.Id].Any() && !child.IsBadHabit).Select(Routine).ToArray());
         }
     }
 
-    private sealed record SummaryItem(Guid Id, string Title, string State);
-    private sealed record PendingStep(Guid Id, string Title, string? ParentTitle, int DayOrder, bool IsOverdue);
+    /// <summary>A null next step says that nothing is open, so it stays in the sheet.</summary>
+    private static readonly JsonSerializerOptions FactsJson = new(JsonSerializerDefaults.Web) { Encoder = TodayLine.Json.Encoder };
+
+    private sealed record SummaryItem(Guid Id, string Title, string State, string? Time, bool? IsOverdue);
+    private sealed record PendingStep(Guid Id, string Title, string? ParentTitle, int DayOrder, bool IsOverdue, string? Time);
     private sealed record SummaryRoutine(Guid Id, string Title, string State, int CompletedSteps, int TotalSteps,
         PendingStep[] PendingSteps, SummaryRoutine[] Routines);
 

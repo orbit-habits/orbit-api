@@ -32,10 +32,9 @@ public class NotificationVoiceTests
         { "slip alert, system", AiSlipAlertMessageService.SystemPrompt },
         { "slip alert, en", AiSlipAlertMessageService.BuildPrompt("Smoking", DayOfWeek.Friday, 14, "en") },
         { "slip alert, pt-BR", AiSlipAlertMessageService.BuildPrompt("Fumar", DayOfWeek.Monday, null, "pt-BR") },
-        { "proactive checkin, system en", AiProactiveCheckinMessageService.BuildSystemPrompt("en") },
-        { "proactive checkin, system pt-BR", AiProactiveCheckinMessageService.BuildSystemPrompt("pt-BR") },
-        { "proactive checkin, en", AiProactiveCheckinMessageService.BuildPrompt(new(ProactiveTrigger.EveningCheckin, ["Run"], 1, 4), "en") },
-        { "proactive checkin, pt-BR", AiProactiveCheckinMessageService.BuildPrompt(new(ProactiveTrigger.EveningCheckin, ["Correr"], 1, 0), "pt-BR") },
+        { "proactive checkin, system", AiProactiveCheckinMessageService.SystemPrompt },
+        { "proactive checkin, en", CheckinPrompt("en") },
+        { "proactive checkin, pt-BR", CheckinPrompt("pt-BR") },
         { "daily summary, system", AiSummaryService.SystemPrompt },
         { "daily summary, en", DailySummaryPrompt("en") },
         { "daily summary, pt-BR", DailySummaryPrompt("pt-BR") },
@@ -45,11 +44,14 @@ public class NotificationVoiceTests
     {
         { "slip alert, en", AiSlipAlertMessageService.BuildPrompt("Smoking", DayOfWeek.Friday, 14, "en") },
         { "slip alert, pt-BR", AiSlipAlertMessageService.BuildPrompt("Fumar", DayOfWeek.Monday, null, "pt-BR") },
-        { "proactive checkin, en", AiProactiveCheckinMessageService.BuildPrompt(new(ProactiveTrigger.EveningCheckin, ["Run"], 1, 4), "en") },
-        { "proactive checkin, pt-BR", AiProactiveCheckinMessageService.BuildPrompt(new(ProactiveTrigger.EveningCheckin, ["Correr"], 1, 0), "pt-BR") },
+        { "proactive checkin, en", CheckinPrompt("en") },
+        { "proactive checkin, pt-BR", CheckinPrompt("pt-BR") },
         { "daily summary, en", DailySummaryPrompt("en") },
         { "daily summary, pt-BR", DailySummaryPrompt("pt-BR") },
     };
+
+    private static string CheckinPrompt(string language) => AiProactiveCheckinMessageService.SystemPrompt + "\n"
+        + AiProactiveCheckinMessageService.BuildPrompt(new(ProactiveTrigger.EveningCheckin, ["Run"], 1, 4), [new("Run")], language);
 
     /// <summary>
     /// The daily-summary request combines static instructions with the generated fact sheet.
@@ -148,7 +150,7 @@ public class NotificationVoiceTests
     public void SlipAlertEncouragement_DoesNotChangeOtherNotificationVoices(string language)
     {
         var slip = AiSlipAlertMessageService.BuildPrompt("Cheat diet", DayOfWeek.Friday, 14, language);
-        var checkin = AiProactiveCheckinMessageService.BuildPrompt(new(ProactiveTrigger.EveningCheckin, ["Run"], 1, 4), language);
+        var checkin = CheckinPrompt(language);
 
         slip.Should().Contain("At most one exclamation mark").And.NotContain("never perform enthusiasm");
         checkin.Should().Contain("no exclamation mark").And.Contain("never perform enthusiasm");

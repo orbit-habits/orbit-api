@@ -3,6 +3,7 @@ using FluentAssertions;
 using Orbit.Application.Common;
 using Orbit.Application.Habits.Services;
 using Orbit.Domain.Interfaces;
+using Orbit.Infrastructure.Services;
 
 namespace Orbit.Infrastructure.Tests.Services;
 
@@ -23,7 +24,7 @@ public partial class AiSummaryServiceTests
         var calls = 0;
         var service = BuildSummaryService(attempt => JsonSerializer.Serialize(new
         {
-            nextStepHabitId = next.Id,
+            stepIds = new[] { next.Id },
             summary = attempt == 1 ? invalid : valid
         }), _ => calls++);
 
@@ -53,12 +54,12 @@ public partial class AiSummaryServiceTests
         var habit = CreateHabit(title);
         var context = new DailySummaryContext(Today, Today, Today, language, null, 0, 0, new Dictionary<Guid, DateOnly>());
         var calls = 0;
-        var service = BuildSummaryService(JsonSerializer.Serialize(new { summary, nextStepHabitId = (Guid?)null }), _ => calls++);
+        var service = BuildSummaryService(JsonSerializer.Serialize(new { summary, stepIds = Array.Empty<Guid>() }), _ => calls++);
 
         var result = await service.GenerateSummaryAsync([habit], context);
 
         result.IsSuccess.Should().Be(accepted);
-        calls.Should().Be(accepted ? 1 : 2);
+        calls.Should().Be(accepted ? 1 : TodayLine.Attempts);
         if (accepted)
             result.Value.Summary.Should().Be(summary);
         else

@@ -32,50 +32,62 @@ public sealed class ProactiveEngineServiceTests
     private static readonly DateOnly Today = new(2030, 10, 14);
 
     [Fact]
-    public async Task MessageVocabulary_IncludesInactiveTitlesOnlyFromTheAccount()
+    public async Task TheAi_ReadsTheOpenTasksOfTheDayInTheirOrderWithGroupTimeAndDelay()
     {
         using var h = new Harness(19);
-        var open = HabitFor(h.User.Id);
-        var completed = Habit.Create(new HabitCreateParams(HabitSchedule.OneTime, h.User.Id, "Finished", null, null, Today)).Value;
-        completed.Log(Today).IsSuccess.Should().BeTrue();
-        completed.IsCompleted.Should().BeTrue();
-        var deleted = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, h.User.Id, "Archived habit",
-            FrequencyUnit.Day, 1, Today.AddDays(-20))).Value;
-        deleted.SoftDelete();
-        var general = Habit.Create(new HabitCreateParams(HabitSchedule.General, h.User.Id, "Ideas", null, null, Today)).Value;
-        h.Db.Habits.AddRange(open, completed, deleted, general);
-        var active = h.SeedGoal();
-        var completedGoal = Goal.Create(new Goal.CreateGoalParams(h.User.Id, "Completed goal", 1, "step", Deadline: Today.AddDays(-1))).Value;
-        completedGoal.MarkCompleted().IsSuccess.Should().BeTrue();
-        var abandonedGoal = Goal.Create(new Goal.CreateGoalParams(h.User.Id, "Abandoned goal", 1, "step", Deadline: Today.AddDays(-1))).Value;
-        abandonedGoal.MarkAbandoned().IsSuccess.Should().BeTrue();
-        var deletedGoal = Goal.Create(new Goal.CreateGoalParams(h.User.Id, "Archived goal", 1, "step", Deadline: Today.AddDays(-1))).Value;
-        deletedGoal.SoftDelete();
-        h.Db.Goals.AddRange(completedGoal, abandonedGoal, deletedGoal);
+        Habit Add(string title, Guid? parent = null, TimeOnly? time = null, DateOnly? due = null, HabitSchedule schedule = HabitSchedule.Recurring,
+            int position = 0, Guid? owner = null)
+        {
+            var habit = Habit.Create(new HabitCreateParams(schedule, owner ?? h.User.Id, title,
+                schedule == HabitSchedule.Recurring ? FrequencyUnit.Day : null, schedule == HabitSchedule.Recurring ? 1 : null,
+                due ?? Today, DueTime: time, ParentHabitId: parent, Position: position)).Value;
+            h.Db.Habits.Add(habit);
+            return habit;
+        }
+        var home = Add("New home");
+        var power = Add("Electrical work", home.Id);
+        Add("DPS", power.Id, due: Today.AddDays(-3), schedule: HabitSchedule.OneTime, position: 2);
+        Add("Read", position: 1);
+        Add("Dentist", time: new(15, 0), position: 3);
+        Add("Ideas", schedule: HabitSchedule.General);
+        Add("Finished").Log(Today).IsSuccess.Should().BeTrue();
+        Add("Deleted").SoftDelete();
         var other = User.Create("Other", "other@example.com").Value;
-        other.GrantLifetimePro();
-        other.SetTimeZone("UTC");
         h.Db.Users.Add(other);
-        h.Db.Habits.Add(HabitFor(other.Id));
-        h.Db.Goals.Add(Goal.Create(new Goal.CreateGoalParams(other.Id, "Other goal", 1, "step")).Value);
+        Add("Of someone else", owner: other.Id);
 
         await h.Run();
 
-        string[] expected = ["Read", "Finished", "Archived habit", "Ideas", "Learn", "Completed goal", "Abandoned goal", "Archived goal"];
-        await h.Messages.Received().GenerateAsync(Arg.Any<ProactiveFacts>(), "en",
-            Arg.Is<IReadOnlyCollection<string>>(titles => titles.Count == expected.Length && expected.All(titles.Contains)),
-            Arg.Any<CancellationToken>());
-        var facts = JsonSerializer.Deserialize<ProactiveFacts>((await h.Db.ProactiveItems.SingleAsync(i =>
-            i.UserId == h.User.Id && i.Trigger == ProactiveTrigger.EveningCheckin)).FactsJson)!;
-        facts.HabitTitles.Should().Equal(open.Title);
-        h.Db.ProactiveItems.Where(i => i.UserId == h.User.Id && i.Trigger == ProactiveTrigger.GoalBehind)
-            .Select(i => i.GoalId).Should().Equal(active.Id);
+        await h.Messages.Received(1).GenerateAsync(Arg.Is<ProactiveFacts>(facts => facts.Trigger == ProactiveTrigger.EveningCheckin),
+            Arg.Is<IReadOnlyList<DayTask>>(tasks => tasks.SequenceEqual(new DayTask[]
+            {
+                new("Dentist", null, new TimeOnly(15, 0), false),
+                new("DPS", "New home > Electrical work", null, true),
+                new("Read", null, null, false)
+            })), "en", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task NoSentence_MakesNoItemAndTheNextRunAsksAgain()
+    {
+        using var h = new Harness(19);
+        h.SeedTrigger(ProactiveTrigger.EveningCheckin);
+        h.Messages.GenerateAsync(Arg.Any<ProactiveFacts>(), Arg.Any<IReadOnlyList<DayTask>>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns((ProactiveMessage?)null);
+        await h.Run();
+        h.Db.ProactiveItems.Should().BeEmpty();
+        await h.Push.DidNotReceiveWithAnyArgs().SendToUserAsync(default, default!, default!, default, default);
+
+        h.Messages.GenerateAsync(Arg.Any<ProactiveFacts>(), Arg.Any<IReadOnlyList<DayTask>>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call => Harness.Written(call.Arg<ProactiveFacts>(), call.Arg<IReadOnlyList<DayTask>>()));
+        await h.Run();
+        (await h.Db.ProactiveItems.SingleAsync()).Text.Should().Be("Remember Read.");
     }
 
     [Theory]
-    [InlineData(19, ProactiveTrigger.EveningCheckin, 3, "Choose what fits tonight: \u201c{0}\u201d and 2 more.")]
-    [InlineData(8, ProactiveTrigger.MorningPlan, 5, "This morning, choose: \u201c{0}\u201d and 4 more.")]
-    public async Task NestedRoutines_CountScheduledLeavesIncludingChecklist(int hour, ProactiveTrigger trigger, int expected, string expectedTextFormat)
+    [InlineData(19, ProactiveTrigger.EveningCheckin, 3)]
+    [InlineData(8, ProactiveTrigger.MorningPlan, 5)]
+    public async Task NestedRoutines_CountScheduledLeavesIncludingChecklist(int hour, ProactiveTrigger trigger, int expected)
     {
         using var h = new Harness(hour);
         var leaves = h.SeedNestedRoutine();
@@ -86,75 +98,59 @@ public sealed class ProactiveEngineServiceTests
         facts.HabitCount.Should().Be(expected);
         facts.HabitTitles.Should().BeEquivalentTo(hour == 19 ? leaves.Select(x => x.Title)
             : leaves.Select(x => x.Title).Concat(["Breakfast", "Wash"]));
-        var expectedText = string.Format(CultureInfo.InvariantCulture, expectedTextFormat, facts.HabitTitles[0]);
-        item.Text.Should().Be(expectedText);
-        await h.Push.Received(hour == 19 ? 1 : 0).SendToUserAsync(h.User.Id, "Orbit", expectedText, "/chat", Arg.Any<CancellationToken>());
+        await h.Push.Received(hour == 19 ? 1 : 0).SendToUserAsync(h.User.Id, "Orbit", item.Text, "/chat", Arg.Any<CancellationToken>());
     }
 
-    private static string RefreshedText(string language, string title, int logged) => (language, logged) switch
-    {
-        ("en", 0) => $"Choose what fits tonight: \u201c{title}\u201d and 1 more.",
-        ("en", 1) => $"Choose what fits tonight: \u201c{title}\u201d.",
-        ("pt-BR", 0) => $"À noite, escolha o que cabe: \u201c{title}\u201d e mais 1.",
-        ("pt-BR", 1) => $"À noite, escolha o que cabe: \u201c{title}\u201d.",
-        _ => throw new ArgumentOutOfRangeException(nameof(logged))
-    };
-
     [Theory]
-    [InlineData("en", false)]
-    [InlineData("pt-BR", false)]
-    [InlineData("en", true)]
-    [InlineData("pt-BR", true)]
-    public async Task Current_RefreshesLeafCountAfterEachLogWithoutAnotherPush(string language, bool nested)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASentenceStaysWhileEachHabitThatItNamesIsOpenAndNoFixedOneTakesItsPlace(bool nested)
     {
-        var logger = new CapturingLogger();
-        using var h = new Harness(19, logger: logger);
-        h.User.SetLanguage(language);
+        using var h = new Harness(19);
         var leaves = nested ? h.SeedNestedRoutine() : Enumerable.Range(1, 3).Select(i =>
             Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, h.User.Id, $"Habit {i}",
                 FrequencyUnit.Day, 1, Today)).Value).ToList();
         if (!nested) h.Db.Habits.AddRange(leaves);
+        var text = $"Try {leaves[1].Title} and {leaves[2].Title}.";
+        h.Messages.GenerateAsync(Arg.Any<ProactiveFacts>(), Arg.Any<IReadOnlyList<DayTask>>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(new ProactiveMessage(text, "See", "Show me.", [leaves[1].Title, leaves[2].Title]));
         await h.Run();
         var handler = new GetCurrentProactiveQueryHandler(h.Engine, Substitute.For<IAgentOperationExecutor>(), h.Flags);
-        var initial = (await handler.Handle(new(h.User.Id), default)).Value!;
-        initial.Facts!.HabitCount.Should().Be(3);
-        await h.Engine.RecordOutcomeAsync(h.User.Id, initial.Id, false, default);
-        var opened = (await h.Db.ProactiveItems.SingleAsync()).OpenedAtUtc;
-
-        for (var i = 0; i < leaves.Count; i++)
+        async Task<ProactiveItemResponse?> LogAsync(Habit leaf)
         {
-            var habit = await h.Db.Habits.SingleAsync(x => x.Id == leaves[i].Id);
-            var log = habit.Log(Today);
-            log.IsSuccess.Should().BeTrue();
-            h.Db.HabitLogs.Add(log.Value);
+            var habit = await h.Db.Habits.SingleAsync(x => x.Id == leaf.Id);
+            h.Db.HabitLogs.Add(habit.Log(Today).Value);
             await h.Db.SaveChangesAsync();
             h.Db.ChangeTracker.Clear();
-            var current = (await handler.Handle(new(h.User.Id), default)).Value;
-            if (i == leaves.Count - 1) current.Should().BeNull();
-            else
-            {
-                current.Should().NotBeNull();
-                current!.Id.Should().Be(initial.Id);
-                current.Facts!.HabitCount.Should().Be(2 - i);
-                current.Text.Should().Be(RefreshedText(language, current.Facts.HabitTitles[0], i));
-                current.Facts.HabitTitles.Should().BeEquivalentTo(leaves.Skip(i + 1).Select(x => x.Title));
-                current.ShownAtUtc.Should().Be(initial.ShownAtUtc);
-                current.PushedAtUtc.Should().Be(initial.PushedAtUtc);
-                var stored = await h.Db.ProactiveItems.AsNoTracking().SingleAsync();
-                stored.FactsJson.Should().Be(JsonSerializer.Serialize(initial.Facts));
-                h.Db.ChangeTracker.HasChanges().Should().BeFalse();
-                logger.Entries.Should().Contain((LogLevel.Debug, "Proactive item EveningCheckin no longer matches its facts; showing the grounded template"));
-            }
-            await h.Run();
+            return (await handler.Handle(new(h.User.Id), default)).Value;
         }
+        var initial = (await handler.Handle(new(h.User.Id), default)).Value!;
+
+        var afterAnother = (await LogAsync(leaves[0]))!;
+        afterAnother.Id.Should().Be(initial.Id);
+        afterAnother.Text.Should().Be(text);
+        afterAnother.Facts!.HabitTitles.Should().BeEquivalentTo([leaves[1].Title, leaves[2].Title]);
+        afterAnother.Facts.NamedHabits.Should().Equal(leaves[1].Title, leaves[2].Title);
+        (await LogAsync(leaves[1])).Should().BeNull("the sentence talks about a habit that is done");
+
+        await LogAsync(leaves[2]);
+        await h.Run();
         var ended = await h.Db.ProactiveItems.SingleAsync();
         ended.EndReason.Should().Be(ProactiveEndReason.ConditionResolved);
         ended.ActedAtUtc.Should().NotBeNull();
-        ended.OpenedAtUtc.Should().Be(opened);
-        h.Db.Notifications.Should().ContainSingle();
-        await h.Push.Received(1).SendToUserAsync(h.User.Id, "Orbit", Arg.Any<string>(), "/chat", Arg.Any<CancellationToken>());
-        h.Analytics.Received(1).CaptureUserEvent(h.User.Id, "ai_proactive_item_ended", Arg.Any<string>(),
-            Arg.Is<IReadOnlyDictionary<string, object>?>(p => p != null && (string)p["outcome"] == "acted"));
+        await h.Push.Received(1).SendToUserAsync(h.User.Id, "Orbit", text, "/chat", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task AFixedSentenceOfAnOldVersion_IsNotShown()
+    {
+        using var h = new Harness(19);
+        h.SeedTrigger(ProactiveTrigger.EveningCheckin);
+        h.Messages.GenerateAsync(Arg.Any<ProactiveFacts>(), Arg.Any<IReadOnlyList<DayTask>>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(new ProactiveMessage("Choose what fits tonight.", "See", "Show me.", []));
+        await h.Run();
+
+        (await h.Engine.GetCurrentAsync(h.User.Id, default)).Should().BeNull();
     }
 
     [Fact]
@@ -496,8 +492,10 @@ public sealed class ProactiveEngineServiceTests
     {
         using var h = new Harness(8);
         var leaves = h.SeedNestedRoutine();
+        h.Messages.GenerateAsync(Arg.Any<ProactiveFacts>(), Arg.Any<IReadOnlyList<DayTask>>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(new ProactiveMessage("Remember your pills.", "See", "Show me.", [leaves[^1].Title]));
         await h.Run();
-        foreach (var leaf in leaves)
+        foreach (var leaf in leaves.SkipLast(1))
         {
             var habit = await h.Db.Habits.SingleAsync(x => x.Id == leaf.Id);
             var logged = habit.Log(Today);
@@ -753,7 +751,6 @@ public sealed class ProactiveEngineServiceTests
                 facts.RootElement.GetProperty("HadPositiveLogsYesterday").GetBoolean().Should().BeFalse();
                 facts.RootElement.GetProperty("HadRecentActivity").GetBoolean().Should().BeTrue();
                 facts.RootElement.GetProperty("HabitCount").GetInt32().Should().Be(1);
-                item.Text.Should().Contain("1 habit");
             }
             if (!ProactiveRules.MayPush(trigger))
                 h.Db.ProactiveItems.Any(i => i.Trigger == trigger && i.PushedAtUtc.HasValue).Should().BeFalse();
@@ -1395,8 +1392,8 @@ public sealed class ProactiveEngineServiceTests
             User.SetTimeZone("UTC");
             User.SetWeekStartDay(0);
             Db.Users.Add(User);
-            Messages.GenerateAsync(Arg.Any<ProactiveFacts>(), Arg.Any<string>(), Arg.Any<IReadOnlyCollection<string>>(), Arg.Any<CancellationToken>())
-                .Returns(call => AiProactiveCheckinMessageService.Template(call.Arg<ProactiveFacts>(), call.Arg<string>()));
+            Messages.GenerateAsync(Arg.Any<ProactiveFacts>(), Arg.Any<IReadOnlyList<DayTask>>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+                .Returns(call => Written(call.Arg<ProactiveFacts>(), call.Arg<IReadOnlyList<DayTask>>()));
             var tokens = Substitute.For<IGoogleTokenService>();
             tokens.GetValidAccessTokenAsync(Arg.Any<User>(), Arg.Any<CancellationToken>()).Returns("access");
             tokens.TryRefreshAsync(Arg.Any<User>(), Arg.Any<CancellationToken>()).Returns(new GoogleTokenRefreshOutcome("access", GoogleTokenRefreshResult.Success, null));
@@ -1406,6 +1403,12 @@ public sealed class ProactiveEngineServiceTests
             Engine = new(Db, Clock, Messages, ExecutingJobs(Push), Calendar, tokens, Analytics, dates, Flags,
                 logger ?? NullLogger<ProactiveEngineService>.Instance);
         }
+
+        /// <summary>The AI of the tests talks about the first open task, as the real one gives the titles that its sentence is about.</summary>
+        public static ProactiveMessage Written(ProactiveFacts facts, IReadOnlyList<DayTask> openTasks) =>
+            AiProactiveCheckinMessageService.NamesTasks(facts.Trigger)
+                ? new($"Remember {openTasks[0].Title}.", "See", "Show me.", [openTasks[0].Title])
+                : new($"About {facts.Trigger}.", "See", "Show me.", []);
 
         public void AtHour(int hour) => Clock.Now = Today.ToDateTime(new TimeOnly(hour, 0), DateTimeKind.Utc);
         public async Task Run()

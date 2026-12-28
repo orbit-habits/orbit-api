@@ -195,19 +195,15 @@ db.ProactiveItems.Where(i => ids.Contains(i.UserId)
         int localHour, List<ProactiveFacts> facts, List<ProactiveItem> items, CancellationToken ct)
     {
         var pushedToday = items.Any(i => i.LocalDate == today && i.PushedAtUtc.HasValue);
-        var accountTitles = batch.Habits.Where(h => h.UserId == user.Id).Select(h => h.Title)
-            .Concat(batch.Goals.Where(g => g.UserId == user.Id).Select(g => g.Title))
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        List<DayTask>? openTasks = null;
         var pending = new List<PendingItem>();
         foreach (var fact in facts.OrderBy(f => f.Trigger))
         {
-            if (!ProactiveRules.InWindow(fact.Trigger, localHour)
-                || items.Any(i => i.LocalDate == today && i.Trigger == fact.Trigger)
+            if (!ProactiveRules.InWindow(fact.Trigger, localHour) || HasSpoken(items, fact, today)
                 || IsResting(items, fact.Trigger, nowUtc)) continue;
-            if (fact.Trigger == ProactiveTrigger.GoalBehind && items.Any(i => i.Trigger == fact.Trigger
-                && i.GoalId == fact.GoalId && i.LocalDate > today.AddDays(-ProactiveRules.GoalCooldownDays))) continue;
             using var aiUser = Orbit.Infrastructure.AI.AiCallContext.Begin(user.Id);
-            var message = await messages.GenerateAsync(fact, user.Language ?? "en", accountTitles, ct);
+            openTasks ??= OpenTasks(batch, user, today);
+            if (await messages.GenerateAsync(fact, openTasks, user.Language ?? "en", ct) is not { } message) continue;
             var shouldPush = !pushedToday && ProactiveRules.MayPush(fact.Trigger)
                 && user.ProactiveAiEnabled && !ProactiveRules.IsQuiet(localHour);
             var item = NewItem(user, today, nowUtc, fact, message);
@@ -245,6 +241,12 @@ db.ProactiveItems.Where(i => ids.Contains(i.UserId)
             if (pushed) jobs.Enqueue<ProactivePushJob>(job => job.ExecuteAsync(user.Id, entry.Item.Text, CancellationToken.None));
         }
     }
+
+    /// <summary>One line for each moment of a day, and one for each goal in the cooldown.</summary>
+    private static bool HasSpoken(List<ProactiveItem> items, ProactiveFacts fact, DateOnly today) =>
+        items.Exists(i => i.LocalDate == today && i.Trigger == fact.Trigger)
+        || fact.Trigger == ProactiveTrigger.GoalBehind && items.Exists(i => i.Trigger == fact.Trigger
+            && i.GoalId == fact.GoalId && i.LocalDate > today.AddDays(-ProactiveRules.GoalCooldownDays));
 
     private async Task<PendingItem?> RecordAfterConflictAsync(PendingItem pending, CancellationToken ct)
     {
@@ -293,7 +295,8 @@ db.ProactiveItems.Where(i => ids.Contains(i.UserId)
     }
 
     private static ProactiveItem NewItem(User user, DateOnly today, DateTime nowUtc, ProactiveFacts fact, ProactiveMessage message) =>
-        ProactiveItem.Create(user.Id, fact.Trigger, today, JsonSerializer.Serialize(fact), message.Text,
+        ProactiveItem.Create(user.Id, fact.Trigger, today, JsonSerializer.Serialize(
+                message.NamedHabits.Count == 0 ? fact : fact with { NamedHabits = message.NamedHabits }), message.Text,
             message.ActionLabel, message.ActionPrompt, nowUtc, fact.GoalId);
 
     internal static bool IsResting(IEnumerable<ProactiveItem> items, ProactiveTrigger trigger, DateTime nowUtc)
@@ -312,13 +315,7 @@ db.ProactiveItems.Where(i => ids.Contains(i.UserId)
     {
         var result = new List<ProactiveFacts>();
         var allHabits = batch.Habits.Where(h => h.UserId == user.Id && h.Schedule != HabitSchedule.General).ToList();
-        var habits = allHabits.Where(h => !h.IsBadHabit && !h.IsDeleted && !h.IsCompleted).ToList();
-        var scheduled = ScheduledForAction(habits, today, user.WeekStartDay);
-        var due = Leaves(scheduled);
-        var scheduledIds = scheduled.Select(h => h.Id).ToHashSet();
-        var actionable = habits.Where(h => scheduledIds.Contains(h.Id)
-            || HabitScheduleService.IsOverdueOnDate(h, today, user.WeekStartDay)).ToList();
-        var open = Leaves(actionable).Where(h => !h.Logs.Any(l => l.Date == today && l.Value > 0)).ToList();
+        var (due, open) = DueAndOpen(allHabits, user, today);
         var yesterday = today.AddDays(-1);
         var timeZone = TimeZoneHelper.FindTimeZone(user.TimeZone, logger, user.Id);
         var hadScheduled = allHabits.Where(h => !h.IsBadHabit).Any(h => HabitScheduleService.GetHistoricalScheduledDates(
@@ -343,6 +340,36 @@ db.ProactiveItems.Where(i => ids.Contains(i.UserId)
         if (due.Count > 0)
             result.Add(new(ProactiveTrigger.MorningPlan, due.Select(h => h.Title).ToList(), due.Count));
         return result;
+    }
+
+    private static (List<Habit> Due, List<Habit> Open) DueAndOpen(List<Habit> allHabits, User user, DateOnly today)
+    {
+        var habits = allHabits.Where(h => !h.IsBadHabit && !h.IsDeleted && !h.IsCompleted).ToList();
+        var scheduled = ScheduledForAction(habits, today, user.WeekStartDay);
+        var scheduledIds = scheduled.Select(h => h.Id).ToHashSet();
+        var actionable = habits.Where(h => scheduledIds.Contains(h.Id)
+            || HabitScheduleService.IsOverdueOnDate(h, today, user.WeekStartDay)).ToList();
+        return (Leaves(scheduled), Leaves(actionable).Where(h => !h.Logs.Any(l => l.Date == today && l.Value > 0)).ToList());
+    }
+
+    /// <summary>What the person still has today, in the order of the day: with a time, then late, then in their own order.</summary>
+    internal static List<DayTask> OpenTasks(Batch batch, User user, DateOnly today)
+    {
+        var allHabits = batch.Habits.Where(h => h.UserId == user.Id && h.Schedule != HabitSchedule.General).ToList();
+        var byId = allHabits.ToDictionary(h => h.Id);
+        return DueAndOpen(allHabits, user, today).Open
+            .Select(h => (Habit: h, IsLate: HabitScheduleService.IsOverdueOnDate(h, today, user.WeekStartDay)))
+            .OrderBy(x => x.Habit.DueTime ?? TimeOnly.MaxValue).ThenByDescending(x => x.IsLate)
+            .ThenBy(x => x.Habit.Position ?? int.MaxValue).ThenBy(x => x.Habit.Id)
+            .Select(x => new DayTask(x.Habit.Title, GroupPath(x.Habit, byId), x.Habit.DueTime, x.IsLate)).ToList();
+    }
+
+    private static string? GroupPath(Habit habit, Dictionary<Guid, Habit> byId)
+    {
+        var path = new List<string>();
+        for (var up = habit; path.Count < byId.Count && up.ParentHabitId is { } id && byId.TryGetValue(id, out var parent); up = parent)
+            path.Insert(0, parent.Title);
+        return path.Count == 0 ? null : string.Join(" > ", path);
     }
 
     private static IEnumerable<ProactiveFacts> GoalFacts(Batch batch, User user, DateOnly today)
@@ -580,22 +607,34 @@ db.ProactiveItems.Where(i => ids.Contains(i.UserId)
         if (user is null) return null;
         var facts = await EvaluateUserAsync(batch, user, nowUtc, false, cancellationToken);
         var today = batch.LocalDates[user.Id];
-        var current = batch.Items.Where(i => i.UserId == userId && i.LocalDate == today && !i.EndedAtUtc.HasValue)
+        var current = batch.Items.Where(i => i.UserId == userId && i.LocalDate == today && !i.EndedAtUtc.HasValue && TextStillTrue(i, facts))
             .OrderBy(i => SlotRank(i.Trigger, facts)).FirstOrDefault();
         if (current is not null)
         {
             current.Show(nowUtc);
             await SaveStateAsync(current, cancellationToken);
             if (current.EndedAtUtc.HasValue) return null;
-            var fact = facts.Single(f => f.Trigger == current.Trigger && f.GoalId == current.GoalId);
-            if (current.FactsJson != JsonSerializer.Serialize(fact))
-            {
-                FactsChanged(logger, current.Trigger);
-                return current.WithCurrentContent(fact, AiProactiveCheckinMessageService.Template(fact, user.Language ?? "en"));
-            }
+            return current.WithCurrentFacts(facts.Single(f => f.Trigger == current.Trigger && f.GoalId == current.GoalId)
+                with
+            { NamedHabits = NamedHabits(current) });
         }
         return current;
     }
+
+    /// <summary>
+    /// A sentence lives as long as what it says. One about open habits holds while each of them is open, and any other one while its
+    /// facts are the same. When it no longer holds, the clients show the summary of the day, which follows each change.
+    /// </summary>
+    private static bool TextStillTrue(ProactiveItem item, List<ProactiveFacts> facts)
+    {
+        if (!AiProactiveCheckinMessageService.NamesTasks(item.Trigger))
+            return facts.Exists(f => f.Trigger == item.Trigger && f.GoalId == item.GoalId && JsonSerializer.Serialize(f) == item.FactsJson);
+        var open = facts.Find(f => f.Trigger == ProactiveTrigger.EveningCheckin)?.HabitTitles ?? [];
+        return NamedHabits(item) is { Count: > 0 } named && named.All(title => open.Contains(title, StringComparer.Ordinal));
+    }
+
+    private static IReadOnlyList<string>? NamedHabits(ProactiveItem item) =>
+        JsonSerializer.Deserialize<ProactiveFacts>(item.FactsJson)?.NamedHabits;
 
     internal static int SlotRank(ProactiveTrigger trigger, List<ProactiveFacts> facts) =>
         trigger == ProactiveTrigger.WeeklyReview && MorningNamesOpenHabit(facts) ? (int)ProactiveTrigger.MorningPlan * 2 + 1 : (int)trigger * 2;
@@ -682,8 +721,6 @@ db.ProactiveItems.Where(i => ids.Contains(i.UserId)
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Proactive evaluation failed for user {UserId}")]
     private static partial void UserFailed(ILogger logger, Exception exception, Guid userId);
-    [LoggerMessage(Level = LogLevel.Debug, Message = "Proactive item {Trigger} no longer matches its facts; showing the grounded template")]
-    private static partial void FactsChanged(ILogger logger, ProactiveTrigger trigger);
     [LoggerMessage(Level = LogLevel.Debug, Message = "Calendar read skipped for proactive user {UserId}")]
     private static partial void CalendarSkipped(ILogger logger, Guid userId);
     [LoggerMessage(Level = LogLevel.Warning, Message = "Proactive analytics capture failed")]

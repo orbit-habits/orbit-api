@@ -7,9 +7,9 @@ namespace Orbit.Domain.Interfaces;
 /// One daily-summary generation: the warm narrative <paramref name="Summary"/> shown in the
 /// AI card. <paramref name="Insight"/> is retained on the contract only for legacy mobile
 /// clients (pre-July-2026 builds) that still parse and render a nudge chip; it is always populated
-/// empty and no longer generated.
+/// empty and no longer generated. <paramref name="NamedSteps"/> holds the open things that the narrative talks about.
 /// </summary>
-public record DailySummaryContent(string Summary, string Insight);
+public record DailySummaryContent(string Summary, string Insight, IReadOnlyList<Guid>? NamedSteps = null);
 
 /// <summary>The point-in-time user state a daily summary is generated for.</summary>
 public record DailySummaryContext(

@@ -99,7 +99,7 @@ public class GetDailySummaryQueryHandler(
             habit.LoadScheduleLogsForRead(logsByHabit.GetValueOrDefault(habit.Id) ?? []);
 
         var cacheKey = $"{cacheScopeKey}:{NarrativeFacts(request, pendingHabits, habits)}";
-        var cached = ReadCachedSummary(request, cacheKey);
+        var cached = ReadCachedSummary(request, cacheKey) is { } saved && NamesOnlyOpenSteps(saved.Content, pendingHabits) ? saved : null;
         var fromCache = cached is not null;
 
         var summaryHabits = habits.ToList();
@@ -169,6 +169,10 @@ public class GetDailySummaryQueryHandler(
         var slipped = logs.Exists(log => log.IsBadHabit && log.Value > 0);
         return $"none:{done}:{skipped}:{slipped}";
     }
+
+    /// <summary>The sentence can name more than the next step. It is old as soon as one of the things that it names is not open any more.</summary>
+    private static bool NamesOnlyOpenSteps(DailySummaryContent content, IReadOnlyList<DailySummaryPendingHabit>? pendingHabits) =>
+        content.NamedSteps is not { Count: > 0 } named || named.All(id => pendingHabits?.Any(item => item.Id == id) == true);
 
     private ScopedSummary? ReadCachedSummary(GetDailySummaryQuery request, string key)
     {

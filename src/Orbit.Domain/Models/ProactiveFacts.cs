@@ -23,9 +23,11 @@ public sealed record ProactiveFacts(
     bool? HadPositiveLogsYesterday = null,
     bool? HadRecentActivity = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PreviousCompletions = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<HabitWeek>? WeekHabits = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<HabitWeek>? WeekHabits = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? NamedHabits = null);
 
 /// <summary>One habit or parent group of the reviewed week; entry i describes HabitTitles[i].</summary>
 public sealed record HabitWeek(int Done, int Scheduled, int PreviousDone);
 
-public sealed record ProactiveMessage(string Text, string ActionLabel, string ActionPrompt);
+/// <summary><paramref name="NamedHabits"/> holds the titles of the open habits that the text talks about.</summary>
+public sealed record ProactiveMessage(string Text, string ActionLabel, string ActionPrompt, IReadOnlyList<string> NamedHabits);

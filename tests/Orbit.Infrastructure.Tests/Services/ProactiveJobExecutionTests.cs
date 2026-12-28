@@ -46,15 +46,15 @@ public sealed class ProactiveJobExecutionTests
         var maximum = 0;
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        messages.GenerateAsync(Arg.Any<ProactiveFacts>(), Arg.Any<string>(), Arg.Any<IReadOnlyCollection<string>>(), Arg.Any<CancellationToken>())
-            .Returns(async call =>
+        messages.GenerateAsync(Arg.Any<ProactiveFacts>(), Arg.Any<IReadOnlyList<DayTask>>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns<Task<ProactiveMessage?>>(async call =>
             {
                 var current = Interlocked.Increment(ref active);
                 lock (release) maximum = Math.Max(maximum, current);
                 if (current == 4) started.TrySetResult();
                 try { await release.Task.WaitAsync(call.Arg<CancellationToken>()); }
                 finally { Interlocked.Decrement(ref active); }
-                return new ProactiveMessage("Read tonight.", "Read", "Help me read.");
+                return new ProactiveMessage("Read tonight.", "Read", "Help me read.", []);
             });
         var jobs = Substitute.For<IBackgroundJobClient>();
         var queued = 0;
