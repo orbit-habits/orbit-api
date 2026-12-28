@@ -24,7 +24,8 @@ public sealed partial class PendingOperationChangePreviewer
         var named = CreationNodes(habits).SelectMany(node => DependencyIds(node, HabitId)).ToHashSet();
         IReadOnlyList<Habit> open = named.Count == 0 ? [] : await habitRepository.FindAsync(habit => habit.UserId == userId && !habit.IsDeleted
             && !habit.IsCompleted && habit.ParentHabitId != null, query => query.AsNoTracking(), ct);
-        return new(known, open.Where(habit => !named.Contains(habit.Id) || filled.Contains(habit.Id)).ToLookup(habit => habit.ParentHabitId!.Value));
+        return new(known, open.Where(habit => habit.ParentHabitId is not null && (!named.Contains(habit.Id) || filled.Contains(habit.Id)))
+            .ToLookup(habit => habit.ParentHabitId!.Value));
     }
 
     private static IReadOnlyList<PendingOperationSubItem>? SubItems(JsonElement source, Habit? existing, GroupContents contents)

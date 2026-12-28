@@ -170,7 +170,7 @@ public sealed class PendingOperationItemContractTests
         changeProperties.GetProperty("entityEmoji").GetProperty("type").EnumerateArray()
             .Select(type => type.GetString()).Should().BeEquivalentTo("string", "null");
         properties.EnumerateObject().Select(property => property.Name).Should().Equal(
-            "itemId", "entityId", "entityName", "fields", "stateFingerprint", "removesData", "validationErrors", "fieldOptions", "placement", "entityEmoji", "habitType", "entityDetail");
+            "itemId", "entityId", "entityName", "fields", "stateFingerprint", "removesData", "validationErrors", "fieldOptions", "placement", "entityEmoji", "habitType", "entityDetail", "subItems");
         properties.GetProperty("placement").GetProperty("oneOf").EnumerateArray()
             .Any(value => value.TryGetProperty("$ref", out var reference)
                 && reference.GetString() == "#/components/schemas/PendingOperationPlacement").Should().BeTrue();
