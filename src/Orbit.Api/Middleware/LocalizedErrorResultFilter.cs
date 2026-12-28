@@ -16,7 +16,11 @@ internal sealed class LocalizedErrorResultFilter(IRequestLanguageResolver langua
                 && await languageResolver.IsPortugueseAsync(
                     context.HttpContext, context.HttpContext.RequestAborted);
 
-            if (ErrorCopy.TryResolve(SpentCopyCode(body) ?? body.ErrorCode, isPtBr, body.Args, out var message))
+            var code = SpentCopyCode(body) ?? body.ErrorCode;
+            var resolved = IsOrbitApp(context.HttpContext)
+                ? ErrorCopy.TryResolveForInstalledApp(code, isPtBr, body.Args, out var message)
+                : ErrorCopy.TryResolve(code, isPtBr, body.Args, out message);
+            if (resolved)
                 objectResult.Value = body with { Error = message };
         }
 
@@ -60,6 +64,10 @@ internal sealed class LocalizedErrorResultFilter(IRequestLanguageResolver langua
             || (body.ErrorCode == ErrorCodes.InvalidVerificationCode && body.Args.Count == 0))
             ? ErrorCodes.CodeAttemptsUsed
             : null;
+
+    /// <summary>The web app and the phone apps send <c>X-App-Version</c>. An MCP client or a script does not, and shows the message as it comes.</summary>
+    private static bool IsOrbitApp(HttpContext context) =>
+        !string.IsNullOrWhiteSpace(context.Request.Headers[MinimumVersionMiddleware.AppVersionHeaderName].ToString());
 
     /// <summary>
     /// https://github.com/orbit-habits/orbit-ui-mobile/blob/b84bdc9e/packages/shared/src/utils/calendar-sync.ts

@@ -240,10 +240,9 @@ public class ErrorCopyTests
     }
 
     /// <summary>
-    /// Orbit 1.3.31 and the web step-up screen read the remaining-attempt count out of this
-    /// message with <c>/remaining attempts:\s*(\d+)\s*$/i</c> and render it from their own
-    /// localized plural strings. The token is therefore a wire contract in both languages, and a
-    /// translated one would drop the count for every pt-BR reader.
+    /// The phone apps installed before <c>attemptsLeft</c> existed read the remaining-attempt count
+    /// out of this message with <c>/remaining attempts:\s*(\d+)\s*$/i</c> and render it from their
+    /// own localized plural strings, so the copy for an Orbit app keeps the token in both languages.
     /// </summary>
     [Theory]
     [InlineData(false)]
@@ -253,8 +252,27 @@ public class ErrorCopyTests
         var formatted = ErrorMessages.InvalidDeletionCode.Format(2);
 
         formatted.Code.Should().Be(ErrorCodes.InvalidVerificationCode);
-        ErrorCopy.TryResolve(formatted.Code, isPtBr, formatted.Args, out var message).Should().BeTrue();
+        ErrorCopy.TryResolveForInstalledApp(formatted.Code, isPtBr, formatted.Args, out var message).Should().BeTrue();
         message.Should().MatchRegex(@"[Rr]emaining attempts:\s*2\s*$");
+    }
+
+    [Fact]
+    public void TheAttemptsVariantSpeaksOnlyPortugueseToAPortugueseReader()
+    {
+        var formatted = ErrorMessages.InvalidApiKeyCreationCode.Format(2);
+
+        ErrorCopy.TryResolve(formatted.Code, isPtBr: true, formatted.Args, out var message).Should().BeTrue();
+
+        message.Should().Be("Esse código não está certo. Tentativas restantes: 2");
+    }
+
+    [Fact]
+    public void TheInstalledAppCopyMatchesTheReaderCopyWhereNoCountFollows()
+    {
+        ErrorCopy.TryResolveForInstalledApp(ErrorCodes.InvalidVerificationCode, isPtBr: true, [], out var message)
+            .Should().BeTrue();
+
+        message.Should().Be(ErrorCopy.All[ErrorCodes.InvalidVerificationCode].PtBr);
     }
 
     [Fact]

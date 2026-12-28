@@ -319,8 +319,19 @@ public static partial class ErrorCopy
     [
         (ErrorCodes.InvalidVerificationCode,
             "That code is not correct. Remaining attempts: {0}",
-            "Esse código não está certo. Remaining attempts: {0}"),
+            "Esse código não está certo. Tentativas restantes: {0}"),
     ];
+
+    /// <summary>
+    /// The pt-BR counted copy for an Orbit app. The phone apps installed before <c>attemptsLeft</c> existed read the count
+    /// out of the message with <c>/remaining attempts:\s*(\d+)\s*$/i</c> and show their own text
+    /// (https://github.com/orbit-habits/orbit-ui-mobile/blob/73146e562d/packages/shared/src/utils/step-up.ts).
+    /// It goes once AppConfig MinSupportedVersion is above every build that parses it (infra/minimum-supported-version.md).
+    /// </summary>
+    private static readonly Dictionary<string, string> InstalledAppCountedPtBr = new(StringComparer.Ordinal)
+    {
+        [ErrorCodes.InvalidVerificationCode] = "Esse código não está certo. Remaining attempts: {0}",
+    };
 
     private static readonly Dictionary<string, (string En, string PtBr)> CountedCatalog =
         CountedVariants.ToDictionary(entry => entry.Code, entry => (entry.En, entry.PtBr), StringComparer.Ordinal);
@@ -394,6 +405,22 @@ public static partial class ErrorCopy
             ? template
             : string.Format(System.Globalization.CultureInfo.InvariantCulture, template, [.. args]);
         return true;
+    }
+
+    /// <summary>
+    /// <see cref="TryResolve"/> for a request of an Orbit app, which keeps the English count token that the installed
+    /// phone apps parse in <see cref="InstalledAppCountedPtBr"/>.
+    /// </summary>
+    public static bool TryResolveForInstalledApp(
+        string? code, bool isPtBr, IReadOnlyList<object?> args, out string message)
+    {
+        if (isPtBr && code is not null && args.Count > 0 && InstalledAppCountedPtBr.TryGetValue(code, out var legacy))
+        {
+            message = string.Format(System.Globalization.CultureInfo.InvariantCulture, legacy, [.. args]);
+            return true;
+        }
+
+        return TryResolve(code, isPtBr, args, out message);
     }
 
     private static Dictionary<string, (string En, string PtBr)> BuildCatalog()
