@@ -184,6 +184,43 @@ public partial class McpWritePersistenceTests
         updated.Errors.Select(e => e.ErrorMessage).Should().ContainSingle(m => m.Contains(expected));
     }
 
+    [Fact]
+    public async Task CreateSubHabit_OneTimeUnderADailyHabit_HappensOnce()
+    {
+        using var fixture = await StartDateFixture.CreateAsync(FrequencyUnit.Day);
+
+        var result = await fixture.Tools.CreateSubHabit(fixture.Principal, fixture.Habit.Id.ToString(), "Release", frequencyUnit: "OneTime", dueDate: "2026-04-20");
+
+        result.AsText().Should().Contain("Created sub-habit").And.NotContain("repeats");
+        var child = await fixture.Db.Set<Habit>().AsNoTracking().SingleAsync(h => h.ParentHabitId == fixture.Habit.Id);
+        child.Schedule.Should().Be(HabitSchedule.OneTime);
+        child.NextDueDate.Should().Be(OneTimeDue);
+    }
+
+    [Fact]
+    public async Task CreateSubHabit_WithoutASchedule_SaysThatItRepeatsAsItsParent()
+    {
+        using var fixture = await StartDateFixture.CreateAsync(FrequencyUnit.Day);
+
+        var result = await fixture.Tools.CreateSubHabit(fixture.Principal, fixture.Habit.Id.ToString(), "Stretch");
+
+        result.AsText().Should().Contain("It repeats as its parent");
+        (await fixture.Db.Set<Habit>().AsNoTracking().SingleAsync(h => h.ParentHabitId == fixture.Habit.Id)).Schedule.Should().Be(HabitSchedule.Recurring);
+    }
+
+    [Fact]
+    public async Task UpdateHabit_OneTimeOnADailyHabit_StopsTheRepetition()
+    {
+        using var fixture = await StartDateFixture.CreateAsync(FrequencyUnit.Day);
+
+        var result = await fixture.Tools.UpdateHabit(fixture.Principal, fixture.Habit.Id.ToString(), frequencyUnit: "OneTime");
+
+        result.IsError.Should().NotBeTrue(result.AsText());
+        var stored = await fixture.ReloadAsync();
+        stored.Schedule.Should().Be(HabitSchedule.OneTime);
+        stored.FrequencyUnit.Should().BeNull();
+    }
+
     private sealed class StartDateFixture : IDisposable
     {
         private readonly SqliteOrbitDbContextFactory database;
