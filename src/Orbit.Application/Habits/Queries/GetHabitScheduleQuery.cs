@@ -461,7 +461,10 @@ public class GetHabitScheduleQueryHandler(
                     h.IsCompleted,
                     h.Days.ToList(),
                     h.Schedule,
-                    h.StartDate, h.MonthDays, h.MovedOccurrenceDate),
+                    h.StartDate, h.MonthDays, h.MovedOccurrenceDate)
+                {
+                    SetAsideDates = h.SetAsideDates
+                },
                 h.Title,
                 includeDescription ? h.Description : null,
                 h.Position,

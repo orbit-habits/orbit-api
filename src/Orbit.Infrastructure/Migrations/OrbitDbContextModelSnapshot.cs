@@ -1441,6 +1441,12 @@ namespace Orbit.Infrastructure.Migrations
                     b.Property<DateOnly?>("ScheduledStartDate")
                         .HasColumnType("date");
 
+                    b.Property<string>("SetAsideDates")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("jsonb")
+                        .HasDefaultValueSql("'[]'::jsonb");
+
                     b.Property<bool>("SlipAlertEnabled")
                         .HasColumnType("boolean");
 
@@ -1579,6 +1585,12 @@ namespace Orbit.Infrastructure.Migrations
 
                     b.Property<DateOnly?>("PreviousScheduledStartDate")
                         .HasColumnType("date");
+
+                    b.Property<string>("SetAsideDates")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("jsonb")
+                        .HasDefaultValueSql("'[]'::jsonb");
 
                     b.Property<Guid?>("SkipLogId")
                         .HasColumnType("uuid");

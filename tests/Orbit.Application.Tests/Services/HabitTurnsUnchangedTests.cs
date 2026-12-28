@@ -8,7 +8,8 @@ namespace Orbit.Application.Tests.Services;
 
 /// <summary>
 /// Only a weekly, monthly or yearly repeat, or a repeat of several days, counts in a new way. Random habits of every other
-/// kind must give the numbers of the old calculator.
+/// kind must give the numbers of the old calculator. The record of a habit to avoid also waits for the end of a clean day
+/// that is not over, so then it is the old record or one less. <c>HabitMetricsCalculatorTests</c> holds its exact cases.
 /// </summary>
 public class HabitTurnsUnchangedTests
 {
@@ -50,12 +51,34 @@ public class HabitTurnsUnchangedTests
                 MonthlyCompletionRate = monthly.Rate ?? 0,
                 HasRate = monthly.Rate is not null
             };
+            if (HasAnUnfinishedCleanDay(habit, logs, today, weekStartDay))
+            {
+                now.LongestStreak.Should().BeOneOf(before.LongestStreak, before.LongestStreak - 1);
+                expected = expected with { LongestStreak = now.LongestStreak };
+            }
             if (now != expected || logStart != logStartBefore)
                 now.Should().Be(expected, "log start {0} was {1}: {2}", logStart, logStartBefore, Describe(habit, logs, today, weekStartDay));
             logStart.Should().Be(logStartBefore);
         }
 
         sameRates.Should().BeGreaterThan(HabitsOfEachKind / 10);
+    }
+
+    [Fact]
+    public void AHabitToAvoidWithNoSlipLeavesTheDayThatIsNotOverOutOfItsRecord()
+    {
+        var habit = Habit.Create(new HabitCreateParams(
+            HabitSchedule.Recurring, Guid.NewGuid(), "Sugar", FrequencyUnit.Day, 1,
+            DueDate: Origin, IsBadHabit: true)).Value;
+        Set(habit, nameof(Habit.CreatedAtUtc), Origin.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc));
+        var today = Origin.AddDays(20);
+
+        var before = HabitMetricsBeforeTurns.CalculateProjected(habit, [], today, 1, TimeZoneInfo.Utc, out _);
+        var now = HabitMetricsCalculator.CalculateProjected(habit, [], today, 1, TimeZoneInfo.Utc, out _);
+
+        before.LongestStreak.Should().Be(21);
+        now.LongestStreak.Should().Be(20);
+        now.CurrentStreak.Should().Be(before.CurrentStreak);
     }
 
     private static (Habit Habit, List<HabitMetricLog> Logs, DateOnly Today, int WeekStartDay) Sample(Random random, string kind)
@@ -94,6 +117,17 @@ public class HabitTurnsUnchangedTests
 
         var lastLog = today.AddDays(unit is null ? 0 : 10);
         return (habit, RandomLogs(random, habit, start.AddDays(-12), lastLog), today, random.Next(2));
+    }
+
+    private static bool HasAnUnfinishedCleanDay(Habit habit, List<HabitMetricLog> logs, DateOnly today, int weekStartDay)
+    {
+        if (!habit.IsBadHabit)
+            return false;
+        var start = HabitMetricsCalculator.ResolveHabitStartDate(habit, logs, weekStartDay, TimeZoneInfo.Utc);
+        return HabitTurns.CountedNewestFirst(habit,
+                logs.Where(log => !log.IsDeleted && log.Value > 0).Select(log => log.Date), today, start, weekStartDay)
+            .Any(turn => turn.State == HabitTurnState.Done && turn.Start == turn.End && turn.End >= today
+                && !(turn.Start > habit.EndDate));
     }
 
     private static List<HabitMetricLog> RandomLogs(Random random, Habit habit, DateOnly from, DateOnly to)

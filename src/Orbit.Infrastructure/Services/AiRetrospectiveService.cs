@@ -210,7 +210,7 @@ public sealed partial class AiRetrospectiveService(
 
         foreach (var habit in habits.Where(h => h.ParentHabitId is null))
         {
-            var scheduledCount = HabitScheduleService.GetScheduledDates(habit, dateFrom, dateTo, weekStartDay).Count;
+            var scheduledCount = HabitScheduleService.GetPlannedDates(habit, dateFrom, dateTo, weekStartDay).Count;
             var completedCount = habit.Logs.Count(l => l.Date >= dateFrom && l.Date <= dateTo && l.Value > 0);
 
             if (scheduledCount == 0 && completedCount == 0)
@@ -251,7 +251,7 @@ public sealed partial class AiRetrospectiveService(
         foreach (var child in allHabits.Where(h => h.ParentHabitId == parentId))
         {
             var childLogs = child.Logs.Count(l => l.Date >= dateFrom && l.Date <= dateTo && l.Value > 0);
-            var childScheduled = HabitScheduleService.GetScheduledDates(child, dateFrom, dateTo, weekStartDay).Count;
+            var childScheduled = HabitScheduleService.GetPlannedDates(child, dateFrom, dateTo, weekStartDay).Count;
             var childMet = Math.Min(childLogs, childScheduled);
             var childRate = childScheduled > 0 ? (int)Math.Round(100.0 * childMet / childScheduled) : 0;
             lines.Add(string.Create(CultureInfo.InvariantCulture, $"  - {child.Title}: {childMet}/{childScheduled} ({childRate}%)"));

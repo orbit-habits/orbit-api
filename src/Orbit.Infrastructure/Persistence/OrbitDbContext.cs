@@ -162,6 +162,13 @@ public class OrbitDbContext : DbContext
             entity.HasIndex(skip => new { skip.UserId, skip.HabitId });
             entity.Property(skip => skip.ExpectedLogState).HasMaxLength(64);
             entity.Property(skip => skip.IsUndone).IsConcurrencyToken();
+            entity.Property(skip => skip.SetAsideDates)
+                .HasConversion(
+                    v => SerializeJson(v),
+                    v => DeserializeJson(v, new List<DateOnly>()))
+                .HasColumnType(JsonbColumnType)
+                .HasDefaultValueSql(EmptyJsonArraySql)
+                .Metadata.SetValueComparer(CreateReadOnlyListComparer<DateOnly>());
             entity.HasOne<Habit>().WithMany().HasForeignKey(skip => skip.HabitId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
@@ -990,6 +997,14 @@ public class OrbitDbContext : DbContext
                 .HasColumnType(JsonbColumnType)
                 .HasDefaultValueSql(EmptyJsonArraySql)
                 .Metadata.SetValueComparer(CreateReadOnlyListComparer<int>());
+
+            entity.Property(h => h.SetAsideDates)
+                .HasConversion(
+                    v => SerializeJson(v),
+                    v => DeserializeJson(v, new List<DateOnly>()))
+                .HasColumnType(JsonbColumnType)
+                .HasDefaultValueSql(EmptyJsonArraySql)
+                .Metadata.SetValueComparer(CreateReadOnlyListComparer<DateOnly>());
 
             entity.Property(h => h.ScheduledReminders)
                 .HasConversion(

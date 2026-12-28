@@ -110,7 +110,7 @@ public class GetCalendarMonthQueryHandler(
             var loggedDates = GetPositiveLogDates(habit, dateFrom, dateTo);
             var scheduledDates = MergeDates(projectedDates, loggedDates);
             var hasDescendantDue = HasAnyDescendantDue(habit.Id, lookup, dateFrom, dateTo, ctx.WeekStartDay);
-            var isOverdue = DetermineOverdueStatus(habit, dateFrom, projectedDates, ctx.WeekStartDay);
+            var isOverdue = DetermineOverdueStatus(habit, dateFrom, ctx.WeekStartDay);
 
             if (scheduledDates.Count > 0 || isOverdue || hasDescendantDue)
                 habitItems.Add(MapToScheduleItem(habit, scheduledDates, isOverdue, ctx));
@@ -134,7 +134,7 @@ public class GetCalendarMonthQueryHandler(
 
     private static List<DateOnly> GetProjectedDates(Habit habit, DateOnly dateFrom, DateOnly dateTo, int weekStartDay)
     {
-        var dates = HabitScheduleService.GetScheduledDates(habit, dateFrom, dateTo, weekStartDay);
+        var dates = HabitScheduleService.GetPlannedDates(habit, dateFrom, dateTo, weekStartDay);
         return habit.Schedule == HabitSchedule.Flexible
             ? dates.Where(date => HabitScheduleService.IsFlexibleHabitDueOnDate(habit, date, habit.Logs, weekStartDay)).ToList()
             : dates;
@@ -146,7 +146,6 @@ public class GetCalendarMonthQueryHandler(
     private static bool DetermineOverdueStatus(
         Habit habit,
         DateOnly dateFrom,
-        List<DateOnly> scheduledDates,
         int weekStartDay)
     {
         if (habit.Schedule == HabitSchedule.Flexible || habit.IsBadHabit)
@@ -159,7 +158,7 @@ public class GetCalendarMonthQueryHandler(
                 && (!habit.EndDate.HasValue || habit.EndDate.Value >= dateFrom);
         }
 
-        if (scheduledDates.Contains(dateFrom))
+        if (HabitScheduleService.IsHabitDueOnDate(habit, dateFrom, weekStartDay))
             return false;
 
         return HasMissedRecentOccurrence(habit, dateFrom, weekStartDay);
@@ -276,7 +275,7 @@ public class GetCalendarMonthQueryHandler(
             ? MergeDates(projectedDates, GetPositiveLogDates(child, ctx.DateFrom.Value, ctx.DateTo.Value))
             : projectedDates;
         var isOverdue = ctx.DateFrom.HasValue
-            && DetermineOverdueStatus(child, ctx.DateFrom.Value, projectedDates, ctx.WeekStartDay);
+            && DetermineOverdueStatus(child, ctx.DateFrom.Value, ctx.WeekStartDay);
 
         var isLoggedInRange = ctx.DateFrom.HasValue && ctx.DateTo.HasValue &&
             child.Logs.Any(l => l.Date >= ctx.DateFrom.Value && l.Date <= ctx.DateTo.Value && l.Value > 0);
@@ -328,7 +327,7 @@ public class GetCalendarMonthQueryHandler(
         foreach (var child in lookup[parentId])
         {
             var childDates = GetProjectedDates(child, dateFrom, dateTo, weekStartDay);
-            var childIsOverdue = DetermineOverdueStatus(child, dateFrom, childDates, weekStartDay);
+            var childIsOverdue = DetermineOverdueStatus(child, dateFrom, weekStartDay);
             if (childDates.Count > 0 || childIsOverdue || GetPositiveLogDates(child, dateFrom, dateTo).Count > 0)
                 return true;
             if (HasAnyDescendantDue(child.Id, lookup, dateFrom, dateTo, weekStartDay)) return true;

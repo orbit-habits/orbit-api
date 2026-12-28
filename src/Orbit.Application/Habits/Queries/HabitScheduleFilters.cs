@@ -83,7 +83,7 @@ internal static class HabitScheduleFilters
     internal static List<DateOnly> GetVisibleScheduledDates(
         Habit habit, DateOnly from, DateOnly to, int weekStartDay, HabitScheduleLogFacts? logFacts)
     {
-        var dates = HabitScheduleService.GetScheduledDates(habit, from, to, weekStartDay);
+        var dates = HabitScheduleService.GetPlannedDates(habit, from, to, weekStartDay);
         if (habit.Schedule == HabitSchedule.Flexible)
             dates.RemoveAll(date => logFacts is not null
                 ? logFacts.HasSkipped(habit.Id, date) && !logFacts.HasCompleted(habit.Id, date, date)
