@@ -356,6 +356,18 @@ public partial class AuthControllerTests : IDisposable
     }
 
     [Fact]
+    public async Task Refresh_LostRace_ReturnsConflictSoTheClientTriesAgain()
+    {
+        _sessions.RefreshSessionAsync(RefreshToken, Arg.Any<CancellationToken>())
+            .Returns(Result.Failure<SessionTokens>(ErrorMessages.ConcurrentUpdateConflict));
+
+        var request = new AuthController.RefreshSessionRequest(RefreshToken);
+        var result = await _controller.Refresh(request, CancellationToken.None);
+
+        result.Should().BeAssignableTo<ObjectResult>().Which.StatusCode.Should().Be(409);
+    }
+
+    [Fact]
     public async Task Logout_Success_ReturnsOk()
     {
         _sessions.RevokeSessionAsync(RefreshToken, Arg.Any<CancellationToken>()).Returns(Result.Success());
@@ -475,6 +487,18 @@ public partial class AuthControllerTests : IDisposable
         var result = await _controller.RefreshOperation(request, CancellationToken.None);
 
         result.Should().BeOfType<UnauthorizedObjectResult>();
+    }
+
+    [Fact]
+    public async Task RefreshOperation_LostRace_ReturnsConflict()
+    {
+        _sessions.RefreshSessionAsync(RefreshToken, Arg.Any<CancellationToken>())
+            .Returns(Result.Failure<SessionTokens>(ErrorMessages.ConcurrentUpdateConflict));
+
+        var request = new AuthController.RefreshSessionOperationRequest(RefreshToken);
+        var result = await _controller.RefreshOperation(request, CancellationToken.None);
+
+        result.Should().BeOfType<ConflictObjectResult>();
     }
 
     [Fact]

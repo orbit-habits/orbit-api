@@ -55,6 +55,11 @@ public class AuthSessionService(
             refreshToken));
     }, cancellationToken);
 
+    /// <summary>
+    /// Renews a session. The direct predecessor of the current token is a renewal whose answer got lost: it gets a new token,
+    /// and the current token that its client never received goes to the history. Any other token of the history ends the session.
+    /// A renewal that loses a race to another renewal of the same session gets a conflict, and the session stays alive.
+    /// </summary>
     public async Task<Result<SessionTokens>> RefreshSessionAsync(string refreshToken, CancellationToken cancellationToken = default)
     {
         var nowUtc = DateTime.UtcNow;
@@ -63,6 +68,14 @@ public class AuthSessionService(
         var session = await userSessionRepository.FindOneTrackedAsync(
             s => s.TokenHash == tokenHash,
             cancellationToken: cancellationToken);
+        var lostAnswer = false;
+        if (session is null)
+        {
+            session = await userSessionRepository.FindOneTrackedAsync(
+                s => s.PreviousTokenHash == tokenHash,
+                cancellationToken: cancellationToken);
+            lostAnswer = session is not null;
+        }
 
         if (session is null)
         {
@@ -78,58 +91,34 @@ public class AuthSessionService(
             return Result.Failure<SessionTokens>(ErrorMessages.InvalidSession);
 
         var newRefreshToken = GenerateRefreshToken();
-        var previousToken = UserSessionRefreshToken.Create(session.Id, tokenHash).Value;
-        var rotateResult = session.Rotate(
-            HashToken(newRefreshToken),
-            GetRefreshExpiry(nowUtc),
-            nowUtc);
+        var newTokenHash = HashToken(newRefreshToken);
+        var retiredToken = UserSessionRefreshToken.Create(session.Id, lostAnswer ? session.TokenHash : tokenHash).Value;
+        var rotateResult = lostAnswer
+            ? session.RecoverLostRotation(tokenHash, newTokenHash, GetRefreshExpiry(nowUtc), nowUtc)
+            : session.Rotate(newTokenHash, GetRefreshExpiry(nowUtc), nowUtc);
 
         if (rotateResult.IsFailure)
             return Result.Failure<SessionTokens>(ErrorMessages.InvalidSession);
 
         try
         {
-            await refreshTokenRepository.AddAsync(previousToken, cancellationToken);
+            await refreshTokenRepository.AddAsync(retiredToken, cancellationToken);
             await unitOfWork.SaveChangesAsync(cancellationToken);
         }
         catch (DbUpdateConcurrencyException)
         {
             unitOfWork.DiscardChanges();
-            await RevokeRotatedSessionAsync(session.Id, tokenHash, cancellationToken);
-            return Result.Failure<SessionTokens>(ErrorMessages.InvalidSession);
+            return Result.Failure<SessionTokens>(ErrorMessages.ConcurrentUpdateConflict);
         }
         catch (DbUpdateException exception) when (DbUniqueViolation.IsUniqueViolation(exception))
         {
             unitOfWork.DiscardChanges();
-            await RevokeRotatedSessionAsync(session.Id, tokenHash, cancellationToken);
-            return Result.Failure<SessionTokens>(ErrorMessages.InvalidSession);
+            return Result.Failure<SessionTokens>(ErrorMessages.ConcurrentUpdateConflict);
         }
 
         return Result.Success(new SessionTokens(
             tokenService.GenerateToken(user.Id, user.Email, session.Id),
             newRefreshToken));
-    }
-
-    private async Task RevokeRotatedSessionAsync(Guid sessionId, string previousHash, CancellationToken cancellationToken)
-    {
-        unitOfWork.ResetTracking();
-        try
-        {
-            await ConcurrencyRetry.RunAsync(unitOfWork, async ct =>
-            {
-                var current = await userSessionRepository.GetByIdAsync(sessionId, ct);
-                if (current is null || current.TokenHash == previousHash || current.RevokedAtUtc is not null)
-                    return false;
-                current.Revoke(DateTime.UtcNow);
-                await unitOfWork.SaveChangesAsync(ct);
-                validationCache?.InvalidateUser(current.UserId);
-                return true;
-            }, cancellationToken);
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            unitOfWork.ResetTracking();
-        }
     }
 
     public async Task<Result> RevokeSessionAsync(string refreshToken, CancellationToken cancellationToken = default)
