@@ -166,7 +166,7 @@ public class BulkSkipHabitsCommandHandler(
                 Error: ErrorMessages.HabitNotFound.Message, ErrorCode: ErrorMessages.HabitNotFound.Code);
 
         var check = SkipHabitArgumentChecks.CheckMove(habit, toDate, today);
-        var moved = check.IsSuccess ? habit.MoveOccurrenceTo(toDate, weekStartDay) : check;
+        var moved = check.IsSuccess ? HabitScheduleService.MoveOccurrence(habit, today, toDate, weekStartDay) : check;
         return moved.IsSuccess
             ? new BulkSkipItemResult(Index: index, Status: BulkItemStatus.Success, HabitId: habitId)
             : new BulkSkipItemResult(Index: index, Status: BulkItemStatus.Failed, HabitId: habitId,
@@ -228,7 +228,7 @@ public class BulkSkipHabitsCommandHandler(
         if (habit.Schedule == HabitSchedule.Flexible)
             return await SkipFlexibleAsync(index, habitId, habit, targetDate, weekStartDay, cancellationToken);
 
-        habit.AdvanceDueDate(targetDate, weekStartDay);
+        HabitScheduleService.SkipOccurrence(habit, targetDate, weekStartDay);
         return new BulkSkipItemResult(Index: index, Status: BulkItemStatus.Success, HabitId: habitId);
     }
 

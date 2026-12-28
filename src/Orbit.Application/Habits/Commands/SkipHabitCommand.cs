@@ -185,7 +185,7 @@ public class SkipHabitCommandHandler(
         }
         else
         {
-            var advancement = habit.AdvanceDueDate(targetDate, weekStartDay);
+            var advancement = HabitScheduleService.SkipOccurrence(habit, targetDate, weekStartDay);
             if (advancement.IsFailure)
                 return advancement;
         }

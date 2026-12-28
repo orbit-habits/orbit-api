@@ -240,6 +240,20 @@ public class HabitMetricsCalculatorTests
     }
 
     [Fact]
+    public void Calculate_BadHabitWithNoSlip_RecordEqualsTheRunOfFinishedDays()
+    {
+        var start = Today.AddDays(-20);
+        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring,
+            ValidUserId, "Smoking", FrequencyUnit.Day, 1,
+            IsBadHabit: true, DueDate: start)).Value;
+
+        var metrics = HabitMetricsCalculator.Calculate(habit, Today, 1);
+
+        HabitCleanDays.Count(habit.StartDate, null, null, Today).Should().Be(20);
+        metrics.LongestStreak.Should().Be(20);
+    }
+
+    [Fact]
     public void Calculate_BadHabit_LoggedToday_BreaksStreak()
     {
         var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring,
@@ -359,7 +373,7 @@ public class HabitMetricsCalculatorTests
         var metrics = HabitMetricsCalculator.Calculate(habit, Today, 1);
 
         metrics.CurrentStreak.Should().Be(1);
-        metrics.LongestStreak.Should().Be(1);
+        metrics.LongestStreak.Should().Be(0);
         metrics.WeeklyCompletionRate.Should().Be(100);
         metrics.MonthlyCompletionRate.Should().Be(100);
     }
@@ -386,7 +400,7 @@ public class HabitMetricsCalculatorTests
 
         habit.ScheduledStartDate.Should().Be(newStart);
         metrics.CurrentStreak.Should().Be(1);
-        metrics.LongestStreak.Should().Be(1);
+        metrics.LongestStreak.Should().Be(0);
     }
 
     [Fact]
@@ -438,7 +452,7 @@ public class HabitMetricsCalculatorTests
 
         habit.ScheduledStartDate.Should().Be(newStart);
         metrics.CurrentStreak.Should().Be(2);
-        metrics.LongestStreak.Should().Be(2);
+        metrics.LongestStreak.Should().Be(1);
     }
 
     [Fact]
@@ -483,7 +497,7 @@ public class HabitMetricsCalculatorTests
         var metrics = HabitMetricsCalculator.Calculate(habit, Today, 1);
 
         metrics.CurrentStreak.Should().Be(6);
-        metrics.LongestStreak.Should().Be(6);
+        metrics.LongestStreak.Should().Be(5);
         metrics.WeeklyCompletionRate.Should().Be(100);
         metrics.MonthlyCompletionRate.Should().Be(100);
     }
@@ -502,7 +516,7 @@ public class HabitMetricsCalculatorTests
         var metrics = HabitMetricsCalculator.Calculate(habit, Today, 1);
 
         metrics.CurrentStreak.Should().Be(1);
-        metrics.LongestStreak.Should().Be(1);
+        metrics.LongestStreak.Should().Be(0);
         metrics.WeeklyCompletionRate.Should().Be(100);
         metrics.MonthlyCompletionRate.Should().Be(100);
     }
@@ -522,7 +536,7 @@ public class HabitMetricsCalculatorTests
         var metrics = HabitMetricsCalculator.Calculate(habit, evaluationDate, 1);
 
         metrics.CurrentStreak.Should().Be(2);
-        metrics.LongestStreak.Should().Be(2);
+        metrics.LongestStreak.Should().Be(1);
         metrics.WeeklyCompletionRate.Should().Be(100);
         metrics.MonthlyCompletionRate.Should().Be(100);
     }
@@ -837,16 +851,18 @@ public class HabitMetricsCalculatorTests
     }
 
     [Fact]
-    public void Calculate_BadHabit_LongestStreak_MatchesCurrentWhenNoLogs()
+    public void Calculate_BadHabit_LongestStreak_CountsTheFinishedDaysOfTheRunWhenNoLogs()
     {
         var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring,
             ValidUserId, "Smoking", FrequencyUnit.Day, 1,
             IsBadHabit: true, DueDate: Today)).Value;
 
-        var metrics = HabitMetricsCalculator.Calculate(habit, Today, 1);
+        var today = HabitMetricsCalculator.Calculate(habit, Today, 1);
+        var threeDaysLater = HabitMetricsCalculator.Calculate(habit, Today.AddDays(3), 1);
 
-        metrics.CurrentStreak.Should().Be(1);
-        metrics.LongestStreak.Should().Be(1);
+        today.CurrentStreak.Should().Be(1);
+        today.LongestStreak.Should().Be(0);
+        threeDaysLater.LongestStreak.Should().Be(3);
     }
 
     [Fact]

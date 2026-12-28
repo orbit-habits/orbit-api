@@ -95,6 +95,100 @@ public static class HabitScheduleService
         return dates;
     }
 
+    /// <summary>
+    /// True when the repeat of the habit planned it on <paramref name="target"/>. A recurring habit keeps each day of its repeat
+    /// from its start, also before <see cref="Habit.NextDueDate"/>, so a log, a skip or a move of one day does not hide another
+    /// day, and a person can still log a missed day late. A day that a skip or a move set aside is not planned. What is due or
+    /// late keeps reading <see cref="IsHabitDueOnDate"/>. https://github.com/iSoron/uhabits/discussions/689
+    /// </summary>
+    public static bool IsHabitPlannedOnDate(Habit habit, DateOnly target, int weekStartDay = 1) =>
+        IsHabitDueOnDate(habit, target, weekStartDay) || IsPlannedBeforeDueDate(habit, target, weekStartDay);
+
+    /// <summary>All dates within [from, to] that <see cref="IsHabitPlannedOnDate"/> holds.</summary>
+    public static List<DateOnly> GetPlannedDates(Habit habit, DateOnly from, DateOnly to, int weekStartDay = 1)
+    {
+        if (to.DayNumber - from.DayNumber > AppConstants.MaxReadRangeDays)
+            to = from.AddDays(AppConstants.MaxReadRangeDays);
+
+        var dates = new List<DateOnly>();
+        for (var current = from; current <= to; current = current.AddDays(1))
+        {
+            if (IsHabitPlannedOnDate(habit, current, weekStartDay))
+                dates.Add(current);
+        }
+        return dates;
+    }
+
+    /// <summary>
+    /// A day before the due date of a recurring habit to do, read from the start of its repeat. A legacy habit with no stored
+    /// start has never moved its due date, so it has no such day.
+    /// </summary>
+    private static bool IsPlannedBeforeDueDate(Habit habit, DateOnly target, int weekStartDay) =>
+        habit.Schedule == HabitSchedule.Recurring
+        && !habit.IsBadHabit
+        && habit.ScheduledStartDate.HasValue
+        && target < habit.NextDueDate
+        && !habit.IsSetAside(target)
+        && WasScheduledOnDate(habit, target, weekStartDay);
+
+    /// <summary>
+    /// The day of the plan that a skip of <paramref name="targetDate"/> passes: that day when the habit is due on it, else the
+    /// late turn that the skip clears, the last open due day before it. Call it before the due date moves.
+    /// </summary>
+    public static IReadOnlyList<DateOnly> DaysSkippedBy(Habit habit, DateOnly targetDate, int weekStartDay)
+    {
+        if (habit.Schedule != HabitSchedule.Recurring)
+            return [];
+        if (IsHabitDueOnDate(habit, targetDate, weekStartDay))
+            return [targetDate];
+        for (var date = targetDate.AddDays(-1); date >= OpenFrom(habit) && date >= targetDate.AddDays(-AppConstants.MaxReadRangeDays); date = date.AddDays(-1))
+        {
+            if (IsHabitDueOnDate(habit, date, weekStartDay) && !IsOccurrenceResolved(habit, date, null))
+                return [date];
+        }
+        return [];
+    }
+
+    /// <summary>
+    /// The days of the plan that a move from <paramref name="today"/> to <paramref name="toDate"/> passes: each due day from
+    /// today to the day before <paramref name="toDate"/> with no log, and the late turn that the move takes when today is not
+    /// due. Call it before the due date moves.
+    /// </summary>
+    public static IReadOnlyList<DateOnly> DaysPassedByMove(Habit habit, DateOnly today, DateOnly toDate, int weekStartDay)
+    {
+        if (habit.Schedule != HabitSchedule.Recurring)
+            return [];
+        var passed = new List<DateOnly>();
+        if (!IsHabitDueOnDate(habit, today, weekStartDay))
+            passed.AddRange(DaysSkippedBy(habit, today, weekStartDay));
+        for (var date = today; date < toDate; date = date.AddDays(1))
+        {
+            if (IsHabitDueOnDate(habit, date, weekStartDay) && !IsOccurrenceResolved(habit, date, null))
+                passed.Add(date);
+        }
+        return passed;
+    }
+
+    /// <summary>Skips the due day <paramref name="targetDate"/> of a recurring habit and keeps the day that it passes as set aside.</summary>
+    public static Result SkipOccurrence(Habit habit, DateOnly targetDate, int weekStartDay)
+    {
+        var skipped = DaysSkippedBy(habit, targetDate, weekStartDay);
+        var advancement = habit.AdvanceDueDate(targetDate, weekStartDay);
+        if (advancement.IsSuccess)
+            habit.SetAside(skipped);
+        return advancement;
+    }
+
+    /// <summary>Moves the next occurrence to <paramref name="toDate"/> and keeps the days that the move passes as set aside.</summary>
+    public static Result MoveOccurrence(Habit habit, DateOnly today, DateOnly toDate, int weekStartDay)
+    {
+        var passed = DaysPassedByMove(habit, today, toDate, weekStartDay);
+        var moved = habit.MoveOccurrenceTo(toDate, weekStartDay);
+        if (moved.IsSuccess)
+            habit.SetAside(passed.Where(date => !IsHabitDueOnDate(habit, date, weekStartDay)));
+        return moved;
+    }
+
     public static HashSet<DateOnly> GetUnionScheduledDates(
         IEnumerable<Habit> habits, DateOnly from, DateOnly to, int weekStartDay = 1)
     {
@@ -602,7 +696,10 @@ public static class HabitScheduleService
         if (lookbackStart < OpenFrom(habit))
             lookbackStart = OpenFrom(habit);
 
-        var scheduledDates = GetScheduledDates(habit, lookbackStart, dateTo, weekStartDay);
+        var scheduledDates = lookbackStart < dateFrom
+            ? GetScheduledDates(habit, lookbackStart, dateFrom.AddDays(-1), weekStartDay)
+            : [];
+        scheduledDates.AddRange(GetPlannedDates(habit, dateFrom, dateTo, weekStartDay));
         var completedLogDatesInRange = habit.Logs
             .Where(l => l.Value > 0 && l.Date >= dateFrom && l.Date <= dateTo)
             .Select(l => l.Date);

@@ -78,7 +78,7 @@ public static class HabitMetricsCalculator
                 && (currentStreakLogStart is null || legacyHistoryStart < currentStreakLogStart))
                 currentStreakLogStart = legacyHistoryStart;
         }
-        var longestStreak = CalculateLongestStreak(turns);
+        var longestStreak = CalculateLongestStreak(FinishedForRecord(habit, turns, today));
         var weeklyCompletionRate = CalculateCompletionRate(habit, turns, today, 7);
         var monthlyCompletionRate = CalculateCompletionRate(habit, turns, today, 30);
         var totalCompletions = logDates.Count;
@@ -166,6 +166,19 @@ public static class HabitMetricsCalculator
 
         return streak;
     }
+
+    /// <summary>
+    /// The turns that the record of the habit counts. For a habit to avoid, a turn of one day counts only when that day ends, as
+    /// the clean days of <see cref="HabitCleanDays.Count"/> do, so the record never passes a run that never stopped.
+    /// A turn after the end date stays as <see cref="HabitTurns.CountedNewestFirst"/> gives it.
+    /// </summary>
+    private static List<HabitTurn> FinishedForRecord(Habit habit, List<HabitTurn> turns, DateOnly today) =>
+        habit.IsBadHabit
+            ? turns.Select(turn => turn.State == HabitTurnState.Done && turn.Start == turn.End && turn.End >= today
+                && !(turn.Start > habit.EndDate)
+                ? turn with { State = HabitTurnState.Open }
+                : turn).ToList()
+            : turns;
 
     private static int CalculateLongestStreak(List<HabitTurn> turns)
     {

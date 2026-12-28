@@ -144,6 +144,12 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
     /// </summary>
     public IReadOnlyList<int> MonthDays { get; private set; } = [];
 
+    /// <summary>
+    /// The days of the plan of a recurring habit that a skip or a move set aside, sorted. A past day read from the plan
+    /// is skipped on such a day and not missed. A skip from before this list has no day here.
+    /// </summary>
+    public IReadOnlyList<DateOnly> SetAsideDates { get; private set; } = [];
+
     public Guid? ParentHabitId { get; private set; }
 
     private readonly List<HabitLog> _logs = [];
@@ -206,6 +212,7 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
         IsCompleted = snapshot.IsCompleted,
         Days = snapshot.Days.ToList(),
         MonthDays = snapshot.MonthDays.ToList(),
+        SetAsideDates = snapshot.SetAsideDates.ToList(),
         Title = string.Empty
     };
 
@@ -249,6 +256,7 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
         IsCompleted = candidate.IsCompleted;
         Days = candidate.Days.ToList();
         MonthDays = candidate.MonthDays.ToList();
+        SetAsideDates = candidate.SetAsideDates.ToList();
     }
 
     public static Result<Habit> Create(HabitCreateParams p)
@@ -758,6 +766,18 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
         ? Result.Failure(DomainErrors.CannotSkipGeneralHabit)
         : Result.Success();
 
+    /// <summary>Keeps <paramref name="dates"/> as days that a skip or a move set aside.</summary>
+    public void SetAside(IEnumerable<DateOnly> dates)
+    {
+        var kept = SetAsideDates.Union(dates).Order().ToList();
+        if (kept.Count == SetAsideDates.Count)
+            return;
+        SetAsideDates = kept;
+        UpdatedAtUtc = DateTime.UtcNow;
+    }
+
+    public bool IsSetAside(DateOnly date) => SetAsideDates.Contains(date);
+
     public Result<HabitLog> SkipFlexible(DateOnly date)
     {
         if (Schedule != HabitSchedule.Flexible)
@@ -788,6 +808,8 @@ public class Habit : Entity, ITimestamped, ISoftDeletable
             log.SoftDelete();
         }
 
+        if (skip.SetAsideDates.Count > 0)
+            SetAsideDates = SetAsideDates.Except(skip.SetAsideDates).ToList();
         NextDueDate = skip.PreviousDueDate;
         ScheduledStartDate = skip.PreviousScheduledStartDate;
         MovedOccurrenceDate = skip.PreviousMovedOccurrenceDate;

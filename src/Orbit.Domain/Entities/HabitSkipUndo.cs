@@ -14,6 +14,9 @@ public class HabitSkipUndo : Entity
     public DateTime ExpectedUpdatedAtUtc { get; private set; }
     public string ExpectedLogState { get; private set; } = string.Empty;
     public bool IsUndone { get; private set; }
+    /// <summary>The days that this skip set aside on the habit. An undo gives them back to the plan.</summary>
+    public IReadOnlyList<DateOnly> SetAsideDates { get; private set; } = [];
+    private IReadOnlyList<DateOnly> _setAsideBefore = [];
 
     private HabitSkipUndo() { }
 
@@ -30,7 +33,8 @@ public class HabitSkipUndo : Entity
             PreviousDueDate = habit.NextDueDate,
             PreviousScheduledStartDate = habit.ScheduledStartDate,
             PreviousMovedOccurrenceDate = habit.MovedOccurrenceDate,
-            PreviousIsCompleted = habit.IsCompleted
+            PreviousIsCompleted = habit.IsCompleted,
+            _setAsideBefore = habit.SetAsideDates.ToList()
         });
     }
 
@@ -42,6 +46,7 @@ public class HabitSkipUndo : Entity
         ExpectedUpdatedAtUtc = habit.UpdatedAtUtc;
         SkipLogId = skipLogId;
         ExpectedLogState = logState;
+        SetAsideDates = habit.SetAsideDates.Except(_setAsideBefore).ToList();
     }
 
     public Result CheckUndo(Habit habit, string logState)

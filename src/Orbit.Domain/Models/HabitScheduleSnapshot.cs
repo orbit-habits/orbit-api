@@ -24,6 +24,9 @@ public sealed record HabitScheduleSnapshot(
     IReadOnlyList<int> MonthDays,
     DateOnly? MovedOccurrenceDate)
 {
+    /// <summary>The days of the plan that a skip or a move set aside. See <see cref="Habit.SetAsideDates"/>.</summary>
+    public IReadOnlyList<DateOnly> SetAsideDates { get; init; } = [];
+
     public static HabitScheduleSnapshot FromHabit(Habit habit) => new(
         habit.Id,
         habit.ParentHabitId,
@@ -43,5 +46,8 @@ public sealed record HabitScheduleSnapshot(
         habit.Schedule,
         habit.StartDate,
         habit.MonthDays.ToList(),
-        habit.MovedOccurrenceDate);
+        habit.MovedOccurrenceDate)
+    {
+        SetAsideDates = habit.SetAsideDates.ToList()
+    };
 }
