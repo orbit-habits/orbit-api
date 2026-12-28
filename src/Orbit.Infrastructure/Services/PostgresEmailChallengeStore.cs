@@ -30,6 +30,8 @@ public sealed class PostgresEmailChallengeStore(
         {
             var nowAtUtc = clock.GetUtcNow().UtcDateTime;
             var row = await FindAsync(operation.ToString(), subject, cancellationToken);
+            if (row is not null && row.IsLocked(nowAtUtc))
+                return Result.Failure<string>(LockedError(row, nowAtUtc));
             if (fixedCode is null && row is not null && nowAtUtc - row.IssuedAtUtc < TimeSpan.FromSeconds(60))
                 return Result.Failure<string>(ErrorMessages.CodeRequestCooldown);
             var code = fixedCode ?? RandomNumberGenerator.GetInt32(100000, 1000000)
@@ -54,60 +56,63 @@ public sealed class PostgresEmailChallengeStore(
         {
             var nowAtUtc = clock.GetUtcNow().UtcDateTime;
             var row = await FindAsync(operation.ToString(), subject, cancellationToken);
-            if (row is not null && row.AttemptWindowEndsAtUtc > nowAtUtc && row.Attempts >= AppConstants.MaxVerificationAttempts)
-                return Result.Failure<EmailChallengeConfirmation>(ErrorMessages.TooManyCodeAttempts);
+            if (row is not null && row.IsLocked(nowAtUtc))
+                return Result.Failure<EmailChallengeConfirmation>(LockedError(row, nowAtUtc));
             if (row is null || row.Consumed || row.ExpiresAtUtc <= nowAtUtc)
                 return Result.Failure<EmailChallengeConfirmation>(ExpiredError(operation));
-            if (row.AttemptWindowEndsAtUtc <= nowAtUtc)
-            {
-                row.ResetExpiredAttempts(nowAtUtc);
-                await db.SaveChangesAsync(cancellationToken);
-            }
+            if (row.IsSpent)
+                return Result.Failure<EmailChallengeConfirmation>(ErrorMessages.CodeAttemptsUsed());
             if (!row.Matches(Hash(operation.ToString(), subject, code)))
             {
                 if (db.Database.IsRelational())
                 {
-                    var changed = await db.EmailChallenges
-                        .Where(candidate => candidate.Id == row.Id && !candidate.Consumed
-                            && candidate.Attempts < AppConstants.MaxVerificationAttempts
-                            && candidate.ExpiresAtUtc > nowAtUtc)
-                        .ExecuteUpdateAsync(setters => setters.SetProperty(candidate => candidate.Attempts,
-                            candidate => candidate.Attempts + 1)
+                    var windowEndsAtUtc = nowAtUtc.Add(EmailChallenge.AttemptWindow);
+                    var changed = await Usable(row.Id, nowAtUtc)
+                        .ExecuteUpdateAsync(setters => setters
+                            .SetProperty(candidate => candidate.Attempts,
+                                candidate => candidate.AttemptWindowEndsAtUtc <= nowAtUtc ? 1 : candidate.Attempts + 1)
                             .SetProperty(candidate => candidate.AttemptWindowEndsAtUtc,
-                                nowAtUtc.AddMinutes(AppConstants.VerificationAttemptWindowMinutes)), cancellationToken);
-                    if (changed == 0)
-                        return Result.Failure<EmailChallengeConfirmation>(ErrorMessages.TooManyCodeAttempts);
+                                candidate => candidate.AttemptWindowEndsAtUtc <= nowAtUtc ? windowEndsAtUtc : candidate.AttemptWindowEndsAtUtc)
+                            .SetProperty(candidate => candidate.CodeAttempts, candidate => candidate.CodeAttempts + 1), cancellationToken);
                     await db.Entry(row).ReloadAsync(cancellationToken);
+                    if (changed == 0)
+                        return Result.Failure<EmailChallengeConfirmation>(row.IsLocked(nowAtUtc)
+                            ? LockedError(row, nowAtUtc)
+                            : row.IsSpent ? ErrorMessages.CodeAttemptsUsed() : ExpiredError(operation));
                 }
                 else
                 {
                     row.RecordFailedAttempt(nowAtUtc);
                     await db.SaveChangesAsync(cancellationToken);
                 }
-                return Result.Failure<EmailChallengeConfirmation>(operation switch
+                if (row.IsLocked(nowAtUtc))
+                    return Result.Failure<EmailChallengeConfirmation>(LockedError(row, nowAtUtc));
+                var attemptsLeft = Math.Max(0, EmailChallenge.MaxCodeAttempts - row.CodeAttempts);
+                return Result.Failure<EmailChallengeConfirmation>((operation switch
                 {
-                    EmailChallengeOperation.AccountDeletion => ErrorMessages.InvalidDeletionCode.Format(AppConstants.MaxVerificationAttempts - row.Attempts),
-                    EmailChallengeOperation.ApiKeyManagement => ErrorMessages.InvalidApiKeyCreationCode.Format(AppConstants.MaxVerificationAttempts - row.Attempts),
+                    EmailChallengeOperation.AccountDeletion => ErrorMessages.InvalidDeletionCode.Format(attemptsLeft),
+                    EmailChallengeOperation.ApiKeyManagement => ErrorMessages.InvalidApiKeyCreationCode.Format(attemptsLeft),
                     _ => ErrorMessages.InvalidVerificationCode,
-                });
+                }).WithField(ErrorFieldNames.AttemptsLeft, attemptsLeft));
             }
-            if (consume)
+            if (db.Database.IsRelational())
             {
-                if (db.Database.IsRelational())
-                {
-                    var changed = await db.EmailChallenges
-                        .Where(candidate => candidate.Id == row.Id && !candidate.Consumed
-                            && candidate.Attempts < AppConstants.MaxVerificationAttempts
-                            && candidate.ExpiresAtUtc > nowAtUtc)
-                        .ExecuteUpdateAsync(setters => setters.SetProperty(candidate => candidate.Consumed, true), cancellationToken);
-                    if (changed == 0)
-                        return Result.Failure<EmailChallengeConfirmation>(ExpiredError(operation));
-                }
-                else
-                {
+                var changed = await Usable(row.Id, nowAtUtc)
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(candidate => candidate.Consumed, candidate => consume || candidate.Consumed)
+                        .SetProperty(candidate => candidate.Attempts, 0)
+                        .SetProperty(candidate => candidate.CodeAttempts, 0)
+                        .SetProperty(candidate => candidate.AttemptWindowEndsAtUtc, nowAtUtc), cancellationToken);
+                if (changed == 0)
+                    return Result.Failure<EmailChallengeConfirmation>(ExpiredError(operation));
+                await db.Entry(row).ReloadAsync(cancellationToken);
+            }
+            else
+            {
+                row.ClearAttempts(nowAtUtc);
+                if (consume)
                     row.Consume();
-                    await db.SaveChangesAsync(cancellationToken);
-                }
+                await db.SaveChangesAsync(cancellationToken);
             }
             return Result.Success(new EmailChallengeConfirmation(row.ExpiresAtUtc - nowAtUtc));
         }, cancellationToken);
@@ -183,6 +188,19 @@ public sealed class PostgresEmailChallengeStore(
             await unitOfWork.AcquireAdvisoryLockAsync($"email-challenge:{operation}:{subject}", token);
             return await action();
         }, cancellationToken);
+
+    /// <summary>The code that the person can still try: not used, not expired, not dead and not under the lock of the window.</summary>
+    private IQueryable<EmailChallenge> Usable(Guid id, DateTime nowAtUtc) => db.EmailChallenges.Where(candidate => candidate.Id == id
+        && !candidate.Consumed && candidate.ExpiresAtUtc > nowAtUtc
+        && candidate.CodeAttempts < EmailChallenge.MaxCodeAttempts
+        && !(candidate.AttemptWindowEndsAtUtc > nowAtUtc && candidate.Attempts >= EmailChallenge.MaxWindowAttempts));
+
+    private static AppError LockedError(EmailChallenge row, DateTime nowAtUtc)
+    {
+        var seconds = (int)Math.Ceiling(row.LockRemaining(nowAtUtc).TotalSeconds);
+        return ErrorMessages.TooManyCodeAttempts.Format((seconds + 59) / 60)
+            .WithField(ErrorFieldNames.RetryAfterSeconds, seconds);
+    }
 
     private static AppError ExpiredError(EmailChallengeOperation operation) => operation switch
     {

@@ -235,24 +235,26 @@ public class ConfirmAccountDeletionCommandHandlerTests
     }
 
     [Fact]
-    public async Task Handle_AttemptBudgetSurvivesResend_LocksAfterMaxAcrossNewCodes()
+    public async Task Handle_NewCodeAfterAThirdWrongTry_DeactivatesWithTheCorrectCode()
     {
         var user = User.Create("Test", TestEmail).Value;
         SetupUser(user);
 
+        SetupDeletionCode(TestEmail, "123456");
         for (var attempt = 0; attempt < 3; attempt++)
         {
-            SetupDeletionCode(TestEmail, "123456");
             var wrong = await _handler.Handle(new ConfirmAccountDeletionCommand(UserId, "999999"), CancellationToken.None);
             wrong.Error.Should().Be(ErrorMessages.InvalidDeletionCode.Format(AppConstants.MaxVerificationAttempts - attempt - 1).Message);
         }
+        var dead = await _handler.Handle(new ConfirmAccountDeletionCommand(UserId, "123456"), CancellationToken.None);
+        dead.ErrorCode.Should().Be(ErrorCodes.CodeExpired);
+        user.IsDeactivated.Should().BeFalse();
 
         SetupDeletionCode(TestEmail, "123456");
         var result = await _handler.Handle(new ConfirmAccountDeletionCommand(UserId, "123456"), CancellationToken.None);
 
-        result.IsFailure.Should().BeTrue();
-        result.Error.Should().Be(ErrorMessages.TooManyCodeAttempts.Message);
-        user.IsDeactivated.Should().BeFalse();
+        result.IsSuccess.Should().BeTrue();
+        user.IsDeactivated.Should().BeTrue();
     }
 
     [Fact]
@@ -287,14 +289,14 @@ public class ConfirmAccountDeletionCommandHandlerTests
         SetupUser(user);
         SetupDeletionCode(TestEmail, "123456");
 
-        ChallengeTestDatabase.For(_cache).SetAttempts($"delete:{TestEmail}", 3);
+        ChallengeTestDatabase.For(_cache).SetAttempts($"delete:{TestEmail}", 10);
 
         var command = new ConfirmAccountDeletionCommand(UserId, "123456");
 
         var result = await _handler.Handle(command, CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
-        result.Error.Should().Be(ErrorMessages.TooManyCodeAttempts.Message);
+        result.ErrorCode.Should().Be(ErrorCodes.TooManyAttempts);
         user.IsDeactivated.Should().BeFalse();
         await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }

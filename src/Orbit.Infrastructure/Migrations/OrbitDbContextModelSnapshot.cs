@@ -1055,6 +1055,9 @@ namespace Orbit.Infrastructure.Migrations
                         .IsConcurrencyToken()
                         .HasColumnType("integer");
 
+                    b.Property<int>("CodeAttempts")
+                        .HasColumnType("integer");
+
                     b.Property<byte[]>("CodeHash")
                         .IsRequired()
                         .HasColumnType("bytea");

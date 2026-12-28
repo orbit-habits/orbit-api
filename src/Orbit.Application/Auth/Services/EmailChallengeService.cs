@@ -1,3 +1,4 @@
+using Orbit.Application.Common;
 using Orbit.Domain.Common;
 
 namespace Orbit.Application.Auth.Services;
@@ -24,7 +25,7 @@ public sealed class EmailChallengeService(IEmailChallengeStore store)
         CancellationToken cancellationToken = default)
     {
         var result = await store.ConfirmAsync(operation, email, code, consume: false, cancellationToken);
-        return result.IsSuccess ? Result.Success() : Result.Failure(result.Error, result.ErrorCode);
+        return result.IsSuccess ? Result.Success() : result.PropagateError();
     }
 
     public Task AuthorizeOnceAsync(EmailChallengeOperation operation, Guid userId, TimeSpan lifetime) =>

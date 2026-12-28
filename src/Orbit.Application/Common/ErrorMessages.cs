@@ -77,6 +77,13 @@ public static class ErrorMessages
     public static readonly AppError VerificationCodeExpired = From(ErrorCodes.CodeExpired);
     public static readonly AppError DeletionCodeExpired = From(ErrorCodes.CodeExpired);
     public static readonly AppError TooManyCodeAttempts = From(ErrorCodes.TooManyAttempts);
+
+    /// <summary>
+    /// A code with 3 wrong tries keeps <see cref="ErrorCodes.CodeExpired"/>, which the installed phone apps show
+    /// with the way to a new code, and says why in its message.
+    /// </summary>
+    public static AppError CodeAttemptsUsed() => new AppError(ErrorCodes.CodeExpired, ErrorCopy.English(ErrorCodes.CodeAttemptsUsed))
+        .WithField(ErrorFieldNames.AttemptsLeft, 0);
     public static readonly AppError InvalidVerificationCode = From(ErrorCodes.InvalidVerificationCode);
     public static readonly AppError InvalidDeletionCode = FromCounted(ErrorCodes.InvalidVerificationCode);
     public static readonly AppError ApiKeyCreationCodeExpired = From(ErrorCodes.CodeExpired);

@@ -16,6 +16,9 @@ public class Result
     /// </summary>
     public IReadOnlyList<object?> ErrorArgs { get; }
 
+    /// <summary>The numbers of <see cref="AppError.Fields"/>, which the error body carries beside the message.</summary>
+    public IReadOnlyDictionary<string, int>? ErrorFields { get; init; }
+
     protected Result(bool isSuccess, string error, string? errorCode = null, IReadOnlyList<object?>? errorArgs = null)
     {
         if (isSuccess && error != string.Empty)
@@ -33,11 +36,11 @@ public class Result
     public static Result Success() => new(true, string.Empty);
     public static Result<T> Success<T>(T value) => new(value, true, string.Empty);
     public static Result Failure(string error) => new(false, error);
-    public static Result Failure(string error, string? errorCode, IReadOnlyList<object?>? errorArgs = null) => new(false, error, errorCode, errorArgs);
-    public static Result Failure(AppError error) => new(false, error.Message, error.Code, error.Args);
+    public static Result Failure(string error, string? errorCode, IReadOnlyList<object?>? errorArgs = null, IReadOnlyDictionary<string, int>? errorFields = null) => new(false, error, errorCode, errorArgs) { ErrorFields = errorFields };
+    public static Result Failure(AppError error) => new(false, error.Message, error.Code, error.Args) { ErrorFields = error.Fields };
     public static Result<T> Failure<T>(string error) => new(default, false, error);
-    public static Result<T> Failure<T>(string error, string? errorCode, IReadOnlyList<object?>? errorArgs = null) => new(default, false, error, errorCode, errorArgs);
-    public static Result<T> Failure<T>(AppError error) => new(default, false, error.Message, error.Code, error.Args);
+    public static Result<T> Failure<T>(string error, string? errorCode, IReadOnlyList<object?>? errorArgs = null, IReadOnlyDictionary<string, int>? errorFields = null) => new(default, false, error, errorCode, errorArgs) { ErrorFields = errorFields };
+    public static Result<T> Failure<T>(AppError error) => new(default, false, error.Message, error.Code, error.Args) { ErrorFields = error.Fields };
     public static Result PayGateFailure(string error, IReadOnlyList<object?>? errorArgs = null) => new(false, error, PayGateErrorCode, errorArgs);
     public static Result<T> PayGateFailure<T>(string error) => new(default, false, error, PayGateErrorCode);
 }

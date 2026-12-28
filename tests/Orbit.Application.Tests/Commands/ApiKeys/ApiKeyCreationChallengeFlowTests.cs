@@ -96,7 +96,7 @@ public class ApiKeyCreationChallengeFlowTests
     }
 
     [Fact]
-    public async Task Confirm_WrongCodeThreeTimes_FourthAttemptIsExhausted()
+    public async Task Confirm_WrongCodeThreeTimes_KillsTheCode()
     {
         await RequestChallenge();
 
@@ -115,8 +115,8 @@ public class ApiKeyCreationChallengeFlowTests
             CancellationToken.None);
 
         exhausted.IsFailure.Should().BeTrue();
-        exhausted.ErrorCode.Should().Be(ErrorCodes.TooManyAttempts);
-        exhausted.Error.Should().Be(ErrorMessages.TooManyCodeAttempts.Message);
+        exhausted.ErrorCode.Should().Be(ErrorCodes.CodeExpired);
+        exhausted.ErrorFields!["attemptsLeft"].Should().Be(0);
     }
 
     [Fact]

@@ -342,9 +342,9 @@ public sealed class HeldWriteRevisionTests
         locked.Error.Should().Be("invalid_revision");
         JsonElement.DeepEquals(stored, original).Should().BeTrue();
         var check = await ((IArgumentCheckTool)tool).CheckArgumentsAsync(original, context.UserId, CancellationToken.None);
-        check.Error.Should().Be(ErrorMessages.TooManyCodeAttempts.Message);
+        check.Error.Should().Be("That code had 3 wrong tries, so ask me for another.");
         var confirmation = (await context.Challenges.ConfirmAsync(EmailChallengeOperation.AccountDeletion, email, context.DeletionCode));
-        confirmation.Error.Should().Be(ErrorMessages.TooManyCodeAttempts.Message);
+        confirmation.Error.Should().Be("That code had 3 wrong tries, so ask me for another.");
         context.Commands.Should().BeEmpty();
     }
 
@@ -382,9 +382,9 @@ public sealed class HeldWriteRevisionTests
         }
 
         (await context.Challenges.CheckConfirmationAsync(operation, email, code))
-            .Error.Should().Be(ErrorMessages.TooManyCodeAttempts.Message);
+            .Error.Should().Be("That code had 3 wrong tries, so ask me for another.");
         (await context.Challenges.ConfirmAsync(operation, email, code))
-            .Error.Should().Be(ErrorMessages.TooManyCodeAttempts.Message);
+            .Error.Should().Be("That code had 3 wrong tries, so ask me for another.");
     }
 
     [Theory]
