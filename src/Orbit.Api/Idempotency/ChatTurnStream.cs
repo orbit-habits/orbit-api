@@ -15,6 +15,7 @@ using Orbit.Application.Chat.Validators;
 using Orbit.Application.Common;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Interfaces;
+using Orbit.Domain.Models;
 
 namespace Orbit.Api.Idempotency;
 
@@ -29,19 +30,20 @@ public sealed class ChatTurnStream(
         if (await ChatInputValidation.ValidateAsync(command, transportToken) is { } inputError)
             return inputError;
         var candidate = ChatTurn.Create(command.UserId, ChatTurnIdentity.HashKey(key), ChatTurnIdentity.Fingerprint(command),
-            timeProvider.GetUtcNow().UtcDateTime.Add(options.Value.Timeout));
+            timeProvider.GetUtcNow().UtcDateTime.Add(options.Value.Timeout * 2));
         var (turn, claimed) = await store.ClaimAsync(candidate, transportToken);
         if (!ChatTurnIdentity.Matches(turn.Fingerprint, command))
             return new ConflictObjectResult(new { code = "CHAT_TURN_KEY_CONFLICT", error = await ChatErrorLocalization.MessageAsync(http, "CHAT_TURN_KEY_CONFLICT", "The turn key belongs to another payload.") });
 
         var connected = true;
-        async Task Write(string json)
+        Task Write(string json) => WriteFrame($"data: {json}\n\n");
+        async Task WriteFrame(string frame)
         {
             if (!connected)
                 return;
             try
             {
-                await http.Response.WriteAsync($"data: {json}\n\n", transportToken);
+                await http.Response.WriteAsync(frame, transportToken);
                 await http.Response.Body.FlushAsync(transportToken);
             }
             catch (Exception exception) when (exception is IOException or OperationCanceledException or ObjectDisposedException)
@@ -72,21 +74,21 @@ public sealed class ChatTurnStream(
             return new EmptyResult();
         }
 
-        using var turnDeadline = new CancellationTokenSource(options.Value.Timeout, timeProvider);
-        using var execution = CancellationTokenSource.CreateLinkedTokenSource(drain.ExecutionDeadline, turnDeadline.Token);
-        using var aiDeadline = AiCallDeadline.Bind(execution.Token);
         var partition = $"user:{command.UserId}";
         DateTime? leaseEndAtUtc = null;
         ChatStreamEvent terminal;
+        using var turnDeadline = new CancellationTokenSource(options.Value.Timeout * 2, timeProvider);
+        using var execution = CancellationTokenSource.CreateLinkedTokenSource(drain.ExecutionDeadline, turnDeadline.Token);
+        using var aiDeadline = AiCallDeadline.Bind(execution.Token);
         try
         {
-            var lease = await limits.TryAcquireLeaseAsync(ConcurrentChatLimitFilter.PolicyName, partition,
-                AppConstants.MaxConcurrentChatRequestsPerUser, TimeSpan.FromMinutes(5), execution.Token);
+            var lease = await WaitForLeaseAsync(partition, () => WriteFrame(": waiting\n\n"), execution.Token);
             if (!lease.Allowed)
                 terminal = await ChatErrorLocalization.FailureAsync(http, 429, ErrorMessages.TooManyRequests.Code, ErrorMessages.TooManyRequests.Message);
             else
             {
                 leaseEndAtUtc = lease.WindowEndsAtUtc;
+                turnDeadline.CancelAfter(options.Value.Timeout);
                 var result = await mediator.Send(command with
                 {
                     TurnId = turn.Id,
@@ -126,6 +128,34 @@ public sealed class ChatTurnStream(
         await Write(json);
         return new EmptyResult();
     }
+
+    /// <summary>
+    /// One account runs one reply at a time. A turn that another device sends while that reply streams waits for the
+    /// lease instead of failing, and an SSE comment keeps the client's silence limit from ending the wait:
+    /// https://github.com/orbit-habits/orbit-tickets/issues/3218
+    /// </summary>
+    private async Task<DistributedRateLimitDecision> WaitForLeaseAsync(string partition, Func<Task> keepAlive, CancellationToken cancellationToken)
+    {
+        var waitEndsAtUtc = timeProvider.GetUtcNow().UtcDateTime.Add(options.Value.Timeout);
+        var nextKeepAliveAtUtc = timeProvider.GetUtcNow().UtcDateTime.Add(LeaseKeepAliveInterval);
+        while (true)
+        {
+            var lease = await limits.TryAcquireLeaseAsync(ConcurrentChatLimitFilter.PolicyName, partition,
+                AppConstants.MaxConcurrentChatRequestsPerUser, TimeSpan.FromMinutes(5), cancellationToken);
+            var now = timeProvider.GetUtcNow().UtcDateTime;
+            if (lease.Allowed || now >= waitEndsAtUtc)
+                return lease;
+            if (now >= nextKeepAliveAtUtc)
+            {
+                await keepAlive();
+                nextKeepAliveAtUtc = now.Add(LeaseKeepAliveInterval);
+            }
+            await Task.Delay(LeasePollInterval, timeProvider, cancellationToken);
+        }
+    }
+
+    private static readonly TimeSpan LeasePollInterval = TimeSpan.FromMilliseconds(250);
+    private static readonly TimeSpan LeaseKeepAliveInterval = TimeSpan.FromSeconds(15);
 
     private static async Task<ChatStreamEvent> InterruptedAsync(HttpContext http, Guid turnId) =>
         (await ChatErrorLocalization.FailureAsync(http, 503, "CHAT_TURN_INTERRUPTED",

@@ -16,6 +16,7 @@ using Orbit.Api.Extensions;
 using Orbit.Api.Hosting;
 using Orbit.Api.Idempotency;
 using Orbit.Api.Middleware;
+using Orbit.Api.RateLimiting;
 using Orbit.Application.Chat;
 using Orbit.Application.Chat.Commands;
 using Orbit.Application.Chat.Models;
@@ -308,6 +309,53 @@ public sealed class ChatTurnStreamTests(Xunit.Abstractions.ITestOutputHelper out
         response.GetProperty("aiMessage").GetString().Should().EndWith("\n\n- Water (Morning, 2 of 2) → Agua");
         Events(retry).Last().GetRawText().Should().Be(final.GetRawText());
         await ModelCalled(model, 1);
+    }
+
+    [Fact]
+    public async Task TurnOfAnotherDevice_WhileAReplyStreams_WaitsForThatReplyThenAnswers()
+    {
+        var userId = Guid.NewGuid();
+        using var services = RealTurns(userId);
+        var held = 0;
+        var limits = services.Provider.GetRequiredService<IDistributedRateLimitService>();
+        limits.TryAcquireLeaseAsync(ConcurrentChatLimitFilter.PolicyName, $"user:{userId}", AppConstants.MaxConcurrentChatRequestsPerUser,
+                Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
+            .Returns(_ => new DistributedRateLimitDecision(Interlocked.CompareExchange(ref held, 1, 0) == 0, 1, 1, DateTime.UtcNow.AddMinutes(5)));
+        limits.ReleaseLeaseAsync(ConcurrentChatLimitFilter.PolicyName, $"user:{userId}", Arg.Any<DateTime>(), Arg.Any<CancellationToken>())
+            .Returns(_ => { Interlocked.Exchange(ref held, 0); return Task.CompletedTask; });
+        var model = Model(services);
+        var firstEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var order = new List<string>();
+        ModelReturns(model, async call =>
+        {
+            var message = call.Arg<AiToolRequest>().UserMessage.Contains("Plan my morning", StringComparison.Ordinal) ? "Plan my morning" : "Beta two";
+            lock (order) order.Add(message);
+            if (message == "Plan my morning")
+            {
+                firstEntered.TrySetResult();
+                await finishFirst.Task.WaitAsync(call.Arg<CancellationToken>());
+            }
+            return Text($"Answer to {message}");
+        });
+
+        var phone = CreateController(services, userId, "phone-turn");
+        var phoneTurn = phone.ProcessChatStream("Plan my morning", null, null, default);
+        await firstEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var browser = CreateController(services, userId, "browser-turn");
+        var browserTurn = browser.ProcessChatStream("Beta two", null, null, default);
+        await Task.Delay(TimeSpan.FromMilliseconds(600));
+
+        browserTurn.IsCompleted.Should().BeFalse("the second turn waits while the first reply streams");
+        finishFirst.TrySetResult();
+        await Task.WhenAll(phoneTurn, browserTurn).WaitAsync(TimeSpan.FromSeconds(10));
+
+        var answered = Events(browser).Last();
+        answered.GetProperty("type").GetString().Should().Be("final", answered.GetRawText());
+        answered.GetProperty("response").GetProperty("aiMessage").GetString().Should().Contain("Answer to Beta two");
+        Events(phone).Last().GetProperty("type").GetString().Should().Be("final");
+        order.Should().Equal("Plan my morning", "Beta two");
+        held.Should().Be(0);
     }
 
     [Fact]
