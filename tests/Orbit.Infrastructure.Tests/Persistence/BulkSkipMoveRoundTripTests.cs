@@ -85,6 +85,126 @@ public class BulkSkipMoveRoundTripTests
         $"{typeof(BulkUndoSkipHabitsCommand).FullName}:{hundredUndos.IdempotencyFingerprint}".Length.Should().BeLessThanOrEqualTo(256);
     }
 
+    [Fact]
+    public Task MoveFromALaterDay_KeepsToday_OnSqlite() => OnSqlite(RunMoveFromALaterDay);
+
+    [PostgresFact]
+    public Task MoveFromALaterDay_KeepsToday_OnPostgres() => PostgresTestDatabase.WithDatabase(RunMoveFromALaterDay);
+
+    [Fact]
+    public Task MoveFromAnEarlierDay_KeepsToday_OnSqlite() => OnSqlite(RunMoveFromAnEarlierDay);
+
+    [Fact]
+    public Task MoveFromToday_SendsTheNextTurnToTheChosenDay_OnSqlite() => OnSqlite(RunMoveFromToday);
+
+    [Fact]
+    public Task MoveFromALaterDayToADayOffThePattern_KeepsTodayAndHoldsThatDay_OnSqlite() => OnSqlite(RunWeeklyMoveFromALaterDay);
+
+    private static async Task OnSqlite(Func<OrbitDbContext, Task> run)
+    {
+        using var factory = new SqliteOrbitDbContextFactory();
+        await run(factory.Context);
+    }
+
+    /// <summary>A daily habit due each day. The person opens tomorrow and moves that turn to a later day.</summary>
+    private static async Task RunMoveFromALaterDay(OrbitDbContext db)
+    {
+        var scenario = new Scenario(db);
+        var toThird = scenario.Add(HabitSchedule.Recurring, FrequencyUnit.Day, 1, Today);
+        var toSecond = scenario.Add(HabitSchedule.Recurring, FrequencyUnit.Day, 1, Today);
+        var skipIds = new[] { Guid.NewGuid(), Guid.NewGuid() };
+
+        var moved = await scenario.Skip(new BulkSkipItem(toThird.Id, Today.AddDays(1), skipIds[0], Today.AddDays(3)),
+            new BulkSkipItem(toSecond.Id, Today.AddDays(1), skipIds[1], Today.AddDays(2)));
+
+        moved.Value.Results.Should().OnlyContain(item => item.Status == BulkItemStatus.Success);
+        DueDays(await scenario.Reload(toThird.Id)).Should().Equal(Today, Today.AddDays(3), Today.AddDays(4), Today.AddDays(5));
+        DueDays(await scenario.Reload(toSecond.Id)).Should().Equal(Today, Today.AddDays(2), Today.AddDays(3), Today.AddDays(4), Today.AddDays(5));
+        (await SkippedDays(db, toThird.Id)).Should().Equal([Today.AddDays(1)], "the receipt of the move skips the turn that it moved, not today");
+        var logged = await scenario.Reload(toThird.Id);
+        logged.Log(Today).IsSuccess.Should().BeTrue();
+        logged.NextDueDate.Should().Be(Today.AddDays(3), "a check of today goes past the days that the move took");
+
+        var undone = await scenario.Undo((toThird.Id, skipIds[0]), (toSecond.Id, skipIds[1]));
+
+        undone.Value.Results.Should().OnlyContain(item => item.Status == BulkItemStatus.Success);
+        DueDays(await scenario.Reload(toThird.Id)).Should().Equal(Enumerable.Range(0, 6).Select(Today.AddDays));
+        DueDays(await scenario.Reload(toSecond.Id)).Should().Equal(Enumerable.Range(0, 6).Select(Today.AddDays));
+    }
+
+    /// <summary>The person opens yesterday, where a daily habit was missed, and moves that turn in a selection.</summary>
+    private static async Task RunMoveFromAnEarlierDay(OrbitDbContext db)
+    {
+        var scenario = new Scenario(db);
+        var caughtUp = scenario.Add(HabitSchedule.Recurring, FrequencyUnit.Day, 1, Today.AddDays(-1));
+        HabitScheduleService.CatchUpToToday(caughtUp, Today, 1).IsSuccess.Should().BeTrue();
+        var late = scenario.Add(HabitSchedule.Recurring, FrequencyUnit.Day, 1, Today.AddDays(-1));
+        var skipIds = new[] { Guid.NewGuid(), Guid.NewGuid() };
+
+        var moved = await scenario.Skip(new BulkSkipItem(caughtUp.Id, Today.AddDays(-1), skipIds[0], Today.AddDays(3)),
+            new BulkSkipItem(late.Id, Today.AddDays(-1), skipIds[1], Today.AddDays(3)));
+
+        moved.Value.Results.Should().OnlyContain(item => item.Status == BulkItemStatus.Success);
+        foreach (var id in new[] { caughtUp.Id, late.Id })
+        {
+            var after = await scenario.Reload(id);
+            DueDays(after).Should().Equal(Enumerable.Range(0, 6).Select(Today.AddDays));
+            HabitScheduleService.IsHabitPlannedOnDate(after, Today.AddDays(-1), 1).Should().BeFalse();
+            HabitScheduleService.IsOverdueOnDate(after, Today, 1).Should().BeFalse();
+            (await SkippedDays(db, id)).Should().Equal([Today.AddDays(-1)]);
+        }
+
+        var undone = await scenario.Undo((caughtUp.Id, skipIds[0]), (late.Id, skipIds[1]));
+
+        undone.Value.Results.Should().OnlyContain(item => item.Status == BulkItemStatus.Success);
+        HabitScheduleService.IsHabitPlannedOnDate(await scenario.Reload(caughtUp.Id), Today.AddDays(-1), 1).Should().BeTrue();
+        (await scenario.Reload(late.Id)).NextDueDate.Should().Be(Today.AddDays(-1));
+    }
+
+    /// <summary>A move from today keeps its result: the next turn of a daily habit is on the chosen day.</summary>
+    private static async Task RunMoveFromToday(OrbitDbContext db)
+    {
+        var scenario = new Scenario(db);
+        var daily = scenario.Add(HabitSchedule.Recurring, FrequencyUnit.Day, 1, Today);
+        var withDate = scenario.Add(HabitSchedule.Recurring, FrequencyUnit.Day, 1, Today);
+
+        var moved = await scenario.Skip(new BulkSkipItem(daily.Id, ToDate: Today.AddDays(3)),
+            new BulkSkipItem(withDate.Id, Today, ToDate: Today.AddDays(3)));
+
+        moved.Value.Results.Should().OnlyContain(item => item.Status == BulkItemStatus.Success);
+        foreach (var id in new[] { daily.Id, withDate.Id })
+        {
+            var after = await scenario.Reload(id);
+            after.NextDueDate.Should().Be(Today.AddDays(3));
+            DueDays(after).Should().Equal(Today.AddDays(3), Today.AddDays(4), Today.AddDays(5));
+        }
+    }
+
+    /// <summary>A Wednesday habit due today. The person opens next Wednesday and moves that turn to the Friday after it.</summary>
+    private static async Task RunWeeklyMoveFromALaterDay(OrbitDbContext db)
+    {
+        var scenario = new Scenario(db);
+        var wednesday = scenario.Add(HabitSchedule.Recurring, FrequencyUnit.Day, 1, Today, [DayOfWeek.Wednesday]);
+        var friday = NextWednesday.AddDays(2);
+
+        var moved = await scenario.Skip(new BulkSkipItem(wednesday.Id, NextWednesday, ToDate: friday));
+
+        moved.Value.Results.Should().OnlyContain(item => item.Status == BulkItemStatus.Success);
+        var after = await scenario.Reload(wednesday.Id);
+        HabitScheduleService.GetScheduledDates(after, Today, NextWednesday.AddDays(7))
+            .Should().Equal(Today, friday, NextWednesday.AddDays(7));
+        after.Log(Today).IsSuccess.Should().BeTrue();
+        HabitScheduleService.GetScheduledDates(after, Today.AddDays(1), NextWednesday.AddDays(7))
+            .Should().Equal(friday, NextWednesday.AddDays(7));
+    }
+
+    private static async Task<List<DateOnly>> SkippedDays(OrbitDbContext db, Guid habitId) =>
+        [.. (await new HabitScheduleLogReader(db).ReadDaysAsync([habitId], Today.AddDays(-1), Today.AddDays(5)))
+            .Where(day => day.SkippedCount > 0).Select(day => day.Date).Order()];
+
+    private static List<DateOnly> DueDays(Habit habit) =>
+        [.. Enumerable.Range(0, 6).Select(Today.AddDays).Where(date => HabitScheduleService.IsHabitDueOnDate(habit, date, 1))];
+
     private static async Task RunTable(OrbitDbContext db)
     {
         var scenario = new Scenario(db);

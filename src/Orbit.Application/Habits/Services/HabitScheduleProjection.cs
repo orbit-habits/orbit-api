@@ -23,7 +23,8 @@ public static class HabitScheduleProjection
             habit.IsCompleted,
             habit.Days.ToList(),
             habit.Schedule,
-            habit.StartDate, habit.MonthDays, habit.MovedOccurrenceDate));
+            habit.StartDate, habit.MonthDays, habit.MovedOccurrenceDate)
+        { SetAsideDates = habit.SetAsideDates });
 
     public static IQueryable<UserHabitScheduleSnapshot> SelectForFreeze(IQueryable<Habit> query) =>
         query.Select(habit => new UserHabitScheduleSnapshot(
@@ -45,7 +46,8 @@ public static class HabitScheduleProjection
                 habit.IsCompleted,
                 habit.Days.ToList(),
                 habit.Schedule,
-                habit.StartDate, habit.MonthDays, habit.MovedOccurrenceDate)));
+                habit.StartDate, habit.MonthDays, habit.MovedOccurrenceDate)
+            { SetAsideDates = habit.SetAsideDates }));
 }
 
 public sealed record UserHabitScheduleSnapshot(Guid UserId, HabitScheduleSnapshot Snapshot);

@@ -5,6 +5,10 @@ using Orbit.Domain.Interfaces;
 
 namespace Orbit.Infrastructure.Persistence;
 
+/// <summary>
+/// Reads the logs of each day, and a skip with no log on the day that it took: the due date before it, or the first day that it set
+/// aside when a move from another day kept that due date. https://github.com/orbit-habits/orbit-tickets/issues/3206
+/// </summary>
 public sealed class HabitScheduleLogReader(OrbitDbContext context) : IHabitScheduleLogReader
 {
     public async Task<IReadOnlyList<HabitScheduleLogDay>> ReadDaysAsync(
@@ -30,7 +34,12 @@ public sealed class HabitScheduleLogReader(OrbitDbContext context) : IHabitSched
                 FROM (
                     SELECT "HabitId", "Date", "Value", "IsDeleted" FROM "HabitLogs"
                     UNION ALL
-                    SELECT "HabitId", "PreviousDueDate" AS "Date", 0 AS "Value", false AS "IsDeleted"
+                    SELECT "HabitId", CASE
+                            WHEN json_array_length("SetAsideDates") = 0
+                                OR EXISTS (SELECT 1 FROM json_each("SetAsideDates") WHERE value = "PreviousDueDate")
+                            THEN "PreviousDueDate"
+                            ELSE (SELECT min(value) FROM json_each("SetAsideDates"))
+                        END AS "Date", 0 AS "Value", false AS "IsDeleted"
                     FROM "HabitSkipUndos" WHERE NOT "IsUndone" AND "SkipLogId" IS NULL
                 ) AS "ScheduleLogs"
                 WHERE "HabitId" IN (SELECT upper(value) FROM json_each({idsJson}))
@@ -46,7 +55,12 @@ public sealed class HabitScheduleLogReader(OrbitDbContext context) : IHabitSched
                 FROM (
                     SELECT "HabitId", "Date", "Value", "IsDeleted" FROM "HabitLogs"
                     UNION ALL
-                    SELECT "HabitId", "PreviousDueDate" AS "Date", 0 AS "Value", false AS "IsDeleted"
+                    SELECT "HabitId", CASE
+                            WHEN jsonb_array_length("SetAsideDates") = 0
+                                OR "SetAsideDates" @> jsonb_build_array(to_char("PreviousDueDate", 'YYYY-MM-DD'))
+                            THEN "PreviousDueDate"
+                            ELSE (SELECT min(value::date) FROM jsonb_array_elements_text("SetAsideDates") AS value)
+                        END AS "Date", 0 AS "Value", false AS "IsDeleted"
                     FROM "HabitSkipUndos" WHERE NOT "IsUndone" AND "SkipLogId" IS NULL
                 ) AS "ScheduleLogs"
                 WHERE "HabitId" IN (SELECT value::uuid FROM jsonb_array_elements_text(CAST({idsJson} AS jsonb)) AS value)

@@ -62,7 +62,7 @@ public static class HabitScheduleService
         }
 
         if (IsMovedOccurrence(habit, target)) return true;
-        if (target < anchor) return false;
+        if (target < anchor || habit.IsSetAside(target)) return false;
 
         return MatchesFrequency(habit, target, anchor, unit, qty, weekStartDay);
     }
@@ -186,6 +186,32 @@ public static class HabitScheduleService
         var moved = habit.MoveOccurrenceTo(toDate, weekStartDay);
         if (moved.IsSuccess)
             habit.SetAside(passed.Where(date => !IsHabitDueOnDate(habit, date, weekStartDay)));
+        return moved;
+    }
+
+    /// <summary>
+    /// Moves the turn of the open day <paramref name="fromDate"/> to <paramref name="toDate"/>. A move from today, of a habit with no
+    /// pattern, or with no open turn before a later day keeps <see cref="MoveOccurrence"/>. A move from a later day sets aside that turn
+    /// and each open turn before <paramref name="toDate"/>, and keeps each turn before that day, today included. A move from an earlier
+    /// day sets aside only its missed turn. https://github.com/orbit-habits/orbit-tickets/issues/3206
+    /// </summary>
+    public static Result MoveOccurrenceFrom(Habit habit, DateOnly fromDate, DateOnly today, DateOnly toDate, int weekStartDay)
+    {
+        if (fromDate == today || habit.Schedule != HabitSchedule.Recurring || (fromDate > today && OpenFrom(habit) >= fromDate))
+            return MoveOccurrence(habit, today, toDate, weekStartDay);
+        if (!IsHabitPlannedOnDate(habit, fromDate, weekStartDay) || IsOccurrenceResolved(habit, fromDate, null))
+            return Result.Failure(ErrorMessages.NotScheduledOnDate);
+
+        var passed = new List<DateOnly>();
+        var last = fromDate.AddDays(AppConstants.MaxReadRangeDays);
+        for (var date = fromDate.AddDays(1); fromDate > today && date < toDate && date <= last; date = date.AddDays(1))
+        {
+            if (IsHabitDueOnDate(habit, date, weekStartDay) && !IsOccurrenceResolved(habit, date, null))
+                passed.Add(date);
+        }
+        var moved = habit.MoveTurnTo(fromDate, passed, toDate, weekStartDay);
+        if (moved.IsSuccess && !IsHabitDueOnDate(habit, toDate, weekStartDay))
+            habit.HoldMovedOccurrence(toDate);
         return moved;
     }
 
