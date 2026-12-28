@@ -31,7 +31,7 @@ internal static partial class TodayLine
         - Name the two or three open things that matter most, and three when the day has many: a thing with a time, a thing that is late, care of the body and the mind, and a group with many open things as one single thing.
         - Say each thing by its meaning, as people say it when they talk. A stored title is only a label: "Water - 1.18L" is drinking water, and "DPS" inside "Electrical work" is the electrical work. Never copy a label, a code, an amount or a title of another language.
         - Never write a count, "and 5 more", a list after a colon, or "Next step". Write digits only for a number that the moment asks for, or for the time of an appointment with someone. Everything else needs no time.
-        - Suggest, never order around. A thing left undone is ordinary.
+        - Speak as a kind reminder that is sure of itself, never with "maybe", "perhaps", "you could", "talvez" or "que tal". A thing left undone is ordinary.
         - Use only what the facts say. Never invent a thing to do, a reason, a place or a time.
         - Never talk about data, records, plans or prices.
 
