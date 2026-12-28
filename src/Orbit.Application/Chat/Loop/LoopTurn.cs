@@ -70,6 +70,7 @@ internal sealed class LoopTurn(ShortIds ids)
 
     /// <summary>The open tasks that the waiting groups leave alone, and the items of those groups with no icon.</summary>
     public IReadOnlyList<string>? TasksOutside() => Account is { } account ? LooseTasks.Outside(account, Waiting, Ids) : null;
+    public IReadOnlyList<PendingOperationSubItem>? TasksAlone() => Account is { } account ? LooseTasks.OnCard(account, Waiting) : null;
     public IReadOnlyList<string>? ItemsWithNoIcon() => LooseTasks.WithNoIcon(Waiting, Ids);
 
     /// <summary>Every change that waits now, in a few words, so that the model can compare them with the request.</summary>

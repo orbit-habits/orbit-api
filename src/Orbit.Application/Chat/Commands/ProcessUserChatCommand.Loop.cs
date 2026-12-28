@@ -324,7 +324,9 @@ public partial class ProcessUserChatCommandHandler
     private async Task<Result<ChatResponse>> EndWithAnswerAsync(ProcessUserChatCommand request, ChatContext context, AnswerParts parts,
         LoopTurn turn, CancellationToken ct)
     {
+        var alone = turn.TasksAlone();
         var pending = await JoinWaitingAsync(request, turn, ct);
+        if (alone is not null && pending.Count > 0) pending = [.. pending.SkipLast(1), pending[^1] with { StaysAlone = alone }];
         await PersistExecutionResultsAsync(request.UserId, turn.Actions, ct);
         foreach (var id in turn.WithdrawnEarlier)
             if (await execution.PendingOperationStore.GetExecutionAsync(request.UserId, id, ct) is { } stored)

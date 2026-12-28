@@ -145,7 +145,9 @@ public record PendingAgentOperation(
     IReadOnlyList<PendingOperationItem>? Items = null,
     string? PreviewFingerprint = null,
     string? ActionKey = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AiNextAction? NextAction = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AiNextAction? NextAction = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<PendingOperationSubItem>? StaysAlone = null);
 
 public record PendingOperationItem(
     string ItemId,

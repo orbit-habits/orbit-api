@@ -29228,6 +29228,15 @@
                 "$ref": "#/components/schemas/AstraNextAction"
               }
             ]
+          },
+          "staysAlone": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/PendingOperationSubItem"
+            }
           }
         }
       },

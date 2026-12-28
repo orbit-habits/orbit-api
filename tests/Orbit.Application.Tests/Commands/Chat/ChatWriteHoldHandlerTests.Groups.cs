@@ -54,6 +54,24 @@ public sealed partial class ChatWriteHoldHandlerTests
     }
 
     [Fact]
+    public async Task Groups_TheCardShowsTheTasksThatStayAlone()
+    {
+        var home = LooseTask("New home", "🏠");
+        var fridge = LooseTask("Buy the fridge", parent: home);
+        var keys = LooseTask("Copy the keys", "🔑");
+        var late = LooseTask("Call the dentist", "🦷", date: Today.AddDays(-3));
+        var today = LooseTask("Buy batteries");
+        var tomorrow = LooseTask("Buy milk", date: Today.AddDays(1));
+        UseTasks(home, fridge, keys, late, today, tomorrow);
+        PlayModel(Calls(Fill(home, keys)), Says("5 items become 3."));
+
+        var result = await CreateHandler().Handle(new(_userId, OrganizeRequest), default);
+
+        var card = result.Value.PendingOperations.Should().ContainSingle(result.Error).Which;
+        card.StaysAlone!.Select(task => (task.EntityId, task.Name, task.Emoji)).Should().Equal((late.Id, "Call the dentist", "🦷"), (today.Id, "Buy batteries", null));
+    }
+
+    [Fact]
     public async Task Groups_ACardThatGivesIconsNamesTheItemThatItForgets()
     {
         var home = LooseTask("New home", "🏠");
