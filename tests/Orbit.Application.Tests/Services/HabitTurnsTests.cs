@@ -31,7 +31,8 @@ public class HabitTurnsTests
         bool Bad = false,
         DateOnly? End = null,
         DateOnly? LegacyDue = null,
-        DateOnly? Moved = null);
+        DateOnly? Moved = null,
+        DateOnly[]? SetAside = null);
 
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
     {
@@ -67,6 +68,7 @@ public class HabitTurnsTests
             Set(habit, nameof(Habit.NextDueDate), legacyDue);
         }
         Set(habit, nameof(Habit.MovedOccurrenceDate), turnCase.Moved);
+        habit.SetAside(turnCase.SetAside ?? []);
         var logs = turnCase.Logs.Select(date => new HabitMetricLog(habit.Id, date, 1, false)).ToList();
 
         var start = HabitMetricsCalculator.ResolveHabitStartDate(habit, logs, turnCase.WeekStart, null);

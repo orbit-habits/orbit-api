@@ -165,6 +165,24 @@ public sealed class PeriodAnalyticsTests
     }
 
     [Fact]
+    public void ASkippedDayOfARepeatingHabitIsNotDue()
+    {
+        var day = new DateOnly(2026, 12, 20);
+        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, Guid.NewGuid(), "Walk", FrequencyUnit.Day, 1, day)).Value;
+        typeof(Habit).GetProperty(nameof(Habit.CreatedAtUtc))!.SetValue(habit, day.AddDays(-1).ToDateTime(TimeOnly.MinValue));
+        habit.Log(day);
+        HabitScheduleService.SkipOccurrence(habit, day.AddDays(1), 1).IsSuccess.Should().BeTrue();
+        habit.Log(day.AddDays(2));
+
+        var (metrics, series) = PeriodAnalyticsCalculator.Calculate([habit], new(day, day.AddDays(2)), TimeZoneInfo.Utc, 1, day.AddDays(3));
+        var historical = RetrospectiveMetricsCalculator.ComputeHistorical([habit], day, day.AddDays(2), 0, 0, TimeZoneInfo.Utc);
+
+        (metrics.ScheduledDates, metrics.MetScheduledDates, metrics.CompletionRate).Should().Be((2, 2, 100m));
+        series.Points.Select(point => point.Scheduled).Should().Equal(1, 0, 1);
+        historical.CompletionRate.Should().Be(100);
+    }
+
+    [Fact]
     public void NoScheduleKeepsRateNullAndLongWindowsUseWeeks()
     {
         var (metrics, series) = PeriodAnalyticsCalculator.Calculate([], new(new(2026, 1, 1), new(2026, 3, 31)), TimeZoneInfo.Utc, 1);

@@ -233,6 +233,8 @@ public class GetHabitByIdQueryHandlerTests
         var habit = CreateTestHabit("Detailed Habit");
         var moved = habit.NextDueDate.AddDays(3);
         typeof(Habit).GetProperty(nameof(Habit.MovedOccurrenceDate))!.SetValue(habit, moved);
+        var skipped = habit.NextDueDate.AddDays(1);
+        habit.SetAside([skipped]);
 
         _habitRepo.FindAsync(
             Arg.Any<Expression<Func<Habit, bool>>>(),
@@ -251,6 +253,7 @@ public class GetHabitByIdQueryHandlerTests
         detail.Children.Should().BeEmpty();
         detail.ChecklistItems.Should().BeEmpty();
         detail.MovedOccurrenceDate.Should().Be(moved);
+        detail.SetAsideDates.Should().Equal(skipped);
     }
 
     [Fact]

@@ -87,7 +87,7 @@ public static class HabitScheduleService
             if (recurrenceAnchor.HasValue
                 ? current >= recurrenceAnchor.Value
                     && (!habit.EndDate.HasValue || current <= habit.EndDate.Value)
-                    && IsHistoricallyDueOnDate(habit, current, recurrenceAnchor.Value, weekStartDay)
+                    && IsHistoricallyPlannedOnDate(habit, current, recurrenceAnchor.Value, weekStartDay)
                 : IsHabitDueOnDate(habit, current, weekStartDay))
                 dates.Add(current);
             current = current.AddDays(1);
@@ -378,7 +378,7 @@ public static class HabitScheduleService
         var dates = new List<DateOnly>();
         for (var current = effectiveFrom; current <= effectiveTo; current = current.AddDays(1))
         {
-            if (IsHistoricallyDueOnDate(habit, current, recurrenceAnchor, weekStartDay))
+            if (IsHistoricallyPlannedOnDate(habit, current, recurrenceAnchor, weekStartDay))
                 dates.Add(current);
         }
         return dates;
@@ -401,6 +401,14 @@ public static class HabitScheduleService
             && (!habit.EndDate.HasValue || target <= habit.EndDate.Value)
             && IsHistoricallyDueOnDate(habit, target, start, weekStartDay);
     }
+
+    /// <summary>
+    /// A day that the repeat planned and that no skip or move set aside, so a count of the past reads a skipped day as not due,
+    /// as the Calendar does. A record on such a day is still accepted. https://github.com/orbit-habits/orbit-tickets/issues/3215
+    /// </summary>
+    private static bool IsHistoricallyPlannedOnDate(Habit habit, DateOnly target, DateOnly recurrenceAnchor, int weekStartDay) =>
+        IsHistoricallyDueOnDate(habit, target, recurrenceAnchor, weekStartDay)
+        && (habit.Schedule != HabitSchedule.Recurring || IsMovedOccurrence(habit, target) || !habit.IsSetAside(target));
 
     private static bool IsHistoricallyDueOnDate(
         Habit habit,
