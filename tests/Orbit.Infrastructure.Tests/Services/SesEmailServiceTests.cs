@@ -223,7 +223,7 @@ public sealed class SesEmailServiceTests
 
         var message = _requests.Should().ContainSingle().Which.Content.Simple;
 
-        message.Subject.Data.Should().Contain("Confirme a exclus");
+        message.Subject.Data.Should().Be("Confirme que você quer apagar sua conta Orbit");
     }
 
     [Fact]
