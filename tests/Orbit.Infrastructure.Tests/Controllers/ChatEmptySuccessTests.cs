@@ -74,7 +74,7 @@ public class ChatEmptySuccessTests
             var success = result.Should().BeOfType<OkObjectResult>().Subject;
             var json = JsonSerializer.SerializeToElement(success.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
             json.GetProperty("aiMessage").GetString().Should().Be(language == "pt-BR"
-                ? "Não consegui preparar uma resposta. Tente novamente."
+                ? "Não consegui preparar uma resposta. Tente de novo."
                 : "I couldn't prepare an answer. Please try again.");
         }
         var warnings = logger.ReceivedCalls().Where(call => call.GetMethodInfo().Name == "Log"

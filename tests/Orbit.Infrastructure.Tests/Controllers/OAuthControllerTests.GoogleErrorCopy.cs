@@ -40,9 +40,9 @@ public partial class OAuthControllerTests
 
     [Theory]
     [InlineData("en", "cancelled", "Google sign-in was cancelled. Try again or use email.")]
-    [InlineData("pt-BR", "cancelled", "O acesso com o Google foi cancelado. Tente novamente ou use seu e-mail.")]
+    [InlineData("pt-BR", "cancelled", "O acesso com o Google foi cancelado. Tente de novo ou use seu e-mail.")]
     [InlineData("en", "failed", "Google sign-in failed. Try again or use email.")]
-    [InlineData("pt-BR", "failed", "Não foi possível entrar com o Google. Tente novamente ou use seu e-mail.")]
+    [InlineData("pt-BR", "failed", "Não foi possível entrar com o Google. Tente de novo ou use seu e-mail.")]
     [InlineData("en", "unavailable", "Google sign-in is unavailable. Use email instead.")]
     [InlineData("pt-BR", "unavailable", "O acesso com o Google está indisponível. Use seu e-mail.")]
     [InlineData("en", "disposable_email", "Orbit does not accept temporary email addresses. Use a permanent one.")]

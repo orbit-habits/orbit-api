@@ -323,7 +323,7 @@ public class DuplicateHabitCommandHandlerTests
         ErrorCopy.TryResolve(result.ErrorCode, false, result.ErrorArgs, out var english).Should().BeTrue();
         ErrorCopy.TryResolve(result.ErrorCode, true, result.ErrorArgs, out var portuguese).Should().BeTrue();
         english.Should().Be("This habit has ended. Change its end date, then copy it.");
-        portuguese.Should().Be("Este hábito já terminou. Mude a data de fim dele e faça a cópia depois.");
+        portuguese.Should().Be("Este hábito já terminou. Mude a data de término dele e faça a cópia depois.");
         copies.Should().BeEmpty();
     }
 

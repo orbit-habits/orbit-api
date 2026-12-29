@@ -799,7 +799,7 @@ public partial class OAuthControllerTests : IDisposable
         page.Content.Should().Contain("<main class=\"card\">");
         page.Content.Should().Contain(OAuthPageStyles.Css);
         page.Content.Should().Contain(language == "pt-BR"
-            ? "Volte ao seu cliente MCP e tente novamente."
+            ? "Volte ao seu cliente MCP e tente de novo."
             : "Return to your MCP client and try again.");
         await _mediator.DidNotReceive().Send(Arg.Any<GoogleCodeAuthCommand>(), Arg.Any<CancellationToken>());
     }
