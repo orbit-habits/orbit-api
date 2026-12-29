@@ -50,7 +50,7 @@ public sealed class NotifyPlayRenewalOnReactivationJob(
                 ? "Sua renovação no Google Play está desativada"
                 : "Your Google Play renewal is off";
             var body = isPortuguese
-                ? "Sua conta do Orbit está ativa de novo. A renovação no Google Play foi desativada quando você pediu a exclusão da conta. Para voltar a renovar, abra o Google Play, vá em Pagamentos e assinaturas > Assinaturas, escolha Orbit e toque em Assinar novamente. Se essa opção não aparecer, assine o Pro de novo pelo Orbit."
+                ? "Sua conta do Orbit está ativa de novo. A renovação no Google Play foi desativada quando você pediu para apagar a conta. Para voltar a renovar, abra o Google Play, vá em Pagamentos e assinaturas > Assinaturas, escolha Orbit e toque em Assinar novamente. Se essa opção não aparecer, assine o Pro de novo pelo Orbit."
                 : "Your Orbit account is active again. Deleting your account turned off your Google Play renewal. To renew again, open Google Play, go to Payments & subscriptions > Subscriptions, select Orbit, and tap Resubscribe. If that option is unavailable, subscribe to Pro again in Orbit.";
             await notifications.AddAsync(Notification.Create(user.Id, title, body, dedupeKey: dedupeKey), ct);
             await unitOfWork.SaveChangesAsync(ct);

@@ -73,7 +73,7 @@ public sealed class EmailMessageComposerTests
 
     [Theory]
     [InlineData("en", "Confirm that you want to delete your Orbit account", "Confirm your new Orbit API key")]
-    [InlineData("pt-BR", "Confirme a exclusão", "chave de API do Orbit")]
+    [InlineData("pt-BR", "Confirme que você quer apagar", "chave de API do Orbit")]
     public void SecurityCodesKeepTheirDistinctCopy(string language, string deletionSubject, string apiKeySubject)
     {
         var deletion = _composer.ComposeAccountDeletionCode("654321", language);

@@ -75,12 +75,12 @@ public static class EmailCopy
     public static AccountDeletionCopy AccountDeletion(bool isPtBr)
     {
         var intro = isPtBr
-            ? $"Você pediu para excluir sua conta Orbit. O Orbit desativa a conta primeiro e apaga tudo de vez em até {AppConstants.MaxDeletionGraceDays} dias. Entre de novo enquanto ela está desativada e a conta volta com tudo dentro."
+            ? $"Você pediu para apagar sua conta Orbit. O Orbit desativa a conta primeiro e apaga tudo de vez em até {AppConstants.MaxDeletionGraceDays} dias. Entre de novo enquanto ela está desativada e a conta volta com tudo dentro."
             : $"You asked to delete your Orbit account. Orbit deactivates it first, then removes it for good within {AppConstants.MaxDeletionGraceDays} days. Sign in again while it is deactivated and the account comes back with everything in it.";
 
         return new AccountDeletionCopy(
-            Subject: isPtBr ? "Confirme a exclusão da sua conta Orbit" : "Confirm that you want to delete your Orbit account",
-            Heading: isPtBr ? "Excluir sua conta Orbit" : "Delete your Orbit account",
+            Subject: isPtBr ? "Confirme que você quer apagar sua conta Orbit" : "Confirm that you want to delete your Orbit account",
+            Heading: isPtBr ? "Apagar sua conta Orbit" : "Delete your Orbit account",
             Intro: intro,
             CodeLabel: isPtBr ? "Digite este código para confirmar:" : "Enter this code to confirm:",
             Warning: isPtBr

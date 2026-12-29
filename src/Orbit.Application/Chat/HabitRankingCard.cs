@@ -13,7 +13,7 @@ public static class HabitRankingCardBuilder
         var from = response.Query.DateFrom.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         var through = response.Query.DateToExclusive.AddDays(-1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         var title = portuguese
-            ? $"Conclusões de hábitos de {from} a {through} ({response.Query.TimeZone}). Contagem de registros positivos, excluindo registros desfeitos ou excluídos."
+            ? $"Conclusões de hábitos de {from} a {through} ({response.Query.TimeZone}). Contagem de registros positivos, excluindo registros desfeitos ou apagados."
             : $"Habit completions from {from} through {through} ({response.Query.TimeZone}). Counts positive completion records, excluding undone or deleted records.";
         var rows = response.Rows.Select(row => $"{row.Rank}. {row.Name}: {row.CompletedCount}");
         var status = response.TotalCount == 0
