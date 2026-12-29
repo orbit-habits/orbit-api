@@ -5,6 +5,25 @@ namespace Orbit.Application.Tests.Services;
 
 public class FuzzyMatcherTests
 {
+    [Theory]
+    [InlineData("Daily Exercise", "EXERCISE", true)]
+    [InlineData("Read a book", "R", true)]
+    [InlineData("Read a book", "ea", true)]
+    [InlineData("Read a book", "eb", false)]
+    [InlineData("Correr o diário", "corer", true)]
+    [InlineData("Correr o diário", "diario", true)]
+    [InlineData("Ler poesia", "lé", false)]
+    [InlineData("Ler poesia", "ler poezia", true)]
+    [InlineData("Ler poesia", "poesia ler", true)]
+    [InlineData("Ler poesia", "ler livro", false)]
+    [InlineData("exercitation", "excitation", true)]
+    [InlineData("Walk slowly", "wolk", true)]
+    [InlineData("Walk, slowly", "wolk", false)]
+    [InlineData("Walk slowly", "   ", false)]
+    public void FuzzyContains_MatchesDeviceFilter(string text, string term, bool expected)
+    {
+        FuzzyMatcher.FuzzyContains(text, term).Should().Be(expected);
+    }
 
     [Fact]
     public void LevenshteinDistance_SingleDeletion_ReturnsOne()
