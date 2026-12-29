@@ -65,6 +65,21 @@ public class ErrorCopyTests
             .Should().NotContain(sentence => sentence.Contains("Astra", StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>
+    /// The app names the end of a habit "data de término" and a retry "Tente de novo", so the
+    /// copy that the API sends says the same. https://github.com/orbit-habits/orbit-tickets/issues/3146
+    /// </summary>
+    [Theory]
+    [InlineData("data de fim")]
+    [InlineData("data final")]
+    [InlineData("tente novamente")]
+    public void NoPortugueseSentenceUsesTheSecondName(string secondName)
+    {
+        ErrorCopy.All.Values.Concat(ErrorCopy.AllCounted.Values)
+            .Select(copy => copy.PtBr)
+            .Should().NotContain(sentence => sentence.Contains(secondName, StringComparison.OrdinalIgnoreCase));
+    }
+
     [Theory]
     [InlineData(ErrorCodes.SuggestionNotFound, "That suggestion expired. Ask again.", "Essa sugestão expirou. Pergunte de novo.")]
     [InlineData(ErrorCodes.AiUnavailable, "The AI is not answering right now. Try again in a moment.", "A IA não está respondendo agora. Tente de novo em instantes.")]

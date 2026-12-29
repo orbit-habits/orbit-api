@@ -4,7 +4,7 @@ public static partial class ErrorCopy
 {
     private static (string Code, string En, string PtBr)[] ReadFallback =>
     [
-        ("chat.answer.empty", "I couldn't prepare an answer. Please try again.", "Não consegui preparar uma resposta. Tente novamente."),
+        ("chat.answer.empty", "I couldn't prepare an answer. Please try again.", "Não consegui preparar uma resposta. Tente de novo."),
         ("chat.answer.pendingPreview", "Review the proposed changes before approving.", "Revise as alterações propostas antes de aprovar."),
         ("chat.answer.savedWithoutReply", "I saved the changes listed here, but I couldn't finish my reply.", "Salvei as mudanças listadas aqui, mas não consegui terminar minha resposta."),
         ("chat.answer.truncated", "This response was cut off before completion, so the result is partial.", "Esta resposta foi interrompida antes do fim e pode estar incompleta."),

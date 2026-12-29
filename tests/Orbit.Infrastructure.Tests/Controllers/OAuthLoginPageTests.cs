@@ -106,7 +106,7 @@ public class OAuthLoginPageTests : IDisposable
             ? "Esta solicitação de autorização é inválida ou expirou."
             : "This authorization request is invalid or expired.");
         invalid.Content.Should().Contain(language == "pt-BR"
-            ? "Volte ao seu cliente MCP e tente novamente."
+            ? "Volte ao seu cliente MCP e tente de novo."
             : "Return to your MCP client and try again.");
         invalid.Content.Should().NotContain("<form").And.NotContain("<script");
     }
