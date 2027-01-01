@@ -33,7 +33,7 @@ public sealed partial class ChatWriteHoldHandlerTests
     }
 
     [Fact]
-    public async Task Groups_TheResultNamesEachTaskThatStaysOutAndEachItemWithNoIcon()
+    public async Task Groups_TheResultNamesTasksOutsideWithoutRequestingIconsOnExistingTasks()
     {
         var bills = LooseTask("Money", "💰");
         var rent = LooseTask("Pay the rent", parent: bills);
@@ -49,7 +49,7 @@ public sealed partial class ChatWriteHoldHandlerTests
 
         result.IsSuccess.Should().BeTrue(result.Error);
         Words(model.Output("fill"), "open_tasks_outside").Should().ContainSingle().Which.Should().Contain("Call the bank");
-        Words(model.Output("fill"), "items_with_no_icon").Should().ContainSingle().Which.Should().Contain("Pay the card");
+        model.Output("fill").Json().TryGetProperty("items_with_no_icon", out _).Should().BeFalse();
         model.Output("again").Json().TryGetProperty("open_tasks_outside", out _).Should().BeFalse();
     }
 
@@ -72,7 +72,7 @@ public sealed partial class ChatWriteHoldHandlerTests
     }
 
     [Fact]
-    public async Task Groups_ACardThatGivesIconsNamesTheItemThatItForgets()
+    public async Task Groups_ACardThatGivesAnIconDoesNotRequestChangesToOtherExistingItems()
     {
         var home = LooseTask("New home", "🏠");
         var papers = LooseTask("Papers", parent: home);
@@ -84,7 +84,7 @@ public sealed partial class ChatWriteHoldHandlerTests
         (await CreateHandler().Handle(new(_userId, OrganizeRequest), default)).IsSuccess.Should().BeTrue();
 
         model.Output("fill").Json().TryGetProperty("items_with_no_icon", out _).Should().BeFalse("a request to fill one group changes nothing else");
-        Words(model.Output("icon"), "items_with_no_icon").Should().ContainSingle().Which.Should().Contain("Papers");
+        model.Output("icon").Json().TryGetProperty("items_with_no_icon", out _).Should().BeFalse();
     }
 
     [Fact]
