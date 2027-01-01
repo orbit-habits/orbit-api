@@ -15,6 +15,15 @@ public class LogoutAllSessionsCommandValidatorTests
         result.IsValid.Should().BeTrue();
     }
 
+    [Theory]
+    [InlineData(2000, true)]
+    [InlineData(2001, false)]
+    public void Validate_UsesThePushRegistrationEndpointLimit(int length, bool valid)
+    {
+        var command = new LogoutAllSessionsCommand(Guid.NewGuid(), Guid.NewGuid(), new string('a', length));
+        _validator.Validate(command).IsValid.Should().Be(valid);
+    }
+
     [Fact]
     public void Validate_EmptyUserId_Fails()
     {

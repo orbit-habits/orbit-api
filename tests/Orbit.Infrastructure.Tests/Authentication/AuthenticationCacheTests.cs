@@ -121,8 +121,11 @@ public class AuthenticationCacheTests(ITestOutputHelper output)
         enabled.TryGet<object>("expiring", out _).Should().BeFalse();
     }
 
-    [Fact]
-    public async Task LogoutAll_RevokesOAuthKeysAndSessionsAndPreservesPersonalKeys()
+    [Theory]
+    [InlineData(false, null)]
+    [InlineData(true, "current")]
+    [InlineData(true, null)]
+    public async Task LogoutAll_RevokesOAuthKeysAndSessionsAndPreservesPersonalKeys(bool keepCurrent, string? keepEndpoint)
     {
         using var memory = new MemoryCache(new MemoryCacheOptions());
         var cache = new AuthValidationCache(memory, Options.Create(new AuthCacheSettings()), TimeProvider.System);
@@ -132,20 +135,30 @@ public class AuthenticationCacheTests(ITestOutputHelper output)
         var user = User.Create("User", "logout-all@example.com").Value;
         var personal = ApiKey.Create(user.Id, "Personal").Value;
         var oauth = ApiKey.Create(user.Id, "OAuth", oauthFamilyId: Guid.NewGuid()).Value;
-        factory.Context.AddRange(user, personal.Entity, oauth.Entity);
+        factory.Context.AddRange(user, personal.Entity, oauth.Entity,
+            PushSubscription.Create(user.Id, "current", "fcm", "secret").Value,
+            PushSubscription.Create(user.Id, "lost", "apns", "secret").Value);
         await factory.Context.SaveChangesAsync();
         using var db = factory.CreateContext();
         var sessions = Sessions(db, cache);
-        var tokens = await sessions.CreateSessionAsync(user.Id, user.Email);
+        await sessions.CreateSessionAsync(user.Id, user.Email);
         var session = await db.UserSessions.SingleAsync();
         (await sessions.IsSessionActiveAsync(session.Id, user.Id)).Should().BeTrue();
+        await sessions.CreateSessionAsync(user.Id, user.Email);
+        var other = await db.UserSessions.SingleAsync(row => row.Id != session.Id);
+        (await sessions.IsSessionActiveAsync(other.Id, user.Id)).Should().BeTrue();
         using var provider = new ServiceCollection().AddSingleton<IApiKeyAuthenticationStore>(new CountingStore(factory))
             .AddSingleton(cache).AddSingleton(Substitute.For<IApiKeyUsageTracker>()).BuildServiceProvider();
         (await Authenticate(provider, personal.RawKey)).Succeeded.Should().BeTrue();
         (await Authenticate(provider, oauth.RawKey)).Succeeded.Should().BeTrue();
-        var handler = new LogoutAllSessionsCommandHandler(sessions, new GenericRepository<ApiKey>(db), new UnitOfWork(db, new DatabaseConnectionSettings()));
-        (await handler.Handle(new(user.Id), default)).IsSuccess.Should().BeTrue();
-        (await sessions.IsSessionActiveAsync(session.Id, user.Id)).Should().BeFalse();
+        var handler = new LogoutAllSessionsCommandHandler(sessions, new GenericRepository<ApiKey>(db),
+            new GenericRepository<PushSubscription>(db), new UnitOfWork(db, new DatabaseConnectionSettings()));
+        (await handler.Handle(new(user.Id, keepCurrent ? session.Id : null, keepEndpoint), default)).IsSuccess.Should().BeTrue();
+        (await sessions.IsSessionActiveAsync(session.Id, user.Id)).Should().Be(keepCurrent);
+        (await sessions.IsSessionActiveAsync(other.Id, user.Id)).Should().BeFalse();
+        var endpoints = await db.PushSubscriptions.Select(row => row.Endpoint).ToListAsync();
+        if (keepEndpoint is null) endpoints.Should().BeEmpty();
+        else endpoints.Should().Equal(keepEndpoint);
         (await Authenticate(provider, personal.RawKey)).Succeeded.Should().BeTrue();
         (await Authenticate(provider, oauth.RawKey)).Succeeded.Should().BeFalse();
     }

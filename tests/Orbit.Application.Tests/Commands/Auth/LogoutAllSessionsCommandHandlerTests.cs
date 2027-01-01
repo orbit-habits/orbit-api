@@ -19,7 +19,7 @@ public class LogoutAllSessionsCommandHandlerTests
         var unitOfWork = Substitute.For<IUnitOfWork>();
         unitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<Result>>>(), Arg.Any<CancellationToken>())
             .Returns(call => call.Arg<Func<CancellationToken, Task<Result>>>()(call.Arg<CancellationToken>()));
-        _handler = new LogoutAllSessionsCommandHandler(_authSessionService, keys, unitOfWork);
+        _handler = new LogoutAllSessionsCommandHandler(_authSessionService, keys, null!, unitOfWork);
     }
 
     [Fact]

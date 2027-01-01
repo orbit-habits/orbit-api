@@ -159,6 +159,12 @@ public class AuthSessionService(
     }
 
     public Task<Result> RevokeAllSessionsAsync(Guid userId, CancellationToken cancellationToken = default)
+        => RevokeSessionsAsync(userId, null, cancellationToken);
+
+    public Task<Result> RevokeOtherSessionsAsync(Guid userId, Guid keepSessionId, CancellationToken cancellationToken = default)
+        => RevokeSessionsAsync(userId, keepSessionId, cancellationToken);
+
+    private Task<Result> RevokeSessionsAsync(Guid userId, Guid? keepSessionId, CancellationToken cancellationToken)
         => unitOfWork.ExecuteInTransactionAsync(async token =>
     {
         if (userId == Guid.Empty)
@@ -172,7 +178,7 @@ public class AuthSessionService(
             return await ConcurrencyRetry.RunAsync(unitOfWork, async ct =>
             {
                 var activeSessions = await userSessionRepository.FindTrackedAsync(
-                    s => s.UserId == userId && s.RevokedAtUtc == null,
+                    s => s.UserId == userId && s.RevokedAtUtc == null && s.Id != keepSessionId,
                     ct);
 
                 if (activeSessions.Count == 0)

@@ -2678,6 +2678,46 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/LogoutAllRequest"
+                  }
+                ]
+              }
+            },
+            "text/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/LogoutAllRequest"
+                  }
+                ]
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/LogoutAllRequest"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "OK"
@@ -29042,6 +29082,21 @@
           }
         }
       },
+      "LogoutAllRequest": {
+        "type": "object",
+        "properties": {
+          "keepCurrentSession": {
+            "type": "boolean",
+            "default": false
+          },
+          "keepPushEndpoint": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
       "LogoutSessionOperationRequest": {
         "required": [
           "refreshToken"
@@ -30914,6 +30969,10 @@
               "null",
               "boolean"
             ]
+          },
+          "canKeepCurrentSession": {
+            "type": "boolean",
+            "default": true
           }
         }
       },
