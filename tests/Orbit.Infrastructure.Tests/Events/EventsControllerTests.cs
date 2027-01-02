@@ -10,6 +10,7 @@ using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using Orbit.Api.Controllers;
 using Orbit.Domain.Events;
+using Orbit.Domain.Interfaces;
 using Orbit.Infrastructure.Configuration;
 using Orbit.Infrastructure.Events;
 
@@ -147,25 +148,8 @@ public class EventsControllerTests
         var sessionId = Guid.NewGuid();
         var bus = new InMemoryAccountEventBus();
         using var shutdown = new CancellationTokenSource();
-        var host = Substitute.For<IHostApplicationLifetime>();
-        host.ApplicationStopping.Returns(shutdown.Token);
-        var settings = new JwtSettings
-        {
-            SecretKey = "test-secret-key-that-is-at-least-32-bytes-long-for-hmac",
-            Issuer = "test-issuer",
-            Audience = "test-audience"
-        };
-        var context = new DefaultHttpContext();
-        context.Response.Body = new MemoryStream();
-        context.User = new ClaimsPrincipal(new ClaimsIdentity([
-            new Claim(ClaimTypes.NameIdentifier, userId.ToString()),
-            new Claim("orbit_session_id", sessionId.ToString()),
-            new Claim("exp", DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds().ToString())
-        ], "test"));
-        var controller = new EventsController(bus, new EventTicketService(Options.Create(settings)), host, NullLogger<EventsController>.Instance)
-        {
-            ControllerContext = new ControllerContext { HttpContext = context }
-        };
+        var controller = CreateController(bus, StreamClaims(userId, sessionId, DateTimeOffset.UtcNow.AddMinutes(5)), shutdown.Token);
+        var context = controller.HttpContext;
 
         var stream = controller.Stream(null, CancellationToken.None);
         await WaitForReadyAsync(context.Response.Body);
@@ -190,25 +174,8 @@ public class EventsControllerTests
         var sessionId = Guid.NewGuid();
         var bus = new InMemoryAccountEventBus();
         using var shutdown = new CancellationTokenSource();
-        var host = Substitute.For<IHostApplicationLifetime>();
-        host.ApplicationStopping.Returns(shutdown.Token);
-        var settings = new JwtSettings
-        {
-            SecretKey = "test-secret-key-that-is-at-least-32-bytes-long-for-hmac",
-            Issuer = "test-issuer",
-            Audience = "test-audience"
-        };
-        var context = new DefaultHttpContext();
-        context.Response.Body = new MemoryStream();
-        context.User = new ClaimsPrincipal(new ClaimsIdentity([
-            new Claim(ClaimTypes.NameIdentifier, userId.ToString()),
-            new Claim("orbit_session_id", sessionId.ToString()),
-            new Claim("exp", DateTimeOffset.UtcNow.AddSeconds(boundary == "expiry" ? 2 : 60).ToUnixTimeSeconds().ToString())
-        ], "test"));
-        var controller = new EventsController(bus, new EventTicketService(Options.Create(settings)), host, NullLogger<EventsController>.Instance)
-        {
-            ControllerContext = new ControllerContext { HttpContext = context }
-        };
+        var controller = CreateController(bus, StreamClaims(userId, sessionId, DateTimeOffset.UtcNow.AddSeconds(boundary == "expiry" ? 2 : 60)), shutdown.Token);
+        var context = controller.HttpContext;
 
         var stream = controller.Stream(null, CancellationToken.None);
         await WaitForReadyAsync(context.Response.Body);
@@ -252,7 +219,9 @@ public class EventsControllerTests
         };
         var context = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity(claims, "test")) };
         context.Response.Body = new MemoryStream();
-        return new EventsController(bus, new EventTicketService(Options.Create(settings)), host, NullLogger<EventsController>.Instance)
+        var sessions = Substitute.For<IAuthSessionService>();
+        sessions.IsSessionActiveAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(true);
+        return new EventsController(bus, sessions, new EventTicketService(Options.Create(settings)), host, NullLogger<EventsController>.Instance)
         {
             ControllerContext = new ControllerContext { HttpContext = context }
         };

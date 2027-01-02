@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
 using Orbit.Api.Extensions;
 using Orbit.Domain.Events;
+using Orbit.Domain.Interfaces;
 using Orbit.Infrastructure.Events;
 
 namespace Orbit.Api.Controllers;
@@ -18,6 +19,7 @@ namespace Orbit.Api.Controllers;
 [Route("api/events")]
 public sealed partial class EventsController(
     IAccountEventBus eventBus,
+    IAuthSessionService sessions,
     EventTicketService ticketService,
     IHostApplicationLifetime hostLifetime,
     ILogger<EventsController> logger) : ControllerBase
@@ -68,14 +70,14 @@ public sealed partial class EventsController(
             return Unauthorized();
         }
 
-        var remaining = tokenExpiresAtUtc - DateTimeOffset.UtcNow;
-        if (remaining <= TimeSpan.Zero)
+        if (tokenExpiresAtUtc <= DateTimeOffset.UtcNow)
             return Unauthorized();
 
         var lastEventId = Request.Headers["Last-Event-ID"].ToString();
         if (string.IsNullOrWhiteSpace(lastEventId))
             lastEventId = null;
-        if (!eventBus.TrySubscribe(HttpContext.GetUserId(), sessionId, lastEventId, out var subscription, ParseReplayAge(since))
+        var userId = HttpContext.GetUserId();
+        if (!eventBus.TrySubscribe(userId, sessionId, lastEventId, out var subscription, ParseReplayAge(since))
             || subscription is null)
             return StatusCode(StatusCodes.Status429TooManyRequests);
 
@@ -83,6 +85,12 @@ public sealed partial class EventsController(
         using (var lifetime = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken, hostLifetime.ApplicationStopping, subscription.SessionClosed))
         {
+            // WHY: Logout before subscription misses this stream. SessionClosed covers later revocations. https://github.com/orbit-habits/orbit-tickets/issues/3178
+            var active = await sessions.IsSessionActiveAsync(sessionId, userId, cancellationToken);
+            var remaining = tokenExpiresAtUtc - DateTimeOffset.UtcNow;
+            if (!active || subscription.SessionClosed.IsCancellationRequested || remaining <= TimeSpan.Zero)
+                return Unauthorized();
+
             lifetime.CancelAfter(remaining < MaxLifetime ? remaining : MaxLifetime);
             Response.ContentType = "text/event-stream";
             Response.Headers.CacheControl = "no-cache, no-store";
