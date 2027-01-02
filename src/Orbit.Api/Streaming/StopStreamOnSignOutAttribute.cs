@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Orbit.Api.Extensions;
+using Orbit.Domain.Entities;
 using Orbit.Domain.Events;
 using Orbit.Domain.Interfaces;
 
@@ -12,17 +13,23 @@ internal sealed class StopStreamOnSignOutAttribute : Attribute, IAsyncResourceFi
     public async Task OnResourceExecutionAsync(ResourceExecutingContext context, ResourceExecutionDelegate next)
     {
         var http = context.HttpContext;
-        if (!Guid.TryParse(http.User.FindFirst("orbit_session_id")?.Value, out var sessionId))
+        var device = Guid.TryParse(http.User.FindFirst("orbit_session_id")?.Value, out var credentialId);
+        if (!device && !Guid.TryParse(http.User.FindFirst("api_key_id")?.Value, out credentialId))
         {
             await next();
             return;
         }
 
         var bus = http.RequestServices.GetRequiredService<IAccountEventBus>();
-        var sessions = http.RequestServices.GetRequiredService<IAuthSessionService>();
-        using var watch = bus.WatchSession(sessionId, out var closed);
+        var userId = http.GetUserId();
+        using var watch = bus.WatchSession(credentialId, out var closed);
         // WHY: A sign-out between authentication and registration already sent its signal. https://github.com/orbit-habits/orbit-tickets/issues/3178
-        if (!await sessions.IsSessionActiveAsync(sessionId, http.GetUserId(), http.RequestAborted) || closed.IsCancellationRequested)
+        var active = device
+            ? await http.RequestServices.GetRequiredService<IAuthSessionService>()
+                .IsSessionActiveAsync(credentialId, userId, http.RequestAborted)
+            : await http.RequestServices.GetRequiredService<IGenericRepository<ApiKey>>()
+                .AnyAsync(ApiKey.Active(credentialId, userId, DateTime.UtcNow), http.RequestAborted);
+        if (!active || closed.IsCancellationRequested)
         {
             context.Result = new UnauthorizedResult();
             return;

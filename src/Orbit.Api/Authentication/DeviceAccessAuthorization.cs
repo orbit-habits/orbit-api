@@ -50,8 +50,7 @@ internal sealed class DeviceAccessAuthorization(
             return sessions.AnyAsync(UserSession.Active(sessionId, userId, now), token);
 
         if (Guid.TryParse(principal?.FindFirst("api_key_id")?.Value, out var keyId))
-            return keys.AnyAsync(k => k.Id == keyId && k.UserId == userId && !k.IsRevoked
-                && (k.ExpiresAtUtc == null || k.ExpiresAtUtc > now), token);
+            return keys.AnyAsync(ApiKey.Active(keyId, userId, now), token);
 
         return Task.FromResult(false);
     }

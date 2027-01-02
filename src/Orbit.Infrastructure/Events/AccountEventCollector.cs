@@ -56,10 +56,14 @@ public sealed class AccountEventCollector(IAccountEventBus bus, IHttpContextAcce
             context.ChangeTracker.DetectChanges();
             _staged = context.ChangeTracker.HasChanges() ? Collect(context.ChangeTracker) : null;
             _stagedConversations = CollectConversations(context.ChangeTracker);
-            _stagedRevokedSessions = context.ChangeTracker.Entries<UserSession>()
-                .Where(entry => entry.State is EntityState.Modified or EntityState.Deleted
-                    && (entry.Entity.RevokedAtUtc is not null || entry.State == EntityState.Deleted))
-                .Select(entry => entry.Entity.Id).ToHashSet();
+            _stagedRevokedSessions = context.ChangeTracker.Entries()
+                .Where(entry => entry.State is EntityState.Modified or EntityState.Deleted)
+                .Select(entry => entry.Entity switch
+                {
+                    UserSession session when session.RevokedAtUtc is not null || entry.State == EntityState.Deleted => session.Id,
+                    ApiKey key when key.IsRevoked || entry.State == EntityState.Deleted => key.Id,
+                    _ => Guid.Empty
+                }).Where(id => id != Guid.Empty).ToHashSet();
             _stagedDeletedUsers = context.ChangeTracker.Entries<User>()
                 .Where(entry => entry.State == EntityState.Deleted)
                 .Select(entry => entry.Entity.Id).ToHashSet();

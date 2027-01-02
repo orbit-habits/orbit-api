@@ -10,6 +10,8 @@ using Orbit.Api.Mcp;
 using Orbit.Api.OAuth;
 using Orbit.Application.ApiKeys.Commands;
 using Orbit.Application.Auth.Commands;
+using Orbit.Application.Chat;
+using Orbit.Application.Chat.Commands;
 using Orbit.Application.Common;
 using Orbit.Application.Habits.Commands;
 using Orbit.Application.Auth.Models;
@@ -32,6 +34,7 @@ using Orbit.Domain.Entities;
 using Orbit.Domain.Enums;
 using Orbit.Domain.Events;
 using Orbit.Domain.Interfaces;
+using Orbit.Domain.Models;
 using Orbit.Infrastructure.Configuration;
 using Orbit.Infrastructure.Events;
 using Orbit.Infrastructure.Persistence;
@@ -509,14 +512,84 @@ public sealed class LogoutAllInFlightTests : IAsyncLifetime
         }
     }
 
+    private async Task AuthorizeChatAsync(HttpClient client, bool oauth)
+    {
+        user.GrantLifetimePro();
+        var (key, raw) = ApiKey.Create(user.Id, "Chat", [AgentScopes.ChatInteract],
+            oauthFamilyId: oauth ? Guid.NewGuid() : null).Value;
+        database.Context.ApiKeys.Add(key);
+        await database.Context.SaveChangesAsync();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", raw);
+    }
+
     [Theory]
-    [InlineData("/api/profile/export")]
-    [InlineData("/api/chat/stream")]
-    public async Task StreamAuthenticatedBeforeLogout_CannotStartAfterSignOut(string path)
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task OpenChatAfterLogout_OnlyPersonalKeysReceiveTheReply(bool oauth, bool keepCurrent)
     {
         using var phone = app.GetTestClient();
         using var laptop = app.GetTestClient();
         await SignInBothDevicesAsync(phone, laptop);
+        using var client = app.GetTestClient();
+        await AuthorizeChatAsync(client, oauth);
+        const string path = "/api/chat/stream";
+        const string key = "open-chat";
+        var command = new ProcessUserChatCommand(user.Id, "Show my habits",
+            AuthMethod: oauth ? AgentAuthMethod.OAuth : AgentAuthMethod.ApiKey, GrantedScopes: [AgentScopes.ChatInteract]);
+        var turn = ChatTurn.Create(user.Id, ChatTurnIdentity.HashKey(key),
+            ChatTurnIdentity.Fingerprint(command), DateTime.UtcNow.AddMinutes(2));
+        database.Context.ChatTurns.Add(turn);
+        await database.Context.SaveChangesAsync();
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = timeout.Token;
+        using var request = new HttpRequestMessage(HttpMethod.Post, path)
+        {
+            Content = new MultipartFormDataContent { { new StringContent(command.Message), "message" } }
+        };
+        request.Headers.Add("Idempotency-Key", key);
+        using var open = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        await using var stream = await open.EnsureSuccessStatusCode().Content.ReadAsStreamAsync(ct);
+        using var reader = new StreamReader(stream);
+        (await reader.ReadLineAsync(ct)).Should().Contain(turn.Id.ToString()).And.Contain("running");
+        await SignOutAsync(laptop, keepCurrent);
+        if (oauth)
+            (await client.PostAsync(path, null, ct)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        else
+            (await client.GetStringAsync("/mcp", ct)).Should().Be(user.Id.ToString());
+
+        const string reply = "Private reply after logout";
+        turn.Complete(JsonSerializer.Serialize(new { type = "final", reply }));
+        await database.Context.SaveChangesAsync(ct);
+        if (!oauth)
+        {
+            (await reader.ReadToEndAsync(ct)).Should().Contain(reply);
+            return;
+        }
+
+        var received = new List<string>();
+        async Task ReadUntilClosed()
+        {
+            while (await reader.ReadLineAsync(ct) is { } line)
+                received.Add(line);
+        }
+        await FluentActions.Awaiting(ReadUntilClosed).Should().ThrowAsync<IOException>();
+        received.Should().NotContain(line => line.Contains(reply, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("/api/profile/export", false)]
+    [InlineData("/api/chat/stream", false)]
+    [InlineData("/api/chat/stream", true)]
+    public async Task StreamAuthenticatedBeforeLogout_CannotStartAfterSignOut(string path, bool oauth)
+    {
+        using var phone = app.GetTestClient();
+        using var laptop = app.GetTestClient();
+        await SignInBothDevicesAsync(phone, laptop);
+        if (oauth)
+            await AuthorizeChatAsync(phone, true);
         using var request = new HttpRequestMessage(path == "/api/profile/export" ? HttpMethod.Get : HttpMethod.Post, path);
         request.Headers.Add("Pause-After-Authentication", "true");
         var pending = phone.SendAsync(request);
@@ -556,6 +629,8 @@ public sealed class LogoutAllInFlightTests : IAsyncLifetime
         builder.AddOrbitDatabase().AddOrbitAuthentication();
         var services = builder.Services;
         services.AddHttpContextAccessor();
+        services.AddOrbitShutdownDrain();
+        services.AddSingleton<IImageValidationService, ImageValidationService>();
         services.AddDistributedMemoryCache();
         services.AddScoped<IDesktopHandoffStore, DesktopHandoffStore>();
         services.AddSingleton<IReminderActionTokenService, ReminderActionTokenService>();

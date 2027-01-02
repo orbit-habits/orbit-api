@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using System.Security.Cryptography;
 using System.Text;
 using Orbit.Domain.Common;
@@ -98,6 +99,10 @@ public class ApiKey : Entity
             return false;
         return CryptographicOperations.FixedTimeEquals(Convert.FromHexString(KeyHash), SHA256.HashData(Encoding.UTF8.GetBytes(rawKey)));
     }
+
+    public static Expression<Func<ApiKey, bool>> Active(Guid keyId, Guid userId, DateTime nowUtc) =>
+        key => key.Id == keyId && key.UserId == userId && !key.IsRevoked
+            && (key.ExpiresAtUtc == null || key.ExpiresAtUtc > nowUtc);
 
     public void Revoke() => IsRevoked = true;
 
