@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Orbit.Api.Extensions;
 using Orbit.Api.RateLimiting;
+using Orbit.Api.Streaming;
 using Orbit.Application.Profile.Commands;
 using Orbit.Application.Profile.Queries;
 using Orbit.Domain.Interfaces;
@@ -319,6 +320,7 @@ public partial class ProfileController(
     }
 
     [HttpGet("export")]
+    [StopStreamOnSignOut]
     [DistributedRateLimit("data-export")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
@@ -333,7 +335,7 @@ public partial class ProfileController(
 
         var userToday = await userDateService.GetUserTodayAsync(HttpContext.GetUserId(), cancellationToken);
         var fileName = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"orbit-data-export-{userToday:yyyy-MM-dd}.json");
-        return new Orbit.Api.Streaming.StreamingJsonFileResult(fileName, result.Value.WriteAsync);
+        return new StreamingJsonFileResult(fileName, result.Value.WriteAsync);
     }
 }
 

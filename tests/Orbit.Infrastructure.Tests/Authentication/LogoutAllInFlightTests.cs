@@ -454,6 +454,86 @@ public sealed class LogoutAllInFlightTests : IAsyncLifetime
         (await database.Context.Goals.AsNoTracking().SingleAsync()).CurrentValue.Should().Be(0);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExportInProgress_CannotDownloadNewGoalsAfterLogout(bool keepCurrent)
+    {
+        const string path = "/api/profile/export";
+        var start = new DateOnly(2025, 1, 1);
+        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, user.Id, "Read",
+            FrequencyUnit.Day, 1, start)).Value;
+        database.Context.Habits.Add(habit);
+        for (var day = 0; day < 300; day++)
+            database.Context.HabitLogs.Add(habit.Log(start.AddDays(day), new string('x', 950)).Value);
+        await database.Context.SaveChangesAsync();
+
+        using var phone = app.GetTestClient();
+        using var laptop = app.GetTestClient();
+        await SignInBothDevicesAsync(phone, laptop);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = timeout.Token;
+        using var download = await phone.GetAsync(path, HttpCompletionOption.ResponseHeadersRead, ct);
+        download.EnsureSuccessStatusCode();
+        await using var stream = await download.Content.ReadAsStreamAsync(ct);
+        var prefix = new byte[100];
+        await stream.ReadExactlyAsync(prefix, ct);
+        System.Text.Encoding.UTF8.GetString(prefix).Should().Contain("exportedAtUtc");
+        using var keptDownload = keepCurrent ? await laptop.GetAsync(path, HttpCompletionOption.ResponseHeadersRead, ct) : null;
+
+        await SignOutAsync(laptop, keepCurrent);
+        (await phone.GetAsync(path, ct)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        var goal = Goal.Create(user.Id, "Private goal after logout", 42, "times").Value;
+        database.Context.Goals.Add(goal);
+        await database.Context.SaveChangesAsync();
+
+        using var remaining = new MemoryStream();
+        var interrupted = false;
+        try
+        {
+            await stream.CopyToAsync(remaining, ct);
+        }
+        catch (IOException)
+        {
+            interrupted = true;
+        }
+
+        var received = System.Text.Encoding.UTF8.GetString(remaining.ToArray());
+        received.Contains(goal.Title, StringComparison.Ordinal).Should().BeFalse();
+        interrupted.Should().BeTrue();
+        if (keptDownload is not null)
+        {
+            var export = await keptDownload.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<JsonElement>(ct);
+            export.GetProperty("habits")[0].GetProperty("logs").GetArrayLength().Should().Be(300);
+            (await laptop.GetStringAsync(path, ct)).Should().Contain(goal.Title);
+        }
+    }
+
+    [Theory]
+    [InlineData("/api/profile/export")]
+    [InlineData("/api/chat/stream")]
+    public async Task StreamAuthenticatedBeforeLogout_CannotStartAfterSignOut(string path)
+    {
+        using var phone = app.GetTestClient();
+        using var laptop = app.GetTestClient();
+        await SignInBothDevicesAsync(phone, laptop);
+        using var request = new HttpRequestMessage(path == "/api/profile/export" ? HttpMethod.Get : HttpMethod.Post, path);
+        request.Headers.Add("Pause-After-Authentication", "true");
+        var pending = phone.SendAsync(request);
+        try
+        {
+            await authenticated.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            await SignOutAsync(laptop, true);
+        }
+        finally
+        {
+            resume.SetResult();
+        }
+
+        using var response = await pending;
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
     private static async Task<string> ReadCheckIn(HttpResponseMessage response, CancellationToken token)
     {
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(token));

@@ -60,20 +60,10 @@ public sealed class InMemoryAccountEventBus : IAccountEventBus, IDisposable
                     SingleWriter = false,
                     FullMode = BoundedChannelFullMode.Wait
                 });
-                var subscriber = new Subscriber(sessionId, channel);
+                var subscriber = new Subscriber(WatchSession(sessionId), channel);
                 state.Subscribers.Add(subscriber);
-                while (true)
-                {
-                    var indexed = _sessions.GetOrAdd(sessionId, _ => new());
-                    lock (indexed.Gate)
-                    {
-                        if (indexed.Retired) continue;
-                        indexed.Subscribers.Add(subscriber);
-                        break;
-                    }
-                }
                 subscription = new AccountEventSubscription(Guid.NewGuid().ToString("N"), replay, resync, replayed,
-                    channel.Reader, subscriber.Closed.Token, new Lease(this, userId, subscriber));
+                    channel.Reader, subscriber.Watch.Closed.Token, new Lease(this, userId, subscriber));
                 return true;
             }
         }
@@ -115,15 +105,49 @@ public sealed class InMemoryAccountEventBus : IAccountEventBus, IDisposable
         }
     }
 
+    public IDisposable WatchSession(Guid sessionId, out CancellationToken closed)
+    {
+        var watch = WatchSession(sessionId);
+        closed = watch.Closed.Token;
+        return watch;
+    }
+
+    private SessionWatch WatchSession(Guid sessionId)
+    {
+        var watch = new SessionWatch(this, sessionId);
+        while (true)
+        {
+            var indexed = _sessions.GetOrAdd(sessionId, _ => new());
+            lock (indexed.Gate)
+            {
+                if (indexed.Retired) continue;
+                indexed.Watches.Add(watch);
+                return watch;
+            }
+        }
+    }
+
+    private void Unwatch(Guid sessionId, SessionWatch watch)
+    {
+        if (!_sessions.TryGetValue(sessionId, out var indexed)) return;
+        lock (indexed.Gate)
+        {
+            indexed.Watches.Remove(watch);
+            if (indexed.Watches.Count != 0) return;
+            indexed.Retired = true;
+            ((ICollection<KeyValuePair<Guid, SessionState>>)_sessions).Remove(new(sessionId, indexed));
+        }
+    }
+
     public void CloseSession(Guid sessionId) => CloseSessions([sessionId]);
 
     public void CloseSessions(IReadOnlyCollection<Guid> sessionIds)
     {
-        var subscribers = new List<Subscriber>();
+        var watches = new List<SessionWatch>();
         foreach (var id in sessionIds.Distinct())
             if (_sessions.TryGetValue(id, out var indexed))
-                lock (indexed.Gate) subscribers.AddRange(indexed.Subscribers);
-        foreach (var subscriber in subscribers) subscriber.Close();
+                lock (indexed.Gate) watches.AddRange(indexed.Watches);
+        foreach (var watch in watches) watch.Close();
     }
 
     public void CloseAccount(Guid userId)
@@ -131,7 +155,7 @@ public sealed class InMemoryAccountEventBus : IAccountEventBus, IDisposable
         if (!_accounts.TryGetValue(userId, out var state)) return;
         Subscriber[] subscribers;
         lock (state.Gate) subscribers = state.Subscribers.ToArray();
-        foreach (var subscriber in subscribers) subscriber.Close();
+        foreach (var subscriber in subscribers) subscriber.Watch.Close();
     }
 
     internal long DroppedEvents(Guid userId)
@@ -152,23 +176,10 @@ public sealed class InMemoryAccountEventBus : IAccountEventBus, IDisposable
             {
                 state.Subscribers.Remove(subscriber);
                 state.LastTouchedAtUtc = DateTimeOffset.UtcNow;
-                if (_sessions.TryGetValue(subscriber.SessionId, out var indexed))
-                {
-                    lock (indexed.Gate)
-                    {
-                        indexed.Subscribers.Remove(subscriber);
-                        if (indexed.Subscribers.Count == 0)
-                        {
-                            indexed.Retired = true;
-                            ((ICollection<KeyValuePair<Guid, SessionState>>)_sessions)
-                                .Remove(new(subscriber.SessionId, indexed));
-                        }
-                    }
-                }
             }
         }
         subscriber.Channel.Writer.TryComplete();
-        subscriber.Dispose();
+        subscriber.Watch.Dispose();
     }
 
     private void Prune()
@@ -186,14 +197,14 @@ public sealed class InMemoryAccountEventBus : IAccountEventBus, IDisposable
     public void Dispose()
     {
         _sweep.Dispose();
-        foreach (var userId in _accounts.Keys) CloseAccount(userId);
+        CloseSessions(_sessions.Keys.ToArray());
     }
 
     private sealed class SessionState
     {
         public object Gate { get; } = new();
         public bool Retired;
-        public HashSet<Subscriber> Subscribers { get; } = [];
+        public HashSet<SessionWatch> Watches { get; } = [];
     }
 
     private sealed class AccountState
@@ -211,13 +222,24 @@ public sealed class InMemoryAccountEventBus : IAccountEventBus, IDisposable
 
     private readonly record struct BufferedEvent(long PublishedAt, PublishedAccountEvent Event);
 
-    private sealed record Subscriber(Guid SessionId, Channel<PublishedAccountEvent> Channel) : IDisposable
+    private sealed record Subscriber(SessionWatch Watch, Channel<PublishedAccountEvent> Channel);
+
+    private sealed class SessionWatch(InMemoryAccountEventBus bus, Guid sessionId) : IDisposable
     {
         private readonly object _gate = new();
         private bool _disposed;
         public CancellationTokenSource Closed { get; } = new();
         public void Close() { lock (_gate) if (!_disposed) Closed.Cancel(); }
-        public void Dispose() { lock (_gate) { _disposed = true; Closed.Dispose(); } }
+        public void Dispose()
+        {
+            lock (_gate)
+            {
+                if (_disposed) return;
+                _disposed = true;
+                Closed.Dispose();
+            }
+            bus.Unwatch(sessionId, this);
+        }
     }
 
     private sealed class Lease(InMemoryAccountEventBus bus, Guid userId, Subscriber subscriber) : IDisposable
