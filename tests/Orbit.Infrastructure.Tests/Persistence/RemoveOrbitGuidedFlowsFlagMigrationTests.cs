@@ -183,12 +183,12 @@ public sealed class RemoveOrbitGuidedFlowsFlagMigrationTests
     public Task PostgresMigrate_RemovesOnlyTheGuidedFlowsRowsAndDownRestoresTheFlag() => PostgresTestDatabase.WithDatabase(async db =>
     {
         var account = User.Create("Guided", "guided-postgres@example.com").Value;
-        db.Users.Add(account);
-        db.AppFeatureFlagAccounts.AddRange(
+        await using var previous = PostgresTestDatabase.OpenAiRenameUserContext(db);
+        previous.Users.Add(account);
+        previous.AppFeatureFlagAccounts.AddRange(
             AppFeatureFlagAccount.Create(Flag, account.Id),
             AppFeatureFlagAccount.Create(OtherFlag, account.Id));
-        await db.SaveChangesAsync();
-        db.ChangeTracker.Clear();
+        await previous.SaveChangesAsync();
         var migrator = db.GetService<IMigrator>();
 
         await migrator.MigrateAsync(MigrationId);
@@ -197,7 +197,7 @@ public sealed class RemoveOrbitGuidedFlowsFlagMigrationTests
         (await db.AppFeatureFlagAccounts.AsNoTracking().Select(target => target.FlagKey).ToArrayAsync())
             .Should().Equal(OtherFlag);
         (await CountFlagRowsAsync(db, OtherFlag)).Should().Be(1);
-        (await ReadFeaturesFromGetConfigAsync(db, account.Id)).GetProperty(Flag).GetProperty("enabled").GetBoolean().Should().BeTrue();
+        (await ReadFeaturesFromGetConfigAsync(previous, account.Id)).GetProperty(Flag).GetProperty("enabled").GetBoolean().Should().BeTrue();
 
         await migrator.MigrateAsync("20261227004146_RemoveAiChangePlanFlag");
 
