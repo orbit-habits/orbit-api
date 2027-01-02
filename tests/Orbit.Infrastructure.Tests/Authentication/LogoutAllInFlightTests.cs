@@ -8,7 +8,9 @@ using Hangfire;
 using Microsoft.AspNetCore.WebUtilities;
 using Orbit.Api.Mcp;
 using Orbit.Api.OAuth;
+using Orbit.Application.ApiKeys.Commands;
 using Orbit.Application.Auth.Commands;
+using Orbit.Application.Common;
 using Orbit.Application.Habits.Commands;
 using Orbit.Application.Auth.Models;
 using Orbit.Application.Auth.Services;
@@ -83,6 +85,60 @@ public sealed class LogoutAllInFlightTests : IAsyncLifetime
         await rates.DisposeAsync();
         bus.Dispose();
         memory.Dispose();
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task KeyCreationAuthenticatedBeforeLogout_CannotIssueAKeyOrSpendTheKeptDevicesApproval(
+        bool keepCurrent, bool requireApproval)
+    {
+        const string path = "/api/api-keys";
+        var db = database.Context;
+        user.GrantLifetimePro();
+        var stepUp = await db.AppConfigs.SingleAsync(c => c.Key == AppConfigKeys.RequireApiKeyCreationStepUp);
+        stepUp.SetValue(requireApproval.ToString());
+        await db.SaveChangesAsync();
+        using var phone = app.GetTestClient();
+        using var laptop = app.GetTestClient();
+        await SignInBothDevicesAsync(phone, laptop);
+        var body = new ApiKeysController.CreateApiKeyRequest("Personal");
+        using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(body) };
+        request.Headers.Add("Pause-After-Authentication", "true");
+        var pending = phone.SendAsync(request);
+        try
+        {
+            await authenticated.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            await SignOutAsync(laptop, keepCurrent);
+            (await phone.GetAsync("/api/profile")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+            if (requireApproval)
+            {
+                (await laptop.PostAsJsonAsync(path, body)).StatusCode.Should().Be(HttpStatusCode.PreconditionRequired);
+                await using var scope = app.Services.CreateAsyncScope();
+                var challenges = scope.ServiceProvider.GetRequiredService<IEmailChallengeStore>();
+                (await challenges.IssueAsync(EmailChallengeOperation.ApiKeyManagement, user.Email, "123456")).IsSuccess.Should().BeTrue();
+                (await laptop.PostAsJsonAsync(path + "/creation-challenge/confirm", new { code = "123456" })).EnsureSuccessStatusCode();
+            }
+        }
+        finally
+        {
+            resume.SetResult();
+        }
+
+        using var stale = await pending;
+        stale.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await db.ApiKeys.AnyAsync()).Should().BeFalse();
+        if (!keepCurrent) return;
+
+        using var created = await laptop.PostAsJsonAsync(path, body);
+        created.StatusCode.Should().Be(HttpStatusCode.Created);
+        var key = await created.Content.ReadFromJsonAsync<CreateApiKeyResponse>();
+        using var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key!.Key);
+        (await client.GetStringAsync("/mcp")).Should().Be(user.Id.ToString());
+        if (requireApproval)
+            (await laptop.PostAsJsonAsync(path, body)).StatusCode.Should().Be(HttpStatusCode.PreconditionRequired);
     }
 
     [Theory]

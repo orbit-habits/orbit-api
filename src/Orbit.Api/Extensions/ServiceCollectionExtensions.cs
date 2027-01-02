@@ -15,6 +15,7 @@ using Orbit.Api.Idempotency;
 using Orbit.Api.OAuth;
 using Orbit.Api.Observability;
 using Orbit.Api.RateLimiting;
+using Orbit.Application.ApiKeys.Commands;
 using Orbit.Application.Auth.Commands;
 using Orbit.Application.Behaviors;
 using Orbit.Application.Common;
@@ -287,6 +288,7 @@ public static partial class ServiceCollectionExtensions
 
         builder.Services.AddScoped<IPipelineBehavior<SubscribePushCommand, Result>, DeviceAccessAuthorization>();
         builder.Services.AddScoped<IPipelineBehavior<CreateDesktopHandoffCommand, Result<DesktopHandoffResponse>>, DeviceAccessAuthorization>();
+        builder.Services.AddScoped<IPipelineBehavior<CreateApiKeyCommand, Result<CreateApiKeyResponse>>, DeviceAccessAuthorization>();
         builder.Services.AddAuthorizationBuilder()
             .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build())
             .AddPolicy(EvalAccountRequirement.PolicyName, policy =>
