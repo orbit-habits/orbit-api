@@ -20,7 +20,7 @@ public sealed class EmptyCatchAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor Rule = new(
         DiagnosticId,
         "Catch block is empty",
-        "This catch block swallows the exception (CODING_STANDARDS.md CODE-1). Handle it: log it, return a fallback value, or let it propagate.",
+        "This catch block swallows the exception. Handle it: log it, return a fallback value, or let it propagate.",
         "Reliability",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,

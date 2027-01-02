@@ -74,8 +74,8 @@ function freeNames(node, bound = new Set()) {
 }
 
 /**
- * Returns one line for each assertion argument that is built only from exported constants and literals
- * (rule LIE-1 of CODING_STANDARDS.md). The `files` are paths relative to the `root` directory URL.
+ * Returns one line for each assertion argument that is built only from exported constants and literals.
+ * The `files` are paths relative to the `root` directory URL.
  */
 export function findConstantEchoes(root, files) {
   return files.flatMap(file => {

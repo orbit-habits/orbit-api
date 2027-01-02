@@ -21,7 +21,7 @@ public sealed class TestSubstitutesMediatorAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor Rule = new(
         DiagnosticId,
         "Test substitutes IMediator",
-        "This test substitutes IMediator, so it never runs the validators, the behaviors or the handler (CODING_STANDARDS.md LIE-3). Build a ServiceCollection with AddMediatR and substitute only the ports that Infrastructure implements.",
+        "This test substitutes IMediator, so it never runs the validators, the behaviors or the handler. Build a ServiceCollection with AddMediatR and substitute only the ports that Infrastructure implements.",
         "Reliability",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
