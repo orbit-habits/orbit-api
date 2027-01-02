@@ -2,6 +2,7 @@ using Orbit.Application.FeatureFlags;
 using System.Text;
 using System.Security.Claims;
 using FluentValidation;
+using MediatR;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -14,6 +15,7 @@ using Orbit.Api.Idempotency;
 using Orbit.Api.OAuth;
 using Orbit.Api.Observability;
 using Orbit.Api.RateLimiting;
+using Orbit.Application.ApiKeys.Commands;
 using Orbit.Application.Auth.Commands;
 using Orbit.Application.Behaviors;
 using Orbit.Application.Common;
@@ -22,6 +24,8 @@ using Orbit.Application.Gamification.Services;
 using Orbit.Application.Goals.Services;
 using Orbit.Application.Habits.Services;
 using Orbit.Application.Habits.Validators;
+using Orbit.Application.Notifications.Commands;
+using Orbit.Domain.Common;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Events;
 using Orbit.Infrastructure.Configuration;
@@ -241,6 +245,9 @@ public static partial class ServiceCollectionExtensions
             throw new InvalidOperationException(
                 "Configuration section 'Jwt' is incomplete; SecretKey, Issuer, and Audience are required.");
 
+        builder.Services.TryAddSingleton<IAccountEventBus, InMemoryAccountEventBus>();
+        builder.Services.Configure<Microsoft.AspNetCore.Mvc.MvcOptions>(options =>
+            options.Filters.Add(new PendingRequestAccessFilter()));
         builder.Services.AddAuthentication(options =>
         {
             options.DefaultAuthenticateScheme = "MultiScheme";
@@ -282,6 +289,9 @@ public static partial class ServiceCollectionExtensions
             };
         });
 
+        builder.Services.AddScoped<IPipelineBehavior<SubscribePushCommand, Result>, DeviceAccessAuthorization>();
+        builder.Services.AddScoped<IPipelineBehavior<CreateDesktopHandoffCommand, Result<DesktopHandoffResponse>>, DeviceAccessAuthorization>();
+        builder.Services.AddScoped<IPipelineBehavior<CreateApiKeyCommand, Result<CreateApiKeyResponse>>, DeviceAccessAuthorization>();
         builder.Services.AddAuthorizationBuilder()
             .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build())
             .AddPolicy(EvalAccountRequirement.PolicyName, policy =>
@@ -322,6 +332,8 @@ public static partial class ServiceCollectionExtensions
 
     private static async Task RequireActiveSessionAsync(TokenValidatedContext context)
     {
+        var cache = context.HttpContext.RequestServices.GetService<AuthValidationCache>();
+        var epoch = cache?.Epoch ?? 0;
         var sessionClaim = context.Principal?.FindFirst("orbit_session_id")?.Value;
         var userClaim = context.Principal?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
         if (!Guid.TryParse(sessionClaim, out var sessionId)
@@ -329,7 +341,11 @@ public static partial class ServiceCollectionExtensions
             || !await context.HttpContext.RequestServices
                 .GetRequiredService<IAuthSessionService>()
                 .IsSessionActiveAsync(sessionId, userId, context.HttpContext.RequestAborted))
+        {
             context.Fail("Session is no longer active.");
+            return;
+        }
+        context.HttpContext.Features.Set(new RequestCredential(sessionId, userId, true, cache, epoch));
     }
 
     public static WebApplicationBuilder AddOrbitAiServices(this WebApplicationBuilder builder)

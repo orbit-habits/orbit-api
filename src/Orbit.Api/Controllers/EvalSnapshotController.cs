@@ -20,6 +20,7 @@ namespace Orbit.Api.Controllers;
 public sealed class EvalSnapshotController(ISender sender) : ControllerBase
 {
     [HttpGet]
+    [StopStreamOnSignOut]
     [DistributedRateLimit("eval-snapshot")]
     [Produces("application/json")]
     [ProducesResponseType(StatusCodes.Status200OK)]

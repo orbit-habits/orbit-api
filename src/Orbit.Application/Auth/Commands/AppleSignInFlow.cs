@@ -34,7 +34,7 @@ public sealed class AppleSignInFlow(IGenericRepository<User> users, IAuthUserSto
             if (session.IsFailure)
                 return session.PropagateError<LoginResponse>();
             signedInUser = user;
-            return Result.Success(new LoginResponse(user.Id, session.Value.AccessToken, user.Name, user.Email, wasReactivated, session.Value.RefreshToken));
+            return Result.Success(new LoginResponse(user.Id, session.Value.AccessToken, user.Name, user.Email, wasReactivated, session.Value.RefreshToken) { SessionId = session.Value.SessionId });
         }, cancellationToken);
         if (result.IsSuccess && signedInUser is not null)
             DispatchJobs(signedInUser, result.Value.WasReactivated, restoredPlayToken, signupPending, language, referralCode);

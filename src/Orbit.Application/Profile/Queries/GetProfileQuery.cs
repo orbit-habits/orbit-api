@@ -72,7 +72,8 @@ public record ProfileResponse(
     string? AiMessagesPeriod = null,
     DateTime? AiMessagesResetsAt = null,
     bool MascotMotionEnabled = true,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] bool? ShowGeneralOnToday = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] bool? ShowGeneralOnToday = null,
+    bool CanKeepCurrentSession = true);
 
 public record GetProfileQuery(Guid UserId) : IRequest<Result<ProfileResponse>>;
 

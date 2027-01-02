@@ -11,14 +11,30 @@ public class LogoutAllSessionsCommandValidatorTests
     [Fact]
     public void Validate_WithUserId_Passes()
     {
-        var result = _validator.Validate(new LogoutAllSessionsCommand(Guid.NewGuid()));
+        var result = _validator.Validate(new LogoutAllSessionsCommand(Guid.NewGuid(), Guid.NewGuid()));
         result.IsValid.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(2000, true)]
+    [InlineData(2001, false)]
+    public void Validate_UsesThePushRegistrationEndpointLimit(int length, bool valid)
+    {
+        var command = new LogoutAllSessionsCommand(Guid.NewGuid(), Guid.NewGuid(), true, new string('a', length));
+        _validator.Validate(command).IsValid.Should().Be(valid);
+    }
+
+    [Fact]
+    public void Validate_EmptyCallerSessionId_Fails()
+    {
+        var result = _validator.Validate(new LogoutAllSessionsCommand(Guid.NewGuid(), Guid.Empty));
+        result.Errors.Should().ContainSingle().Which.PropertyName.Should().Be("CallerSessionId");
     }
 
     [Fact]
     public void Validate_EmptyUserId_Fails()
     {
-        var result = _validator.Validate(new LogoutAllSessionsCommand(Guid.Empty));
+        var result = _validator.Validate(new LogoutAllSessionsCommand(Guid.Empty, Guid.NewGuid()));
         result.IsValid.Should().BeFalse();
         result.Errors.Should().ContainSingle()
             .Which.PropertyName.Should().Be("UserId");

@@ -4,6 +4,7 @@ using Orbit.Api.Extensions;
 using Orbit.Api.RateLimiting;
 using Orbit.Application.Auth.Commands;
 using Orbit.Application.Auth.Queries;
+using Orbit.Application.Common;
 
 namespace Orbit.Api.Controllers;
 
@@ -22,7 +23,7 @@ public partial class AuthController
     {
         var result = await mediator.Send(new CreateDesktopHandoffCommand(HttpContext.GetUserId(), request.State,
             request.CodeChallenge, request.CodeChallengeMethod, request.RedirectUri), cancellationToken);
-        return result.ToPayGateAwareResult(value => Ok(value));
+        return result.ErrorCode == ErrorCodes.InvalidSession ? Unauthorized() : result.ToPayGateAwareResult(value => Ok(value));
     }
 
     [AllowAnonymous]

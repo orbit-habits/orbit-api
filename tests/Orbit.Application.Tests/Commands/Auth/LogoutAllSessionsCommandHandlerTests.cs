@@ -19,17 +19,20 @@ public class LogoutAllSessionsCommandHandlerTests
         var unitOfWork = Substitute.For<IUnitOfWork>();
         unitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<Result>>>(), Arg.Any<CancellationToken>())
             .Returns(call => call.Arg<Func<CancellationToken, Task<Result>>>()(call.Arg<CancellationToken>()));
-        _handler = new LogoutAllSessionsCommandHandler(_authSessionService, keys, unitOfWork);
+        _handler = new LogoutAllSessionsCommandHandler(_authSessionService, keys,
+            Substitute.For<IGenericRepository<PushSubscription>>(), Substitute.For<IGenericRepository<DesktopHandoff>>(),
+            Substitute.For<IGenericRepository<User>>(), unitOfWork);
     }
 
     [Fact]
     public async Task Handle_PropagatesFailure()
     {
         var userId = Guid.NewGuid();
-        _authSessionService.RevokeAllSessionsAsync(userId, Arg.Any<CancellationToken>())
+        var caller = Guid.NewGuid();
+        _authSessionService.RevokeSessionsFromAsync(userId, caller, false, Arg.Any<CancellationToken>())
             .Returns(Result.Failure("User ID is required.", "USER_ID_REQUIRED"));
 
-        var result = await _handler.Handle(new LogoutAllSessionsCommand(userId), CancellationToken.None);
+        var result = await _handler.Handle(new LogoutAllSessionsCommand(userId, caller), CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
         result.ErrorCode.Should().Be("USER_ID_REQUIRED");

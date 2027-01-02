@@ -66,7 +66,8 @@ public class VerifyCodeCommandHandler(
                 user.Name,
                 user.Email,
                 wasReactivated,
-                sessionResult.Value.RefreshToken));
+                sessionResult.Value.RefreshToken)
+            { SessionId = sessionResult.Value.SessionId });
         }, cancellationToken);
 
         if (result.IsFailure)

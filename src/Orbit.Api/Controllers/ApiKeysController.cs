@@ -6,6 +6,7 @@ using Orbit.Api.Extensions;
 using Orbit.Api.RateLimiting;
 using Orbit.Application.ApiKeys.Commands;
 using Orbit.Application.ApiKeys.Queries;
+using Orbit.Application.Common;
 
 namespace Orbit.Api.Controllers;
 
@@ -41,6 +42,8 @@ public partial class ApiKeysController(IMediator mediator, ILogger<ApiKeysContro
             request.IsReadOnly,
             request.ExpiresAtUtc);
         var result = await mediator.Send(command, cancellationToken);
+        if (result.ErrorCode == ErrorCodes.InvalidSession)
+            return Unauthorized();
 
         return result.ToPayGateAwareResult(value =>
         {

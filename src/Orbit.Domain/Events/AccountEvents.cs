@@ -40,6 +40,8 @@ public interface IAccountEventBus
     /// do not know, so a message reads no account data on them.
     /// </summary>
     void PublishConversation(Guid userId, AccountEventPayload payload);
+    /// <summary>Watches a device session ID or API key ID for revocation without consuming a feed connection.</summary>
+    IDisposable WatchSession(Guid sessionId, out CancellationToken closed);
     void CloseSession(Guid sessionId);
     void CloseSessions(IReadOnlyCollection<Guid> sessionIds);
     void CloseAccount(Guid userId);

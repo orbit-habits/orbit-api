@@ -55,7 +55,8 @@ public class GoogleSignInFlow(
 
             return Result.Success(new LoginResponse(
                 user.Id, sessionResult.Value.AccessToken, user.Name, user.Email,
-                wasReactivated, sessionResult.Value.RefreshToken));
+                wasReactivated, sessionResult.Value.RefreshToken)
+            { SessionId = sessionResult.Value.SessionId });
         }, cancellationToken);
 
         if (result.IsFailure)

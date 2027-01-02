@@ -76,6 +76,7 @@ public partial class User : Entity
     public int WeekStartDay { get; private set; } = 1;
     public bool? Uses24HourClockPreference { get; private set; }
     public int ReminderPreferencesVersion { get; private set; }
+    public Guid? ReminderActionVersion { get; private set; }
     public string? ReferralCode { get; private set; }
     public Guid? ReferredByUserId { get; private set; }
     public bool SocialOptIn { get; private set; }
@@ -215,6 +216,12 @@ public partial class User : Entity
     public void SetAiSummary(bool enabled) => AiSummaryEnabled = enabled;
 
     public void SetProactiveAiEnabled(bool enabled) => ProactiveAiEnabled = enabled;
+
+    public void RevokeReminderActions()
+    {
+        ReminderActionVersion = Guid.NewGuid();
+        ReminderPreferencesVersion++;
+    }
 
     public void SetLanguage(string? language)
     {

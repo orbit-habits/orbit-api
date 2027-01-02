@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using Orbit.Domain.Common;
 
 namespace Orbit.Domain.Entities;
@@ -36,6 +37,11 @@ public class UserSession : Entity
             LastUsedAtUtc = DateTime.UtcNow
         });
     }
+
+    public static Expression<Func<UserSession, bool>> Active(Guid sessionId, Guid userId, DateTime nowUtc) =>
+        session => session.Id == sessionId && session.UserId == userId
+            && session.User != null && !session.User.IsDeactivated && session.RevokedAtUtc == null
+            && (session.ExpiresAtUtc == null || session.ExpiresAtUtc > nowUtc);
 
     public bool CanUse(DateTime nowUtc) =>
         RevokedAtUtc is null &&

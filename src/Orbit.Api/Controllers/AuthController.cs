@@ -2,10 +2,13 @@ using Asp.Versioning;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
+using Orbit.Api.Authentication;
 using Orbit.Api.Extensions;
 using Orbit.Api.RateLimiting;
 using Orbit.Application.Auth.Commands;
 using Orbit.Application.Auth.Queries;
+using Orbit.Application.Common;
 using Orbit.Domain.Common;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
@@ -23,6 +26,7 @@ public partial class AuthController(IMediator mediator, IAgentAuditService audit
     public record GoogleCodeAuthRequest(string Code, string CodeVerifier, string RedirectUri, string Language = "en", string? ReferralCode = null);
     public record ConfirmDeletionRequest(string Code);
     public record RefreshSessionRequest(string RefreshToken);
+    public record LogoutAllRequest(bool KeepCurrentSession = false, string? KeepPushEndpoint = null);
     public record LogoutSessionRequest(string RefreshToken);
     public record SendCodeOperationRequest(string Email, string Language = "en", string? TurnstileToken = null);
     public record VerifyCodeOperationRequest(string Email, string Code, string Language = "en", string? ReferralCode = null, string? TurnstileToken = null);
@@ -276,25 +280,35 @@ public partial class AuthController(IMediator mediator, IAgentAuditService audit
     }
 
     [Authorize]
+    [EndsOwnSession]
     [HttpPost("logout-all")]
     [DistributedRateLimit("auth")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    public async Task<IActionResult> LogoutAll(CancellationToken cancellationToken)
+    public async Task<IActionResult> LogoutAll(
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] LogoutAllRequest? request,
+        CancellationToken cancellationToken)
     {
-        var command = new LogoutAllSessionsCommand(HttpContext.GetUserId());
+        if (!Guid.TryParse(User.FindFirst("orbit_session_id")?.Value, out var sessionId) || sessionId == Guid.Empty)
+            return Unauthorized();
+        var command = new LogoutAllSessionsCommand(HttpContext.GetUserId(), sessionId,
+            request?.KeepCurrentSession == true, request?.KeepPushEndpoint);
         var result = await mediator.Send(command, cancellationToken);
 
         if (result.IsSuccess)
         {
             if (logger.IsEnabled(LogLevel.Information))
                 logger.LogAllSessionsRevoked(HttpContext.GetUserId(), HttpContext.GetRequestId());
-            return Ok(new { message = "Logged out of all sessions", personalApiKeysRemainActive = true });
+            return Ok(new
+            {
+                message = command.KeepCurrentSession ? "Logged out of other sessions" : "Logged out of all sessions",
+                personalApiKeysRemainActive = true
+            });
         }
 
         if (logger.IsEnabled(LogLevel.Warning))
             logger.LogSessionRevocationFailed(result.Error, HttpContext.GetRequestId());
-        return result.ToErrorResult();
+        return result.ErrorCode == ErrorCodes.InvalidSession ? Unauthorized() : result.ToErrorResult();
     }
 
     [Authorize]
@@ -321,6 +335,7 @@ public partial class AuthController(IMediator mediator, IAgentAuditService audit
     }
 
     [Authorize]
+    [EndsOwnSession]
     [HttpPost("confirm-deletion")]
     [DistributedRateLimit("auth")]
     [ProducesResponseType(StatusCodes.Status200OK)]

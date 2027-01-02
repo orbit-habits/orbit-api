@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Mvc;
 using Orbit.Api.Extensions;
 using Orbit.Api.Middleware;
 using Orbit.Api.RateLimiting;
+using Orbit.Api.Streaming;
 using Orbit.Application.Chat.Commands;
 using Orbit.Application.Chat.Models;
 using Orbit.Application.Chat.Queries;
@@ -133,6 +134,7 @@ public partial class ChatController(IMediator mediator, IImageValidationService 
     }
 
     [HttpPost("stream")]
+    [StopStreamOnSignOut]
     [ConcurrentChatLimit]
     [DistributedRateLimit("ai-resolve", blockAnswersOnly: true)]
     [RequestSizeLimit(MaxChatRequestBytes)]
