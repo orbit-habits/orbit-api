@@ -20,7 +20,7 @@ public sealed class TestExecutesRawArgumentsAfterPrepareAnalyzer : DiagnosticAna
     private static readonly DiagnosticDescriptor Rule = new(
         DiagnosticId,
         "Test executes raw arguments after PrepareIntentAsync",
-        "This test passes the raw arguments to ExecuteAsync after PrepareIntentAsync, so it skips the prepared arguments that production executes (CODING_STANDARDS.md LIE-6). Pass prepared.ExecutionArguments.",
+        "This test passes the raw arguments to ExecuteAsync after PrepareIntentAsync, so it skips the prepared arguments that production executes. Pass prepared.ExecutionArguments.",
         "Reliability",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,

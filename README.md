@@ -40,11 +40,11 @@ The settings come from `src/Orbit.Api/appsettings.json`. A local file or an envi
 dotnet test
 ```
 
-`Orbit.slnx` holds five test projects: `Orbit.Domain.Tests`, `Orbit.Application.Tests`, `Orbit.Infrastructure.Tests`, `Orbit.Analyzers.Tests` and `Orbit.Memory.Tests`. Some cases need a PostgreSQL database. [tests/CLAUDE.md](tests/CLAUDE.md) lists the test accounts and the run commands.
+`Orbit.slnx` holds five test projects: `Orbit.Domain.Tests`, `Orbit.Application.Tests`, `Orbit.Infrastructure.Tests`, `Orbit.Analyzers.Tests` and `Orbit.Memory.Tests`. Some cases need a PostgreSQL database. [tests/README.md](tests/README.md) lists the test accounts and the run commands.
 
 ## Documents
 
-- [AGENTS.md](AGENTS.md): the architecture and the rules for each change.
+- [AGENTS.md](AGENTS.md): the commands and the facts that an AI agent needs.
 - [TESTING.md](TESTING.md): the offline AI checks, the cost estimate rule and the evaluation key rules.
 - [infra/README.md](infra/README.md): the infrastructure, the release and the operation runbooks.
 - [src/Orbit.Api/OpenApi/README.md](src/Orbit.Api/OpenApi/README.md): the published OpenAPI documents and the wire contracts.

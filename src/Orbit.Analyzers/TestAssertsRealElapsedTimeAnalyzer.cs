@@ -24,7 +24,7 @@ public sealed class TestAssertsRealElapsedTimeAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor Rule = new(
         DiagnosticId,
         "Test asserts an upper bound on real elapsed time",
-        "This test asserts an upper bound on real elapsed time, so it fails at random on a loaded runner (CODING_STANDARDS.md LIE-5). A BeCloseTo against a real clock read bounds the gap between two reads. Drive the clock with a fake TimeProvider, assert a fixed instant exactly, or bracket the value with BeOnOrAfter and BeOnOrBefore.",
+        "This test asserts an upper bound on real elapsed time, so it fails at random on a loaded runner. A BeCloseTo against a real clock read bounds the gap between two reads. Drive the clock with a fake TimeProvider, assert a fixed instant exactly, or bracket the value with BeOnOrAfter and BeOnOrBefore.",
         "Reliability",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,

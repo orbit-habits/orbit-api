@@ -21,7 +21,7 @@ public sealed class AiLogAtInformationAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor Rule = new(
         DiagnosticId,
         "AI call detail logged at Information level",
-        "This log writes AI call detail at Information level (CODING_STANDARDS.md CODE-3). Write it at Debug.",
+        "This log writes AI call detail at Information level. Write it at Debug.",
         "Reliability",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,

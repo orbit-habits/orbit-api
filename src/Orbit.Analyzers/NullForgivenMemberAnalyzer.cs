@@ -21,7 +21,7 @@ public sealed class NullForgivenMemberAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor Rule = new(
         DiagnosticId,
         "Member is set to null! or default!",
-        "This member is set to null! or default! (CODING_STANDARDS.md CODE-1). Assign it at construction, mark it required, or declare it nullable.",
+        "This member is set to null! or default!. Assign it at construction, mark it required, or declare it nullable.",
         "Reliability",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,

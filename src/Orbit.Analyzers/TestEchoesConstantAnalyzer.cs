@@ -21,7 +21,7 @@ public sealed class TestEchoesConstantAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor Rule = new(
         DiagnosticId,
         "Test restates production code in its expected value",
-        "This test asserts a production constant equal to a literal or computes its expected value with a production method, so it restates the code (CODING_STANDARDS.md LIE-1). Take the expected value from a worked example.",
+        "This test asserts a production constant equal to a literal or computes its expected value with a production method, so it restates the code. Take the expected value from a worked example.",
         "Reliability",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,

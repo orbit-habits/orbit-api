@@ -17,7 +17,7 @@ public sealed class TestReadsSourceTextAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor Rule = new(
         DiagnosticId,
         "Test reads a C# source file as text",
-        "This test reads a C# source file as text, so it checks structure, not behaviour (CODING_STANDARDS.md LIE-2). Call the code, or move a repository-wide guard into a Guards folder.",
+        "This test reads a C# source file as text, so it checks structure, not behaviour. Call the code, or move a repository-wide guard into a Guards folder.",
         "Reliability",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
