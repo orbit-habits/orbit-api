@@ -1,6 +1,13 @@
+using System.Text.Json.Serialization;
+
 namespace Orbit.Domain.Events;
 
-public sealed record AccountChange(string Kind, string Op, IReadOnlyList<Guid> Ids, IReadOnlyList<DateOnly>? Dates = null);
+public sealed record AccountChange(
+    string Kind,
+    string Op,
+    IReadOnlyList<Guid> Ids,
+    IReadOnlyList<DateOnly>? Dates = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? ShowGeneralOnToday = null);
 
 public sealed record AccountEventPayload(int V, IReadOnlyList<AccountChange> Changes, string? Origin = null);
 

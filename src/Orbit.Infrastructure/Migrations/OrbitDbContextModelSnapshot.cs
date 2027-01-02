@@ -3026,6 +3026,9 @@ namespace Orbit.Infrastructure.Migrations
                     b.Property<DateTime?>("ScheduledDeletionAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<bool?>("ShowGeneralOnToday")
+                        .HasColumnType("boolean");
+
                     b.Property<DateTime?>("SignupAnalyticsCompletedAtUtc")
                         .HasColumnType("timestamp with time zone");
 

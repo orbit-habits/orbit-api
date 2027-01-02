@@ -58,7 +58,8 @@ public sealed record ExportedSettings(
     bool ProactiveAiEnabled,
     bool? Uses24HourClock,
     bool? StoredProactiveAiEnabled = null,
-    bool MascotMotionEnabled = true)
+    bool MascotMotionEnabled = true,
+    bool? ShowGeneralOnToday = null)
 {
     /// <summary>The previous name of <see cref="ProactiveAiEnabled"/>, written with the same value until the contract stage.</summary>
     [JsonPropertyName("proactiveAstraEnabled")]

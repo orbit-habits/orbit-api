@@ -662,6 +662,26 @@ public class GetProfileQueryHandlerTests
         result.Value.MascotMotionEnabled.Should().Be(expected);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Handle_ReturnsTheThreeGeneralListPreferenceStates(bool? stored)
+    {
+        var user = CreateTestUser();
+        if (stored.HasValue) user.SetShowGeneralOnToday(stored.Value);
+        _userRepo.GetByIdAsync(UserId, Arg.Any<CancellationToken>()).Returns(user);
+        _payGate.GetAiMessageLimit(UserId, Arg.Any<CancellationToken>()).Returns(20);
+        _streakFreezeRepo.FindAsync(
+            Arg.Any<Expression<Func<StreakFreeze, bool>>>(),
+            Arg.Any<CancellationToken>())
+            .Returns(new List<StreakFreeze>().AsReadOnly());
+
+        var result = await _handler.Handle(new GetProfileQuery(UserId), CancellationToken.None);
+
+        result.Value.ShowGeneralOnToday.Should().Be(stored);
+    }
+
     [Fact]
     public async Task Handle_ProUser_CanViewGamificationTrue()
     {

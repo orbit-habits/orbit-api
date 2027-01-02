@@ -29,6 +29,7 @@ public partial class ProfileController(
     public record SetWeekStartDayRequest([property: JsonRequired] int WeekStartDay);
     public record SetClockFormatRequest([property: JsonRequired] bool Uses24HourClock);
     public record SetMascotMotionRequest([property: JsonRequired] bool Enabled);
+    public record SetShowGeneralOnTodayRequest([property: JsonRequired] bool Enabled, bool OnlyIfUnset = false);
     public record SetThemePreferenceRequest(string? ThemePreference);
     public record UpdateMarketingConsentRequest([property: JsonRequired] bool Enabled);
     public record ApplyOnboardingRequest(
@@ -189,6 +190,19 @@ public partial class ProfileController(
         CancellationToken cancellationToken)
     {
         var command = new SetMascotMotionCommand(HttpContext.GetUserId(), request.Enabled);
+        var result = await mediator.Send(command, cancellationToken);
+        return result.ToPayGateAwareResult(() => NoContent());
+    }
+
+    [HttpPut("show-general-on-today")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> SetShowGeneralOnToday(
+        [FromBody] SetShowGeneralOnTodayRequest request,
+        CancellationToken cancellationToken)
+    {
+        var command = new SetShowGeneralOnTodayCommand(HttpContext.GetUserId(), request.Enabled, request.OnlyIfUnset);
         var result = await mediator.Send(command, cancellationToken);
         return result.ToPayGateAwareResult(() => NoContent());
     }

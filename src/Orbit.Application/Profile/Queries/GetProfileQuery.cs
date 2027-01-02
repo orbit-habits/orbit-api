@@ -71,7 +71,8 @@ public record ProfileResponse(
     string? BillingProvider = null,
     string? AiMessagesPeriod = null,
     DateTime? AiMessagesResetsAt = null,
-    bool MascotMotionEnabled = true);
+    bool MascotMotionEnabled = true,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] bool? ShowGeneralOnToday = null);
 
 public record GetProfileQuery(Guid UserId) : IRequest<Result<ProfileResponse>>;
 
@@ -174,6 +175,7 @@ public class GetProfileQueryHandler(
             user.SubscriptionSource.ToBillingProvider(),
             AiAllowancePeriod.ActiveFor(today, user.HasProAccess, user.WeekStartDay, user.AiMessagesWeekStart).Name,
             AiAllowanceReset.GetResetsAtUtc(user, today),
-            user.MascotMotionEnabled));
+            user.MascotMotionEnabled,
+            user.ShowGeneralOnToday));
     }
 }

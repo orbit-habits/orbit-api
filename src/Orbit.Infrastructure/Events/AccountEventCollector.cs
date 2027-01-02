@@ -198,7 +198,8 @@ public sealed class AccountEventCollector(IAccountEventBus bus, IHttpContextAcce
             .Select(group => new AccountChange(group.Key.Kind, group.Key.Op,
                 group.SelectMany(change => change.Ids).Distinct().ToArray(),
                 group.SelectMany(change => change.Dates ?? []).Distinct().ToArray() is { Length: > 0 } dates
-                    ? dates : null))
+                    ? dates : null,
+                group.LastOrDefault(change => change.ShowGeneralOnToday.HasValue)?.ShowGeneralOnToday))
             .ToArray();
 
     private static Dictionary<Guid, List<AccountChange>> Collect(ChangeTracker tracker)
@@ -272,10 +273,17 @@ public sealed class AccountEventCollector(IAccountEventBus bus, IHttpContextAcce
                 continue;
             var deleted = entry.State == EntityState.Deleted || entry.Entity is ISoftDeletable { IsDeleted: true };
             var op = deleted ? "delete" : entry.State == EntityState.Added ? "create" : "update";
-            Add(result, userId, new AccountChange(kind, op, [((Entity)entry.Entity).Id], dates));
+            Add(result, userId, new AccountChange(kind, op, [((Entity)entry.Entity).Id], dates,
+                ChangedGeneralListPreference(entry)));
         }
         return result;
     }
+
+    private static bool? ChangedGeneralListPreference(EntityEntry entry) =>
+        entry.Entity is User user && entry.State == EntityState.Modified
+            && entry.Property(nameof(User.ShowGeneralOnToday)).IsModified
+            ? user.ShowGeneralOnToday
+            : null;
 
     private static Dictionary<Guid, List<AccountChange>>? CollectConversations(ChangeTracker tracker)
     {
