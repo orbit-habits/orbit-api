@@ -461,9 +461,10 @@ public sealed class LogoutAllInFlightTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ExportInProgress_CannotDownloadNewGoalsAfterLogout(bool keepCurrent)
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task ExportInProgress_CannotDownloadNewGoalsAfterLogout(bool keepCurrent, bool deploying)
     {
         const string path = "/api/profile/export";
         var start = new DateOnly(2025, 1, 1);
@@ -474,7 +475,8 @@ public sealed class LogoutAllInFlightTests : IAsyncLifetime
             database.Context.HabitLogs.Add(habit.Log(start.AddDays(day), new string('x', 950)).Value);
         await database.Context.SaveChangesAsync();
 
-        using var phone = app.GetTestClient();
+        await using var previous = await StartPreviousHostAsync(deploying);
+        using var phone = (previous ?? app).GetTestClient();
         using var laptop = app.GetTestClient();
         await SignInBothDevicesAsync(phone, laptop);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -487,8 +489,9 @@ public sealed class LogoutAllInFlightTests : IAsyncLifetime
         System.Text.Encoding.UTF8.GetString(prefix).Should().Contain("exportedAtUtc");
         using var keptDownload = keepCurrent ? await laptop.GetAsync(path, HttpCompletionOption.ResponseHeadersRead, ct) : null;
 
+        previous?.Lifetime.StopApplication();
         await SignOutAsync(laptop, keepCurrent);
-        (await phone.GetAsync(path, ct)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await RetryAsync(phone, HttpMethod.Get, path)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         var goal = Goal.Create(user.Id, "Private goal after logout", 42, "times").Value;
         database.Context.Goals.Add(goal);
         await database.Context.SaveChangesAsync();
@@ -528,21 +531,27 @@ public sealed class LogoutAllInFlightTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("device", false)]
-    [InlineData("oauth", false)]
-    [InlineData("device", true)]
-    [InlineData("oauth", true)]
-    [InlineData("personal", true)]
-    [InlineData("current", true)]
-    public async Task PendingRanking_OnlyRetainedAccessCanReadNewHabits(string credential, bool duringQuery)
+    [InlineData("device", false, false)]
+    [InlineData("oauth", false, false)]
+    [InlineData("device", true, false)]
+    [InlineData("oauth", true, false)]
+    [InlineData("personal", true, false)]
+    [InlineData("current", true, false)]
+    [InlineData("device", true, true)]
+    [InlineData("device", false, true)]
+    [InlineData("oauth", true, true)]
+    [InlineData("personal", true, true)]
+    [InlineData("current", true, true)]
+    public async Task PendingRanking_OnlyRetainedAccessCanReadNewHabits(string credential, bool duringQuery, bool deploying)
     {
-        using var phone = app.GetTestClient();
+        await using var previous = await StartPreviousHostAsync(deploying);
+        using var client = (previous ?? app).GetTestClient();
         using var laptop = app.GetTestClient();
-        await SignInBothDevicesAsync(phone, laptop);
+        await SignInBothDevicesAsync(client, laptop);
         if (credential is "oauth" or "personal")
-            await AuthorizeChatAsync(phone, credential == "oauth", readHabits: true);
+            await AuthorizeChatAsync(client, credential == "oauth", readHabits: true);
 
-        var client = credential == "current" ? laptop : phone;
+        if (credential == "current") client.DefaultRequestHeaders.Authorization = laptop.DefaultRequestHeaders.Authorization;
         var revoked = credential is "device" or "oauth";
         var date = new DateOnly(2026, 11, 12);
         var query = new HabitRankingRequest(date, date.AddDays(1));
@@ -556,9 +565,10 @@ public sealed class LogoutAllInFlightTests : IAsyncLifetime
         try
         {
             await authenticated.Task.WaitAsync(timeout.Token);
+            previous?.Lifetime.StopApplication();
             await SignOutAsync(laptop, true);
             if (revoked)
-                (await client.PostAsJsonAsync(path, query)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+                (await RetryAsync(client, HttpMethod.Post, path, JsonContent.Create(query))).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
             var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, user.Id, title,
                 FrequencyUnit.Day, 1, date)).Value;
             database.Context.AddRange(habit, habit.Log(date).Value);
@@ -587,12 +597,16 @@ public sealed class LogoutAllInFlightTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("device")]
-    [InlineData("oauth")]
-    [InlineData("personal")]
-    public async Task PendingMcpResponse_OnlyPersonalKeysRemainConnected(string credential)
+    [InlineData("device", false)]
+    [InlineData("oauth", false)]
+    [InlineData("personal", false)]
+    [InlineData("device", true)]
+    [InlineData("oauth", true)]
+    [InlineData("personal", true)]
+    public async Task PendingMcpResponse_OnlyPersonalKeysRemainConnected(string credential, bool deploying)
     {
-        using var client = app.GetTestClient();
+        await using var previous = await StartPreviousHostAsync(deploying);
+        using var client = (previous ?? app).GetTestClient();
         using var laptop = app.GetTestClient();
         await SignInBothDevicesAsync(client, laptop);
         if (credential != "device")
@@ -600,10 +614,13 @@ public sealed class LogoutAllInFlightTests : IAsyncLifetime
         using var request = new HttpRequestMessage(HttpMethod.Get, "/mcp");
         request.Headers.Add("Pause-After-Authentication", "true");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        var pending = client.SendAsync(request, timeout.Token);
+        var pending = deploying
+            ? client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token)
+            : client.SendAsync(request, timeout.Token);
         try
         {
             await authenticated.Task.WaitAsync(timeout.Token);
+            previous?.Lifetime.StopApplication();
             await SignOutAsync(laptop, true);
         }
         finally
@@ -618,8 +635,19 @@ public sealed class LogoutAllInFlightTests : IAsyncLifetime
         }
         else
         {
-            (await client.GetAsync("/mcp")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-            await FluentActions.Awaiting(() => pending).Should().ThrowAsync<TaskCanceledException>();
+            (await RetryAsync(client, HttpMethod.Get, "/mcp")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+            if (deploying)
+            {
+                using var response = await pending;
+                await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
+                var firstByte = new byte[1];
+                await FluentActions.Awaiting(() => stream.ReadExactlyAsync(firstByte, timeout.Token).AsTask())
+                    .Should().ThrowAsync<IOException>();
+            }
+            else
+            {
+                await FluentActions.Awaiting(() => pending).Should().ThrowAsync<TaskCanceledException>();
+            }
             timeout.IsCancellationRequested.Should().BeFalse();
         }
     }
@@ -636,16 +664,19 @@ public sealed class LogoutAllInFlightTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData(true, true)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(false, false)]
-    public async Task OpenChatAfterLogout_OnlyPersonalKeysReceiveTheReply(bool oauth, bool keepCurrent)
+    [InlineData(true, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, false)]
+    [InlineData(true, true, true)]
+    [InlineData(false, true, true)]
+    public async Task OpenChatAfterLogout_OnlyPersonalKeysReceiveTheReply(bool oauth, bool keepCurrent, bool deploying)
     {
         using var phone = app.GetTestClient();
         using var laptop = app.GetTestClient();
         await SignInBothDevicesAsync(phone, laptop);
-        using var client = app.GetTestClient();
+        await using var previous = await StartPreviousHostAsync(deploying);
+        using var client = (previous ?? app).GetTestClient();
         await AuthorizeChatAsync(client, oauth);
         const string path = "/api/chat/stream";
         const string key = "open-chat";
@@ -667,11 +698,15 @@ public sealed class LogoutAllInFlightTests : IAsyncLifetime
         await using var stream = await open.EnsureSuccessStatusCode().Content.ReadAsStreamAsync(ct);
         using var reader = new StreamReader(stream);
         (await reader.ReadLineAsync(ct)).Should().Contain(turn.Id.ToString()).And.Contain("running");
+        previous?.Lifetime.StopApplication();
         await SignOutAsync(laptop, keepCurrent);
         if (oauth)
-            (await client.PostAsync(path, null, ct)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+            (await RetryAsync(client, HttpMethod.Post, path)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         else
-            (await client.GetStringAsync("/mcp", ct)).Should().Be(user.Id.ToString());
+        {
+            using var retained = await RetryAsync(client, HttpMethod.Get, "/mcp");
+            (await retained.EnsureSuccessStatusCode().Content.ReadAsStringAsync(ct)).Should().Be(user.Id.ToString());
+        }
 
         const string reply = "Private reply after logout";
         turn.Complete(JsonSerializer.Serialize(new { type = "final", reply }));
@@ -729,7 +764,23 @@ public sealed class LogoutAllInFlightTests : IAsyncLifetime
         return string.Empty;
     }
 
-    private WebApplication CreateApi(AuthValidationCache cache)
+    private async Task<WebApplication?> StartPreviousHostAsync(bool deploying)
+    {
+        if (!deploying) return null;
+        var previous = CreateApi();
+        await previous.StartAsync();
+        return previous;
+    }
+
+    private async Task<HttpResponseMessage> RetryAsync(HttpClient device, HttpMethod method, string path, HttpContent? content = null)
+    {
+        using var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Authorization = device.DefaultRequestHeaders.Authorization;
+        using var request = new HttpRequestMessage(method, path) { Content = content };
+        return await client.SendAsync(request);
+    }
+
+    private WebApplication CreateApi(AuthValidationCache? cache = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
@@ -773,8 +824,11 @@ public sealed class LogoutAllInFlightTests : IAsyncLifetime
         services.AddScoped<IValidator<OAuthClientMetadataDocument>, OAuthClientMetadataDocumentValidator>();
         services.AddScoped<IOAuthClientMetadataService, OAuthClientMetadataService>();
         services.AddScoped<IApiKeyUsageTracker, ApiKeyUsageTracker>();
-        services.AddSingleton(cache);
-        services.AddSingleton<IAccountEventBus>(bus);
+        if (cache is not null)
+        {
+            services.AddSingleton(cache);
+            services.AddSingleton<IAccountEventBus>(bus);
+        }
         var app = builder.Build();
         app.UseAuthentication();
         app.UseAuthorization();

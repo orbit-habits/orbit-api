@@ -9,8 +9,8 @@ internal sealed class EndsOwnSessionAttribute : Attribute;
 
 /// <summary>
 /// Authentication precedes reading the request body. A caller can still be uploading it when another
-/// device signs out, or a query can be waiting for the database. Check both boundaries, using the
-/// authentication cache's invalidation counter to avoid a database read on ordinary requests.
+/// device signs out, or a query can be waiting for the database. Check writes after model binding.
+/// Check results against shared storage because a replacement host can revoke access during a query.
 /// </summary>
 internal sealed class PendingRequestAccessFilter : IAsyncActionFilter
 {
@@ -25,7 +25,8 @@ internal sealed class PendingRequestAccessFilter : IAsyncActionFilter
             return;
         }
 
-        if (credential.NeedsRecheck && !await credential.IsActiveAsync(http))
+        if ((!HttpMethods.IsGet(http.Request.Method) || credential.NeedsRecheck)
+            && !await credential.IsActiveAsync(http.RequestServices, http.RequestAborted))
         {
             context.Result = new UnauthorizedResult();
             return;
@@ -34,7 +35,7 @@ internal sealed class PendingRequestAccessFilter : IAsyncActionFilter
         var executed = await next();
         if (!http.Response.HasStarted && executed.Exception is null
             && endpoint?.Metadata.GetMetadata<EndsOwnSessionAttribute>() is null
-            && credential.NeedsRecheck && !await credential.IsActiveAsync(http))
+            && !await credential.IsActiveAsync(http.RequestServices, http.RequestAborted))
             executed.Result = new UnauthorizedResult();
     }
 }

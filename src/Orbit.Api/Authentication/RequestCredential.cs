@@ -1,3 +1,4 @@
+using Orbit.Api.Streaming;
 using Orbit.Domain.Entities;
 using Orbit.Domain.Events;
 using Orbit.Domain.Interfaces;
@@ -10,11 +11,11 @@ internal sealed record RequestCredential(Guid Id, Guid UserId, bool IsSession, A
 {
     public bool NeedsRecheck => Cache?.Epoch != Epoch;
 
-    public Task<bool> IsActiveAsync(HttpContext http) => IsSession
-        ? http.RequestServices.GetRequiredService<IAuthSessionService>()
-            .IsSessionActiveAsync(Id, UserId, http.RequestAborted)
-        : http.RequestServices.GetRequiredService<IGenericRepository<ApiKey>>()
-            .AnyAsync(ApiKey.Active(Id, UserId, DateTime.UtcNow), http.RequestAborted);
+    public Task<bool> IsActiveAsync(IServiceProvider services, CancellationToken token) => IsSession
+        ? services.GetRequiredService<IGenericRepository<UserSession>>()
+            .AnyAsync(UserSession.Active(Id, UserId, DateTime.UtcNow), token)
+        : services.GetRequiredService<IGenericRepository<ApiKey>>()
+            .AnyAsync(ApiKey.Active(Id, UserId, DateTime.UtcNow), token);
 
     public static async Task RunStreamAsync(HttpContext http, Func<Task> next)
     {
@@ -28,13 +29,23 @@ internal sealed record RequestCredential(Guid Id, Guid UserId, bool IsSession, A
         var bus = http.RequestServices.GetRequiredService<IAccountEventBus>();
         using var watch = bus.WatchSession(credential.Id, out var closed);
         // WHY: A sign-out between authentication and registration already sent its signal. https://github.com/orbit-habits/orbit-tickets/issues/3178
-        if ((credential.NeedsRecheck && !await credential.IsActiveAsync(http)) || closed.IsCancellationRequested)
+        if (closed.IsCancellationRequested || (credential.NeedsRecheck
+            && !await credential.IsActiveAsync(http.RequestServices, http.RequestAborted)))
         {
             http.Response.StatusCode = StatusCodes.Status401Unauthorized;
             return;
         }
 
         using var registration = closed.Register(http.Abort);
-        await next();
+        var original = http.Response.Body;
+        try
+        {
+            http.Response.Body = new AuthorizedResponseStream(original, http, credential);
+            await next();
+        }
+        finally
+        {
+            http.Response.Body = original;
+        }
     }
 }
