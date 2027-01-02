@@ -7,6 +7,7 @@ using Orbit.Api.Extensions;
 using Orbit.Api.RateLimiting;
 using Orbit.Application.Auth.Commands;
 using Orbit.Application.Auth.Queries;
+using Orbit.Application.Common;
 using Orbit.Domain.Common;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Models;
@@ -286,14 +287,10 @@ public partial class AuthController(IMediator mediator, IAgentAuditService audit
         [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] LogoutAllRequest? request,
         CancellationToken cancellationToken)
     {
-        Guid? keepSessionId = null;
-        if (request?.KeepCurrentSession == true)
-        {
-            if (!Guid.TryParse(User.FindFirst("orbit_session_id")?.Value, out var sessionId) || sessionId == Guid.Empty)
-                return Unauthorized();
-            keepSessionId = sessionId;
-        }
-        var command = new LogoutAllSessionsCommand(HttpContext.GetUserId(), keepSessionId, request?.KeepPushEndpoint);
+        if (!Guid.TryParse(User.FindFirst("orbit_session_id")?.Value, out var sessionId) || sessionId == Guid.Empty)
+            return Unauthorized();
+        var command = new LogoutAllSessionsCommand(HttpContext.GetUserId(), sessionId,
+            request?.KeepCurrentSession == true, request?.KeepPushEndpoint);
         var result = await mediator.Send(command, cancellationToken);
 
         if (result.IsSuccess)
@@ -302,14 +299,14 @@ public partial class AuthController(IMediator mediator, IAgentAuditService audit
                 logger.LogAllSessionsRevoked(HttpContext.GetUserId(), HttpContext.GetRequestId());
             return Ok(new
             {
-                message = keepSessionId.HasValue ? "Logged out of other sessions" : "Logged out of all sessions",
+                message = command.KeepCurrentSession ? "Logged out of other sessions" : "Logged out of all sessions",
                 personalApiKeysRemainActive = true
             });
         }
 
         if (logger.IsEnabled(LogLevel.Warning))
             logger.LogSessionRevocationFailed(result.Error, HttpContext.GetRequestId());
-        return result.ToErrorResult();
+        return result.ErrorCode == ErrorCodes.InvalidSession ? Unauthorized() : result.ToErrorResult();
     }
 
     [Authorize]

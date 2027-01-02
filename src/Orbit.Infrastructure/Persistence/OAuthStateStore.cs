@@ -8,6 +8,18 @@ namespace Orbit.Infrastructure.Persistence;
 
 public sealed class OAuthStateStore(OrbitDbContext db, TimeProvider timeProvider) : IOAuthStateStore
 {
+    /// <summary>
+    /// Older servers issued consent tickets and codes without a session ID. During a rolling
+    /// deployment, reject those if any session was revoked within the combined ticket and code lifetime.
+    /// </summary>
+    public async Task<bool> IsGrantActiveAsync(Guid userId, Guid sessionId, DateTime oldestGrantUtc, CancellationToken cancellationToken)
+    {
+        if (sessionId == Guid.Empty)
+            return !await db.UserSessions.AnyAsync(s => s.UserId == userId && s.RevokedAtUtc >= oldestGrantUtc, cancellationToken);
+
+        return await db.UserSessions.AnyAsync(UserSession.Active(sessionId, userId, timeProvider.GetUtcNow().UtcDateTime), cancellationToken);
+    }
+
     public bool Put(string secret, string kind, string payload, DateTime expiresAtUtc, int? capacity = null, string? partitionKey = null, int? partitionCapacity = null)
     {
         return VerifiedTransaction.Execute(db, PutCore);

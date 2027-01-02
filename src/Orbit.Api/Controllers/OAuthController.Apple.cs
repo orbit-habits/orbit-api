@@ -69,7 +69,13 @@ public partial class OAuthController
         }
         if (IsBrowserBound(context.State, context.BrowserBindingHash))
             RenewBrowser(context.State, Request.Cookies[CookieName(context.State)]!);
-        var ticket = authStore.CreatePendingConsent(context with { UserId = result.Value.Login.Value.UserId, ClientName = client.ClientName });
+        var login = result.Value.Login.Value;
+        var ticket = authStore.CreatePendingConsent(context with
+        {
+            UserId = login.UserId,
+            SessionId = login.SessionId,
+            ClientName = client.ClientName
+        });
         Response.Headers.Location = $"/oauth/consent?ticket={Uri.EscapeDataString(ticket)}";
         return StatusCode(StatusCodes.Status303SeeOther);
     }

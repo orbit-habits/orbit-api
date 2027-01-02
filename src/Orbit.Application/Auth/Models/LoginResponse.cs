@@ -6,4 +6,8 @@ public record LoginResponse(
     string Name,
     string Email,
     bool WasReactivated = false,
-    string? RefreshToken = null);
+    string? RefreshToken = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Guid SessionId { get; init; }
+}

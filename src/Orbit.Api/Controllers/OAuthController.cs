@@ -231,7 +231,7 @@ public partial class OAuthController(
             return BadRequest(new { error = "invalid_scope" });
         var consent = authStore.CreatePendingConsent(new ConsentEntry(result.Value.UserId,
             request.CodeChallenge, request.RedirectUri, request.ClientId, request.State, request.Nonce, ResolveLanguage(), scopes,
-            client.ClientName, StateHash(browserSecret)));
+            client.ClientName, StateHash(browserSecret), result.Value.SessionId));
         RenewBrowser(request.State, browserSecret);
         return Ok(new { redirectUrl = $"/oauth/consent?ticket={Uri.EscapeDataString(consent)}" });
     }
@@ -323,7 +323,7 @@ public partial class OAuthController(
 
         var consent = authStore.CreatePendingConsent(new ConsentEntry(result.Value.UserId, pending.CodeChallenge,
             pending.RedirectUri, pending.ClientId, pending.ClientState, pending.Nonce, pending.Language, pending.Scopes,
-            client.ClientName, pending.BrowserBindingHash));
+            client.ClientName, pending.BrowserBindingHash, result.Value.SessionId));
         RenewBrowser(pending.ClientState, Request.Cookies[CookieName(pending.ClientState)]!);
         return Redirect($"/oauth/consent?ticket={Uri.EscapeDataString(consent)}");
     }
@@ -410,6 +410,9 @@ public partial class OAuthController(
             return await unitOfWork.ExecuteInTransactionAsync<IActionResult>(async token =>
             {
                 await unitOfWork.AcquireAdvisoryLockAsync($"oauth-keys:{entry.UserId}", token);
+                if (!await authStore.IsGrantActiveAsync(entry.UserId, entry.SessionId, token))
+                    return BadRequest(new { error = "invalid_grant" });
+
                 var existingKeys = await apiKeyRepository.FindTrackedAsync(
                     k => k.UserId == entry.UserId && k.Name == "Claude.ai"
                         && (k.OAuthClientId == null || k.OAuthClientId == entry.ClientId), token);
@@ -494,7 +497,7 @@ public partial class OAuthController(
             if (readOnly)
                 scopes = scopes.Where(scope => scope.StartsWith("read_", StringComparison.Ordinal) || scope == AgentScopes.CatalogRead).ToArray();
             var code = authStore.CreateCode(entry.UserId, entry.CodeChallenge, entry.RedirectUri,
-                entry.ClientId, entry.Nonce, scopes, readOnly);
+                entry.ClientId, entry.Nonce, scopes, readOnly, entry.SessionId);
             return RedirectConsent(entry, "code", code);
         }, ct);
     }
@@ -520,7 +523,11 @@ public partial class OAuthController(
         var consent = authStore.ConsumePendingConsent(ticket);
         if (consent is null || !OAuthRedirectUri.IsValid(consent.Entry.RedirectUri))
             return InvalidGoogleState();
-        return consent.IsConsumed ? CompletedConsent(consent.Entry.Language) : complete(consent.Entry);
+        if (consent.IsConsumed)
+            return CompletedConsent(consent.Entry.Language);
+        if (!await authStore.IsGrantActiveAsync(consent.Entry.UserId, consent.Entry.SessionId, ct))
+            return InvalidGoogleState();
+        return complete(consent.Entry);
     }
 
     private RedirectResult RedirectConsent(ConsentEntry entry, string key, string value) =>

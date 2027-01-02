@@ -153,7 +153,7 @@ public class AuthenticationCacheTests(ITestOutputHelper output)
         (await Authenticate(provider, oauth.RawKey)).Succeeded.Should().BeTrue();
         var handler = new LogoutAllSessionsCommandHandler(sessions, new GenericRepository<ApiKey>(db),
             new GenericRepository<PushSubscription>(db), new UnitOfWork(db, new DatabaseConnectionSettings()));
-        (await handler.Handle(new(user.Id, keepCurrent ? session.Id : null, keepEndpoint), default)).IsSuccess.Should().BeTrue();
+        (await handler.Handle(new(user.Id, session.Id, keepCurrent, keepEndpoint), default)).IsSuccess.Should().BeTrue();
         (await sessions.IsSessionActiveAsync(session.Id, user.Id)).Should().Be(keepCurrent);
         (await sessions.IsSessionActiveAsync(other.Id, user.Id)).Should().BeFalse();
         var endpoints = await db.PushSubscriptions.Select(row => row.Endpoint).ToListAsync();

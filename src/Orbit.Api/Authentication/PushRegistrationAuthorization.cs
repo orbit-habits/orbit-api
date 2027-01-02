@@ -32,9 +32,7 @@ internal sealed class PushRegistrationAuthorization(
         var principal = accessor.HttpContext?.User;
         var now = DateTime.UtcNow;
         if (Guid.TryParse(principal?.FindFirst("orbit_session_id")?.Value, out var sessionId))
-            return sessions.AnyAsync(s => s.Id == sessionId && s.UserId == userId
-                && s.User != null && !s.User.IsDeactivated && s.RevokedAtUtc == null
-                && (s.ExpiresAtUtc == null || s.ExpiresAtUtc > now), token);
+            return sessions.AnyAsync(UserSession.Active(sessionId, userId, now), token);
 
         if (Guid.TryParse(principal?.FindFirst("api_key_id")?.Value, out var keyId))
             return keys.AnyAsync(k => k.Id == keyId && k.UserId == userId && !k.IsRevoked

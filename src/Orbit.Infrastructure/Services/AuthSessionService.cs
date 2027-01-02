@@ -52,7 +52,8 @@ public class AuthSessionService(
 
         return Result.Success(new SessionTokens(
             tokenService.GenerateToken(userId, email, sessionResult.Value.Id),
-            refreshToken));
+            refreshToken)
+        { SessionId = sessionResult.Value.Id });
     }, cancellationToken);
 
     /// <summary>
@@ -118,7 +119,8 @@ public class AuthSessionService(
 
         return Result.Success(new SessionTokens(
             tokenService.GenerateToken(user.Id, user.Email, session.Id),
-            newRefreshToken));
+            newRefreshToken)
+        { SessionId = session.Id });
     }
 
     public async Task<Result> RevokeSessionAsync(string refreshToken, CancellationToken cancellationToken = default)
@@ -159,24 +161,29 @@ public class AuthSessionService(
     }
 
     public Task<Result> RevokeAllSessionsAsync(Guid userId, CancellationToken cancellationToken = default)
-        => RevokeSessionsAsync(userId, null, cancellationToken);
+        => RevokeSessionsAsync(userId, null, false, cancellationToken);
 
-    public Task<Result> RevokeOtherSessionsAsync(Guid userId, Guid keepSessionId, CancellationToken cancellationToken = default)
-        => RevokeSessionsAsync(userId, keepSessionId, cancellationToken);
+    public Task<Result> RevokeSessionsFromAsync(Guid userId, Guid callerSessionId, bool keepCurrentSession, CancellationToken cancellationToken = default)
+        => RevokeSessionsAsync(userId, callerSessionId, keepCurrentSession, cancellationToken);
 
-    private Task<Result> RevokeSessionsAsync(Guid userId, Guid? keepSessionId, CancellationToken cancellationToken)
+    private Task<Result> RevokeSessionsAsync(Guid userId, Guid? callerSessionId, bool keepCurrentSession, CancellationToken cancellationToken)
         => unitOfWork.ExecuteInTransactionAsync(async token =>
     {
         if (userId == Guid.Empty)
             return Result.Failure(DomainErrors.UserIdRequired);
 
         await unitOfWork.AcquireUserRowLockAsync(userId, token);
-        var nowUtc = DateTime.UtcNow;
+        var keepSessionId = keepCurrentSession ? callerSessionId : null;
 
         try
         {
             return await ConcurrencyRetry.RunAsync(unitOfWork, async ct =>
             {
+                var nowUtc = DateTime.UtcNow;
+                if (callerSessionId is Guid caller && !await userSessionRepository.AnyAsync(
+                    UserSession.Active(caller, userId, nowUtc), ct))
+                    return Result.Failure(ErrorMessages.InvalidSession);
+
                 var activeSessions = await userSessionRepository.FindTrackedAsync(
                     s => s.UserId == userId && s.RevokedAtUtc == null && s.Id != keepSessionId,
                     ct);
@@ -218,11 +225,7 @@ public class AuthSessionService(
         var epoch = validationCache?.Epoch ?? 0;
         var nowAtUtc = DateTime.UtcNow;
         var active = await userSessionRepository.ProjectAsync(
-            session => session.Id == sessionId
-                && session.UserId == userId
-                && session.User != null && !session.User.IsDeactivated
-                && session.RevokedAtUtc == null
-                && (session.ExpiresAtUtc == null || session.ExpiresAtUtc > nowAtUtc),
+            UserSession.Active(sessionId, userId, nowAtUtc),
             query => query.Select(session => new ActiveSession(session.ExpiresAtUtc)), cancellationToken);
         if (active.Count == 1)
             validationCache?.Set(cacheKey, userId, active[0], epoch, session: true, active[0].ExpiresAtUtc);

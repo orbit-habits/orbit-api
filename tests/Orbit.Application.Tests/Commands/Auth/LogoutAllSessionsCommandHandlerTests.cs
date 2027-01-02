@@ -26,10 +26,11 @@ public class LogoutAllSessionsCommandHandlerTests
     public async Task Handle_PropagatesFailure()
     {
         var userId = Guid.NewGuid();
-        _authSessionService.RevokeAllSessionsAsync(userId, Arg.Any<CancellationToken>())
+        var caller = Guid.NewGuid();
+        _authSessionService.RevokeSessionsFromAsync(userId, caller, false, Arg.Any<CancellationToken>())
             .Returns(Result.Failure("User ID is required.", "USER_ID_REQUIRED"));
 
-        var result = await _handler.Handle(new LogoutAllSessionsCommand(userId), CancellationToken.None);
+        var result = await _handler.Handle(new LogoutAllSessionsCommand(userId, caller), CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
         result.ErrorCode.Should().Be("USER_ID_REQUIRED");

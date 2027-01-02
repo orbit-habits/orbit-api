@@ -27,10 +27,10 @@ public sealed class OAuthAuthorizationStore(IOAuthStateStore states, TimeProvide
         Deserialize<GoogleAuthorizationRequest>(states.Take(state, "google", timeProvider.GetUtcNow().UtcDateTime));
 
     public string CreateCode(Guid userId, string codeChallenge, string redirectUri, string clientId, string? nonce = null,
-        IReadOnlyList<string>? scopes = null, bool isReadOnly = false)
+        IReadOnlyList<string>? scopes = null, bool isReadOnly = false, Guid sessionId = default)
     {
         var code = NewSecret();
-        var entry = new AuthorizationEntry(userId, codeChallenge, redirectUri, clientId, nonce, timeProvider.GetUtcNow().UtcDateTime, scopes, isReadOnly);
+        var entry = new AuthorizationEntry(userId, codeChallenge, redirectUri, clientId, nonce, timeProvider.GetUtcNow().UtcDateTime, scopes, isReadOnly, sessionId);
         states.Put(code, "code", JsonSerializer.Serialize(entry), timeProvider.GetUtcNow().UtcDateTime.Add(CodeExpiry));
         return code;
     }
@@ -45,6 +45,9 @@ public sealed class OAuthAuthorizationStore(IOAuthStateStore states, TimeProvide
         return entry.RedirectUri == redirectUri && CryptographicOperations.FixedTimeEquals(
             Encoding.ASCII.GetBytes(Challenge(codeVerifier)), Encoding.ASCII.GetBytes(entry.CodeChallenge)) ? entry : null;
     }
+
+    public Task<bool> IsGrantActiveAsync(Guid userId, Guid sessionId, CancellationToken ct) =>
+        states.IsGrantActiveAsync(userId, sessionId, timeProvider.GetUtcNow().UtcDateTime - CodeExpiry - CodeExpiry, ct);
 
     public string CreateBrowserBinding(string state) => Put("browser", state, BrowserBindingLifetime);
     public string? ReadBrowserBinding(string secret) =>
@@ -99,7 +102,7 @@ public sealed class OAuthAuthorizationStore(IOAuthStateStore states, TimeProvide
 }
 
 public record ConsentEntry(Guid UserId, string CodeChallenge, string RedirectUri, string ClientId,
-    string State, string? Nonce, string Language, IReadOnlyList<string>? Scopes = null, string? ClientName = null, string? BrowserBindingHash = null);
+    string State, string? Nonce, string Language, IReadOnlyList<string>? Scopes = null, string? ClientName = null, string? BrowserBindingHash = null, Guid SessionId = default);
 public sealed record ConsentTicket(ConsentEntry Entry, bool IsConsumed);
 public record RefreshEntry(Guid UserId, Guid ApiKeyId, string ClientId, Guid FamilyId = default, DateTime? FamilyExpiresAtUtc = null);
 
@@ -111,7 +114,8 @@ public record AuthorizationEntry(
     string? Nonce,
     DateTime CreatedAt,
     IReadOnlyList<string>? Scopes = null,
-    bool IsReadOnly = false);
+    bool IsReadOnly = false,
+    Guid SessionId = default);
 
 public record GoogleAuthorizationRequest(
     string GoogleState,

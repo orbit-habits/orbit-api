@@ -1,7 +1,17 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Asp.Versioning;
+using FluentValidation;
+using Hangfire;
+using Microsoft.AspNetCore.WebUtilities;
+using Orbit.Api.Mcp;
+using Orbit.Api.OAuth;
+using Orbit.Application.Auth.Commands;
+using Orbit.Application.Auth.Models;
+using Orbit.Application.Auth.Services;
+using Orbit.Application.Auth.Validators;
 using FluentAssertions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -167,6 +177,128 @@ public sealed class LogoutAllInFlightTests : IAsyncLifetime
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LogoutAuthenticatedBeforeRevocation_CannotSignOutTheKeptDevice(bool keepPhone)
+    {
+        using var phone = app.GetTestClient();
+        using var laptop = app.GetTestClient();
+        await SignInBothDevicesAsync(phone, laptop);
+        const string ticket = "/api/events/ticket";
+        (await laptop.PostAsync(ticket, null)).EnsureSuccessStatusCode();
+        var subscription = new NotificationController.SubscribeRequest("laptop", "fcm", "secret");
+        (await laptop.PostAsJsonAsync("/api/notifications/subscribe", subscription)).EnsureSuccessStatusCode();
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/logout-all");
+        if (keepPhone)
+            request.Content = JsonContent.Create(new { keepCurrentSession = true });
+        request.Headers.Add("Pause-After-Authentication", "true");
+        var pending = phone.SendAsync(request);
+        try
+        {
+            await authenticated.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            (await laptop.PostAsJsonAsync("/api/auth/logout-all",
+                new { keepCurrentSession = true, keepPushEndpoint = "laptop" })).EnsureSuccessStatusCode();
+            (await phone.PostAsync(ticket, null)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        }
+        finally
+        {
+            resume.SetResult();
+        }
+
+        using var stale = await pending;
+        using var assertions = new FluentAssertions.Execution.AssertionScope();
+        stale.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await laptop.PostAsync(ticket, null)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await database.Context.UserSessions.CountAsync(s => s.RevokedAtUtc == null)).Should().Be(1);
+        (await database.Context.PushSubscriptions.Select(p => p.Endpoint).ToListAsync()).Should().Equal("laptop");
+    }
+
+    [Theory]
+    [InlineData("consent")]
+    [InlineData("code")]
+    [InlineData("legacy-code")]
+    [InlineData("connected")]
+    public async Task LogoutInvalidatesMcpAccessAtEveryStage(string stage)
+    {
+        const string redirect = "https://client.example/callback";
+        const string verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        const string challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+        var client = OAuthClient.Create("Test app", [redirect]);
+        user.GrantLifetimePro();
+        database.Context.OAuthClients.Add(client);
+        await database.Context.SaveChangesAsync();
+        using var phone = app.GetTestClient();
+        using var laptop = app.GetTestClient();
+        await using var scope = app.Services.CreateAsyncScope();
+        var sessions = scope.ServiceProvider.GetRequiredService<IAuthSessionService>();
+        var current = (await sessions.CreateSessionAsync(user.Id, user.Email)).Value;
+        laptop.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", current.AccessToken);
+
+        async Task SignOut()
+        {
+            (await laptop.PostAsJsonAsync("/api/auth/logout-all", new { keepCurrentSession = true })).EnsureSuccessStatusCode();
+            (await database.Context.UserSessions.CountAsync(s => s.RevokedAtUtc == null)).Should().Be(1);
+            (await laptop.PostAsync("/api/events/ticket", null)).EnsureSuccessStatusCode();
+        }
+
+        if (stage == "connected")
+        {
+            (await sessions.CreateSessionAsync(user.Id, user.Email)).IsSuccess.Should().BeTrue();
+            await SignOut();
+        }
+
+        var challenges = scope.ServiceProvider.GetRequiredService<IEmailChallengeStore>();
+        (await challenges.IssueAsync(EmailChallengeOperation.SignIn, user.Email, "123456")).IsSuccess.Should().BeTrue();
+        using var page = await phone.GetAsync($"/oauth/authorize?client_id={client.Id}&redirect_uri={redirect}&response_type=code&state=phone&code_challenge={challenge}&code_challenge_method=S256");
+        page.EnsureSuccessStatusCode();
+        phone.DefaultRequestHeaders.Add("Cookie", page.Headers.GetValues("Set-Cookie").Single().Split(';')[0]);
+        using var verified = await phone.PostAsJsonAsync("/oauth/verify-code",
+            new OAuthController.VerifyCodeRequest(user.Email, "123456", "phone", challenge, redirect, client.Id.ToString()));
+        var url = (await verified.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<JsonElement>()).GetProperty("redirectUrl").GetString()!;
+        (await phone.GetAsync(url)).EnsureSuccessStatusCode();
+        var ticket = QueryHelpers.ParseQuery(new Uri(phone.BaseAddress!, url).Query)["ticket"].ToString();
+        (await database.Context.UserSessions.CountAsync(s => s.RevokedAtUtc == null)).Should().Be(2);
+
+        if (stage == "consent") await SignOut();
+        using var grant = await phone.PostAsync("/oauth/consent", new FormUrlEncodedContent(
+            new Dictionary<string, string> { ["ticket"] = ticket, ["access"] = "requested" }));
+        if (stage == "consent")
+        {
+            grant.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            grant.Headers.Location.Should().BeNull();
+            return;
+        }
+        grant.StatusCode.Should().Be(HttpStatusCode.Redirect);
+        var code = QueryHelpers.ParseQuery(grant.Headers.Location!.Query)["code"].ToString();
+        if (stage == "legacy-code")
+        {
+            var store = scope.ServiceProvider.GetRequiredService<OAuthAuthorizationStore>();
+            code = store.CreateCode(user.Id, challenge, redirect, client.Id.ToString());
+        }
+        if (stage is "code" or "legacy-code") await SignOut();
+        using var exchange = await phone.PostAsync("/oauth/token", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["grant_type"] = "authorization_code",
+            ["client_id"] = client.Id.ToString(),
+            ["redirect_uri"] = redirect,
+            ["code_verifier"] = verifier,
+            ["code"] = code
+        }));
+        if (stage is "code" or "legacy-code")
+        {
+            exchange.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            (await exchange.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString().Should().Be("invalid_grant");
+            return;
+        }
+
+        var token = (await exchange.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<JsonElement>()).GetProperty("access_token").GetString();
+        phone.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        (await phone.GetStringAsync("/mcp")).Should().Be(user.Id.ToString());
+        await SignOut();
+        (await phone.GetAsync("/mcp")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
     private static async Task<string> ReadCheckIn(HttpResponseMessage response, CancellationToken token)
     {
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(token));
@@ -205,12 +337,29 @@ public sealed class LogoutAllInFlightTests : IAsyncLifetime
         services.AddSingleton<IDistributedRateLimitService>(new DistributedRateLimitService(rates, TimeProvider.System));
         services.AddSingleton<BffClientIpResolver>();
         services.AddMediatR(cfg => cfg.RegisterServicesFromAssemblyContaining<SubscribePushCommand>());
+        services.AddSingleton(TimeProvider.System);
+        services.AddMemoryCache();
+        services.AddHttpClient();
+        services.AddSingleton<IDisposableEmailDomains, DisposableEmailDomainList>();
+        services.AddScoped<IAuthUserStore, AuthUserStore>();
+        services.AddScoped<IEmailChallengeStore, PostgresEmailChallengeStore>();
+        services.AddScoped<AccountReactivation>();
+        services.AddSingleton<IBackgroundJobClient, PostgresOrbitApp.RecordingJobClient>();
+        services.AddScoped<ISignupJobDispatcher, SignupJobDispatcher>();
+        services.AddScoped<IOAuthStateStore, OAuthStateStore>();
+        services.AddScoped<OAuthAuthorizationStore>();
+        services.AddScoped<IValidator<OAuthClientMetadataDocument>, OAuthClientMetadataDocumentValidator>();
+        services.AddScoped<IOAuthClientMetadataService, OAuthClientMetadataService>();
+        services.AddScoped<IApiKeyAuthenticationStore, ApiKeyAuthenticationStore>();
+        services.AddScoped<IApiKeyUsageTracker, ApiKeyUsageTracker>();
         services.AddSingleton(cache);
         services.AddSingleton<IAccountEventBus>(bus);
         services.AddScoped<EventTicketService>();
         var app = builder.Build();
         app.UseAuthentication();
         app.UseAuthorization();
+        McpHttpGate.Use(app);
+        app.MapGet("/mcp", (HttpContext context) => context.GetUserId().ToString());
         app.Use(async (context, next) =>
         {
             if (context.Request.Headers.ContainsKey("Pause-After-Authentication"))
