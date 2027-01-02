@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Authentication;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
+using Orbit.Api.Authentication;
 using Orbit.Api.Extensions;
 using Orbit.Domain.Common;
 using Orbit.Domain.Interfaces;
@@ -39,10 +40,9 @@ internal static partial class McpHttpGate
             if (!await TryAuthenticateMcpRequestAsync(context))
                 return;
 
-            if (HttpMethods.IsPost(context.Request.Method))
-                await HandleMcpRequestAsync(context, next);
-            else
-                await next();
+            await RequestCredential.RunStreamAsync(context, () => HttpMethods.IsPost(context.Request.Method)
+                ? HandleMcpRequestAsync(context, next)
+                : next());
         });
     }
 

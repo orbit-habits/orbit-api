@@ -34,10 +34,10 @@ public class ApiKeyAuthenticationHandler(
         var store = scope.ServiceProvider.GetRequiredService<IApiKeyAuthenticationStore>();
         var usageTracker = scope.ServiceProvider.GetRequiredService<IApiKeyUsageTracker>();
         var cache = scope.ServiceProvider.GetRequiredService<AuthValidationCache>();
+        var epoch = cache.Epoch;
         var cacheKey = "verified-api-key:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rawKey)));
         if (!cache.TryGet<ApiKeyAuthenticationCandidate>(cacheKey, out var verified))
         {
-            var epoch = cache.Epoch;
             verified = await store.FindAsync(keyPrefix, Context.RequestAborted);
             if (verified is null || verified.Key.IsRevoked)
                 return AuthenticateResult.Fail("Invalid API key.");
@@ -60,6 +60,7 @@ public class ApiKeyAuthenticationHandler(
             await usageTracker.MarkUsedAsync(candidate.Id, Context.RequestAborted);
         }
 
+        Context.Features.Set(new RequestCredential(candidate.Id, candidate.UserId, false, cache, epoch));
         var claims = new List<Claim>
         {
             new(ClaimTypes.NameIdentifier, candidate.UserId.ToString()),

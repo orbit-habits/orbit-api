@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -22,6 +23,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -59,7 +61,8 @@ public sealed class LogoutAllInFlightTests : IAsyncLifetime
     {
         var cache = new AuthValidationCache(memory, Options.Create(new AuthCacheSettings()), TimeProvider.System);
         var collector = new AccountEventCollector(bus, new HttpContextAccessor(), cache);
-        database = new SqliteOrbitDbContextFactory(collector, new AccountEventTransactionInterceptor(collector));
+        database = new SqliteOrbitDbContextFactory(collector, new AccountEventTransactionInterceptor(collector),
+            new PauseRankingRead(this));
         app = CreateApi(cache);
     }
 
@@ -512,10 +515,120 @@ public sealed class LogoutAllInFlightTests : IAsyncLifetime
         }
     }
 
-    private async Task AuthorizeChatAsync(HttpClient client, bool oauth)
+    private sealed class PauseRankingRead(LogoutAllInFlightTests fixture) : DbCommandInterceptor
+    {
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
+            CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("WITH eligible AS MATERIALIZED", StringComparison.Ordinal)
+                && fixture.authenticated.TrySetResult())
+                await fixture.resume.Task.WaitAsync(cancellationToken);
+            return result;
+        }
+    }
+
+    [Theory]
+    [InlineData("device", false)]
+    [InlineData("oauth", false)]
+    [InlineData("device", true)]
+    [InlineData("oauth", true)]
+    [InlineData("personal", true)]
+    [InlineData("current", true)]
+    public async Task PendingRanking_OnlyRetainedAccessCanReadNewHabits(string credential, bool duringQuery)
+    {
+        using var phone = app.GetTestClient();
+        using var laptop = app.GetTestClient();
+        await SignInBothDevicesAsync(phone, laptop);
+        if (credential is "oauth" or "personal")
+            await AuthorizeChatAsync(phone, credential == "oauth", readHabits: true);
+
+        var client = credential == "current" ? laptop : phone;
+        var revoked = credential is "device" or "oauth";
+        var date = new DateOnly(2026, 11, 12);
+        var query = new HabitRankingRequest(date, date.AddDays(1));
+        const string path = "/api/chat/habit-ranking/query";
+        using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(query) };
+        if (!duringQuery)
+            request.Headers.Add("Pause-After-Authentication", "true");
+        const string title = "Private habit after sign-out";
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var pending = client.SendAsync(request, timeout.Token);
+        try
+        {
+            await authenticated.Task.WaitAsync(timeout.Token);
+            await SignOutAsync(laptop, true);
+            if (revoked)
+                (await client.PostAsJsonAsync(path, query)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+            var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Recurring, user.Id, title,
+                FrequencyUnit.Day, 1, date)).Value;
+            database.Context.AddRange(habit, habit.Log(date).Value);
+            await database.Context.SaveChangesAsync();
+        }
+        finally
+        {
+            resume.SetResult();
+        }
+
+        using var response = await pending;
+        using var retained = await laptop.PostAsJsonAsync(path, query);
+        (await retained.EnsureSuccessStatusCode().Content.ReadAsStringAsync()).Should().Contain(title);
+        var body = await response.Content.ReadAsStringAsync();
+        if (revoked)
+        {
+            using var assertions = new FluentAssertions.Execution.AssertionScope();
+            body.Should().NotContain(title);
+            response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        }
+        else
+        {
+            response.EnsureSuccessStatusCode();
+            body.Should().Contain(title);
+        }
+    }
+
+    [Theory]
+    [InlineData("device")]
+    [InlineData("oauth")]
+    [InlineData("personal")]
+    public async Task PendingMcpResponse_OnlyPersonalKeysRemainConnected(string credential)
+    {
+        using var client = app.GetTestClient();
+        using var laptop = app.GetTestClient();
+        await SignInBothDevicesAsync(client, laptop);
+        if (credential != "device")
+            await AuthorizeChatAsync(client, credential == "oauth", readHabits: true);
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/mcp");
+        request.Headers.Add("Pause-After-Authentication", "true");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var pending = client.SendAsync(request, timeout.Token);
+        try
+        {
+            await authenticated.Task.WaitAsync(timeout.Token);
+            await SignOutAsync(laptop, true);
+        }
+        finally
+        {
+            resume.SetResult();
+        }
+
+        if (credential == "personal")
+        {
+            using var response = await pending;
+            (await response.EnsureSuccessStatusCode().Content.ReadAsStringAsync()).Should().Be(user.Id.ToString());
+        }
+        else
+        {
+            (await client.GetAsync("/mcp")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+            await FluentActions.Awaiting(() => pending).Should().ThrowAsync<TaskCanceledException>();
+            timeout.IsCancellationRequested.Should().BeFalse();
+        }
+    }
+
+    private async Task AuthorizeChatAsync(HttpClient client, bool oauth, bool readHabits = false)
     {
         user.GrantLifetimePro();
-        var (key, raw) = ApiKey.Create(user.Id, "Chat", [AgentScopes.ChatInteract],
+        var (key, raw) = ApiKey.Create(user.Id, "Chat",
+            readHabits ? [AgentScopes.ChatInteract, AgentScopes.ReadHabits] : [AgentScopes.ChatInteract],
             oauthFamilyId: oauth ? Guid.NewGuid() : null).Value;
         database.Context.ApiKeys.Add(key);
         await database.Context.SaveChangesAsync();
@@ -631,6 +744,9 @@ public sealed class LogoutAllInFlightTests : IAsyncLifetime
         services.AddHttpContextAccessor();
         services.AddOrbitShutdownDrain();
         services.AddSingleton<IImageValidationService, ImageValidationService>();
+        services.AddSingleton<IEncryptionService, EncryptionService>();
+        services.AddSingleton<IProductAnalytics, NoOpProductAnalytics>();
+        services.AddSingleton<IHabitRankingTokenService, HabitRankingTokenService>();
         services.AddDistributedMemoryCache();
         services.AddScoped<IDesktopHandoffStore, DesktopHandoffStore>();
         services.AddSingleton<IReminderActionTokenService, ReminderActionTokenService>();

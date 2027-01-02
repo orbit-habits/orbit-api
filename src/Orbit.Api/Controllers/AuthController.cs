@@ -3,6 +3,7 @@ using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
+using Orbit.Api.Authentication;
 using Orbit.Api.Extensions;
 using Orbit.Api.RateLimiting;
 using Orbit.Application.Auth.Commands;
@@ -279,6 +280,7 @@ public partial class AuthController(IMediator mediator, IAgentAuditService audit
     }
 
     [Authorize]
+    [EndsOwnSession]
     [HttpPost("logout-all")]
     [DistributedRateLimit("auth")]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -333,6 +335,7 @@ public partial class AuthController(IMediator mediator, IAgentAuditService audit
     }
 
     [Authorize]
+    [EndsOwnSession]
     [HttpPost("confirm-deletion")]
     [DistributedRateLimit("auth")]
     [ProducesResponseType(StatusCodes.Status200OK)]
