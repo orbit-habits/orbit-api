@@ -148,7 +148,7 @@ public partial class NotificationController(
             return Ok();
         }
 
-        return result.ToErrorResult();
+        return result.ErrorCode == ErrorCodes.InvalidSession ? Unauthorized() : result.ToErrorResult();
     }
 
     [HttpPost("unsubscribe")]

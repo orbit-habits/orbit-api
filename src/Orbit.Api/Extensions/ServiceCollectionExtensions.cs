@@ -2,6 +2,7 @@ using Orbit.Application.FeatureFlags;
 using System.Text;
 using System.Security.Claims;
 using FluentValidation;
+using MediatR;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -22,6 +23,8 @@ using Orbit.Application.Gamification.Services;
 using Orbit.Application.Goals.Services;
 using Orbit.Application.Habits.Services;
 using Orbit.Application.Habits.Validators;
+using Orbit.Application.Notifications.Commands;
+using Orbit.Domain.Common;
 using Orbit.Domain.Interfaces;
 using Orbit.Domain.Events;
 using Orbit.Infrastructure.Configuration;
@@ -282,6 +285,7 @@ public static partial class ServiceCollectionExtensions
             };
         });
 
+        builder.Services.AddScoped<IPipelineBehavior<SubscribePushCommand, Result>, PushRegistrationAuthorization>();
         builder.Services.AddAuthorizationBuilder()
             .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build())
             .AddPolicy(EvalAccountRequirement.PolicyName, policy =>
