@@ -52,7 +52,15 @@ public partial class OAuthAppleControllerTests
         work.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<Result<LoginResponse>>>>(), Arg.Any<CancellationToken>())
             .Returns(call => call.Arg<Func<CancellationToken, Task<Result<LoginResponse>>>>()(default));
         var sessions = Substitute.For<IAuthSessionService>();
-        sessions.CreateSessionAsync(Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Result.Success(new SessionTokens("access", "refresh")));
+        var activeSessions = new HashSet<(Guid UserId, Guid SessionId)>();
+        sessions.CreateSessionAsync(Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(call =>
+        {
+            var tokens = new SessionTokens("access", "refresh") { SessionId = Guid.NewGuid() };
+            activeSessions.Add((call.Arg<Guid>(), tokens.SessionId));
+            return Result.Success(tokens);
+        });
+        _states.IsGrantActiveAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<DateTime>(), Arg.Any<CancellationToken>())
+            .Returns(call => activeSessions.Contains((call.ArgAt<Guid>(0), call.ArgAt<Guid>(1))));
         var signIn = new AppleSignInFlow(users, userStore, work, sessions, Substitute.For<ISignupJobDispatcher>(), Substitute.For<IBackgroundJobClient>(),
             new AccountReactivation(Substitute.For<IGenericRepository<OwedSubscriptionCancellation>>()));
         _apple.IsConfigured.Returns(true);
