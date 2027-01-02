@@ -222,10 +222,10 @@ public class BoundedReadIndexMigrationTests(Xunit.Abstractions.ITestOutputHelper
         PostgresTestDatabase.WithDatabase(async db =>
         {
             var user = Orbit.Domain.Entities.User.Create("Reconcile", "reconcile-merge@example.test").Value;
-            db.Users.Add(user);
-            db.AppFeatureFlagAccounts.Add(Orbit.Domain.Entities.AppFeatureFlagAccount.Create("orbit_guided_flows", user.Id));
-            await db.SaveChangesAsync();
-            db.ChangeTracker.Clear();
+            await using var previous = PostgresTestDatabase.OpenAiRenameUserContext(db);
+            previous.Users.Add(user);
+            previous.AppFeatureFlagAccounts.Add(Orbit.Domain.Entities.AppFeatureFlagAccount.Create("orbit_guided_flows", user.Id));
+            await previous.SaveChangesAsync();
 
             await db.GetService<IMigrator>().MigrateAsync();
 

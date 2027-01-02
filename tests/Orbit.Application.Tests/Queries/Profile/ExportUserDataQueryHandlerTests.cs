@@ -236,6 +236,21 @@ public class ExportUserDataQueryHandlerTests
         result.Value.Settings.MascotMotionEnabled.Should().BeFalse();
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Handle_ExportsTheGeneralListPreference(bool? stored)
+    {
+        var user = CreateTestUser();
+        if (stored.HasValue) user.SetShowGeneralOnToday(stored.Value);
+        ArrangeUser(user);
+
+        var result = await _handler.Handle(new(UserId), default);
+
+        result.Value.Settings.ShowGeneralOnToday.Should().Be(stored);
+    }
+
     [Fact]
     public async Task Handle_UserNotFound_ReturnsFailure()
     {

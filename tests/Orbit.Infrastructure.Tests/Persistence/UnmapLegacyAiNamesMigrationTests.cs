@@ -131,8 +131,9 @@ public class UnmapLegacyAiNamesMigrationTests
         var migrator = db.GetService<IMigrator>();
         var block = Guid.NewGuid();
         var before = User.Create("Before", "before@example.com").Value;
-        db.Users.Add(before);
-        await db.SaveChangesAsync();
+        await using var previous = PostgresTestDatabase.OpenAiRenameUserContext(db);
+        previous.Users.Add(before);
+        await previous.SaveChangesAsync();
         await InsertBlock(db, "IssuedAiBlocks", block, before.Id);
         (await Count(db, "IssuedAstraBlocks", block)).Should().Be(1, "the stage 1 schema still mirrors each block");
 
@@ -186,8 +187,9 @@ public class UnmapLegacyAiNamesMigrationTests
         (await Scalar<int>(db, $"""SELECT count(*)::int AS "Value" FROM pg_trigger WHERE tgname IN ({Quoted(DroppedTriggers)})""")).Should().Be(4);
         (await Scalar<int>(db, $"""SELECT count(*)::int AS "Value" FROM pg_proc WHERE proname IN ({Quoted(DroppedFunctions)})""")).Should().Be(4);
         var user = User.Create("Person", "person@example.com").Value;
-        db.Users.Add(user);
-        await db.SaveChangesAsync();
+        await using var previous = PostgresTestDatabase.OpenAiRenameUserContext(db);
+        previous.Users.Add(user);
+        await previous.SaveChangesAsync();
         await Sql(db, $"""UPDATE "Users" SET "ProactiveAiEnabled" = FALSE WHERE "Id" = '{user.Id}'""");
         (await ReadUserColumns(db, user.Id)).Should().Equal(false, false, false, false);
         var block = Guid.NewGuid();

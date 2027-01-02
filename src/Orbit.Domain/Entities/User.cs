@@ -44,6 +44,7 @@ public partial class User : Entity
     public int PhraseReadsToday { get; private set; }
     public DateOnly? PhraseReadsLocalDate { get; private set; }
     public bool MascotMotionEnabled { get; private set; } = true;
+    public bool? ShowGeneralOnToday { get; private set; }
     public DateOnly? AiMessagesLocalDate { get; private set; }
     public int AiMessagesUsedThisWeek { get; private set; }
     public DateOnly? AiMessagesWeekStart { get; private set; }
@@ -653,6 +654,8 @@ public partial class User : Entity
     }
 
     public void SetMascotMotion(bool enabled) => MascotMotionEnabled = enabled;
+
+    public void SetShowGeneralOnToday(bool enabled) => ShowGeneralOnToday = enabled;
 
     public void SetClockFormat(bool uses24HourClock)
     {

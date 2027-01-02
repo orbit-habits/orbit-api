@@ -131,6 +131,33 @@ public class AccountEventsTests
     }
 
     [Fact]
+    public async Task Collector_IncludesTheLastGeneralListChoiceAfterCommit()
+    {
+        var bus = new InMemoryAccountEventBus();
+        var collector = new AccountEventCollector(bus, new HttpContextAccessor());
+        using var factory = new SqliteOrbitDbContextFactory(collector, new AccountEventTransactionInterceptor(collector));
+        var context = factory.Context;
+        var user = User.Create("Owner", "owner@example.com").Value;
+        context.Users.Add(user);
+        await context.SaveChangesAsync();
+
+        bus.TrySubscribe(user.Id, Guid.NewGuid(), null, out var stream).Should().BeTrue();
+        using var lease = stream!.Lease;
+        await using var transaction = await context.Database.BeginTransactionAsync();
+        user.SetShowGeneralOnToday(true);
+        await context.SaveChangesAsync();
+        user.SetShowGeneralOnToday(false);
+        await context.SaveChangesAsync();
+        stream.Reader.TryRead(out _).Should().BeFalse();
+        await transaction.CommitAsync();
+
+        stream.Reader.TryRead(out var published).Should().BeTrue();
+        var change = published!.Data.Changes.Should().ContainSingle().Subject;
+        change.Kind.Should().Be("profile");
+        change.ShowGeneralOnToday.Should().BeFalse();
+    }
+
+    [Fact]
     public async Task Collector_PublishesOneEventAfterCommit_AndNoneAfterRollback()
     {
         var bus = new InMemoryAccountEventBus();

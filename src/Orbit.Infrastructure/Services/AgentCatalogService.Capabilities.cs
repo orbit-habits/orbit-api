@@ -544,6 +544,7 @@ public partial class AgentCatalogService
                     "ProfileController.SetClockFormat",
                     "ProfileController.SetThemePreference",
                     "ProfileController.SetMascotMotion",
+                    "ProfileController.SetShowGeneralOnToday",
                     "ProfileController.CompleteOnboarding",
                     "ProfileController.ApplyOnboarding",
                     "ProfileController.DismissImportPrompt",

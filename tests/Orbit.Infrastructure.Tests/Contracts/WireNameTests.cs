@@ -40,7 +40,7 @@ public class WireNameTests
         JsonNames<ExportedSettings>().Should().BeEquivalentTo(
             "timeZone", "language", "weekStartDay", "themePreference", "colorScheme", "aiSummaryEnabled",
             "proactiveAiEnabled", "uses24HourClock", "storedProactiveAiEnabled", "mascotMotionEnabled",
-            "proactiveAstraEnabled", "storedProactiveAstraEnabled");
+            "proactiveAstraEnabled", "storedProactiveAstraEnabled", "showGeneralOnToday");
     }
 
     [Fact]

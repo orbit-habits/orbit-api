@@ -79,10 +79,10 @@ public class ExpandAiNamesMigrationTests
         await Sql(db, $"""UPDATE "Users" SET "ProactiveAiEnabled" = NULL WHERE "Id" = '{quiet.Id}'""");
         (await ReadUserColumns(db, quiet.Id))[0].Should().BeTrue("the normalize trigger stores TRUE for a NULL");
 
-        db.ChangeTracker.Clear();
-        var stored = await db.Users.SingleAsync(user => user.Id == tried.Id);
+        await using var overlap = PostgresTestDatabase.OpenAiRenameUserContext(db);
+        var stored = await overlap.Users.SingleAsync(user => user.Id == tried.Id);
         stored.SetProactiveAiEnabled(false);
-        await db.SaveChangesAsync();
+        await overlap.SaveChangesAsync();
         (await ReadUserColumns(db, tried.Id)).Should().Equal([false, false, true, true], "the sync trigger copies an API write of the new name");
 
         var previousRelease = Guid.NewGuid();
@@ -131,8 +131,9 @@ public class ExpandAiNamesMigrationTests
         await migrator.MigrateAsync(BeforeUnmap);
         var user = User.Create("Person", "person@example.com").Value;
         user.SetProactiveAiEnabled(false);
-        db.Users.Add(user);
-        await db.SaveChangesAsync();
+        await using var overlap = PostgresTestDatabase.OpenAiRenameUserContext(db);
+        overlap.Users.Add(user);
+        await overlap.SaveChangesAsync();
         await InsertBlock(db, "IssuedAiBlocks", Guid.NewGuid(), user.Id);
 
         await migrator.MigrateAsync(Previous);

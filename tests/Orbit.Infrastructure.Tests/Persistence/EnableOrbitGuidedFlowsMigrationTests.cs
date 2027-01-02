@@ -141,13 +141,13 @@ public sealed class EnableOrbitGuidedFlowsMigrationTests
         await migrator.MigrateAsync("20261227004146_RemoveAiChangePlanFlag");
         var account = User.Create("Staging Smoke", "staging-smoke@example.com").Value;
         account.StartTrial(DateTime.UtcNow.AddDays(-1));
-        db.Users.Add(account);
-        await db.SaveChangesAsync();
-        db.ChangeTracker.Clear();
+        await using var previous = PostgresTestDatabase.OpenAiRenameUserContext(db);
+        previous.Users.Add(account);
+        await previous.SaveChangesAsync();
 
-        (await ReadFlagFromGetConfigAsync(db, account.Id, "orbit_guided_flows"))
+        (await ReadFlagFromGetConfigAsync(previous, account.Id, "orbit_guided_flows"))
             .GetProperty("enabled").GetBoolean().Should().BeTrue();
-        (await ReadFlagFromGetConfigAsync(db, account.Id, "phrase_reader_ai_disabled"))
+        (await ReadFlagFromGetConfigAsync(previous, account.Id, "phrase_reader_ai_disabled"))
             .GetProperty("enabled").GetBoolean().Should().BeFalse();
     }, "20261112193505_AddPhraseReaderAndMascotMotion");
 

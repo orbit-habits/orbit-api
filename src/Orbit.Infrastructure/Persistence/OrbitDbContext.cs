@@ -875,6 +875,7 @@ public class OrbitDbContext : DbContext
             entity.Property(u => u.HasTriedAi);
             entity.Property(u => u.PublicProfileSlug).HasMaxLength(32);
             entity.Property(u => u.MascotMotionEnabled).HasDefaultValue(true).ValueGeneratedNever();
+            entity.Property(u => u.ShowGeneralOnToday);
 
             entity.Property(u => u.ColorScheme).HasMaxLength(50);
             entity.Property(u => u.LastAdRewardAt).HasField("_lastAdRewardAt");

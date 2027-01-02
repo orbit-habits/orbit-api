@@ -93,7 +93,8 @@ public class ExportUserDataQueryHandler(
                 user.EffectiveProactivePushEnabled,
                 user.Uses24HourClockPreference,
                 user.ProactiveAiEnabled,
-                MascotMotionEnabled: user.MascotMotionEnabled),
+                MascotMotionEnabled: user.MascotMotionEnabled,
+                ShowGeneralOnToday: user.ShowGeneralOnToday),
             new ExportedSubscription(
                 user.Plan.ToString(),
                 user.IsLifetimePro,

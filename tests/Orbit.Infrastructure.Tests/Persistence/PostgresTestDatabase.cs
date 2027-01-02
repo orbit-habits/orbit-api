@@ -9,6 +9,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Npgsql.EntityFrameworkCore.PostgreSQL;
 using Orbit.Api.Extensions;
+using Orbit.Domain.Entities;
+using Orbit.Infrastructure.Migrations;
 using Orbit.Infrastructure.Persistence;
 
 namespace Orbit.Infrastructure.Tests.Persistence;
@@ -22,6 +24,24 @@ internal static class PostgresTestDatabase
     private static readonly Lazy<Task<NpgsqlConnection>> Owner = new(OpenOwnerAsync);
     private static readonly ConcurrentDictionary<string, Lazy<Task<string>>> Templates = new();
     private static int _templateCount;
+
+    /// <summary>Uses the user columns available during the AI rename while retaining the CLR model for EF reads and writes.</summary>
+    internal static OrbitDbContext OpenAiRenameUserContext(OrbitDbContext database) =>
+        new AiRenameUserContext(new DbContextOptionsBuilder<OrbitDbContext>()
+            .UseNpgsql(database.Database.GetDbConnection()).Options);
+
+    private sealed class AiRenameUserContext(DbContextOptions<OrbitDbContext> options) : OrbitDbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            base.OnModelCreating(modelBuilder);
+            var historicalUser = new RemoveAiChangePlanFlag().TargetModel.FindEntityType(typeof(User).FullName!)!;
+            var user = modelBuilder.Entity<User>();
+            foreach (var property in user.Metadata.GetProperties().ToArray())
+                if (historicalUser.FindProperty(property.Name) is null)
+                    user.Ignore(property.Name);
+        }
+    }
 
     /// <summary>
     /// Creates the database of one test as a copy of a template that ran the migrations one time in this process.
