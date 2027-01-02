@@ -842,6 +842,7 @@ public class OrbitDbContext : DbContext
         modelBuilder.Entity<User>(entity =>
         {
             entity.HasQueryFilter(u => !u.IsDeactivated);
+            entity.Property(u => u.ReminderActionVersion);
 
             entity.HasIndex(u => u.Email).IsUnique();
             entity.HasIndex(u => u.ReferralCode).IsUnique().HasFilter("\"ReferralCode\" IS NOT NULL");

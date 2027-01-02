@@ -285,7 +285,8 @@ public static partial class ServiceCollectionExtensions
             };
         });
 
-        builder.Services.AddScoped<IPipelineBehavior<SubscribePushCommand, Result>, PushRegistrationAuthorization>();
+        builder.Services.AddScoped<IPipelineBehavior<SubscribePushCommand, Result>, DeviceAccessAuthorization>();
+        builder.Services.AddScoped<IPipelineBehavior<CreateDesktopHandoffCommand, Result<DesktopHandoffResponse>>, DeviceAccessAuthorization>();
         builder.Services.AddAuthorizationBuilder()
             .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build())
             .AddPolicy(EvalAccountRequirement.PolicyName, policy =>

@@ -3020,6 +3020,9 @@ namespace Orbit.Infrastructure.Migrations
                     b.Property<Guid?>("ReferredByUserId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("ReminderActionVersion")
+                        .HasColumnType("uuid");
+
                     b.Property<int>("ReminderPreferencesVersion")
                         .HasColumnType("integer");
 

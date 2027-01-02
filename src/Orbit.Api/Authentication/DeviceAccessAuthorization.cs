@@ -1,4 +1,5 @@
 using MediatR;
+using Orbit.Application.Auth.Commands;
 using Orbit.Application.Common;
 using Orbit.Application.Notifications.Commands;
 using Orbit.Domain.Common;
@@ -8,21 +9,29 @@ using Orbit.Domain.Interfaces;
 namespace Orbit.Api.Authentication;
 
 /// <summary>
-/// A registration can outlive the authentication of its HTTP request. Serialize its write
+/// Push registrations and desktop codes outlive the originating request. Serialize their creation
 /// with logout and check the stored credential after taking the same account lock.
 /// </summary>
-internal sealed class PushRegistrationAuthorization(
+internal sealed class DeviceAccessAuthorization(
     IHttpContextAccessor accessor,
     IUnitOfWork unitOfWork,
     IGenericRepository<UserSession> sessions,
-    IGenericRepository<ApiKey> keys) : IPipelineBehavior<SubscribePushCommand, Result>
+    IGenericRepository<ApiKey> keys) : IPipelineBehavior<SubscribePushCommand, Result>,
+    IPipelineBehavior<CreateDesktopHandoffCommand, Result<DesktopHandoffResponse>>
 {
     public Task<Result> Handle(SubscribePushCommand request, RequestHandlerDelegate<Result> next, CancellationToken cancellationToken)
+        => AuthorizeAsync(request.UserId, next, () => Result.Failure(ErrorMessages.InvalidSession), cancellationToken);
+
+    public Task<Result<DesktopHandoffResponse>> Handle(CreateDesktopHandoffCommand request,
+        RequestHandlerDelegate<Result<DesktopHandoffResponse>> next, CancellationToken cancellationToken)
+        => AuthorizeAsync(request.UserId, next, () => Result.Failure<DesktopHandoffResponse>(ErrorMessages.InvalidSession), cancellationToken);
+
+    private Task<T> AuthorizeAsync<T>(Guid userId, RequestHandlerDelegate<T> next, Func<T> denied, CancellationToken cancellationToken)
         => unitOfWork.ExecuteInTransactionAsync(async token =>
         {
-            await unitOfWork.AcquireUserRowLockAsync(request.UserId, token);
-            if (!await IsActiveAsync(request.UserId, token))
-                return Result.Failure(ErrorMessages.InvalidSession);
+            await unitOfWork.AcquireUserRowLockAsync(userId, token);
+            if (!await IsActiveAsync(userId, token))
+                return denied();
 
             return await next(token);
         }, cancellationToken);

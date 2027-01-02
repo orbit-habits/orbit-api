@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.WebUtilities;
 using Orbit.Api.Mcp;
 using Orbit.Api.OAuth;
 using Orbit.Application.Auth.Commands;
+using Orbit.Application.Habits.Commands;
 using Orbit.Application.Auth.Models;
 using Orbit.Application.Auth.Services;
 using Orbit.Application.Auth.Validators;
@@ -299,6 +300,104 @@ public sealed class LogoutAllInFlightTests : IAsyncLifetime
         (await phone.GetAsync("/mcp")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PendingDesktopCode_CannotStartAnotherSessionAfterLogout(bool keepCurrent)
+    {
+        using var phone = app.GetTestClient();
+        using var laptop = app.GetTestClient();
+        var refreshToken = await SignInBothDevicesAsync(phone, laptop);
+        using var issued = await phone.PostAsJsonAsync("/api/auth/desktop/handoff", DesktopRequest);
+        var handoff = await issued.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<DesktopHandoffResponse>();
+        await SignOutAsync(laptop, keepCurrent);
+        (await phone.GetAsync("/api/profile")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await phone.PostAsJsonAsync("/api/auth/refresh", new { refreshToken })).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
+        using var desktop = app.GetTestClient();
+        using var exchange = await desktop.PostAsJsonAsync("/api/auth/desktop/exchange", new AuthController.DesktopExchangeRequest(
+            handoff!.Code, DesktopRequest.State, "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk", DesktopRequest.RedirectUri));
+        using var assertions = new FluentAssertions.Execution.AssertionScope();
+        exchange.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await database.Context.UserSessions.CountAsync(s => s.RevokedAtUtc == null)).Should().Be(keepCurrent ? 1 : 0);
+    }
+
+    private static readonly AuthController.DesktopHandoffRequest DesktopRequest = new("phone",
+        "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", "S256", "org.useorbit.desktop://auth/callback");
+
+    [Fact]
+    public async Task HandoffAuthenticatedBeforeLogout_CannotIssueANewDesktopCode()
+    {
+        using var phone = app.GetTestClient();
+        using var laptop = app.GetTestClient();
+        await SignInBothDevicesAsync(phone, laptop);
+        const string path = "/api/auth/desktop/handoff";
+        using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(DesktopRequest) };
+        request.Headers.Add("Pause-After-Authentication", "true");
+        var pending = phone.SendAsync(request);
+        try
+        {
+            await authenticated.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            await SignOutAsync(laptop, true);
+        }
+        finally
+        {
+            resume.SetResult();
+        }
+        using var stale = await pending;
+        stale.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await database.Context.DesktopHandoffs.AnyAsync()).Should().BeFalse();
+        (await laptop.PostAsJsonAsync(path, DesktopRequest)).EnsureSuccessStatusCode();
+    }
+
+    private static async Task SignOutAsync(HttpClient laptop, bool keepCurrent)
+    {
+        using var response = keepCurrent
+            ? await laptop.PostAsJsonAsync("/api/auth/logout-all", new { keepCurrentSession = true })
+            : await laptop.PostAsync("/api/auth/logout-all", null);
+        response.EnsureSuccessStatusCode();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PreviousReminder_CannotLogAHabitOrReadNewGoalAfterLogout(bool keepCurrent)
+    {
+        using var phone = app.GetTestClient();
+        using var laptop = app.GetTestClient();
+        await SignInBothDevicesAsync(phone, laptop);
+        (await phone.PostAsJsonAsync("/api/notifications/subscribe",
+            new NotificationController.SubscribeRequest("lost", "fcm", "secret"))).EnsureSuccessStatusCode();
+        var now = DateTime.UtcNow;
+        var date = DateOnly.FromDateTime(now);
+        var habit = Habit.Create(new HabitCreateParams(HabitSchedule.Flexible, user.Id, "Water",
+            FrequencyUnit.Day, 1, date.AddDays(-1), ReminderEnabled: true, RepeatReminder: new(480))).Value;
+        var due = now.AddMinutes(-5);
+        var reminder = SentReminder.CreateRepeat(habit.Id, date, due, due.AddHours(8), due.AddHours(-8));
+        var tokens = app.Services.GetRequiredService<IReminderActionTokenService>();
+        var token = tokens.Sign(new(user.Id, habit.Id, reminder.Id, due, due.AddHours(8)));
+        reminder.PreparePush(user.Id, habit.Title, "Drink water", new Dictionary<string, string> { ["doneToken"] = token });
+        reminder.MarkPushSent(now);
+        database.Context.AddRange(habit, reminder);
+        await database.Context.SaveChangesAsync();
+
+        await SignOutAsync(laptop, keepCurrent);
+        (await phone.GetAsync("/api/profile")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await database.Context.PushSubscriptions.AnyAsync()).Should().BeFalse();
+        var goal = Goal.Create(user.Id, "Private goal", 42, "times").Value;
+        goal.AddHabit(habit);
+        database.Context.Goals.Add(goal);
+        await database.Context.SaveChangesAsync();
+        using var anonymous = app.GetTestClient();
+        using var result = await anonymous.PostAsJsonAsync("/api/reminders/done", new { token });
+
+        using var assertions = new FluentAssertions.Execution.AssertionScope();
+        result.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await result.Content.ReadAsStringAsync()).Should().Contain("INVALID_REMINDER_ACTION").And.NotContain(goal.Title);
+        (await database.Context.HabitLogs.AnyAsync()).Should().BeFalse();
+        (await database.Context.Goals.AsNoTracking().SingleAsync()).CurrentValue.Should().Be(0);
+    }
+
     private static async Task<string> ReadCheckIn(HttpResponseMessage response, CancellationToken token)
     {
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(token));
@@ -317,9 +416,15 @@ public sealed class LogoutAllInFlightTests : IAsyncLifetime
         builder.Configuration["Jwt:Issuer"] = "test";
         builder.Configuration["Jwt:Audience"] = "test";
         builder.Configuration["Jwt:ExpiryMinutes"] = "15";
-        builder.AddOrbitAuthentication();
+        builder.Configuration["ConnectionStrings:DefaultConnection"] = "Host=localhost;Database=test;Username=test";
+        builder.AddOrbitDatabase().AddOrbitAuthentication();
         var services = builder.Services;
         services.AddHttpContextAccessor();
+        services.AddDistributedMemoryCache();
+        services.AddScoped<IDesktopHandoffStore, DesktopHandoffStore>();
+        services.AddSingleton<IReminderActionTokenService, ReminderActionTokenService>();
+        services.AddScoped<LogHabitRepositories>();
+        services.AddScoped<LogHabitServices>();
         services.AddControllers().AddApplicationPart(typeof(NotificationController).Assembly);
         services.AddApiVersioning(options =>
         {
@@ -328,33 +433,21 @@ public sealed class LogoutAllInFlightTests : IAsyncLifetime
             options.ApiVersionReader = new HeaderApiVersionReader("api-version");
         }).AddMvc();
         services.AddScoped(_ => database.CreateContext());
-        services.AddScoped(typeof(IGenericRepository<>), typeof(GenericRepository<>));
-        services.AddSingleton(new DatabaseConnectionSettings());
-        services.AddScoped<IUnitOfWork, UnitOfWork>();
-        services.AddScoped<IAuthSessionService, AuthSessionService>();
-        services.AddScoped<ITokenService, JwtTokenService>();
         services.AddScoped<IAgentAuditService, AgentAuditService>();
         services.AddSingleton<IDistributedRateLimitService>(new DistributedRateLimitService(rates, TimeProvider.System));
         services.AddSingleton<BffClientIpResolver>();
         services.AddMediatR(cfg => cfg.RegisterServicesFromAssemblyContaining<SubscribePushCommand>());
-        services.AddSingleton(TimeProvider.System);
-        services.AddMemoryCache();
         services.AddHttpClient();
         services.AddSingleton<IDisposableEmailDomains, DisposableEmailDomainList>();
-        services.AddScoped<IAuthUserStore, AuthUserStore>();
         services.AddScoped<IEmailChallengeStore, PostgresEmailChallengeStore>();
-        services.AddScoped<AccountReactivation>();
         services.AddSingleton<IBackgroundJobClient, PostgresOrbitApp.RecordingJobClient>();
-        services.AddScoped<ISignupJobDispatcher, SignupJobDispatcher>();
         services.AddScoped<IOAuthStateStore, OAuthStateStore>();
         services.AddScoped<OAuthAuthorizationStore>();
         services.AddScoped<IValidator<OAuthClientMetadataDocument>, OAuthClientMetadataDocumentValidator>();
         services.AddScoped<IOAuthClientMetadataService, OAuthClientMetadataService>();
-        services.AddScoped<IApiKeyAuthenticationStore, ApiKeyAuthenticationStore>();
         services.AddScoped<IApiKeyUsageTracker, ApiKeyUsageTracker>();
         services.AddSingleton(cache);
         services.AddSingleton<IAccountEventBus>(bus);
-        services.AddScoped<EventTicketService>();
         var app = builder.Build();
         app.UseAuthentication();
         app.UseAuthorization();

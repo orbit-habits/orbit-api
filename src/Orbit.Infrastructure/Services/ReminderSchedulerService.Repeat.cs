@@ -70,7 +70,8 @@ public partial class ReminderSchedulerService
         var tokens = scope.ServiceProvider.GetRequiredService<IReminderActionTokenService>();
         var reminderAtUtc = DateTime.SpecifyKind(actionReminder.ReminderAtUtc!.Value, DateTimeKind.Utc);
         var expiresAtUtc = DateTime.SpecifyKind(actionReminder.ExpiresAtUtc.Value, DateTimeKind.Utc);
-        var token = tokens.Sign(new ReminderActionClaims(user.Id, habit.Id, actionReminder.Id, reminderAtUtc, expiresAtUtc));
+        var token = tokens.Sign(new ReminderActionClaims(user.Id, habit.Id, actionReminder.Id,
+            reminderAtUtc, expiresAtUtc, user.ReminderActionVersion));
         var data = new Dictionary<string, string>
         {
             ["habitId"] = habit.Id.ToString(),

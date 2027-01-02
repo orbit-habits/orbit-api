@@ -35,6 +35,38 @@ public sealed partial class ReminderDoneTests : IDisposable
         Audience = "orbit"
     }));
 
+    [Fact]
+    public async Task AfterRevocation_OnlyTheNewFollowUpCanCompleteTheSameReminder()
+    {
+        _clock.Now = new DateTimeOffset(2027, 1, 2, 12, 0, 0, TimeSpan.Zero);
+        var (done, habit, previous) = await Seed();
+        var db = _factory.Context;
+        var reminder = await db.SentReminders.SingleAsync();
+        habit.Update(new HabitUpdateParams(habit.Schedule, habit.Title, habit.Description, habit.FrequencyUnit,
+            habit.FrequencyQuantity, [], false, habit.NextDueDate,
+            RepeatReminder: new(480, StartAtUtc: reminder.DoseAnchorAtUtc))).IsSuccess.Should().BeTrue();
+        await db.SaveChangesAsync();
+        using var services = new ServiceCollection().AddSingleton(db)
+            .AddSingleton(Substitute.For<IPushNotificationService>())
+            .AddSingleton<IReminderActionTokenService>(_tokens).BuildServiceProvider();
+        var scheduler = new ReminderSchedulerService(services.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<ReminderSchedulerService>.Instance, new ConfigurationBuilder().Build(), _clock);
+        _clock.Now = new DateTimeOffset(reminder.ReminderAtUtc!.Value);
+        await scheduler.CheckAndSendReminders(default);
+
+        var owner = await db.Users.SingleAsync();
+        owner.RevokeReminderActions();
+        await db.SaveChangesAsync();
+        _clock.Now = _clock.Now.AddMinutes(15);
+        await scheduler.CheckAndSendReminders(default);
+        var followUp = await db.SentReminders.SingleAsync(r => r.ParentReminderId == reminder.Id);
+        var data = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(followUp.PushDataJson!);
+
+        (await done.Handle(new(previous), default)).ErrorCode.Should().Be("INVALID_REMINDER_ACTION");
+        (await done.Handle(new(data!["doneToken"]), default)).IsSuccess.Should().BeTrue();
+        (await db.HabitLogs.SingleAsync()).ReminderAtUtc.Should().Be(reminder.ReminderAtUtc);
+    }
+
     [Theory]
     [InlineData(HabitSchedule.OneTime)]
     [InlineData(HabitSchedule.Recurring)]
@@ -306,14 +338,14 @@ public sealed partial class ReminderDoneTests : IDisposable
         var gamification = Substitute.For<IGamificationService>();
         var goals = new GoalCompletionService(new GenericRepository<Goal>(db), gamification, unit, _dates);
         var habits = new GenericRepository<Habit>(db);
-        var logHandler = new LogHabitCommandHandler(new(habits, new GenericRepository<HabitLog>(db), new GenericRepository<User>(db),
-                new GenericRepository<SentReminder>(db), new GenericRepository<Notification>(db)),
+        var repos = new LogHabitRepositories(habits, new GenericRepository<HabitLog>(db), new GenericRepository<User>(db),
+            new GenericRepository<SentReminder>(db), new GenericRepository<Notification>(db));
+        var logHandler = new LogHabitCommandHandler(repos,
             new(_dates, streaks, gamification, goals, _mediator, Substitute.For<IPayGateService>()),
             unit, _cache, NullLogger<LogHabitCommandHandler>.Instance);
         _mediator.Send(Arg.Any<LogHabitCommand>(), Arg.Any<CancellationToken>())
             .Returns(call => logHandler.Handle(call.Arg<LogHabitCommand>(), call.Arg<CancellationToken>()));
-        var handler = new CompleteReminderCommandHandler(_tokens, habits, new GenericRepository<SentReminder>(db),
-            new GenericRepository<HabitLog>(db), unit, _dates, _mediator, _clock);
+        var handler = new CompleteReminderCommandHandler(_tokens, repos, unit, _dates, _mediator, _clock);
         var token = _tokens.Sign(new(user.Id, habit.Id, reminder.Id, reminderAtUtc, reminderAtUtc.AddHours(8)));
         return (handler, habit, token);
     }

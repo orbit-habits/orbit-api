@@ -19,6 +19,7 @@ public sealed class DesktopHandoffStore(OrbitDbContext db) : IDesktopHandoffStor
         if (userId is null)
             return null;
 
+        await UserRowLock.AcquireAsync(db, userId.Value, cancellationToken);
         return await query.ExecuteDeleteAsync(cancellationToken) == 1 ? userId : null;
     }
 }

@@ -1,3 +1,4 @@
 namespace Orbit.Domain.Models;
 
-public sealed record ReminderActionClaims(Guid UserId, Guid HabitId, Guid ReminderId, DateTime ReminderAtUtc, DateTime ExpiresAtUtc);
+public sealed record ReminderActionClaims(Guid UserId, Guid HabitId, Guid ReminderId, DateTime ReminderAtUtc, DateTime ExpiresAtUtc,
+    Guid? ActionVersion = null);
